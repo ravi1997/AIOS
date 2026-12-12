@@ -13,7 +13,7 @@
 /// Arena allocator for tensor storage (roadmap M5.12a). Bump allocation from one caller-owned buffer:
 /// no heap, no free list, O(1) allocate and roll back, so numeric kernels can run with a fixed memory
 /// budget and the engine can later build freestanding. Header-only on purpose.
-/// TODO(roadmap M5.12b): have the reference kernels write into arena views instead of heap Tensors.
+/// The reference kernels have `_into` forms that write into these views (see reference_ops.hpp).
 namespace aios::nn {
 
 enum class ArenaError : std::uint8_t {
@@ -89,9 +89,19 @@ private:
 };
 
 /// A non-owning row-major float tensor whose storage lives in an Arena.
+/// Read-only counterpart of TensorView, for kernel inputs.
+struct ConstTensorView {
+    Shape shape;
+    std::span<const float> data;
+};
+
 struct TensorView {
     Shape shape;
     std::span<float> data;
+
+    /// A writable view can always be read, so it converts to a kernel input implicitly.
+    // NOLINTNEXTLINE(google-explicit-constructor,hicpp-explicit-conversions)
+    operator ConstTensorView() const noexcept { return {.shape = shape, .data = data}; }
 
     /// Element (row, col) of a rank-2 view. Throws std::out_of_range outside the view or when the shape
     /// and the storage disagree in size.
@@ -102,6 +112,16 @@ struct TensorView {
         return data[(row * shape[1]) + col];
     }
 };
+
+[[nodiscard]] inline ConstTensorView to_const(const TensorView& v) noexcept {
+    return v;
+}
+[[nodiscard]] inline TensorView view_of(Tensor& t) noexcept {
+    return {.shape = t.shape(), .data = t.data()};
+}
+[[nodiscard]] inline ConstTensorView view_of(const Tensor& t) noexcept {
+    return {.shape = t.shape(), .data = t.data()};
+}
 
 /// A zeroed view of `shape` carved from `arena`.
 [[nodiscard]] inline std::expected<TensorView, ArenaError> make_view(Arena& arena, Shape shape) {

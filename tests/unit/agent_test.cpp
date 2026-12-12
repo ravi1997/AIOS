@@ -120,7 +120,7 @@ TEST_CASE("an undelegable grant is refused before any capability is derived") {
     AgentManager agents{f.table, f.principals};
     // The first grant is fine, the second is not: nothing may be derived for the first.
     const std::array grants{sim::Grant{ObjectId{1}, Rights::Read}, sim::Grant{ObjectId{9}, Rights::Read}};
-    const std::size_t before = f.table.size();
+    const std::size_t before = f.table.available();
     CHECK(agents.spawn(core::GoalId{1}, kUser, f.user_caps, grants).error() == AgentManager::Error::NotDelegable);
-    CHECK(f.table.size() == before);
+    CHECK(f.table.available() == before);
 }

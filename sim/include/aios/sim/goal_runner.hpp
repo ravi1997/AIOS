@@ -33,7 +33,8 @@ inline RunResult ask(std::string text, std::size_t committed) {
 /// Received -> plan (or ask) -> whole-plan authorisation (or ask for approval) -> each Step
 /// authorised again and executed in plan order -> Verifying -> Completed. Any denial or failed
 /// Step ends in a question for the user, never in a silent failure, and nothing runs without an
-/// Authorized token. This is the loop experiment E2 checks with L0 judges only.
+/// Authorized token. `view` must come from context.assemble (see core::ContextView::assembled).
+/// This is the loop experiment E2 checks with L0 judges only.
 /// TODO(roadmap M8): agents run this loop inside their own protection domain.
 /// `approved_by` is set only when the user explicitly approved this Goal (for example with the
 /// shell's `approve`); it then approves the whole plan and each of its Steps, nothing else.
@@ -41,6 +42,11 @@ template <class Planner, class Asker>
 RunResult run_goal(core::Goal& goal, Planner& planner, Asker& asker, const core::ContextView& view,
                    core::Governor& governor, Executor& executor, const core::CapSet& caps, core::Budget budget,
                    std::optional<core::PrincipalId> approved_by = std::nullopt) {
+    // Only context.assemble may feed a Judge whose output is acted on (M2.5c): a hand-built view
+    // could carry Claims the caller cannot read, or hide a tainted one.
+    if (!view.assembled()) {
+        return detail::ask("This goal's context did not come from context.assemble; nothing was done.", 0);
+    }
     auto proposed = planning::plan_or_ask(planner, asker, view, budget);
     if (auto* q = std::get_if<core::Proposal<planning::Question>>(&proposed)) {
         return RunResult{Outcome::AskedUser, std::move(q->value), 0};

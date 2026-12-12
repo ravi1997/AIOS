@@ -57,6 +57,18 @@ std::string KnowledgeService::payload_for(ClaimId id) {
     return claim_payload(id);
 }
 
+std::string KnowledgeService::promote_payload(ClaimId source, ClaimId new_id) {
+    return claim_payload(source) + "->" + claim_payload(new_id);
+}
+
+std::expected<Claim, KnowledgeError> KnowledgeService::find(const core::CapSet& caps, ClaimId id) const {
+    const Claim* c = log_.find(id);
+    if (c == nullptr || !grants_live(*caps_, caps, scope_of_.at(id), Rights::Read)) {
+        return fail(Code::UnknownClaim);
+    }
+    return *c;
+}
+
 std::expected<const core::Effect*, KnowledgeError> KnowledgeService::authorized(const Authorized<StepSpec>& auth,
                                                                                 const char* contract,
                                                                                 const std::string& payload) {
@@ -91,6 +103,10 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::semantic_que
     if (!index_) {
         return fail(Code::NoEmbedder);
     }
+    if (index_stale_) {
+        index_->sync(log_);  // idempotent; throws (and stays stale) if the embedder still fails
+        index_stale_ = false;
+    }
     const auto visible = [&](ClaimId id) {
         const Claim* c = log_.find(id);
         return scope_of_.at(id) == scope && log_.believed(id, t.known_at) && c->valid_from <= t.valid_at &&
@@ -115,6 +131,9 @@ std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authori
     if (claim.label.tainted() && !e->argument_label.tainted()) {
         return fail(Code::LabelMismatch);
     }
+    if (claim.supersedes) {
+        return fail(Code::NotAuthorized);  // superseding needs knowledge.retract (Write), not Create
+    }
     return append(std::move(claim), e->target);
 }
 
@@ -136,14 +155,14 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
     r.status = core::EpistemicStatus::UserAsserted;
     r.confidence.reset();
     r.provenance = core::Provenance{auth.value().id, {target}, {}};
-    r.label = e->argument_label;
+    r.label = old->label.join(e->argument_label);  // it repeats the target's content
     r.supersedes = target;
     return append(std::move(r), e->target);
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<StepSpec>& auth, const Claim& source,
                                                               ClaimId new_id, Instant now) {
-    auto found = authorized(auth, kPromote, payload_for(source.id));
+    auto found = authorized(auth, kPromote, promote_payload(source.id, new_id));
     if (!found) {
         return std::unexpected(found.error());
     }
@@ -183,7 +202,13 @@ std::expected<void, KnowledgeError> KnowledgeService::append(Claim claim, Object
         return std::unexpected(KnowledgeError{Code::LogRejected, r.error()});
     }
     if (index_) {
-        index_->add(*log_.find(id));  // derived data: rebuildable from the log if this throws
+        // The Claim is committed; the index is derived data. If indexing fails, the next
+        // semantic query rebuilds it from the log instead of losing this Claim forever.
+        try {
+            index_->add(*log_.find(id));
+        } catch (...) {
+            index_stale_ = true;
+        }
     }
     return {};
 }
