@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         ca-certificates git \
         cmake ninja-build \
         g++-14 \
-        clang-19 clang-format-19 clang-tidy-19 \
+        clang-19 clang-format-19 clang-tidy-19 libclang-rt-19-dev \
         doctest-dev \
         gdb qemu-system-x86 \
     && rm -rf /var/lib/apt/lists/*
