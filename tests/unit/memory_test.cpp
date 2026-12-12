@@ -4,6 +4,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -298,4 +299,75 @@ TEST_CASE("a public all-zero secret is refused") {
     const ContractRegistry contracts = ContractRegistry::builtin();
     Governor gov{Policy{}, contracts, table(), audit};
     CHECK_THROWS_AS(MemoryService(audit, gov, table(), Digest{}), std::invalid_argument);
+}
+
+// M2.10b: review findings on the Memory service.
+
+TEST_CASE("the service cannot be copied, so erased content or revoked sharing cannot be restored") {
+    static_assert(!std::is_copy_constructible_v<MemoryService> && !std::is_copy_assignable_v<MemoryService>);
+    static_assert(!std::is_move_constructible_v<MemoryService> && !std::is_move_assignable_v<MemoryService>);
+}
+
+TEST_CASE("a forgotten Claim id is retired: an old forget authorization cannot erase a newcomer") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "first"));
+    auto forget = h.authorize("memory.forget", Operation::Delete, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
+                              alice(Rights::Delete), Reversibility::Irreversible, UserApproval{StepId{1}, kAlice});
+    REQUIRE(forget.has_value());
+    REQUIRE(h.memory.forget(*forget, ClaimId{1}).has_value());
+
+    auto again = h.authorize("memory.record", Operation::Create, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
+                             alice(Rights::Create));
+    REQUIRE(again.has_value());
+    CHECK(h.memory.record(*again, episode(1, "second"), "episode").error().code == MemoryError::Code::DuplicateId);
+}
+
+TEST_CASE("no write happens once the audit log is exhausted") {
+    SwitchableSink sink;
+    AuditLog audit{sink};
+    ContractRegistry contracts = ContractRegistry::builtin();
+    REQUIRE(MemoryService::register_contracts(contracts));
+    Governor gov{Policy{}, contracts, table(), audit};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
+    REQUIRE(memory.open_space(kAliceSpace, kAlice));
+    const StepSpec rec{StepId{1},
+                       "r",
+                       {Effect{Operation::Create, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
+                               Reversibility::Reversible, kTrusted, "memory.record"}},
+                       Budget{1, 0, 0}};
+    auto r = gov.authorize(Proposal<StepSpec>{rec, {}, {}, kTrusted, {}, JudgeId{1}}, alice(Rights::Create), kPlenty);
+    REQUIRE(r.has_value());
+
+    sink.ok = false;
+    const StepSpec other{StepId{9}, "x", {}, Budget{1, 0, 0}};
+    (void)gov.authorize(Proposal<StepSpec>{other, {}, {}, kTrusted, {}, JudgeId{1}}, alice(Rights::Create), kPlenty);
+    REQUIRE(audit.exhausted());
+    CHECK(memory.record(*r, episode(1, "x"), "episode").error().code == MemoryError::Code::AuditUnavailable);
+    CHECK(memory.size() == 0);
+}
+
+TEST_CASE("a forget tombstone names who acted (as the Governor did) and whose record it was") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "x"));
+    // Bob holds Delete on Alice's space (say she delegated it); the Governor audits Bob.
+    auto auth = h.authorize("memory.forget", Operation::Delete, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
+                            caps(kAliceSpace, Rights::Delete, kBob), Reversibility::Irreversible,
+                            UserApproval{StepId{1}, kBob});
+    REQUIRE(auth.has_value());
+    REQUIRE(h.memory.forget(*auth, ClaimId{1}).has_value());
+    const AuditRecord& tombstone = h.audit.entries().back();
+    CHECK(tombstone.actor == kBob);
+    CHECK(tombstone.actor == auth->actor());
+    CHECK(tombstone.effects == MemoryService::tombstone_effects(ClaimId{1}, kAlice));
+}
+
+TEST_CASE("retention tombstones keep the claim id and owner, and never expire future records") {
+    Harness h;
+    h.memory.set_retention("conversation", 0);
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "later", 100), "conversation");
+    CHECK(h.memory.expire(99) == 0);  // recorded after `now`: not yet old enough for any TTL
+    CHECK(h.memory.expire(100) == 1);
+    const AuditRecord& tombstone = h.audit.entries().back();
+    CHECK(tombstone.actor == MemoryService::kRetentionActor);
+    CHECK(tombstone.effects == MemoryService::tombstone_effects(ClaimId{1}, kAlice));
 }

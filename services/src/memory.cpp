@@ -140,7 +140,7 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     if (space == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
     }
-    if (records_.contains(claim.id)) {
+    if (records_.contains(claim.id) || retired_.contains(claim.id)) {
         return fail(Code::DuplicateId);
     }
     claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
@@ -217,6 +217,10 @@ std::expected<const core::Effect*, MemoryError> MemoryService::authorized(const 
     if (e == nullptr) {
         return fail(Code::NotAuthorized);
     }
+    // Audit integrity outranks everything: once the log is exhausted, Memory changes nothing.
+    if (audit_->exhausted()) {
+        return fail(Code::AuditUnavailable);
+    }
     // Authority is checked again now, not trusted from decision time; a failure is audited.
     if (!governor_->revalidate(auth)) {
         return fail(Code::MissingCapability);
@@ -230,7 +234,8 @@ std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec
         return std::unexpected(r.error());
     }
     const auto it = records_.find(id);
-    if (!erase(it, it->second.claim.owner, auth.value().id)) {
+    // The tombstone names the same actor as the Governor's decision; the owner goes in effects.
+    if (!erase(it, auth.actor(), auth.value().id)) {
         return fail(Code::AuditUnavailable);
     }
     return {};
@@ -260,7 +265,8 @@ std::size_t MemoryService::expire(Instant now) {
     for (auto it = records_.begin(); it != records_.end();) {
         const auto ttl = retention_.find(it->second.kind);
         const auto next = std::next(it);
-        if (ttl != retention_.end() && now - std::min(now, it->second.claim.recorded_at) >= ttl->second) {
+        const Instant at = it->second.claim.recorded_at;
+        if (ttl != retention_.end() && now >= at && now - at >= ttl->second) {
             if (!erase(it, kRetentionActor, core::StepId{0})) {
                 return n;  // fail closed: keep everything we could not tombstone
             }
@@ -282,12 +288,17 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     tombstone.args_label = r.claim.label;
     tombstone.verdict = core::Verdict::Committed;
     tombstone.effective = Reversibility::Irreversible;
-    tombstone.effects = core::Sha256::hash("erase " + claim_payload(r.claim.id));
+    tombstone.effects = tombstone_effects(r.claim.id, r.claim.owner);
+    retired_.insert(it->first);  // first, so nothing after the tombstone can throw
     if (!audit_->append(tombstone)) {
         return false;
     }
     records_.erase(it);
     return true;
+}
+
+core::Digest MemoryService::tombstone_effects(ClaimId id, PrincipalId owner) {
+    return core::Sha256::hash("erase " + claim_payload(id) + " owner:" + std::to_string(owner.v));
 }
 
 std::optional<PrincipalId> MemoryService::owner_of(ClaimId id) const {
