@@ -130,3 +130,27 @@ TEST_CASE("an intent refused while approval is pending is still kept in history"
     CHECK(has(sh.handle("history"), "fly object#1"));
     CHECK(has(sh.handle("approve"), "completed"));  // the pending goal is untouched
 }
+
+TEST_CASE("explain shows only the last goal's decisions, not an intent typed while it waited") {
+    Shell sh;
+    (void)sh.handle("do mail 2");
+    CHECK(has(sh.handle("do fly 1"), "waiting for approval"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "mail.send"));
+    // Only the mail intent's own recording (step 1); fly never ran, so it was never recorded.
+    CHECK(has(why, "memory.record step 1"));
+    CHECK_FALSE(has(why, "memory.record step 2"));
+}
+
+TEST_CASE("explain shows which Claims the goal was judged on and why") {
+    Shell sh;
+    CHECK(has(sh.handle("do archive 1"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "context:"));
+    CHECK(has(why, "claim #1 rank 0 kept"));
+
+    CHECK(has(sh.handle("do archive 2"), "completed"));
+    const auto next = sh.handle("explain");
+    CHECK(has(next, "claim #2 rank 0 kept"));
+    CHECK_FALSE(has(next, "claim #1"));  // only the last goal's view
+}

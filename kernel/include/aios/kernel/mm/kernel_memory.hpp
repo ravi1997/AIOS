@@ -46,10 +46,19 @@ std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t vir
 std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t virt, void* out,
                                             std::uint64_t size) noexcept;
 
+/// Checks that every byte of [virt, virt + size) is mapped user-accessible (and user-writable when
+/// `write`), without touching it.
+std::expected<void, MmError> check_user_range(AddressSpace space, std::uint64_t virt, std::uint64_t size,
+                                              bool write) noexcept;
+
 /// Copies `size` bytes from `in` to user address `virt` after checking that every byte is mapped
 /// user-writable. Writes through the HHDM, so it works with SMAP on.
 std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
                                           std::uint64_t size) noexcept;
+
+/// Frees every frame of `space`: its user pages, its page tables and its root. The kernel half
+/// is shared and stays. `space` must not be loaded in CR3.
+void destroy_user_space(AddressSpace space) noexcept;
 
 /// The HHDM bytes of firmware memory [phys, phys + size), or null unless the whole range lies in one
 /// memory map entry that the HHDM covers. For reading ACPI tables, which Limine keeps there.

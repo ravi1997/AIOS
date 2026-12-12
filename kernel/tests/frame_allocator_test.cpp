@@ -55,6 +55,40 @@ TEST_CASE("reserve wins over add_free for every overlapping frame") {
     CHECK(f.frames.allocate().value() == PhysAddr{0x12000});
 }
 
+TEST_CASE("add_free after reserve keeps the reservation") {
+    Fixture f;
+    f.frames.reserve(Region{.base = 0x10000, .length = kPageSize});
+    f.frames.add_free(Region{.base = 0x10000, .length = 2 * kPageSize});
+    CHECK(f.frames.free_frames() == 1);
+    CHECK(f.frames.allocate().value() == PhysAddr{0x11000});
+}
+
+TEST_CASE("free rejects frames that allocate() never handed out") {
+    Fixture f;
+    f.frames.add_free(Region{.base = 0x10000, .length = 4 * kPageSize});
+    f.frames.reserve(Region{.base = 0x11000, .length = kPageSize});
+    CHECK(f.frames.free(PhysAddr{0x1000}).error() == MmError::NotAllocated);   // never usable
+    CHECK(f.frames.free(PhysAddr{0x11000}).error() == MmError::NotAllocated);  // reserved
+    CHECK(f.frames.free(PhysAddr{0x12000}).error() == MmError::NotAllocated);  // still free
+    CHECK(f.frames.free_frames() == 3);
+}
+
+TEST_CASE("a frame reserved while allocated stays in use after it is freed") {
+    Fixture f;
+    f.frames.add_free(Region{.base = 0x10000, .length = 2 * kPageSize});
+    const PhysAddr frame = f.frames.allocate().value();
+    REQUIRE(frame == PhysAddr{0x10000});
+    f.frames.reserve(Region{.base = frame.value, .length = kPageSize});
+    const std::uint64_t free_before = f.frames.free_frames();
+    CHECK(f.frames.free(frame).has_value());
+    CHECK(f.frames.free_frames() == free_before);
+    f.frames.add_free(Region{.base = 0x10000, .length = kPageSize});
+    CHECK(f.frames.free_frames() == free_before);
+    CHECK(f.frames.allocate().value() == PhysAddr{0x11000});
+    CHECK(f.frames.allocate().error() == MmError::OutOfMemory);
+    CHECK(f.frames.free(frame).error() == MmError::NotAllocated);
+}
+
 TEST_CASE("regions past the end of the bitmap are clipped") {
     Fixture f;
     f.frames.add_free(Region{.base = (kFrames - 2) * kPageSize, .length = 100 * kPageSize});

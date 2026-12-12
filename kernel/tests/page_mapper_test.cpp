@@ -77,6 +77,14 @@ TEST_CASE("misaligned and non-canonical addresses are refused") {
     CHECK(space.map(0x0000800000000000, PhysAddr{0x5000}, PageFlags::None).error() == MmError::NonCanonical);
 }
 
+TEST_CASE("physical addresses beyond the 52-bit frame field are refused") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    CHECK(space.map(kKernelBase, PhysAddr{0x8000000000005000}, PageFlags::None).error() == MmError::OutOfRange);
+    CHECK(space.map_large(kKernelBase, PhysAddr{0x0010000000000000}, PageFlags::None).error() == MmError::OutOfRange);
+    CHECK_FALSE(space.translate(kKernelBase).has_value());
+}
+
 TEST_CASE("2 MiB pages map and translate, and need 2 MiB alignment") {
     FakeMachine m;
     auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
@@ -158,4 +166,42 @@ TEST_CASE("kernel mappings made after sharing appear in every space once the upp
     constexpr std::uint64_t kLate = 0xffff900000000000;  // a root slot nothing had used before
     REQUIRE(kernel.map(kLate, PhysAddr{0x6000}, PageFlags::Writable).has_value());
     CHECK(user.translate(kLate).value() == PhysAddr{0x6000});
+}
+
+TEST_CASE("release_lower_half frees user pages and their tables but not the kernel half") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(space.map(kKernelBase, PhysAddr{0x7000}, PageFlags::Writable).has_value());
+    const std::uint64_t before = m.frames.free_frames();
+    const PhysAddr code = m.frames.allocate().value();
+    const PhysAddr stack = m.frames.allocate().value();
+    REQUIRE(space.map(0x400000, code, PageFlags::User).has_value());
+    REQUIRE(space.map(0x7fff0000, stack, PageFlags::User | PageFlags::Writable).has_value());
+    std::uint64_t released = 0;
+    space.release_lower_half([&](PhysAddr p) {
+        ++released;
+        (void)m.frames.free(p);
+    });
+    CHECK(released > 2);  // both pages and the tables above them
+    CHECK(m.frames.free_frames() == before);
+    CHECK(space.translate(0x400000).error() == MmError::NotMapped);
+    CHECK(space.translate(kKernelBase).value() == PhysAddr{0x7000});
+}
+
+TEST_CASE("release_lower_half leaves borrowed frames to the capability that owns them") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    const PhysAddr own = m.frames.allocate().value();
+    const PhysAddr device = m.frames.allocate().value();
+    REQUIRE(space.map(0x400000, own, PageFlags::User).has_value());
+    REQUIRE(space.map(0x401000, device, PageFlags::User | PageFlags::Borrowed).has_value());
+    bool freed_own = false;
+    bool freed_device = false;
+    space.release_lower_half([&](PhysAddr p) {
+        freed_own = freed_own || p == own;
+        freed_device = freed_device || p == device;
+    });
+    CHECK(freed_own);
+    CHECK_FALSE(freed_device);
+    CHECK(space.translate(0x401000).error() == MmError::NotMapped);
 }

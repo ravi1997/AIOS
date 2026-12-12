@@ -6,9 +6,10 @@ add_library(aios_services
   src/knowledge.cpp
   src/memory.cpp
   src/promotion.cpp
+  src/token_embedder.cpp
   src/vector_index.cpp)
 add_library(aios::services ALIAS aios_services)
 target_include_directories(aios_services PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-target_link_libraries(aios_services PUBLIC aios::core)
+target_link_libraries(aios_services PUBLIC aios::core aios::nn)
 aios_set_warnings(aios_services)

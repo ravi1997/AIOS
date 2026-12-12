@@ -1,0 +1,146 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "aios/core/budget.hpp"
+#include "aios/core/id.hpp"
+#include "aios/core/judge.hpp"
+#include "aios/core/proposal.hpp"
+
+/// Model manager (roadmap M5.7): versioned judges in a registry keyed by model hash. Each name has
+/// one active version; swapping versions never forgets an old one, so the JudgeId on any earlier
+/// Proposal still resolves to the exact model (name and version) that produced it.
+/// TODO(roadmap M5.18): register models loaded from the native model file, keyed by its hash.
+/// TODO(roadmap M5.8): record swaps as audited Claims once tunables and learning land.
+namespace aios::nn {
+
+enum class RegistryError : std::uint8_t {
+    DuplicateId,       ///< another model already has this JudgeId (model hash)
+    DuplicateVersion,  ///< this name already has this version
+    EmptyJudge,        ///< no callable to run
+    UnknownModel,      ///< no such name, or no such version of it
+};
+
+struct ModelInfo {
+    std::string name;
+    std::uint32_t version{0};
+    core::JudgeId id;
+};
+
+/// One change of the active version of a name, in the order it happened.
+struct ModelSwap {
+    std::string name;
+    core::JudgeId from;
+    core::JudgeId to;
+};
+
+template <class T>
+class ModelRegistry {
+public:
+    using Result = std::expected<core::Proposal<T>, core::JudgeError>;
+    using Fn = std::function<Result(const core::ContextView&, core::Budget)>;
+
+    /// Registers `version` of `name`, identified by `id` (its model hash). The first version of a
+    /// name becomes active; later ones wait for activate().
+    std::expected<void, RegistryError> add(std::string name, std::uint32_t version, core::JudgeId id, Fn judge) {
+        if (!judge) {
+            return std::unexpected(RegistryError::EmptyJudge);
+        }
+        for (const Entry& e : entries_) {
+            if (e.info.id == id) {
+                return std::unexpected(RegistryError::DuplicateId);
+            }
+            if (e.info.name == name && e.info.version == version) {
+                return std::unexpected(RegistryError::DuplicateVersion);
+            }
+        }
+        const bool first = !active_index(name).has_value();
+        entries_.push_back(Entry{.info = ModelInfo{.name = std::move(name), .version = version, .id = id},
+                                 .judge = std::move(judge),
+                                 .active = first});
+        return {};
+    }
+
+    /// Makes `version` the active model for `name`. A real change is appended to swaps().
+    std::expected<void, RegistryError> activate(std::string_view name, std::uint32_t version) {
+        std::optional<std::size_t> target;
+        for (std::size_t i = 0; i < entries_.size(); ++i) {
+            if (entries_[i].info.name == name && entries_[i].info.version == version) {
+                target = i;
+            }
+        }
+        if (!target) {
+            return std::unexpected(RegistryError::UnknownModel);
+        }
+        const std::size_t current = *active_index(name);  // a registered name always has one active
+        if (current != *target) {
+            entries_[current].active = false;
+            entries_[*target].active = true;
+            swaps_.push_back(ModelSwap{
+                .name = std::string(name), .from = entries_[current].info.id, .to = entries_[*target].info.id});
+        }
+        return {};
+    }
+
+    [[nodiscard]] std::optional<ModelInfo> active(std::string_view name) const {
+        const auto i = active_index(name);
+        return i ? std::optional<ModelInfo>(entries_[*i].info) : std::nullopt;
+    }
+
+    /// Provenance lookup: which model a JudgeId names, active or not.
+    [[nodiscard]] std::optional<ModelInfo> find(core::JudgeId id) const {
+        for (const Entry& e : entries_) {
+            if (e.info.id == id) {
+                return e.info;
+            }
+        }
+        return std::nullopt;
+    }
+
+    /// Runs the active model for `name`. The Proposal's JudgeId is set to that model's registered id,
+    /// so provenance never depends on what the model reports about itself. NoAnswer for an unknown name.
+    [[nodiscard]] Result judge(std::string_view name, const core::ContextView& view, core::Budget budget) const {
+        const auto i = active_index(name);
+        if (!i) {
+            return std::unexpected(core::JudgeError{.code = core::JudgeErrorCode::NoAnswer,
+                                                    .detail = "no model registered under that name"});
+        }
+        Result r = entries_[*i].judge(view, budget);
+        if (r) {
+            r->judge = entries_[*i].info.id;
+        }
+        return r;
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    [[nodiscard]] const std::vector<ModelSwap>& swaps() const noexcept { return swaps_; }
+
+private:
+    struct Entry {
+        ModelInfo info;
+        Fn judge;
+        bool active{false};
+    };
+
+    [[nodiscard]] std::optional<std::size_t> active_index(std::string_view name) const {
+        for (std::size_t i = 0; i < entries_.size(); ++i) {
+            if (entries_[i].active && entries_[i].info.name == name) {
+                return i;
+            }
+        }
+        return std::nullopt;
+    }
+
+    std::vector<Entry> entries_;  ///< append-only: a model is never forgotten
+    std::vector<ModelSwap> swaps_;
+};
+
+}  // namespace aios::nn

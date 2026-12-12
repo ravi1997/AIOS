@@ -1,12 +1,31 @@
 #include "aios/core/service_contract.hpp"
 
+#include <ostream>
 #include <utility>
 
 namespace aios::core {
 
+std::string operator+(std::string_view lhs, const ContractId& rhs) {
+    std::string out;
+    out.reserve(lhs.size() + rhs.size());
+    out.append(lhs).append(rhs.view());
+    return out;
+}
+
+std::string operator+(const ContractId& lhs, std::string_view rhs) {
+    std::string out;
+    out.reserve(lhs.size() + rhs.size());
+    out.append(lhs.view()).append(rhs);
+    return out;
+}
+
+std::ostream& operator<<(std::ostream& os, const ContractId& id) {
+    return os << id.view();
+}
+
 ServiceContract external_tool_contract(ContractId id, const std::vector<std::string>& arg_names, Rights required) {
     ServiceContract c;
-    c.id = std::move(id);
+    c.id = id;
     c.version = SemVer{0, 0, 0};
     for (const auto& name : arg_names) {
         c.args.push_back(ArgSpec{name, true, kTrusted});
@@ -21,8 +40,8 @@ bool ContractRegistry::add(ServiceContract contract) {
     if (contracts_.contains(contract.id)) {
         return false;
     }
-    ContractId key = contract.id;
-    contracts_.emplace(std::move(key), std::move(contract));
+    const ContractId key = contract.id;
+    contracts_.emplace(key, std::move(contract));
     return true;
 }
 
@@ -53,6 +72,15 @@ ContractRegistry ContractRegistry::builtin() {
                           Rights::Write,
                           small,
                           ContractId{"object.write"}});
+    // A Tunable's value (roadmap M5.8b). Setting the previous value undoes a change.
+    r.add(ServiceContract{"tunable.set",
+                          v1,
+                          {{"value", false, kUntrusted}},
+                          EffectClass::WriteLocal,
+                          Reversibility::Reversible,
+                          Rights::Write,
+                          small,
+                          ContractId{"tunable.set"}});
     r.add(ServiceContract{"object.delete",
                           v1,
                           {},

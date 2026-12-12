@@ -6,6 +6,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
@@ -35,6 +36,8 @@ extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
 extern "C" const std::byte aios_dma_image_end[];
+extern "C" const std::byte aios_waiter_image_start[];
+extern "C" const std::byte aios_waiter_image_end[];
 extern "C" const std::byte aios_talker_image_start[];
 extern "C" const std::byte aios_talker_image_end[];
 
@@ -103,6 +106,8 @@ bool run_ipc_domains() noexcept {
     constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 0};
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     auto& t = cap::tables();
+    const std::uint64_t free_before = aios::kernel::mm::frames().free_frames();
+    const std::size_t caps_before = t.used_slots();
     const auto all = cap::KRights::Send | cap::KRights::Receive | cap::KRights::Write | cap::KRights::Delegate;
     auto ep = t.create(cap::kBootRootSpace, kEndpoint, all);
     auto console = t.create(cap::kBootRootSpace, kConsole, all);
@@ -127,8 +132,16 @@ bool run_ipc_domains() noexcept {
         serial::write("AIOS kernel: IPC domains deadlocked\n");
         return false;
     }
+    // Checked before the roots go, since removing them would also remove what the domains held:
+    // only the two roots and the SchedContext may be left.
+    const bool clean = aios::kernel::mm::frames().free_frames() == free_before && t.used_slots() == caps_before + 3;
     (void)t.remove(cap::kBootRootSpace, *ep);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!clean) {
+        serial::write("AIOS kernel: finished domains kept frames or capabilities\n");
+        return false;
+    }
+    serial::write("AIOS kernel: finished domains returned every frame and capability\n");
     const auto s = aios::kernel::exit_of(2);
     const auto c = aios::kernel::exit_of(3);
     return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
@@ -157,8 +170,118 @@ bool run_preemption_domains() noexcept {
     constexpr std::uint64_t kRunTicks = 50;
     (void)aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!aios::kernel::arch::kernel_entry_state_ok()) {
+        aios::kernel::serial::write("AIOS kernel: ring 3 changed the kernel's FS base or RFLAGS.AC\n");
+        return false;
+    }
     const auto talked = aios::kernel::exit_of(5);
-    return !talked.faulted && talked.status == 0;
+    const bool spinner_kept_its_state = aios::kernel::exit_of(4).faulted;  // stopped, not exited 1
+    return spinner_kept_its_state && !talked.faulted && talked.status == 0;
+}
+
+// Domain 6 spins on a budget as long as its period, so it never runs out and only the timer can
+// enforce the deadline; domain 7 is blocked receiving on an endpoint nobody sends to. Both must be
+// stopped at the deadline, leaving no blocked thread behind.
+bool run_deadline_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kSpinnerSpace = 6;
+    constexpr cap::SpaceId kWaiterSpace = 7;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 1};
+    auto& t = cap::tables();
+    auto ep = t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Receive | cap::KRights::Delegate);
+    auto waiter_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kWaiterSpace, cap::KRights::Receive) : ep;
+    auto spinner = aios::kernel::create_domain(6, kSpinnerSpace, aios_spinner_image_start,
+                                               image_size(aios_spinner_image_start, aios_spinner_image_end));
+    auto waiter = aios::kernel::create_domain(7, kWaiterSpace, aios_waiter_image_start,
+                                              image_size(aios_waiter_image_start, aios_waiter_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!waiter_ep || !spinner || !waiter || !sc || !aios::kernel::spawn(*waiter, *waiter_ep, 0, *sc) ||
+        !aios::kernel::spawn(*spinner, 0, 0, *sc)) {
+        return false;
+    }
+    constexpr std::uint64_t kRunTicks = 50;
+    const std::uint32_t blocked = aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    if (blocked != 0 || !aios::kernel::exit_of(6).faulted || !aios::kernel::exit_of(7).faulted) {
+        serial::write("AIOS kernel: the deadline did not stop every domain\n");
+        return false;
+    }
+    serial::write("AIOS kernel: the deadline stopped a spinning and a blocked domain\n");
+    return true;
+}
+
+// A failed SchedContext creation (here: the boot root's capability space is full) must not use up
+// one of the kernel's scheduling-context slots.
+bool check_sched_context_slots() noexcept {
+    namespace cap = aios::kernel::cap;
+    auto& t = cap::tables();
+    constexpr cap::KObject kFiller{.type = cap::KObjectType::IoPort, .id = 0xFFFF};
+    cap::CapHandle fillers[cap::kHandlesPerSpace] = {};
+    std::size_t filled = 0;
+    for (auto h = t.create(cap::kBootRootSpace, kFiller, cap::KRights::Read); h;
+         h = t.create(cap::kBootRootSpace, kFiller, cap::KRights::Read)) {
+        fillers[filled++] = *h;
+    }
+    bool all_failed = true;
+    for (int i = 0; i < 16; ++i) {
+        all_failed = all_failed && !aios::kernel::create_sched_context(1, 10, 10);
+    }
+    for (std::size_t i = 0; i < filled; ++i) {
+        (void)t.remove(cap::kBootRootSpace, fillers[i]);
+    }
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!all_failed || !sc) {
+        aios::kernel::serial::write("AIOS kernel: failed SchedContext creations used up slots\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *sc);
+    aios::kernel::serial::write("AIOS kernel: SchedContext slots survive failed creations\n");
+    return true;
+}
+
+// Physical address of PCI 0000:00:00.0's configuration page, once ECAM was found (0 before).
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::uint64_t g_host_bridge_config = 0;
+
+// Domain 8 gets a DMA page (Read, Write) and the host bridge's configuration page (Read only) as
+// capabilities and nothing else: it must map both, report the DMA page's physical address through
+// it, and exit with the vendor id it reads from configuration space.
+bool run_device_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
+    namespace serial = aios::kernel::serial;
+    if (g_host_bridge_config == 0) {
+        serial::write("AIOS kernel: no PCI configuration page for the device domain\n");
+        return false;
+    }
+    constexpr cap::SpaceId kDriverSpace = 8;
+    auto& t = cap::tables();
+    auto dma = aios::kernel::create_dma_frame();
+    auto config = aios::kernel::create_device_frame(mm::PhysAddr{g_host_bridge_config});
+    auto driver_dma =
+        dma ? t.delegate(cap::kBootRootSpace, *dma, kDriverSpace, cap::KRights::Read | cap::KRights::Write)
+            : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle));
+    auto driver_config = config ? t.delegate(cap::kBootRootSpace, *config, kDriverSpace, cap::KRights::Read) : config;
+    auto domain = aios::kernel::create_domain(8, kDriverSpace, aios_dma_image_start,
+                                              image_size(aios_dma_image_start, aios_dma_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!driver_dma || !driver_config || !domain || !sc ||
+        !aios::kernel::spawn(*domain, *driver_dma, *driver_config, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const std::uint64_t dma_phys = t.lookup(cap::kBootRootSpace, *dma, cap::KRights::Read)->object.id;
+    const std::uint64_t written = *static_cast<const std::uint64_t*>(mm::phys_to_virt(mm::PhysAddr{dma_phys}));
+    (void)t.remove(cap::kBootRootSpace, *dma);
+    (void)t.remove(cap::kBootRootSpace, *config);
+    (void)mm::frames().free(mm::PhysAddr{dma_phys});
+    const auto exit = aios::kernel::exit_of(8);
+    if (exit.faulted || exit.status != 0x8086 || written != dma_phys) {
+        serial::write("AIOS kernel: the device domain did not see its DMA page and PCI configuration\n");
+        return false;
+    }
+    serial::write("AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id\n");
+    return true;
 }
 
 // Domain 9 is the first C++ user program (kernel/user/hello.cpp): it prints through its console
@@ -183,9 +306,6 @@ bool run_cxx_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
-// Physical address of PCI 0000:00:00.0's configuration page, once ECAM was found (0 before).
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
-std::uint64_t g_host_bridge_config = 0;
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t g_virtio_blk_config = 0;
@@ -279,49 +399,10 @@ bool run_virtio_blk_domain() noexcept {
     return !exit.faulted && exit.status == 0;
 }
 
-// Domain 8 gets a DMA page (Read, Write) and the host bridge's configuration page (Read only) as
-// capabilities and nothing else: it must map both, report the DMA page's physical address through
-// it, and exit with the vendor id it reads from configuration space.
-bool run_device_domain() noexcept {
-    namespace cap = aios::kernel::cap;
-    namespace mm = aios::kernel::mm;
-    namespace serial = aios::kernel::serial;
-    if (g_host_bridge_config == 0) {
-        serial::write("AIOS kernel: no PCI configuration page for the device domain\n");
-        return false;
-    }
-    constexpr cap::SpaceId kDriverSpace = 8;
-    auto& t = cap::tables();
-    auto dma = aios::kernel::create_dma_frame();
-    auto config = aios::kernel::create_device_frame(mm::PhysAddr{g_host_bridge_config});
-    auto driver_dma =
-        dma ? t.delegate(cap::kBootRootSpace, *dma, kDriverSpace, cap::KRights::Read | cap::KRights::Write)
-            : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle));
-    auto driver_config = config ? t.delegate(cap::kBootRootSpace, *config, kDriverSpace, cap::KRights::Read) : config;
-    auto domain = aios::kernel::create_domain(8, kDriverSpace, aios_dma_image_start,
-                                              image_size(aios_dma_image_start, aios_dma_image_end));
-    auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!driver_dma || !driver_config || !domain || !sc ||
-        !aios::kernel::spawn(*domain, *driver_dma, *driver_config, *sc) || aios::kernel::run_until_idle() != 0) {
-        return false;
-    }
-    const std::uint64_t dma_phys = t.lookup(cap::kBootRootSpace, *dma, cap::KRights::Read)->object.id;
-    const std::uint64_t written = *static_cast<const std::uint64_t*>(mm::phys_to_virt(mm::PhysAddr{dma_phys}));
-    (void)t.remove(cap::kBootRootSpace, *dma);
-    (void)t.remove(cap::kBootRootSpace, *config);
-    (void)mm::frames().free(mm::PhysAddr{dma_phys});
-    const auto exit = aios::kernel::exit_of(8);
-    if (exit.faulted || exit.status != 0x8086 || written != dma_phys) {
-        serial::write("AIOS kernel: the device domain did not see its DMA page and PCI configuration\n");
-        return false;
-    }
-    serial::write("AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id\n");
-    return true;
-}
-
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
-void run_selftests(const char* cmdline) noexcept {
+void run_selftests(const aios::kernel::limine::BootInfo& info) noexcept {
     using aios::kernel::cmdline::has_flag;
+    const char* cmdline = info.cmdline;
     if (has_flag(cmdline, "selftest-int3")) {
         asm volatile("int3");
         aios::kernel::serial::write("AIOS kernel: selftest resumed after #BP\n");
@@ -335,6 +416,17 @@ void run_selftests(const char* cmdline) noexcept {
     if (has_flag(cmdline, "selftest-write-rodata")) {
         static const std::uint64_t kReadOnly = 0;  // in .rodata, which is mapped read-only
         asm volatile("movq $1, (%0)" : : "r"(&kReadOnly) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-write-hhdm-rodata")) {
+        static const std::uint64_t kReadOnly = 0;  // its HHDM alias must be read-only as well
+        const std::uint64_t phys =
+            reinterpret_cast<std::uint64_t>(&kReadOnly) - info.kernel_virt_base + info.kernel_phys_base;
+        asm volatile("movq $1, (%0)" : : "r"(info.hhdm_offset + phys) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-double-fault")) {
+        // #BP cannot push its frame on an unmapped stack, nor can the #PF that follows: the CPU
+        // raises #DF, which runs on its own IST stack and must still report.
+        asm volatile("movq $0x1000, %%rsp; int3" : : : "memory");
     }
     if (has_flag(cmdline, "selftest-exec-data")) {
         static std::uint8_t ret_instruction = 0xC3;  // in .data, which is mapped no-execute
@@ -460,6 +552,55 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     return report_pci(*tables);
 }
 
+// Releases the application processors and waits up to a second (in timer ticks) for each to report.
+bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace smp = aios::kernel::arch::smp;
+    namespace lapic = aios::kernel::arch::lapic;
+    const smp::StartReport report = smp::start_application_processors(info);
+    if (report.refused) {
+        serial::write("AIOS kernel: SMP: inconsistent MP response, application processors left parked\n");
+        return false;
+    }
+    const std::uint32_t expected = report.started + 1;
+    const std::uint64_t deadline = lapic::ticks() + 1000;
+    aios::kernel::arch::enable_interrupts();
+    while (smp::cpus_online() < expected && lapic::ticks() < deadline) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    const std::uint32_t online = smp::cpus_online();
+    serial::write("AIOS kernel: SMP: ");
+    serial::write_dec(online);
+    serial::write(" of ");
+    serial::write_dec(report.listed == 0 ? 1 : report.listed);
+    serial::write(" CPUs online\n");
+    if (online != expected) {
+        return false;
+    }
+
+    // Every processor adds to one plain counter under a shared ticket lock; a lost update shows.
+    smp::start_lock_check();
+    const std::uint64_t lock_deadline = lapic::ticks() + 1000;
+    aios::kernel::arch::enable_interrupts();
+    while (smp::lock_check_finished() < report.started && lapic::ticks() < lock_deadline) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    const std::uint64_t total = smp::lock_check_total();
+    if (smp::lock_check_finished() != report.started || total != std::uint64_t{online} * smp::kLockRounds ||
+        !smp::every_cpu_knew_its_index()) {
+        serial::write("AIOS kernel: SMP: ticket lock check failed\n");
+        return false;
+    }
+    serial::write("AIOS kernel: SMP: ticket lock exact across ");
+    serial::write_dec(online);
+    serial::write(" CPUs (");
+    serial::write_dec(total);
+    serial::write(" increments)\n");
+    return true;
+}
+
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
     std::uint64_t total = 0;
     for (std::uint64_t i = 0; i < info.memmap_count; ++i) {
@@ -540,7 +681,7 @@ extern "C" [[noreturn]] void kmain() {
 
     namespace lapic = aios::kernel::arch::lapic;
     constexpr std::uint32_t kTickHz = 1000;
-    if (!lapic::start_timer(kTickHz)) {
+    if (lapic::start_timer(0) || !lapic::start_timer(kTickHz)) {  // a zero rate must be refused
         serial::write("AIOS kernel: LAPIC timer setup failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
@@ -552,6 +693,10 @@ extern "C" [[noreturn]] void kmain() {
     }
     aios::kernel::arch::disable_interrupts();
     serial::write("AIOS kernel: 10 timer ticks observed\n");
+    if (!bring_up_cpus(info)) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
 
     if (!aios::kernel::cap::selftest()) {
         serial::write("AIOS kernel: capability tables self-check failed\n");
@@ -569,12 +714,12 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
 
-    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_device_domain() ||
-        !run_cxx_domain() || !run_virtio_blk_domain()) {
+    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
+        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_virtio_blk_domain()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
-    run_selftests(info.cmdline);
+    run_selftests(info);
 
     serial::write("AIOS kernel: ready\n");
     aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);

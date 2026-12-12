@@ -94,8 +94,8 @@ TEST_CASE("a trusted memory becomes knowledge through one Governor-checked step"
     REQUIRE(auth.has_value());
     REQUIRE(execute_promotion(*auth, kAliceCaps, req, h.memory, h.knowledge, 20).has_value());
 
-    const Claim* k = h.knowledge.log().find(ClaimId{50});
-    REQUIRE(k != nullptr);
+    const auto k = h.knowledge.find(caps({mint(kAlice, kScope, Rights::Read)}), ClaimId{50});
+    REQUIRE(k.has_value());
     CHECK(k->object == "tea");
     CHECK(k->provenance.evidence_claims == std::vector<ClaimId>{ClaimId{1}});
     // The memory itself is untouched.
@@ -104,7 +104,10 @@ TEST_CASE("a trusted memory becomes knowledge through one Governor-checked step"
 
 TEST_CASE("the step carries the record's real label, so a model inference needs approval") {
     Harness h;
-    h.record(remembered(1, EpistemicStatus::ModelInferred, kUntrusted));
+    h.record(remembered(2, EpistemicStatus::UserAsserted, kTrusted));
+    Claim inferred = remembered(1, EpistemicStatus::ModelInferred, kUntrusted);
+    inferred.provenance.evidence_claims = {ClaimId{2}};  // an inference cites its episodes (M2.19a)
+    h.record(inferred);
     const PromotionRequest req{StepId{2}, kAliceSpace, ClaimId{1}, kScope, ClaimId{50}};
     auto proposal = propose_promotion(h.memory, kAliceCaps, req, JudgeId{3});
     REQUIRE(proposal.has_value());
@@ -117,7 +120,8 @@ TEST_CASE("the step carries the record's real label, so a model inference needs 
     auto auth = h.gov.authorize(*proposal, kAliceCaps, kPlenty, UserApproval{StepId{2}, kAlice});
     REQUIRE(auth.has_value());
     REQUIRE(execute_promotion(*auth, kAliceCaps, req, h.memory, h.knowledge, 20).has_value());
-    CHECK(h.knowledge.log().find(ClaimId{50})->status == EpistemicStatus::ModelInferred);
+    CHECK(h.knowledge.find(caps({mint(kAlice, kScope, Rights::Read)}), ClaimId{50})->status ==
+          EpistemicStatus::ModelInferred);
 }
 
 TEST_CASE("only the owner can promote: a record shared to Bob stays out of his reach for promotion") {
@@ -151,5 +155,5 @@ TEST_CASE("a record forgotten between approval and execution is not promoted") {
     REQUIRE(h.memory.forget(*fauth, ClaimId{1}).has_value());
 
     CHECK(execute_promotion(*auth, kAliceCaps, req, h.memory, h.knowledge, 20).error() == PromotionError::NoSuchRecord);
-    CHECK(h.knowledge.log().size() == 0);
+    CHECK(h.knowledge.size() == 0);
 }

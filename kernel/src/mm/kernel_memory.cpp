@@ -125,8 +125,14 @@ std::expected<void*, MmError> map_mmio(PhysAddr phys) noexcept {
         return std::unexpected(MmError::Misaligned);
     }
     const std::uint64_t virt = g_hhdm + phys.value;
-    if (auto existing = g_space->translate(virt); existing && *existing == phys) {
-        return reinterpret_cast<void*>(virt);
+    if (auto entry = g_space->leaf_entry(virt); entry) {
+        // Reuse an existing mapping only if it is this frame and already uncached: device registers
+        // behind a write-back alias would see stale or combined accesses.
+        const bool uncached = (*entry & std::to_underlying(PageFlags::CacheDisable)) != 0;
+        if (uncached && *g_space->translate(virt) == phys) {
+            return reinterpret_cast<void*>(virt);
+        }
+        return std::unexpected(MmError::AlreadyMapped);
     }
     auto mapped = g_space->map(virt, phys, PageFlags::Writable | PageFlags::CacheDisable | g_nx);
     if (!mapped) {
@@ -143,6 +149,12 @@ std::expected<AddressSpace, MmError> new_user_space() noexcept {
     }
     created->share_upper_half(*g_space);
     return AddressSpace{created->root()};
+}
+
+void destroy_user_space(AddressSpace space) noexcept {
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    mapper.release_lower_half([](PhysAddr p) { (void)g_frames->free(p); });
+    (void)g_frames->free(space.root);
 }
 
 const std::byte* firmware_bytes(std::uint64_t phys, std::uint64_t size) noexcept {
@@ -185,6 +197,11 @@ std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t vir
     for (std::uint64_t i = 0; i < kPageSize; ++i) {
         dst[i] = i < size ? src[i] : 0;
     }
+    // Without EFER.NXE bit 63 is reserved, so NoExecute is only honoured where the CPU has it.
+    const auto nx_bit = static_cast<std::uint64_t>(PageFlags::NoExecute);
+    if (g_nx == PageFlags::None) {
+        flags = static_cast<PageFlags>(static_cast<std::uint64_t>(flags) & ~nx_bit);
+    }
     auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
     auto mapped = mapper.map(virt, *frame, flags | PageFlags::User);
     if (!mapped) {
@@ -215,17 +232,26 @@ std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t vi
     return {};
 }
 
-std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
-                                          std::uint64_t size) noexcept {
+std::expected<void, MmError> check_user_range(AddressSpace space, std::uint64_t virt, std::uint64_t size,
+                                              bool write) noexcept {
     if (size > kUserTop || virt > kUserTop - size) {
         return std::unexpected(MmError::OutOfRange);
     }
     auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
     for (std::uint64_t at = virt & ~(kPageSize - 1); at < virt + size; at += kPageSize) {
-        if (!mapper.user_accessible(at, true)) {
-            return std::unexpected(MmError::NotMapped);  // checked whole range before writing a byte
+        if (!mapper.user_accessible(at, write)) {
+            return std::unexpected(MmError::NotMapped);
         }
     }
+    return {};
+}
+
+std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
+                                          std::uint64_t size) noexcept {
+    if (auto ok = check_user_range(space, virt, size, true); !ok) {
+        return ok;  // checked the whole range before writing a byte
+    }
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
     const auto* src = static_cast<const std::uint8_t*>(in);
     for (std::uint64_t done = 0; done < size;) {
         const std::uint64_t at = virt + done;
@@ -289,6 +315,10 @@ std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept
             return std::unexpected(r.error());
         }
     }
+    // The HHDM alias of the kernel's text and rodata is read-only too, or a stray write through the
+    // HHDM could patch code that the higher-half mapping protects.
+    const std::uint64_t ro_begin = (addr(__text_start) + to_phys) & ~(kPageSize - 1);
+    const std::uint64_t ro_end = (addr(__rodata_end) + to_phys + kPageSize - 1) & ~(kPageSize - 1);
     for (std::uint64_t i = 0; i < boot.memmap_count; ++i) {
         const MemmapEntry& e = *boot.memmap[i];
         if (!in_hhdm(e.type)) {
@@ -296,8 +326,19 @@ std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept
         }
         const std::uint64_t begin = e.base & ~(kPageSize - 1);
         const std::uint64_t end = (e.base + e.length + kPageSize - 1) & ~(kPageSize - 1);
-        if (auto r = map_range(*space, g_hhdm + begin, begin, end - begin, PageFlags::Writable | nx); !r) {
-            return std::unexpected(r.error());
+        const std::uint64_t cut_begin = std::clamp(ro_begin, begin, end);
+        const std::uint64_t cut_end = std::clamp(ro_end, cut_begin, end);
+        const PageFlags part_flags[] = {PageFlags::Writable | nx, nx, PageFlags::Writable | nx};
+        const std::uint64_t bounds[] = {begin, cut_begin, cut_end, end};
+        for (int p = 0; p < 3; ++p) {
+            const std::uint64_t from = bounds[p];
+            const std::uint64_t to = bounds[p + 1];
+            if (from == to) {
+                continue;
+            }
+            if (auto r = map_range(*space, g_hhdm + from, from, to - from, part_flags[p]); !r) {
+                return std::unexpected(r.error());
+            }
         }
     }
 

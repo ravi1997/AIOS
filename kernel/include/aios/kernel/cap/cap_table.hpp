@@ -137,6 +137,22 @@ public:
         return {};
     }
 
+    /// Removes every capability held in `space` and everything derived from them, wherever it was
+    /// delegated; the capabilities they were derived from stay. Returns how many were removed.
+    std::size_t clear_space(SpaceId space) noexcept {
+        if (space >= Spaces) {
+            return 0;
+        }
+        const std::size_t before = used_;
+        for (CapHandle h = 0; h < HandlesPerSpace; ++h) {
+            if (const std::uint32_t slot = spaces_[space][h]; slot != kNone) {
+                remove_descendants(slot);
+                release(slot);
+            }
+        }
+        return before - used_;
+    }
+
     /// The capability behind `handle` if it grants at least `need`.
     [[nodiscard]] std::expected<CapView, CapError> lookup(SpaceId space, CapHandle handle,
                                                           KRights need) const noexcept {
@@ -227,18 +243,24 @@ private:
         --used_;
     }
 
-    /// Iterative, so the depth of a delegation chain never touches the kernel stack.
+    /// Iterative, so the depth of a delegation chain never touches the kernel stack, and linear in
+    /// the subtree size: after releasing a leaf the walk resumes at its parent, not at the root.
     std::size_t remove_descendants(std::uint32_t root) noexcept {
         std::size_t removed = 0;
-        while (slots_[root].first_child != kNone) {
-            std::uint32_t leaf = slots_[root].first_child;
-            while (slots_[leaf].first_child != kNone) {
-                leaf = slots_[leaf].first_child;
+        std::uint32_t cur = root;
+        for (;;) {
+            if (const std::uint32_t child = slots_[cur].first_child; child != kNone) {
+                cur = child;
+                continue;
             }
-            release(leaf);
+            if (cur == root) {
+                return removed;
+            }
+            const std::uint32_t parent = slots_[cur].parent;
+            release(cur);
             ++removed;
+            cur = parent;
         }
-        return removed;
     }
 
     std::array<Slot, Slots> slots_{};

@@ -1,5 +1,6 @@
 #include "aios/core/governor.hpp"
 
+#include <span>
 #include <type_traits>
 
 #include <doctest/doctest.h>
@@ -140,4 +141,57 @@ TEST_CASE("a proposal cannot understate how reversible an effect is") {
     auto result = gov.authorize(p, caps(Rights::Send), kPlenty);
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().reason == DenialReason::NeedsApproval);
+}
+
+namespace {
+class SwitchSink final : public AuditSink {
+public:
+    bool fail = false;
+    [[nodiscard]] bool write(std::span<const AuditRecord> /*records*/) noexcept override { return !fail; }
+};
+}  // namespace
+
+TEST_CASE("revalidate fails closed once the audit log is exhausted, except for read-only Steps") {
+    SwitchSink sink;
+    AuditLog log{sink};
+    Governor gov{Policy{}, kContracts, test_table(), log};
+    auto write = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    auto read = gov.authorize(propose(Operation::Read, Reversibility::Pure), caps(Rights::Read), kPlenty);
+    REQUIRE(write.has_value());
+    REQUIRE(read.has_value());
+    CHECK(gov.revalidate(*write));
+
+    sink.fail = true;
+    CHECK_FALSE(gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty));
+    REQUIRE(log.exhausted());
+
+    CHECK_FALSE(gov.revalidate(*write));  // its capability is still live
+    CHECK(gov.revalidate(*read));
+}
+
+TEST_CASE("an authorisation can be consumed once") {
+    AuditLog log;
+    Governor gov{Policy{}, kContracts, test_table(), log};
+    auto a = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    auto b = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    CHECK(gov.consume(*a));
+    CHECK_FALSE(gov.consume(*a));
+    const auto copy = *a;  // NOLINT(performance-unnecessary-copy-initialization): a copy is the same authorisation
+    CHECK_FALSE(gov.consume(copy));
+    CHECK(gov.consume(*b));
+}
+
+static_assert(!std::is_copy_constructible_v<Governor>);
+
+TEST_CASE("only the Governor that minted an authorisation can consume it, even on a shared log") {
+    AuditLog log;
+    Governor first{Policy{}, kContracts, test_table(), log};
+    Governor second{Policy{}, kContracts, test_table(), log};
+    auto a = first.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    REQUIRE(a.has_value());
+    CHECK_FALSE(second.consume(*a));
+    CHECK(first.consume(*a));
+    CHECK_FALSE(second.consume(*a));
 }
