@@ -59,6 +59,7 @@ const char* name(core::DenialReason r) {
         case core::DenialReason::NeedsApproval: return "NeedsApproval";
         case core::DenialReason::AuditUnavailable: return "AuditUnavailable";
         case core::DenialReason::MalformedPlan: return "MalformedPlan";
+        case core::DenialReason::MixedHolders: return "MixedHolders";
     }
     return "?";
 }
