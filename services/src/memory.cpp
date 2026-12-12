@@ -152,7 +152,8 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
 }
 
 std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
-                                                                     const Pattern& pattern, Instant now) const {
+                                                                     const Pattern& pattern, Instant now,
+                                                                     std::span<const ClaimId> only) const {
     const auto it = owner_of_space_.find(space);
     if (it == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
@@ -163,6 +164,9 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     const PrincipalId who = it->second;
     std::vector<const Record*> hits;
     for (const auto& [id, r] : records_) {
+        if (!only.empty() && !std::ranges::contains(only, id)) {
+            continue;
+        }
         const bool visible = r.space == space || r.shared_with.contains(who);
         if (visible && pattern.matches(r.claim) && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
             hits.push_back(&r);

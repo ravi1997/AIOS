@@ -40,6 +40,9 @@ void* malloc(std::size_t size) {
         g_head = reinterpret_cast<Block*>(g_arena);
         *g_head = Block{.size = kArenaSize - kHeader, .free = true, .next = nullptr};
     }
+    if (size > kArenaSize - kHeader) {
+        return nullptr;  // also keeps the rounding below from wrapping
+    }
     size = size == 0 ? kAlign : (size + kAlign - 1) & ~(kAlign - 1);
     for (Block* b = g_head; b != nullptr; b = b->next) {
         if (!b->free || b->size < size) {

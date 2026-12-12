@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -99,8 +100,10 @@ public:
 
     /// memory.recall: the space owner's records plus records shared to the owner, matching
     /// `pattern` and valid at `now`, in record order.
+    /// When `only` is non-empty, just those records (filtered before anything is copied).
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
-                                                                        const Pattern& pattern, Instant now) const;
+                                                                        const Pattern& pattern, Instant now,
+                                                                        std::span<const ClaimId> only = {}) const;
 
     /// One record of the space's own owner (never one merely shared to it): the read-own right.
     [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
