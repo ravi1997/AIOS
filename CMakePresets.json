@@ -1,0 +1,138 @@
+{
+  "version": 6,
+  "cmakeMinimumRequired": { "major": 3, "minor": 28, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": { "CMAKE_EXPORT_COMPILE_COMMANDS": "ON" }
+    },
+    {
+      "name": "gcc",
+      "hidden": true,
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "g++-14" }
+    },
+    {
+      "name": "clang",
+      "hidden": true,
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "clang++-19" }
+    },
+    {
+      "name": "gcc-debug",
+      "displayName": "GCC 14 Debug",
+      "inherits": ["base", "gcc"],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "gcc-release",
+      "displayName": "GCC 14 Release",
+      "inherits": ["base", "gcc"],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "clang-debug",
+      "displayName": "Clang 19 Debug",
+      "inherits": ["base", "clang"],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" }
+    },
+    {
+      "name": "clang-release",
+      "displayName": "Clang 19 Release",
+      "inherits": ["base", "clang"],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" }
+    },
+    {
+      "name": "asan",
+      "displayName": "Clang 19 ASan + UBSan",
+      "inherits": ["base", "clang"],
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "AIOS_ENABLE_SANITIZERS": "ON" }
+    },
+    {
+      "name": "ci",
+      "hidden": true,
+      "cacheVariables": { "AIOS_WARNINGS_AS_ERRORS": "ON" }
+    },
+    {
+      "name": "ci-gcc",
+      "inherits": ["ci", "gcc-release"]
+    },
+    {
+      "name": "ci-clang",
+      "inherits": ["ci", "clang-debug"]
+    },
+    {
+      "name": "ci-asan",
+      "inherits": ["ci", "asan"]
+    },
+    {
+      "name": "kernel",
+      "displayName": "Freestanding x86-64 kernel stub (GCC 14)",
+      "inherits": ["base"],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/x86_64-freestanding.cmake",
+      "cacheVariables": { "CMAKE_CXX_COMPILER": "g++-14", "CMAKE_BUILD_TYPE": "Release" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "gcc-debug", "configurePreset": "gcc-debug" },
+    { "name": "gcc-release", "configurePreset": "gcc-release" },
+    { "name": "clang-debug", "configurePreset": "clang-debug" },
+    { "name": "clang-release", "configurePreset": "clang-release" },
+    { "name": "asan", "configurePreset": "asan" },
+    { "name": "ci-gcc", "configurePreset": "ci-gcc" },
+    { "name": "ci-clang", "configurePreset": "ci-clang" },
+    { "name": "ci-asan", "configurePreset": "ci-asan" },
+    { "name": "kernel", "configurePreset": "kernel" }
+  ],
+  "testPresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error", "stopOnFailure": false }
+    },
+    { "name": "gcc-debug", "inherits": "base", "configurePreset": "gcc-debug" },
+    { "name": "gcc-release", "inherits": "base", "configurePreset": "gcc-release" },
+    { "name": "clang-debug", "inherits": "base", "configurePreset": "clang-debug" },
+    { "name": "clang-release", "inherits": "base", "configurePreset": "clang-release" },
+    { "name": "asan", "inherits": "base", "configurePreset": "asan" },
+    { "name": "ci-gcc", "inherits": "base", "configurePreset": "ci-gcc" },
+    { "name": "ci-clang", "inherits": "base", "configurePreset": "ci-clang" },
+    { "name": "ci-asan", "inherits": "base", "configurePreset": "ci-asan" }
+  ],
+  "workflowPresets": [
+    {
+      "name": "dev",
+      "steps": [
+        { "type": "configure", "name": "gcc-debug" },
+        { "type": "build", "name": "gcc-debug" },
+        { "type": "test", "name": "gcc-debug" }
+      ]
+    },
+    {
+      "name": "ci-gcc",
+      "steps": [
+        { "type": "configure", "name": "ci-gcc" },
+        { "type": "build", "name": "ci-gcc" },
+        { "type": "test", "name": "ci-gcc" }
+      ]
+    },
+    {
+      "name": "ci-clang",
+      "steps": [
+        { "type": "configure", "name": "ci-clang" },
+        { "type": "build", "name": "ci-clang" },
+        { "type": "test", "name": "ci-clang" }
+      ]
+    },
+    {
+      "name": "ci-asan",
+      "steps": [
+        { "type": "configure", "name": "ci-asan" },
+        { "type": "build", "name": "ci-asan" },
+        { "type": "test", "name": "ci-asan" }
+      ]
+    }
+  ]
+}

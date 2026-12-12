@@ -1,0 +1,103 @@
+#include "aios/core/governor.hpp"
+
+#include <type_traits>
+
+#include <doctest/doctest.h>
+
+using namespace aios::core;
+
+namespace {
+
+constexpr ObjectId kDoc{1};
+constexpr PrincipalId kUser{1};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+
+Proposal<StepSpec> propose(Operation op, Reversibility rev, Label arg = kTrusted, Label evidence = kTrusted) {
+    StepSpec spec{StepId{1}, "test", {Effect{op, kDoc, "payload", rev, arg}}, Budget{10, 0, 0}};
+    return Proposal<StepSpec>{spec, {}, {}, evidence, {}, JudgeId{1}};
+}
+
+CapSet caps(Rights r) {
+    CapSet set;
+    set.add(Cap{CapId{1}, kDoc, r, kUser});
+    return set;
+}
+
+}  // namespace
+
+// The type-level boundary between proposing and acting.
+static_assert(!std::is_constructible_v<Authorized<StepSpec>, Proposal<StepSpec>>);
+static_assert(!std::is_convertible_v<Proposal<StepSpec>, Authorized<StepSpec>>);
+static_assert(!std::is_default_constructible_v<Authorized<StepSpec>>);
+
+TEST_CASE("governor allows a covered, reversible, trusted step") {
+    AuditLog log;
+    Governor gov{Policy{}, log};
+    auto result = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    REQUIRE(result.has_value());
+    CHECK(result->value().name == "test");
+    CHECK(log.entries().size() == 1);
+}
+
+TEST_CASE("governor denies an effect without a capability") {
+    AuditLog log;
+    Governor gov{Policy{}, log};
+    auto result = gov.authorize(propose(Operation::Delete, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().reason == DenialReason::MissingCapability);
+    CHECK(log.entries().size() == 1);  // denials are audited too
+}
+
+TEST_CASE("governor denies a step over budget") {
+    AuditLog log;
+    Governor gov{Policy{}, log};
+    auto result =
+        gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), Budget{1, 0, 0});
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().reason == DenialReason::OverBudget);
+}
+
+TEST_CASE("irreversible effects need user approval") {
+    AuditLog log;
+    Governor gov{Policy{}, log};
+    auto p = propose(Operation::Send, Reversibility::Irreversible);
+
+    auto denied = gov.authorize(p, caps(Rights::Send), kPlenty);
+    REQUIRE_FALSE(denied.has_value());
+    CHECK(denied.error().reason == DenialReason::NeedsApproval);
+
+    auto approved = gov.authorize(p, caps(Rights::Send), kPlenty, UserApproval{StepId{1}, kUser});
+    CHECK(approved.has_value());
+
+    auto wrong_step = gov.authorize(p, caps(Rights::Send), kPlenty, UserApproval{StepId{2}, kUser});
+    CHECK_FALSE(wrong_step.has_value());
+}
+
+TEST_CASE("high model confidence never skips approval") {
+    AuditLog log;
+    Governor gov{Policy{}, log};
+    auto p = propose(Operation::Send, Reversibility::Irreversible);
+    p.confidence = 1.0F;
+    CHECK_FALSE(gov.authorize(p, caps(Rights::Send), kPlenty).has_value());
+}
+
+TEST_CASE("tainted arguments or evidence require approval even for reversible effects") {
+    AuditLog log;
+    Governor gov{Policy{}, log};
+    CHECK_FALSE(
+        gov.authorize(propose(Operation::Write, Reversibility::Reversible, kUntrusted), caps(Rights::Write), kPlenty)
+            .has_value());
+    CHECK_FALSE(gov.authorize(propose(Operation::Write, Reversibility::Reversible, kTrusted, kUntrusted),
+                              caps(Rights::Write), kPlenty)
+                    .has_value());
+}
+
+TEST_CASE("a proposal cannot understate how reversible an effect is") {
+    AuditLog log;
+    Governor gov{Policy{}, log};
+    // The judge claims sending mail is Pure; the contract floor says Irreversible.
+    auto p = propose(Operation::Send, Reversibility::Pure);
+    auto result = gov.authorize(p, caps(Rights::Send), kPlenty);
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().reason == DenialReason::NeedsApproval);
+}

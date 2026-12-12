@@ -1,0 +1,11 @@
+{
+  "name": "AIOS",
+  "build": { "dockerfile": "../Dockerfile", "context": ".." },
+  "remoteUser": "dev",
+  "customizations": {
+    "vscode": {
+      "extensions": ["llvm-vs-code-extensions.vscode-clangd", "ms-vscode.cmake-tools"],
+      "settings": { "cmake.useCMakePresets": "always" }
+    }
+  }
+}
