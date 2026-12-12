@@ -57,6 +57,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M1.5b The Governor performs no heap allocation: fixed-size contract ids and denial details, records written to a preallocated ring (extend the counting-allocator test to `authorize`)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
+- [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
@@ -67,6 +68,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
 - [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
 - [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
+- [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
+- [ ] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
+- [ ] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
 
 ## M3. Objects, transactions and events (System Services)
 
@@ -93,12 +97,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
 - [x] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [x] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
-- [ ] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
+- [x] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
 - [ ] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [ ] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
-- [ ] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
+- [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
 - [ ] M5.12 Arena allocator for tensor storage: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
@@ -131,7 +135,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)
 
-- [ ] M8.1 Agent as a protection domain holding a Goal, a Judge and attenuated capabilities; created per Goal, destroyed after
+- [x] M8.1a Agent as a protection domain: own principal, capabilities attenuated from its user's, created per Goal, all revoked on retire
+- [ ] M8.1b The agent holds its Goal's Judge and runs the Goal through the Governor with only its own capabilities
 - [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 
