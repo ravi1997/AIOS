@@ -6,7 +6,7 @@
 set(aios_kernel_sources
   src/kmain.cpp src/limine_requests.cpp src/qemu.cpp src/serial.cpp src/traps.cpp
   src/arch/x86_64/gdt.cpp src/arch/x86_64/idt.cpp src/arch/x86_64/isr_stubs.cpp src/arch/x86_64/lapic.cpp src/arch/x86_64/usermode.cpp
-  src/domain.cpp src/user/init_image.cpp src/user/ipc_images.cpp src/user/device_images.cpp
+  src/domain.cpp src/user/init_image.cpp src/user/ipc_images.cpp src/user/device_images.cpp src/user/cxx_images.cpp
   src/cap/kernel_caps.cpp src/mm/kernel_memory.cpp
   src/rt/cxxrt.cpp src/rt/heap.cpp src/rt/libc.cpp src/rt/selftest.cpp)
 # -fno-tree-loop-distribute-patterns stops GCC turning rt/libc.cpp's memcpy loop into a memcpy call.
@@ -50,3 +50,29 @@ target_include_directories(aios-kernel-governor-suite PRIVATE include ${aios_cor
 target_compile_options(aios-kernel-governor-suite PRIVATE
   -fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns -mno-red-zone -mcmodel=kernel)
 aios_kernel_image(aios-kernel-governor-tests $<TARGET_OBJECTS:aios-kernel-governor-suite>)
+
+# User programs in C++ (roadmap M6.14): freestanding flat images linked at the user code address
+# by user/link.ld and embedded in the kernel with .incbin (src/user/cxx_images.cpp).
+# aios_user_image(<name> sources...) builds <name>.bin.
+function(aios_user_image name)
+  add_executable(${name} user/crt0.cpp ${ARGN})
+  target_include_directories(${name} PRIVATE user/include include)
+  target_compile_options(${name} PRIVATE -ffreestanding -fno-stack-protector -fno-pic -fno-pie -O2
+                         $<$<CXX_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns>)
+  target_link_options(${name} PRIVATE -nostdlib -static -no-pie -Wl,--build-id=none -Wl,--gc-sections
+                      -T ${CMAKE_CURRENT_SOURCE_DIR}/user/link.ld)
+  set_target_properties(${name} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/user/link.ld SUFFIX ".elf")
+  aios_set_warnings(${name})
+  add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin
+                     COMMAND ${CMAKE_OBJCOPY} -O binary $<TARGET_FILE:${name}> ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin
+                     DEPENDS ${name} VERBATIM)
+  add_custom_target(${name}-bin DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/${name}.bin)
+endfunction()
+
+aios_user_image(aios-user-hello user/hello.cpp)
+set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
+  OBJECT_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin
+  COMPILE_DEFINITIONS "AIOS_USER_IMAGE_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
+foreach(image aios-kernel aios-kernel-governor-tests)
+  add_dependencies(${image} aios-user-hello-bin)
+endforeach()

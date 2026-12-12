@@ -34,7 +34,8 @@ run boot "qemu-exit" 33 \
   "AIOS user: client got 40 + 2 = 42 over IPC" "AIOS kernel: domain 3 syscall denied: missing Receive right" \
   "AIOS kernel: domain 2 exited with code 0" "AIOS kernel: domain 3 exited with code 0" \
   "AIOS user: domain 5 ran while domain 4 was spinning" \
-  "AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id" "AIOS kernel: domain 5 exited with code 0" \
+  "AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id" \
+  "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \

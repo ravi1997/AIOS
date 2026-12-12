@@ -28,6 +28,8 @@ extern "C" const std::byte aios_client_image_start[];
 extern "C" const std::byte aios_client_image_end[];
 extern "C" const std::byte aios_spinner_image_start[];
 extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_hello_image_start[];
+extern "C" const std::byte aios_hello_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
 extern "C" const std::byte aios_dma_image_end[];
 extern "C" const std::byte aios_talker_image_start[];
@@ -154,6 +156,28 @@ bool run_preemption_domains() noexcept {
     (void)t.remove(cap::kBootRootSpace, *console);
     const auto talked = aios::kernel::exit_of(5);
     return !talked.faulted && talked.status == 0;
+}
+
+// Domain 9 is the first C++ user program (kernel/user/hello.cpp): it prints through its console
+// capability and exits with a checksum of what it printed.
+bool run_cxx_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpace = 9;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr std::uint64_t kExpectedStatus = 1777;  // FNV-1a of the greeting, low 16 bits
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto domain = aios::kernel::create_domain(9, kSpace, aios_hello_image_start,
+                                              image_size(aios_hello_image_start, aios_hello_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto exit = aios::kernel::exit_of(9);
+    return !exit.faulted && exit.status == kExpectedStatus;
 }
 
 // Physical address of PCI 0000:00:00.0's configuration page, once ECAM was found (0 before).
@@ -438,7 +462,8 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
 
-    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_device_domain()) {
+    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_device_domain() ||
+        !run_cxx_domain()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
