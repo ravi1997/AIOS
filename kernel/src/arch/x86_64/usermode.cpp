@@ -12,15 +12,18 @@ extern "C" {
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t aios_user_rsp = 0;
 std::uint64_t aios_syscall_stack_top = 0;
+std::uint64_t aios_kernel_fs_base = 0;  // the kernel's TLS pointer; set by rt::init
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t aios_enter_user(aios::kernel::arch::KernelContext* ctx, std::uint64_t entry, std::uint64_t stack,
                               std::uint64_t arg0, std::uint64_t arg1);
 [[noreturn]] void aios_resume_kernel(const aios::kernel::arch::KernelContext* ctx, std::uint64_t status);
-void aios_switch_context(std::uint64_t* save_rsp, std::uint64_t load_rsp);
+void aios_switch_context(aios::kernel::arch::KernelContext* save, const aios::kernel::arch::KernelContext* load);
 }
 
 // SYSCALL: rax = number, rdi/rsi/rdx/r10/r8 = arguments, rcx = user rip, r11 = user rflags.
-// Everything but rax, rcx and r11 is preserved for the caller.
+// Everything but rax, rcx and r11 is preserved for the caller. Ring 3 can change the FS base (by
+// loading a segment selector), so entry loads the kernel's and exit hands ring 3 a zero base.
+// wrmsr takes ecx/eax/edx: rax moves to r9 (not an argument) and rdx is reloaded from its slot.
 // clang-format off
 asm(R"(
     .section .text
@@ -38,6 +41,13 @@ aios_syscall_entry:
     pushq %r8
     pushq %r9
     pushq %r10
+    movq %rax, %r9
+    movl $0xC0000100, %ecx
+    movl aios_kernel_fs_base(%rip), %eax
+    movl aios_kernel_fs_base+4(%rip), %edx
+    wrmsr
+    movq %r9, %rax
+    movq 24(%rsp), %rdx
     subq $8, %rsp
     movq %r8, %r9
     movq %r10, %r8
@@ -47,6 +57,12 @@ aios_syscall_entry:
     movq %rax, %rdi
     cld
     call aios_syscall_dispatch
+    movq %rax, (%rsp)
+    movl $0xC0000100, %ecx
+    xorl %eax, %eax
+    xorl %edx, %edx
+    wrmsr
+    movq (%rsp), %rax
     addq $8, %rsp
     popq %r10
     popq %r9
@@ -69,12 +85,18 @@ aios_enter_user:
     pushq %r14
     pushq %r15
     movq %rsp, (%rdi)
+    movq %rdx, %r10
+    movq %rcx, %r11
+    movl $0xC0000100, %ecx
+    xorl %eax, %eax
+    xorl %edx, %edx
+    wrmsr
     pushq $0x1b
-    pushq %rdx
+    pushq %r10
     pushq $0x202
     pushq $0x23
     pushq %rsi
-    movq %rcx, %rdi
+    movq %r11, %rdi
     movq %r8, %rsi
     xorl %eax, %eax
     xorl %ebx, %ebx
@@ -101,7 +123,9 @@ aios_switch_context:
     pushq %r14
     pushq %r15
     movq %rsp, (%rdi)
-    movq %rsi, %rsp
+    fxsave64 16(%rdi)
+    fxrstor64 16(%rsi)
+    movq (%rsi), %rsp
     popq %r15
     popq %r14
     popq %r13
@@ -180,7 +204,8 @@ void init_usermode() noexcept {
     write_msr(kStar, (static_cast<std::uint64_t>(selector::kKernelData) << 48) |
                          (static_cast<std::uint64_t>(selector::kKernelCode) << 32));
     write_msr(kLstar, reinterpret_cast<std::uint64_t>(&aios_syscall_entry));
-    write_msr(kSfmask, 0x700U | 0x200U);  // clear TF, IF, DF on entry
+    // Cleared on entry: TF, IF, DF, NT, and AC (with AC set, SMAP would not stop kernel accesses).
+    write_msr(kSfmask, 0x100U | 0x200U | 0x400U | 0x4000U | 0x40000U);
     enable_smep_smap();
 }
 
@@ -194,7 +219,19 @@ void resume_kernel(const KernelContext& ctx, std::uint64_t status) noexcept {
 }
 
 void switch_context(KernelContext& save, const KernelContext& load) noexcept {
-    aios_switch_context(&save.rsp, load.rsp);
+    aios_switch_context(&save, &load);
+}
+
+void set_kernel_fs_base(std::uint64_t base) noexcept {
+    aios_kernel_fs_base = base;
+}
+
+bool kernel_entry_state_ok() noexcept {
+    constexpr std::uint32_t kFsBase = 0xC0000100;
+    constexpr std::uint64_t kAc = 1ULL << 18;
+    std::uint64_t rflags = 0;
+    asm volatile("pushfq; popq %0" : "=r"(rflags));
+    return read_msr(kFsBase) == aios_kernel_fs_base && (rflags & kAc) == 0;
 }
 
 void set_syscall_stack(std::uint64_t top) noexcept {

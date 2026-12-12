@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 
+#include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
@@ -130,6 +131,7 @@ void init_tls() noexcept {
     *reinterpret_cast<std::uint64_t*>(&g_tls[block]) = thread_pointer;  // [FS:0] = FS
     constexpr std::uint32_t kFsBase = 0xC0000100;
     write_msr(kFsBase, thread_pointer);
+    aios::kernel::arch::set_kernel_fs_base(thread_pointer);
 }
 
 [[noreturn]] void on_terminate() noexcept {

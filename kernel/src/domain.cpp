@@ -31,6 +31,7 @@ struct Thread {
     DomainExit exit;
     bool used = false;
     bool reported = false;
+    bool torn_down = false;  // address space and capabilities released
 };
 
 constexpr std::size_t kMaxSchedContexts = 16;
@@ -59,6 +60,7 @@ SchedContext g_sched_contexts[kMaxSchedContexts];
 arch::KernelContext g_scheduler;
 ipc::ThreadId g_current = ipc::kNoThread;
 bool g_preempting = false;
+std::uint64_t g_deadline = UINT64_MAX;  // run_until_idle's deadline, also enforced from the timer
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// Timer tick: charge the running ring-3 thread and decide whether it must give up the CPU.
@@ -68,7 +70,7 @@ void on_tick(arch::InterruptFrame& frame) noexcept {
     }
     const std::uint64_t now = arch::lapic::ticks();
     g_sched.charge(g_current, 1, now);
-    if (g_sched.should_preempt(g_current, now)) {
+    if (now >= g_deadline || g_sched.should_preempt(g_current, now)) {
         g_preempting = true;
     }
 }
@@ -204,20 +206,24 @@ sys::SysError debug_write(std::uint64_t handle, std::uint64_t ptr, std::uint64_t
         deny("write too large");
         return sys::SysError::TooLarge;
     }
-    char buf[sys::kMaxDebugWrite + 1] = {};
+    char buf[sys::kMaxDebugWrite] = {};
     if (!mm::copy_from_user(current().domain.memory, ptr, buf, len)) {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
     }
-    serial::write(buf);
+    serial::write(buf, len);
     return sys::SysError::Ok;
 }
 
 std::expected<ipc::Message, sys::SysError> message_from_user(std::uint64_t ptr) noexcept {
     ipc::Message m;
-    if (!mm::copy_from_user(current().domain.memory, ptr, &m, sizeof m) || m.length > ipc::Message::kMaxPayload) {
+    if (!mm::copy_from_user(current().domain.memory, ptr, &m, sizeof m)) {
         deny("bad user pointer");
         return std::unexpected(sys::SysError::BadUserPointer);
+    }
+    if (m.length > ipc::Message::kMaxPayload) {
+        deny("message too large");
+        return std::unexpected(sys::SysError::TooLarge);
     }
     return m;
 }
@@ -264,6 +270,14 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
         return ep.error();
     }
     const auto id = static_cast<ipc::EndpointId>(ep->object.id);
+    // Recv and Call deliver into a user buffer: check it before anything is taken off the endpoint,
+    // so a bad pointer never consumes a message or a reply.
+    const std::uint64_t out = receive ? a1 : a2;
+    if (nr != Number::Send &&
+        (out == 0 || !mm::check_user_range(current().domain.memory, out, sizeof(ipc::Message), true))) {
+        deny("bad user pointer");
+        return sys::SysError::BadUserPointer;
+    }
     if (receive) {
         return finish_ipc(g_ipc.recv(g_current, id), a1);
     }
@@ -284,6 +298,7 @@ std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId 
     if (code_size == 0 || code_size > kMaxCodePages * mm::kPageSize) {
         return std::unexpected(mm::MmError::OutOfRange);  // before anything is allocated
     }
+    // TODO(roadmap M6.13): free the address space when a later step fails, once spaces can be torn down.
     auto memory = mm::new_user_space();
     if (!memory) {
         return std::unexpected(memory.error());
@@ -339,10 +354,14 @@ std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t p
     if (i == kMaxSchedContexts || period == 0) {
         return std::unexpected(cap::CapError::OutOfSlots);
     }
-    g_sched_contexts[i] =
-        SchedContext{.priority = priority, .budget = {.budget = budget, .period = period}, .used = true};
-    return cap::tables().create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::SchedContext, .id = i},
-                                cap::KRights::Read | cap::KRights::Delegate);
+    auto handle =
+        cap::tables().create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::SchedContext, .id = i},
+                             cap::KRights::Read | cap::KRights::Delegate);
+    if (handle) {  // only a context that a capability names takes up a slot
+        g_sched_contexts[i] =
+            SchedContext{.priority = priority, .budget = {.budget = budget, .period = period}, .used = true};
+    }
+    return handle;
 }
 
 bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::CapHandle sched_context) noexcept {
@@ -377,6 +396,7 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
 
 std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
     arch::lapic::set_tick_hook(on_tick);
+    g_deadline = deadline;
     while (arch::lapic::ticks() < deadline) {
         const ipc::ThreadId t = g_sched.pick(arch::lapic::ticks());
         if (t == ipc::kNoThread) {
@@ -398,9 +418,15 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
         arch::disable_interrupts();
     }
     g_current = ipc::kNoThread;
+    g_deadline = UINT64_MAX;
     mm::activate_kernel();
+    // At the deadline every live thread stops, blocked ones too; otherwise only runnable ones are
+    // left (waiting for budget), and blocked threads are a deadlock that the caller is told about.
+    const bool deadline_passed = arch::lapic::ticks() >= deadline;
     for (ipc::ThreadId t = 0; t < kMaxThreads; ++t) {
-        if (g_threads[t].used && g_ipc.state(t) == ipc::ThreadState::Ready) {
+        const ipc::ThreadState state = g_ipc.state(t);
+        const bool live = state != ipc::ThreadState::Dead && state != ipc::ThreadState::Inactive;
+        if (g_threads[t].used && (state == ipc::ThreadState::Ready || (deadline_passed && live))) {
             serial::write("AIOS kernel: domain ");
             serial::write_dec(g_threads[t].domain.id);
             serial::write(" stopped at its deadline\n");
@@ -427,6 +453,13 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             serial::write("\n");
         }
         th.reported = true;
+        if (!th.torn_down) {
+            // Nothing runs on this space any more (the kernel's tables are loaded): give back its
+            // frames, and drop its capabilities and everything it delegated.
+            mm::destroy_user_space(th.domain.memory);
+            (void)cap::tables().clear_space(th.domain.space);
+            th.torn_down = true;
+        }
     }
     return blocked;
 }

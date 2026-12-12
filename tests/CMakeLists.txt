@@ -28,6 +28,7 @@ aios_add_test(unit_tests
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
   unit/event_queue_test.cpp
+  unit/retention_sweeper_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
@@ -44,6 +45,7 @@ aios_add_test(unit_tests
   unit/names_test.cpp
   unit/agent_test.cpp
   unit/agent_run_test.cpp
+  unit/object_finder_test.cpp
   unit/budget_broker_test.cpp)
 
 # Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
@@ -59,7 +61,13 @@ aios_add_test(nn_tests
   unit/arena_test.cpp
   unit/quant_test.cpp
   unit/view_ops_test.cpp
-  unit/transformer_test.cpp)
+  unit/transformer_test.cpp
+  unit/kv_cache_test.cpp
+  unit/graph_test.cpp
+  unit/judge_router_test.cpp
+  unit/tunable_test.cpp
+  unit/model_registry_test.cpp
+  unit/model_file_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
@@ -69,9 +77,11 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/cap_table_test.cpp
   ../kernel/tests/ipc_test.cpp
   ../kernel/tests/sched_test.cpp
+  ../kernel/tests/msix_test.cpp
   ../kernel/tests/acpi_test.cpp
   ../kernel/tests/pci_test.cpp
-  ../kernel/tests/virtio_test.cpp)
+  ../kernel/tests/virtio_test.cpp
+  ../kernel/tests/smp_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
@@ -90,11 +100,13 @@ endif()
 aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
+  unit/knowledge_scope_test.cpp
   unit/memory_test.cpp
   unit/promotion_test.cpp
   unit/context_test.cpp
   unit/vector_index_test.cpp
-  unit/semantic_test.cpp)
+  unit/semantic_test.cpp
+  unit/token_embedder_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 aios_add_test(services_experiments

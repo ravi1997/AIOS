@@ -11,5 +11,5 @@ extern "C" bool aios_kernel_test_suite() noexcept {
     serial::write(" of ");
     serial::write_dec(static_cast<std::uint64_t>(summary.cases));
     serial::write(" test cases passed\n");
-    return summary.failed_cases == 0;
+    return summary.cases > 0 && summary.failed_cases == 0;  // an empty registry is a broken build
 }

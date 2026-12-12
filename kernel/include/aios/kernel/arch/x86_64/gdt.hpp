@@ -26,10 +26,14 @@ inline constexpr std::uint8_t kMachineCheck = 3;
 inline constexpr std::uint8_t kInterrupt = 4;
 }  // namespace ist
 
-/// Sets the stack the CPU switches to when an interrupt or exception arrives from ring 3.
+/// Processors with their own GDT, TSS and IST stacks. Application processors past this stay parked.
+inline constexpr std::uint32_t kMaxCpus = 8;
+
+/// Sets the stack the boot CPU switches to when an interrupt or exception arrives from ring 3.
 void set_ring0_stack(std::uint64_t top) noexcept;
 
-/// Loads the GDT and TSS on the bootstrap CPU and reloads every segment register.
-void load_gdt() noexcept;
+/// Loads CPU `cpu`'s own GDT and TSS (a busy TSS cannot be shared) and reloads every segment register.
+/// `cpu` is 0 on the boot CPU and below kMaxCpus.
+void load_gdt(std::uint32_t cpu = 0) noexcept;
 
 }  // namespace aios::kernel::arch

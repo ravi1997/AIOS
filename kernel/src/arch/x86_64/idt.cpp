@@ -34,7 +34,7 @@ InterruptHandler g_handlers[256] = {};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 constexpr const char* kMnemonics[32] = {"#DE", "#DB", "NMI", "#BP", "#OF", "#BR", "#UD", "#NM", "#DF", "#CSO", "#TS",
-                                        "#SS", "#NP", "#GP", "#PF", "#15", "#MF", "#AC", "#MC", "#XM", "#VE",  "#CP",
+                                        "#NP", "#SS", "#GP", "#PF", "#15", "#MF", "#AC", "#MC", "#XM", "#VE",  "#CP",
                                         "#22", "#23", "#24", "#25", "#26", "#27", "#HV", "#VC", "#SX", "#31"};
 
 std::uint8_t ist_for(std::size_t vector) noexcept {
@@ -73,6 +73,10 @@ void load_idt() noexcept {
                         .offset_high = static_cast<std::uint32_t>(handler >> 32),
                         .reserved = 0};
     }
+    reload_idt();
+}
+
+void reload_idt() noexcept {
     const IdtPointer idtr{.limit = sizeof(g_idt) - 1, .base = reinterpret_cast<std::uint64_t>(&g_idt[0])};
     asm volatile("lidt %0" : : "m"(idtr) : "memory");
 }

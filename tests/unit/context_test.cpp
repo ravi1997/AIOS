@@ -1,7 +1,10 @@
 #include "aios/services/context.hpp"
 
+#include <array>
+#include <expected>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -9,6 +12,7 @@
 
 #include "../support/fixtures.hpp"
 #include "aios/core/governor.hpp"
+#include "aios/nn/tokenizer.hpp"
 
 using namespace aios::core;
 using namespace aios::services;
@@ -228,4 +232,111 @@ TEST_CASE("only the Context service stamps a view as assembled") {
     // A copy keeps the stamp: it holds the same Claims the service selected.
     const ContextView copy = *view;
     CHECK(copy.assembled());
+}
+
+namespace {
+/// A Judge that releases the very view it is judging, then cites one of its Claims.
+struct ReleasingJudge {
+    using output_type = int;
+    ContextService* context{nullptr};
+    ViewId id{};
+    std::expected<Proposal<int>, JudgeError> judge(const ContextView& view, Budget /*budget*/) {
+        const ClaimId cited = view.claims().front().id;
+        REQUIRE(context->release(id));
+        return Proposal<int>{1, std::nullopt, {cited}, kTrusted, {}, JudgeId{9}};
+    }
+};
+}  // namespace
+
+TEST_CASE("a Judge that releases its own view gets no Proposal, and nothing reads freed memory") {
+    Harness h;
+    h.know(claim(1, "colour", "red", 10));
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    REQUIRE(id.has_value());
+    ReleasingJudge judge{&h.context, *id};
+    auto p = h.context.run(*id, judge, kPlenty);
+    REQUIRE_FALSE(p.has_value());
+    CHECK(p.error().code == JudgeErrorCode::Internal);
+}
+
+TEST_CASE("assemble can be narrowed to named Claims, still under the requester's capabilities") {
+    Harness h;
+    h.know(claim(1, "colour", "red", 10));
+    h.remember(claim(2, "said", "hello", 20));
+    h.know(claim(3, "size", "big", 30));
+    h.know(claim(4, "shape", "round", 40), kOtherScope);  // no capability on this scope
+
+    ContextQuery q = query(kPlenty);
+    q.only = {ClaimId{1}, ClaimId{2}, ClaimId{4}};
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, q);
+    REQUIRE(id.has_value());
+    CHECK(ids(*h.context.view(*id)) == std::vector<std::uint64_t>{2, 1});
+}
+
+TEST_CASE("a view explains, in rank order, why each candidate is in it or was cut for budget") {
+    Harness h;
+    h.know(claim(1, "p", "aaaa", 10));
+    h.know(claim(2, "q", "bbbb", 20));
+    h.know(claim(3, "p", "cccc", 30));
+    const ContextCost one = ContextService::cost(claim(1, "p", "aaaa", 10));
+
+    ContextQuery q = query(Budget{0, one.bytes * 2, one.tokens * 2});
+    q.relevant_predicates = {"q"};
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, q);
+    REQUIRE(id.has_value());
+
+    const auto* why = h.context.explain(*id);
+    REQUIRE(why != nullptr);
+    REQUIRE(why->size() == 3);
+    CHECK((*why)[0].id == ClaimId{2});
+    CHECK((*why)[0].relevant);
+    CHECK((*why)[0].included);
+    CHECK((*why)[1].id == ClaimId{3});
+    CHECK_FALSE((*why)[1].relevant);
+    CHECK((*why)[1].included);
+    CHECK((*why)[1].recorded_at == 30);
+    CHECK((*why)[2].id == ClaimId{1});
+    CHECK_FALSE((*why)[2].included);  // cut: the budget held two
+    CHECK((*why)[2].cost == one);
+    for (std::size_t i = 0; i < why->size(); ++i) {
+        CHECK((*why)[i].rank == i);
+    }
+
+    REQUIRE(h.context.release(*id));
+    CHECK(h.context.explain(*id) == nullptr);  // the explanation lives and dies with its view
+}
+
+TEST_CASE("the explanation lists only what the requester could read") {
+    Harness h;
+    h.know(claim(1, "p", "visible", 10));
+    h.know(claim(2, "p", "hidden", 20), kOtherScope);
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    REQUIRE(id.has_value());
+    const auto* why = h.context.explain(*id);
+    REQUIRE(why != nullptr);
+    REQUIRE(why->size() == 1);
+    CHECK((*why)[0].id == ClaimId{1});
+}
+
+TEST_CASE("with the model's tokenizer, a view is cut by real token counts instead of the estimate") {
+    Harness h;
+    const std::array<std::string_view, 2> corpus{"aaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaa", "p aaaaaaaaaaaaaaaa"};
+    const aios::nn::BpeTokenizer tok = aios::nn::BpeTokenizer::train(corpus, 300);
+    h.know(claim(1, "p", "aaaaaaaaaaaaaaaa", 10));
+    h.know(claim(2, "p", "aaaaaaaaaaaaaaaa", 20));
+
+    const Claim one = claim(1, "p", "aaaaaaaaaaaaaaaa", 10);
+    const ContextCost estimate = ContextService::cost(one);
+    CHECK(h.context.charge(one) == estimate);  // no tokenizer yet: the estimate
+
+    h.context.use_tokenizer(tok);
+    const ContextCost real = h.context.charge(one);
+    CHECK(real.bytes == estimate.bytes);
+    CHECK(real.tokens == 1 + tok.encode(claim_text(one)).size());
+    REQUIRE(real.tokens * 2 <= estimate.tokens);  // the merges make it far cheaper
+
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, query(Budget{0, 1'000'000, estimate.tokens}));
+    REQUIRE(id.has_value());
+    CHECK(h.context.view(*id)->claims().size() == 2);  // both fit by real count; one by estimate
+    CHECK(h.context.charged(kGoal).tokens == real.tokens * 2);
 }

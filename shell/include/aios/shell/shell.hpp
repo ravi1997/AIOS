@@ -15,6 +15,9 @@
 #include "aios/core/service_contract.hpp"
 #include "aios/planning/ask_user.hpp"
 #include "aios/planning/rule_planner.hpp"
+#include "aios/services/context.hpp"
+#include "aios/services/knowledge.hpp"
+#include "aios/services/memory.hpp"
 #include "aios/sim/executor.hpp"
 #include "aios/sim/object_store.hpp"
 
@@ -43,6 +46,7 @@ public:
     [[nodiscard]] bool done() const noexcept { return done_; }
 
 private:
+    static core::ContractRegistry registry();
     static std::string help();
     std::string list() const;
     std::string run(std::string_view verb, std::string_view object);
@@ -52,6 +56,10 @@ private:
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;
+    /// Records a typed intent into the user's Memory space (an authorized memory.record).
+    bool remember(const core::Claim& intent);
+    /// The view a Judge sees for one intent: assembled by the Context service from Memory.
+    std::optional<core::ContextView> view_of(core::ClaimId intent, core::GoalId goal);
 
     struct Pending {
         core::Goal goal;
@@ -62,9 +70,13 @@ private:
     sim::ObjectStore store_;
     sim::Outbox outbox_;
     core::AuditLog log_;
-    core::ContractRegistry contracts_ = core::ContractRegistry::builtin();
+    core::ContractRegistry contracts_ = registry();
     core::CapTable table_;
     core::Governor governor_{core::Policy{}, contracts_, table_, log_};
+    services::KnowledgeService knowledge_{governor_, table_};
+    // TODO(roadmap M9.1b): on the kernel console the secret comes from boot entropy.
+    services::MemoryService memory_{log_, governor_, table_, core::Sha256::hash("aios.shell.memory-secret")};
+    services::ContextService context_{knowledge_, memory_};
     sim::Executor executor_{store_, outbox_, governor_};
     core::CapSet caps_;
     planning::RuleTable rules_;
@@ -73,6 +85,8 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    /// Why each Claim was in the last goal's context view (M2.14b).
+    std::vector<services::ContextReason> last_context_;
     bool done_{false};
 };
 
