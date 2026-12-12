@@ -98,11 +98,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() != 3) {
             return "usage: do <verb> <object id>\n";
         }
-        if (pending_) {
-            return "goal #" + std::to_string(pending_->goal.id().v) +
-                   " is waiting for approval; type approve or cancel first\n";
-        }
         return run(w[1], w[2]);
+    }
+    if (cmd == "history") {
+        return w.size() == 1 ? history() : "usage: history (no arguments)\n";
     }
     if (cmd == "approve" || cmd == "cancel") {
         if (w.size() != 1) {
@@ -132,6 +131,7 @@ std::string Shell::help() {
            "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
+           "  history                list the intents you have stated\n"
            "  explain                show the Governor's decisions for the last goal\n"
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
@@ -153,13 +153,21 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
     if (ec != std::errc{} || end != object.data() + object.size() || id == 0) {
         return "usage: do <verb> <object id>\n";
     }
-    core::Claim intent{};
-    intent.id = core::ClaimId{next_claim_++};
-    intent.subject = core::ObjectId{id};
-    intent.predicate = "intent";
-    intent.object = std::string(verb);
-    intent.status = core::EpistemicStatus::UserAsserted;  // typed by the user at this console
-    intent.owner = kUser;
+    // Typed by the user at this console, so it is recorded as the user's own assertion.
+    const auto recorded = intents_.record(kUser, core::ObjectId{id}, verb, ++now_);
+    if (!recorded) {
+        return "usage: do <verb> <object id>\n";
+    }
+    const core::Claim* recorded_intent = intents_.find(*recorded);
+    if (recorded_intent == nullptr) {
+        return "internal error: intent not recorded\n";
+    }
+    const core::Claim& intent = *recorded_intent;
+    if (pending_) {
+        // Kept in history, but not run: the goal waiting for approval comes first.
+        return "goal #" + std::to_string(pending_->goal.id().v) +
+               " is waiting for approval; type approve or cancel first\n";
+    }
 
     const core::GoalId goal_id{next_goal_++};
     pending_.reset();
@@ -186,7 +194,7 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
         return out + "completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
     if (goal.state() == core::GoalState::AwaitingApproval && shown) {
-        pending_ = Pending{goal, intent, *shown};
+        pending_ = Pending{goal, intent.id, *shown};
     }
     return out + result.question->text + (pending_ ? " Type approve to go ahead.\n" : "\n");
 }
@@ -199,7 +207,11 @@ std::string Shell::approve() {
     pending_.reset();
     planning::RulePlanner planner{core::JudgeId{1}, p.goal.id(), rules_};
     planning::AskUserJudge asker{core::JudgeId{2}};
-    const core::ContextView view({p.intent}, {});
+    const core::Claim* intent = intents_.find(p.intent);
+    if (intent == nullptr) {
+        return "internal error: intent not recorded\n";
+    }
+    const core::ContextView view({*intent}, {});
     // The user approved the plan they were shown; never let that approval cover a different one.
     const auto plan = planner.judge(view, kBudget);
     if (!plan || core::plan_digest(plan->value) != p.shown) {
@@ -220,6 +232,21 @@ std::string Shell::cancel() {
     const auto id = pending_->goal.id();
     pending_.reset();
     return "goal #" + std::to_string(id.v) + " cancelled; nothing ran\n";
+}
+
+std::string Shell::history() const {
+    if (intents_.size() == 0) {
+        return "no intents yet\n";
+    }
+    std::string out;
+    for (std::uint64_t i = 1; i <= intents_.size(); ++i) {
+        const core::Claim* c = intents_.find(core::ClaimId{i});
+        if (c == nullptr) {
+            continue;
+        }
+        out += "  #" + std::to_string(i) + " " + c->object + " object#" + std::to_string(c->subject.v) + "\n";
+    }
+    return out;
 }
 
 std::string Shell::explain() const {
