@@ -29,7 +29,11 @@ aios_add_test(unit_tests
   unit/event_queue_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
-  unit/service_contract_test.cpp)
+  unit/service_contract_test.cpp
+  unit/governor_rules_test.cpp
+  unit/sha256_test.cpp
+  unit/cap_table_test.cpp
+  unit/executor_test.cpp)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
 aios_add_test(kernel_unit_tests
@@ -43,6 +47,11 @@ aios_add_test(experiments
   experiments/e4_rollback_test.cpp
   experiments/e5_injection_test.cpp)
 set_tests_properties(experiments PROPERTIES LABELS "experiment")
+
+# Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
+if(NOT AIOS_ENABLE_SANITIZERS)
+  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp)
+endif()
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)
 set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")
