@@ -30,6 +30,7 @@ constexpr const char* kAssert = "knowledge.assert";
 constexpr const char* kRetract = "knowledge.retract";
 constexpr const char* kPromote = "knowledge.promote";
 constexpr const char* kCreateScope = "knowledge.create_scope";
+constexpr const char* kDeclare = "knowledge.declare_single_valued";
 constexpr Rights kAllRights =
     Rights::Read | Rights::Write | Rights::Create | Rights::Delete | Rights::Send | Rights::Export | Rights::Delegate;
 
@@ -72,7 +73,7 @@ std::optional<ObjectId> parse_object_ref(std::string_view object) {
 
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
-    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope}) {
+    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -85,6 +86,10 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
         contract(kCreateScope, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create);
     create.args = {core::ArgSpec{"scope", false, core::kTrusted}};
     registry.add(std::move(create));
+    core::ServiceContract declare =
+        contract(kDeclare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Write);
+    declare.args = {core::ArgSpec{"predicate", false, core::kTrusted}};
+    registry.add(std::move(declare));
     return true;
 }
 
@@ -220,7 +225,7 @@ std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authori
 }
 
 std::optional<ClaimId> KnowledgeService::contradiction(const Claim& claim, ObjectId scope) const {
-    if (!single_valued_.contains(claim.predicate)) {
+    if (!single_valued(scope, claim.predicate)) {
         return std::nullopt;
     }
     constexpr Instant kOpen = UINT64_MAX;
@@ -399,6 +404,30 @@ std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) 
         }
     }
     return out;
+}
+
+bool KnowledgeService::single_valued(ObjectId scope, std::string_view predicate) const {
+    if (single_valued_.contains(predicate)) {
+        return true;
+    }
+    const auto it = scope_single_valued_.find(scope);
+    return it != scope_single_valued_.end() && it->second.contains(predicate);
+}
+
+std::string KnowledgeService::schema_payload(std::string_view predicate) {
+    return "single_valued:" + std::string(predicate);
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::declare_single_valued(const Authorized<StepSpec>& auth,
+                                                                            const std::string& predicate) {
+    auto found = authorized(auth, kDeclare, schema_payload(predicate));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    // TODO(roadmap M2.27): record the declaration as a schema Claim so it is bitemporal and
+    // checked against Claims already in the scope.
+    scope_single_valued_[(*found)->target].insert(predicate);
+    return {};
 }
 
 std::string KnowledgeService::scope_payload(ObjectId scope) {

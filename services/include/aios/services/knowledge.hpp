@@ -101,8 +101,18 @@ public:
     /// Marks `predicate` single-valued: a subject has at most one value for it at any valid time
     /// within a scope. An assert that contradicts a currently believed Claim is refused with the
     /// conflict's id; the caller retracts the old Claim first. Other predicates stay multi-valued.
-    /// TODO(roadmap M2.2): declared by a schema under a scope capability, not by the host.
+    /// This host-wide form binds every scope (for system predicates); a scope's own schema goes
+    /// through the authorised overload below.
     void declare_single_valued(std::string predicate) { single_valued_.insert(std::move(predicate)); }
+
+    /// knowledge.declare_single_valued (M2.27): marks `predicate` single-valued in the one scope
+    /// the authorization targets. Needs Write on that scope; the payload names the predicate.
+    std::expected<void, KnowledgeError> declare_single_valued(const core::Authorized<core::StepSpec>& auth,
+                                                              const std::string& predicate);
+    /// True when `predicate` is single-valued in `scope` (host-wide or by the scope's schema).
+    [[nodiscard]] bool single_valued(ObjectId scope, std::string_view predicate) const;
+    /// The payload of a knowledge.declare_single_valued effect.
+    [[nodiscard]] static std::string schema_payload(std::string_view predicate);
 
     /// Gives Knowledge the embedding model for `semantic_query`. A model with a different hash
     /// than the current one replaces the index, which is rebuilt from the Claim log on the next
@@ -197,6 +207,7 @@ private:
     ClaimLog log_;
     std::map<ClaimId, ObjectId> scope_of_;
     std::set<std::string, std::less<>> single_valued_;
+    std::map<ObjectId, std::set<std::string, std::less<>>> scope_single_valued_;
     std::map<ObjectId, ObjectId> parent_of_;
     AppliedEffects applied_;  ///< Created scopes and the object each was created under.
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
