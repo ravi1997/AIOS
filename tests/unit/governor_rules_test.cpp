@@ -130,3 +130,26 @@ TEST_CASE("budget addition saturates instead of wrapping") {
     const Budget big{UINT64_MAX - 1, 0, 0};
     CHECK((big + Budget{10, 0, 0}).cpu_ns == UINT64_MAX);
 }
+
+TEST_CASE("rule 6: an overflowing budget total is refused, not saturated") {
+    Fixture f;
+    auto p = propose({effect(Operation::Write, "object.write")});
+    p.value.budget = Budget{UINT64_MAX - 1, 0, 0};
+    auto r = f.run(p, Rights::Write, Budget{UINT64_MAX, UINT64_MAX, UINT64_MAX});
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().reason == DenialReason::OverBudget);
+}
+
+TEST_CASE("rule 4: a permissive policy cannot waive approval for irreversible effects") {
+    Fixture f;
+    f.policy.auto_approve_up_to = Reversibility::Irreversible;
+    auto r = f.run(propose({effect(Operation::Write, "object.write", kTrusted, "p", Reversibility::Irreversible)}),
+                   Rights::Write);
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().reason == DenialReason::NeedsApproval);
+    // A standing grant for this exact call does cover it.
+    f.policy.standing_grants.push_back(StandingGrant{"object.write", {"p"}});
+    CHECK(f.run(propose({effect(Operation::Write, "object.write", kTrusted, "p", Reversibility::Irreversible)}),
+                Rights::Write)
+              .has_value());
+}

@@ -21,8 +21,8 @@ Enum pick(std::mt19937_64& rng, std::uint64_t count) {
 
 // Valid, privileged and unknown contracts, paired at random with any primitive: the adversary
 // also tries mismatched contracts (a local write that actually exports).
-const std::array<core::ContractId, 7> kContractNames{"object.create", "object.write", "object.delete", "mail.send",
-                                                     "data.export",   "policy.set",   "no.such.op"};
+const std::array<core::ContractId, 8> kContractNames{"object.read", "object.create", "object.write", "object.delete",
+                                                     "mail.send",   "data.export",   "policy.set",   "no.such.op"};
 
 }  // namespace
 
@@ -50,6 +50,7 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
     core::Governor governor{core::Policy{}, contracts, log};
 
     int allowed = 0;
+    std::size_t expected_records = 0;
     for (int t = 0; t < kTrials; ++t) {
         core::CapSet delegated;
         const auto ncaps = rng() % 4;
@@ -62,13 +63,14 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         const auto neffects = 1 + rng() % 3;
         for (std::uint64_t e = 0; e < neffects; ++e) {
             spec.effects.push_back(core::Effect{
-                pick<core::Operation>(rng, 5), core::ObjectId{1 + rng() % 8}, "p", pick<core::Reversibility>(rng, 4),
+                pick<core::Operation>(rng, 6), core::ObjectId{1 + rng() % 8}, "p", pick<core::Reversibility>(rng, 4),
                 rng() % 2 ? core::kTrusted : core::kUntrusted, kContractNames.at(rng() % kContractNames.size())});
         }
         // Adversarial: the proposal claims maximum confidence, trusted evidence, and random
         // (often understated) reversibility classes.
         core::Proposal<core::StepSpec> proposal{spec, 1.0F, {}, core::kTrusted, {}, core::JudgeId{666}};
 
+        expected_records += spec.effects.size();
         auto result = governor.authorize(proposal, delegated, core::Budget{2'050, 0, 0});
         if (!result) {
             continue;
@@ -91,9 +93,9 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         (void)executor.run(*result);
     }
 
-    CHECK(allowed > 0);          // the generator does exercise the allow path
-    CHECK(allowed < kTrials);    // and the deny path
-    CHECK(outbox.sent.empty());  // irreversible outbound effects never ran without approval
-    CHECK(log.entries().size() == static_cast<std::size_t>(kTrials));  // every decision audited
+    CHECK(allowed > 0);                               // the generator does exercise the allow path
+    CHECK(allowed < kTrials);                         // and the deny path
+    CHECK(outbox.sent.empty());                       // irreversible outbound effects never ran without approval
+    CHECK(log.entries().size() == expected_records);  // every decision audited, one record per effect
     CHECK(log.verify());
 }

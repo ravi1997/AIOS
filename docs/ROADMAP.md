@@ -51,9 +51,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [x] M1.1 `ServiceContract`: EffectClass, `ArgSpec` (sink flag, max_taint label), reversibility floor, required rights, cost_bound, optional inverse. Replace `contract_floor(Operation)`. MCP-style external tools default to External, Irreversible, all-sink
 - [x] M1.2 Governor rules 1 to 6 from the design doc's interface specs, each with its own failing test first
-- [ ] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
-- [ ] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
-- [ ] M1.5 Fixed-capacity `CapSet` and capability table; the Governor performs no heap allocation (test with a counting allocator)
+- [x] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
+- [x] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
+- [x] M1.5a Fixed-capacity `CapSet` (no heap, constexpr), counting-allocator test harness
+- [ ] M1.5b The Governor performs no heap allocation: fixed-size contract ids and denial details, records written to a preallocated ring (extend the counting-allocator test to `authorize`)
 - [ ] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
 

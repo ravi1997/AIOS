@@ -14,7 +14,7 @@ using namespace aios;
 
 namespace {
 
-std::uint64_t run_scenario(std::uint64_t seed) {
+core::Digest run_scenario(std::uint64_t seed) {
     std::mt19937_64 rng{seed};
     sim::EventQueue events;
     core::AuditLog log;

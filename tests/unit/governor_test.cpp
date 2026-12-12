@@ -16,6 +16,7 @@ const ContractRegistry kContracts = ContractRegistry::builtin();
 
 ContractId contract_for(Operation op) {
     switch (op) {
+        case Operation::Read: return "object.read";
         case Operation::Create: return "object.create";
         case Operation::Write: return "object.write";
         case Operation::Delete: return "object.delete";
