@@ -42,6 +42,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: domain 5 ran while domain 4 was spinning" \
   "AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id" \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
+  "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
   "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
