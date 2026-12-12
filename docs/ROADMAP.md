@@ -64,7 +64,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
       - [ ] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
       - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
     - [ ] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
-- [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
+- [x] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
@@ -98,11 +98,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.19b Memory consolidation: an L0 Judge proposes a preference from repeated episodes in an assembled view; it is recorded only through a Governor-checked memory.record that cites the episodes
 - [ ] M2.20 Durable services: Knowledge and Memory snapshot to the object store and reload bit-for-bit (with M3.6 encoding), forgotten content never written
 - [x] M2.21 Single-use writes: each effect of an `Authorized` Step commits at most once in Knowledge and Memory (per-effect ledger keyed by audit id, so a multi-effect Step still applies each effect), so a copied `Authorized` cannot commit twice
-- [ ] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
+- [x] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
 - [x] M2.23 Knowledge path queries: objects reachable through a chain of predicates (Claim objects that are `@<id>` references) in a scope, as of a time
 - [x] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
 - [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
-- [ ] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
+- [x] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
 - [ ] M2.27 Single-valued predicates are declared per scope under a capability on the scope (a schema Claim), not host-wide
 - [x] M2.28 Context along a path: a ContextQuery can name a start object and predicate path; the view holds the Claims on that path (M2.23) within budget
 - [ ] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
@@ -157,7 +157,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [x] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
 - [x] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
-- [ ] M5.19 Keep weights quantised: a Q8_0 matmul kernel (integer dot products per block, fixed order) that matches dequantise-then-matmul bit for bit
+- [x] M5.19a Keep weights quantised: `Q8Matrix` in ggml Q8_0 blocks, read from GGUF as is; `q8_matmul` dequantises one row at a time and matches dequantise-then-matmul bit for bit
+- [ ] M5.19b TinyTransformer runs on Q8_0 weights (a weight-storage variant loaded from GGUF), with logits identical to the dequantised model
 - [ ] M5.20 Train TinyTransformer in-repo: backprop through attention, RMSNorm and the MLP; deterministic from a seed, gradients checked against finite differences
 - [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
 - [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second

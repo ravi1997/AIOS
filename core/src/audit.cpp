@@ -1,5 +1,6 @@
 #include "aios/core/audit.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -66,27 +67,53 @@ std::expected<AuditId, AuditError> AuditLog::append_batch(std::vector<AuditRecor
     return append_each(drafts.size(), [&](std::size_t i) { return drafts[i]; });
 }
 
+void AuditLog::make_room(std::size_t n) {
+    if (window_ == 0) {
+        return;
+    }
+    const std::size_t room = 2 * window_;
+    std::size_t keep = std::min(entries_.size(), window_);
+    if (keep + n > room) {
+        keep = n < room ? room - n : 0;
+    }
+    // Everything in memory before a batch is already durable in the sink, so dropping it from
+    // memory loses nothing. Erasing from the front moves records but never allocates.
+    entries_.erase(entries_.begin(), entries_.end() - static_cast<std::ptrdiff_t>(keep));
+}
+
+void AuditLog::rollback(std::size_t first) noexcept {
+    if (first < entries_.size()) {
+        count_ = entries_[first].seq - 1;
+        head_ = entries_[first].prev;
+        entries_.erase(entries_.begin() + static_cast<std::ptrdiff_t>(first), entries_.end());
+    }
+}
+
 void AuditLog::seal(AuditRecord draft) {
     // Sealed and inserted before the sink write, so the in-memory chain never lags the sink.
-    draft.seq = entries_.size() + 1;
+    draft.seq = count_ + 1;
     draft.at = clock_ ? clock_() : Instant{0};
-    draft.prev = head();
+    draft.prev = head_;
     draft.self = record_digest(draft);
     entries_.push_back(draft);
+    count_ = draft.seq;
+    head_ = draft.self;
 }
 
 std::expected<AuditId, AuditError> AuditLog::commit(std::size_t first) {
     if (sink_ != nullptr && !sink_->write(std::span<const AuditRecord>(entries_).subspan(first))) {
-        entries_.resize(first);  // drop only the batch that never became durable
-        exhausted_ = true;       // fail closed: nothing more is appended
+        rollback(first);    // drop only the batch that never became durable
+        exhausted_ = true;  // fail closed: nothing more is appended
         return std::unexpected(AuditError::Exhausted);
     }
     return AuditId{entries_.back().seq};
 }
 
-bool AuditLog::verify(std::span<const AuditRecord> records) {
-    Digest prev{};
-    std::uint64_t seq = 0;
+namespace {
+
+/// Checks that `records` continue a chain whose last record had `seq` and `self == prev`,
+/// and advances both past them.
+bool chain_continues(std::span<const AuditRecord> records, std::uint64_t& seq, Digest& prev) {
     for (const auto& r : records) {
         if (r.seq != ++seq || r.prev != prev || r.self != record_digest(r)) {
             return false;
@@ -94,6 +121,38 @@ bool AuditLog::verify(std::span<const AuditRecord> records) {
         prev = r.self;
     }
     return true;
+}
+
+}  // namespace
+
+bool AuditLog::verify() const {
+    if (entries_.size() == count_) {  // the whole chain is in memory
+        return verify(entries_) && head_ == (entries_.empty() ? Digest{} : entries_.back().self);
+    }
+    // Read the chain back from the sink in fixed-size chunks, so verifying allocates nothing.
+    std::array<AuditRecord, 16> chunk{};
+    std::uint64_t seq = 0;
+    Digest prev{};
+    while (seq < count_) {
+        const std::size_t want = static_cast<std::size_t>(std::min<std::uint64_t>(chunk.size(), count_ - seq));
+        const std::size_t got = sink_->read(seq + 1, std::span<AuditRecord>(chunk).first(want));
+        if (got == 0 || got > want || !chain_continues(std::span<const AuditRecord>(chunk).first(got), seq, prev)) {
+            return false;
+        }
+    }
+    if (prev != head_) {
+        return false;
+    }
+    // The window in memory must be the sink's newest records, unchanged.
+    std::uint64_t wseq = entries_.front().seq - 1;
+    Digest wprev = entries_.front().prev;
+    return chain_continues(entries_, wseq, wprev) && wprev == head_;
+}
+
+bool AuditLog::verify(std::span<const AuditRecord> records) {
+    std::uint64_t seq = 0;
+    Digest prev{};
+    return chain_continues(records, seq, prev);
 }
 
 }  // namespace aios::core

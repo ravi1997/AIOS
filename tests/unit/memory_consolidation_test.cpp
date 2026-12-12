@@ -131,3 +131,45 @@ TEST_CASE("a forgotten episode can no longer support a new inference") {
     CHECK(h.record(kAliceSpace, kAlice, inference(10, {ClaimId{1}}), "preference").error().code ==
           Code::UnknownEvidence);
 }
+
+TEST_CASE("forgetting an episode forgets the inferences that cite it, each with its own tombstone") {
+    Harness h;
+    REQUIRE(h.record(kAliceSpace, kAlice, episode(1)).has_value());
+    REQUIRE(h.record(kAliceSpace, kAlice, episode(2)).has_value());
+    REQUIRE(h.record(kAliceSpace, kAlice, inference(10, {ClaimId{1}, ClaimId{2}}), "preference").has_value());
+    REQUIRE(
+        h.record(kAliceSpace, kAlice, inference(11, {ClaimId{10}}), "preference").has_value());  // cites an inference
+    REQUIRE(h.record(kAliceSpace, kAlice, inference(12, {ClaimId{2}}), "preference").has_value());  // not from 1
+    const std::size_t before = h.audit.entries().size();
+
+    REQUIRE(h.memory
+                .forget(h.auth("memory.forget", Operation::Delete, kAliceSpace, kAlice,
+                               MemoryService::payload_for(ClaimId{1}), Rights::Delete),
+                        ClaimId{1})
+                .has_value());
+    CHECK_FALSE(h.memory.owner_of(ClaimId{1}).has_value());
+    CHECK_FALSE(h.memory.owner_of(ClaimId{10}).has_value());
+    CHECK_FALSE(h.memory.owner_of(ClaimId{11}).has_value());
+    CHECK(h.memory.owner_of(ClaimId{2}) == kAlice);
+    CHECK(h.memory.owner_of(ClaimId{12}) == kAlice);
+
+    // Three tombstones (1, 10, 11), each naming its own record.
+    std::size_t tombstones = 0;
+    for (std::size_t i = before; i < h.audit.entries().size(); ++i) {
+        const AuditRecord& r = h.audit.entries()[i];
+        if (r.contract == ContractId{"memory.forget"} && r.verdict == Verdict::Committed &&
+            r.effective == Reversibility::Irreversible) {
+            ++tombstones;
+        }
+    }
+    CHECK(tombstones == 3);
+}
+
+TEST_CASE("retention that erases an episode also erases what was inferred from it") {
+    Harness h;
+    h.memory.set_retention("episode", 5);
+    REQUIRE(h.record(kAliceSpace, kAlice, episode(1)).has_value());
+    REQUIRE(h.record(kAliceSpace, kAlice, inference(10, {ClaimId{1}}), "preference").has_value());
+    CHECK(h.memory.expire(15) == 1);  // counts records whose own retention ran out
+    CHECK_FALSE(h.memory.owner_of(ClaimId{10}).has_value());
+}
