@@ -61,7 +61,8 @@ endif()
 
 aios_add_test(services_tests
   unit/claim_log_test.cpp
-  unit/knowledge_test.cpp)
+  unit/knowledge_test.cpp
+  unit/memory_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)
