@@ -1,0 +1,191 @@
+#include "aios/services/context.hpp"
+
+#include <string>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/core/governor.hpp"
+
+using namespace aios::core;
+using namespace aios::services;
+
+namespace {
+
+constexpr PrincipalId kAlice{1};
+constexpr ObjectId kScope{7};
+constexpr ObjectId kOtherScope{8};
+constexpr ObjectId kSpace{100};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+constexpr GoalId kGoal{1};
+constexpr StepId kStep{1};
+
+Claim claim(std::uint64_t id, std::string predicate, std::string object, Instant at, Label label = kTrusted) {
+    Claim c{};
+    c.id = ClaimId{id};
+    c.subject = ObjectId{1};
+    c.predicate = std::move(predicate);
+    c.object = std::move(object);
+    c.valid_from = 0;
+    c.recorded_at = at;
+    c.status = EpistemicStatus::Observed;
+    c.label = label;
+    return c;
+}
+
+CapSet read_caps() {
+    CapSet set;
+    set.add(Cap{CapId{1}, kScope, Rights::Read, kAlice});
+    set.add(Cap{CapId{2}, kSpace, Rights::Read, kAlice});
+    return set;
+}
+
+struct Harness {
+    ContractRegistry contracts = [] {
+        ContractRegistry r = ContractRegistry::builtin();
+        REQUIRE(KnowledgeService::register_contracts(r));
+        REQUIRE(MemoryService::register_contracts(r));
+        REQUIRE(ContextService::register_contracts(r));
+        return r;
+    }();
+    AuditLog audit;
+    Governor gov{Policy{}, contracts, audit};
+    KnowledgeService knowledge;
+    MemoryService memory{audit};
+    ContextService context{knowledge, memory};
+
+    Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }
+
+    void know(const Claim& c, ObjectId scope = kScope) {
+        CapSet held;
+        held.add(Cap{CapId{9}, scope, Rights::Create, kAlice});
+        const StepSpec spec{StepId{9},
+                            "assert",
+                            {Effect{Operation::Create, scope, KnowledgeService::payload_for(c.id),
+                                    Reversibility::Reversible, c.label, "knowledge.assert"}},
+                            Budget{1, 0, 0}};
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty,
+                                  UserApproval{StepId{9}, kAlice});
+        REQUIRE(auth.has_value());
+        REQUIRE(knowledge.assert_claim(*auth, c).has_value());
+    }
+
+    void remember(const Claim& c) {
+        CapSet held;
+        held.add(Cap{CapId{10}, kSpace, Rights::Create, kAlice});
+        const StepSpec spec{StepId{10},
+                            "record",
+                            {Effect{Operation::Create, kSpace, MemoryService::payload_for(c.id),
+                                    Reversibility::Reversible, c.label, "memory.record"}},
+                            Budget{1, 0, 0}};
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty,
+                                  UserApproval{StepId{10}, kAlice});
+        REQUIRE(auth.has_value());
+        REQUIRE(memory.record(*auth, c, "episode").has_value());
+    }
+};
+
+ContextQuery query(Budget budget) {
+    ContextQuery q;
+    q.knowledge_scopes = {kScope};
+    q.memory_spaces = {kSpace};
+    q.now = 100;
+    q.budget = budget;
+    return q;
+}
+
+std::vector<std::uint64_t> ids(const ContextView& v) {
+    std::vector<std::uint64_t> out;
+    for (const Claim& c : v.claims()) {
+        out.push_back(c.id.v);
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("context registers assemble (read-only) and release") {
+    Harness h;
+    CHECK(h.contracts.find("context.assemble")->effect == EffectClass::ReadLocal);
+    CHECK(h.contracts.find("context.release")->effect == EffectClass::ControlLocal);
+}
+
+TEST_CASE("assemble pulls from knowledge and memory, newest first, and joins their labels") {
+    Harness h;
+    h.know(claim(1, "colour", "red", 10));
+    h.remember(claim(2, "said", "hello", 20, kUntrusted));
+    h.know(claim(3, "size", "big", 30));
+
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    REQUIRE(id.has_value());
+    const ContextView* view = h.context.view(*id);
+    REQUIRE(view != nullptr);
+    CHECK(ids(*view) == std::vector<std::uint64_t>{3, 2, 1});
+    CHECK(view->label().tainted());
+}
+
+TEST_CASE("relevance tags rank before recency") {
+    Harness h;
+    h.know(claim(1, "colour", "red", 10));
+    h.know(claim(2, "size", "big", 20));
+    ContextQuery q = query(kPlenty);
+    q.relevant_predicates = {"colour"};
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, q);
+    REQUIRE(id.has_value());
+    CHECK(ids(*h.context.view(*id)) == std::vector<std::uint64_t>{1, 2});
+}
+
+TEST_CASE("assemble cuts to the token and byte budget and charges the goal") {
+    Harness h;
+    h.know(claim(1, "p", "aaaa", 10));
+    h.know(claim(2, "p", "bbbb", 20));
+    h.know(claim(3, "p", "cccc", 30));
+    const ContextCost one = ContextService::cost(claim(1, "p", "aaaa", 10));
+
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, query(Budget{0, one.bytes * 2, one.tokens * 2}));
+    REQUIRE(id.has_value());
+    CHECK(ids(*h.context.view(*id)) == std::vector<std::uint64_t>{3, 2});
+    CHECK(h.context.charged(kGoal) == ContextCost{one.bytes * 2, one.tokens * 2});
+
+    auto again = h.context.assemble(read_caps(), kGoal, kStep, query(Budget{0, one.bytes, 1'000}));
+    REQUIRE(again.has_value());
+    CHECK(h.context.charged(kGoal) == ContextCost{one.bytes * 3, one.tokens * 3});
+}
+
+TEST_CASE("assemble only reads what the requester's capabilities allow") {
+    Harness h;
+    h.know(claim(1, "p", "secret", 10), kOtherScope);
+    ContextQuery q = query(kPlenty);
+    q.knowledge_scopes = {kOtherScope};
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, q);
+    REQUIRE_FALSE(id.has_value());
+    CHECK(id.error() == ContextError::MissingCapability);
+}
+
+TEST_CASE("a view holds copies; release and step end free it") {
+    Harness h;
+    h.know(claim(1, "p", "o", 10));
+    auto a = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    auto b = h.context.assemble(read_caps(), kGoal, StepId{2}, query(kPlenty));
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    CHECK(h.context.live_views() == 2);
+
+    CHECK(h.context.release(*a));
+    CHECK_FALSE(h.context.release(*a));
+    CHECK(h.context.view(*a) == nullptr);
+
+    h.context.end_step(StepId{2});
+    CHECK(h.context.view(*b) == nullptr);
+    CHECK(h.context.live_views() == 0);
+}
+
+TEST_CASE("knowledge is read as believed now and memory as valid now") {
+    Harness h;
+    Claim future = claim(1, "p", "later", 10);
+    future.valid_from = 500;
+    h.know(future);
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    REQUIRE(id.has_value());
+    CHECK(h.context.view(*id)->claims().empty());
+}

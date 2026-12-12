@@ -1,0 +1,95 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <map>
+#include <string>
+#include <vector>
+
+#include "aios/core/capability.hpp"
+#include "aios/core/claim.hpp"
+#include "aios/core/id.hpp"
+#include "aios/core/judge.hpp"
+#include "aios/core/service_contract.hpp"
+#include "aios/services/knowledge.hpp"
+#include "aios/services/memory.hpp"
+
+namespace aios::services {
+
+struct GoalTag;
+struct ViewTag;
+/// TODO(roadmap M4.2): move GoalId into core with the Goal state machine.
+using GoalId = core::Id<GoalTag>;
+using ViewId = core::Id<ViewTag>;
+
+/// What a Judgment's working set should contain.
+struct ContextQuery {
+    std::vector<ObjectId> knowledge_scopes;  ///< Knowledge scopes to read (Read capability needed).
+    std::vector<ObjectId> memory_spaces;     ///< Memory spaces to recall from (Read capability needed).
+    Pattern pattern;                         ///< Applied to both sources.
+    Instant now{0};                          ///< Knowledge as believed now, both as valid now.
+    core::Budget budget;                     ///< memory_bytes and tokens bound the view.
+    /// Explicit relevance tags: Claims with these predicates rank first.
+    std::vector<std::string> relevant_predicates;
+};
+
+/// What one Claim costs inside a view. Deterministic, so a replay charges the same.
+struct ContextCost {
+    std::uint64_t bytes{0};
+    std::uint64_t tokens{0};
+
+    constexpr bool operator==(const ContextCost&) const = default;
+};
+
+enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
+
+/// The Context service: budgeted, short-lived working sets for one Step of one Goal.
+///
+/// `assemble` pulls copies of Claims from Knowledge and Memory under the requester's own
+/// capabilities, ranks them deterministically (relevance tags, then recency, then id), and keeps
+/// the ranked Claims that fit the byte and token budget. The bytes and tokens are charged to the
+/// Goal like CPU time. A view lives until `release` or until its Step ends.
+///
+/// TODO(roadmap M2.5b): make `assemble` the only way to construct a core::ContextView, so it is
+/// the only path from storage into a Judge (needs a core change).
+/// TODO(roadmap M5.8): the ranker becomes a Tunable; the token estimate becomes the tokenizer's.
+class ContextService {
+public:
+    ContextService(const KnowledgeService& knowledge, const MemoryService& memory)
+        : knowledge_(&knowledge), memory_(&memory) {}
+
+    /// Adds context.assemble and context.release.
+    static bool register_contracts(core::ContractRegistry& registry);
+
+    [[nodiscard]] static ContextCost cost(const Claim& claim);
+
+    /// context.assemble.
+    std::expected<ViewId, ContextError> assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
+                                                 const ContextQuery& query);
+
+    [[nodiscard]] const core::ContextView* view(ViewId id) const;
+
+    /// context.release. False if the view does not exist (already released).
+    bool release(ViewId id);
+
+    /// Releases every view of a Step; called when the Step ends.
+    void end_step(core::StepId step);
+
+    [[nodiscard]] ContextCost charged(GoalId goal) const;
+    [[nodiscard]] std::size_t live_views() const noexcept { return views_.size(); }
+
+private:
+    struct Entry {
+        core::StepId step;
+        core::ContextView view;
+    };
+
+    const KnowledgeService* knowledge_;
+    const MemoryService* memory_;
+    std::uint64_t next_view_{1};
+    std::map<ViewId, Entry> views_;
+    std::map<GoalId, ContextCost> charged_;
+};
+
+}  // namespace aios::services
