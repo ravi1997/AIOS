@@ -34,7 +34,8 @@ struct World {
     sim::Executor executor{store, outbox, governor};
     core::CapSet user_caps;
     planning::RuleTable rules;
-    sim::AgentManager agents{table};
+    sim::Principals principals;
+    sim::AgentManager agents{table, principals};
 
     World() {
         for (std::uint64_t i = 1; i <= 2; ++i) {
