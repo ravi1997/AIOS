@@ -19,7 +19,8 @@ run() {
 
 run boot "qemu-exit" 33 \
   "AIOS kernel: booted by Limine" "AIOS kernel: hhdm offset 0x" "AIOS kernel: usable memory" \
-  "AIOS kernel: descriptor tables loaded" "AIOS kernel: ready"
+  "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
+  "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
@@ -29,5 +30,8 @@ run invalid-opcode "qemu-exit selftest-ud2" 35 \
 
 run page-fault "qemu-exit selftest-pf" 35 \
   "AIOS kernel: fatal #PF (vector 14)" "cr2 0x0000000000000010" "error 0x0000000000000002"
+
+run uncaught-exception "qemu-exit selftest-uncaught" 35 \
+  "AIOS kernel: terminate called" "AIOS kernel: halted"
 
 echo "kernel-tests: all scenarios passed"
