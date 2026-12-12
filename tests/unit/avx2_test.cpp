@@ -1,0 +1,83 @@
+#include <bit>
+#include <cstddef>
+#include <cstdint>
+#include <limits>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/nn/avx2_ops.hpp"
+#include "aios/nn/reduce.hpp"
+#include "aios/nn/reference_ops.hpp"
+#include "aios/nn/tensor.hpp"
+
+using namespace aios::nn;
+
+namespace {
+
+std::vector<float> adversarial(std::size_t n, std::uint64_t seed) {
+    std::vector<float> v(n);
+    std::uint64_t s = seed;
+    for (float& x : v) {
+        s = (s * 6364136223846793005ULL) + 1442695040888963407ULL;
+        const auto mant = static_cast<float>((s >> 40U) & 0xFFFFU) / 65536.0F;
+        const auto exp = static_cast<int>((s >> 33U) % 40U) - 20;
+        const float sign = ((s >> 63U) != 0U) ? -1.0F : 1.0F;
+        x = sign * (1.0F + mant) * std::bit_cast<float>(static_cast<std::uint32_t>(127 + exp) << 23U);
+    }
+    return v;
+}
+
+Tensor random_tensor(Shape shape, std::uint64_t seed) {
+    return *Tensor::from(shape, adversarial(shape.numel(), seed));
+}
+
+std::uint32_t bits(float f) {
+    return std::bit_cast<std::uint32_t>(f);
+}
+
+}  // namespace
+
+TEST_CASE("AVX2 sum and dot match the scalar reference bit for bit") {
+    if (!avx2::available()) {
+        MESSAGE("AVX2 not available on this CPU; skipping");
+        return;
+    }
+    for (const std::size_t n : {0UZ, 1UZ, 7UZ, 8UZ, 15UZ, 16UZ, 17UZ, 33UZ, 1000UZ, kReduceBlock - 1, kReduceBlock,
+                                kReduceBlock + 5, (3 * kReduceBlock) + 31}) {
+        CAPTURE(n);
+        const auto a = adversarial(n, 3 + n);
+        const auto b = adversarial(n, 1000 + n);
+        CHECK(bits(avx2::sum(a)) == bits(ref::sum(a)));
+        CHECK(bits(avx2::dot(a, b)) == bits(ref::dot(a, b)));
+    }
+}
+
+TEST_CASE("AVX2 matmul matches the scalar reference bit for bit") {
+    if (!avx2::available()) {
+        MESSAGE("AVX2 not available on this CPU; skipping");
+        return;
+    }
+    const std::size_t dims[][3] = {{1, 1, 1},   {3, 5, 7},    {4, 16, 8},   {5, 17, 9},
+                                   {2, 33, 24}, {7, 100, 31}, {2, 4200, 10}};
+    for (const auto& d : dims) {
+        CAPTURE(d[0]);
+        CAPTURE(d[1]);
+        CAPTURE(d[2]);
+        const Tensor a = random_tensor(Shape{d[0], d[1]}, d[0] + d[1]);
+        const Tensor b = random_tensor(Shape{d[1], d[2]}, d[1] + d[2] + 99);
+        const auto fast = avx2::matmul(a, b);
+        REQUIRE(fast.has_value());
+        CHECK(bit_equal(*fast, *ref::matmul(a, b)));
+    }
+    CHECK(avx2::matmul(Tensor(Shape{2, 3}), Tensor(Shape{2, 3})).error() == TensorError::ShapeMismatch);
+}
+
+TEST_CASE("AVX2 keeps NaN and infinity behaviour of the reference") {
+    if (!avx2::available()) return;
+    std::vector<float> v(40, 1.0F);
+    v[3] = std::numeric_limits<float>::infinity();
+    CHECK(bits(avx2::sum(v)) == bits(ref::sum(v)));
+    v[20] = -std::numeric_limits<float>::infinity();
+    CHECK(bits(avx2::sum(v)) == bits(ref::sum(v)));
+}
