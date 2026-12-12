@@ -70,7 +70,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/ipc_test.cpp
   ../kernel/tests/sched_test.cpp
   ../kernel/tests/acpi_test.cpp
-  ../kernel/tests/pci_test.cpp)
+  ../kernel/tests/pci_test.cpp
+  ../kernel/tests/virtio_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
