@@ -39,13 +39,15 @@ aios_add_test(unit_tests
   unit/resume_test.cpp
   unit/planner_test.cpp
   unit/shell_test.cpp
-  unit/intent_test.cpp)
+  unit/intent_test.cpp
+  unit/names_test.cpp)
 
 # Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
 aios_add_test(nn_tests
   unit/tensor_test.cpp
   unit/reduce_test.cpp
-  unit/math_test.cpp)
+  unit/math_test.cpp
+  unit/mlp_test.cpp)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
 aios_add_test(kernel_unit_tests

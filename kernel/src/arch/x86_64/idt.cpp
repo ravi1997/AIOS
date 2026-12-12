@@ -5,7 +5,7 @@
 
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 
-extern "C" const std::uint64_t aios_isr_table[32];  // isr_stubs.cpp
+extern "C" const std::uint64_t aios_isr_table[256];  // isr_stubs.cpp
 
 namespace aios::kernel::arch {
 namespace {
@@ -28,7 +28,10 @@ struct [[gnu::packed]] IdtPointer {
 
 constexpr std::uint8_t kInterruptGate = 0x8E;  // present, DPL 0, 64-bit interrupt gate (IF cleared)
 
-alignas(16) Gate g_idt[256] = {};  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+alignas(16) Gate g_idt[256] = {};
+InterruptHandler g_handlers[256] = {};
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 constexpr const char* kMnemonics[32] = {"#DE", "#DB", "NMI", "#BP", "#OF", "#BR", "#UD", "#NM", "#DF", "#CSO", "#TS",
                                         "#SS", "#NP", "#GP", "#PF", "#15", "#MF", "#AC", "#MC", "#XM", "#VE",  "#CP",
@@ -39,18 +42,28 @@ std::uint8_t ist_for(std::size_t vector) noexcept {
         case 2: return ist::kNmi;
         case 8: return ist::kDoubleFault;
         case 18: return ist::kMachineCheck;
-        default: return 0;
+        default: return vector >= 32 ? ist::kInterrupt : 0;
     }
 }
 
 }  // namespace
+
+void set_interrupt_handler(std::uint8_t vector, InterruptHandler handler) noexcept {
+    if (vector >= 32) {
+        g_handlers[vector] = handler;
+    }
+}
+
+InterruptHandler interrupt_handler(std::uint64_t vector) noexcept {
+    return vector < 256 ? g_handlers[vector] : nullptr;
+}
 
 const char* exception_mnemonic(std::uint64_t vector) noexcept {
     return vector < 32 ? kMnemonics[vector] : "#??";
 }
 
 void load_idt() noexcept {
-    for (std::size_t v = 0; v < 32; ++v) {
+    for (std::size_t v = 0; v < 256; ++v) {
         const std::uint64_t handler = aios_isr_table[v];
         g_idt[v] = Gate{.offset_low = static_cast<std::uint16_t>(handler & 0xFFFF),
                         .selector = selector::kKernelCode,
