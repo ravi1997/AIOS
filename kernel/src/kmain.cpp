@@ -1,15 +1,36 @@
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/cpu.hpp"
+#include "aios/kernel/arch/x86_64/gdt.hpp"
+#include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/qemu.hpp"
+#include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
 
 namespace {
 
 [[noreturn]] void halt() noexcept {
-    for (;;) {
-        asm volatile("cli; hlt");
+    aios::kernel::arch::halt_forever();
+}
+
+// Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
+void run_selftests(const char* cmdline) noexcept {
+    using aios::kernel::cmdline::has_flag;
+    if (has_flag(cmdline, "selftest-int3")) {
+        asm volatile("int3");
+        aios::kernel::serial::write("AIOS kernel: selftest resumed after #BP\n");
+    }
+    if (has_flag(cmdline, "selftest-ud2")) {
+        asm volatile("ud2");
+    }
+    if (has_flag(cmdline, "selftest-uncaught")) {
+        aios::kernel::rt::throw_uncaught();
+    }
+    if (has_flag(cmdline, "selftest-pf")) {
+        constexpr std::uint64_t kUnmapped = 0x10;  // the lower half is not mapped
+        asm volatile("movq $1, (%0)" : : "r"(kUnmapped) : "memory");
     }
 }
 
@@ -54,6 +75,20 @@ extern "C" [[noreturn]] void kmain() {
     serial::write(" KiB in ");
     serial::write_dec(info.memmap_count);
     serial::write(" memory map entries\n");
+
+    aios::kernel::arch::load_gdt();
+    aios::kernel::arch::load_idt();
+    serial::write("AIOS kernel: descriptor tables loaded\n");
+
+    aios::kernel::rt::init();
+    if (!aios::kernel::rt::cxx_selftest()) {
+        serial::write("AIOS kernel: C++ runtime selftest failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: C++ runtime ok (throw, catch, RTTI)\n");
+    run_selftests(info.cmdline);
+
     serial::write("AIOS kernel: ready\n");
     aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);
     halt();
