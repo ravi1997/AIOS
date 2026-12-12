@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include "../support/fixtures.hpp"
 #include "aios/core/governor.hpp"
 
 using namespace aios::core;
@@ -56,7 +57,7 @@ struct Harness {
     }();
     AuditLog audit;
     Governor gov{Policy{}, contracts, table(), audit};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
     KnowledgeService knowledge{gov, table()};
 
     Harness() {

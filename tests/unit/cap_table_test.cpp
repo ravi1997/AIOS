@@ -97,3 +97,34 @@ static_assert(!std::is_copy_constructible_v<CapTable>);
 static_assert(!std::is_copy_assignable_v<CapTable>);
 static_assert(!std::is_move_constructible_v<CapTable>);
 static_assert(!std::is_move_assignable_v<CapTable>);
+
+TEST_CASE("M8.1c: a root is held by its principal; a child is held by whoever it was derived for") {
+    CapTable t;
+    const auto root = *t.mint_root(kAlice, kDoc, Rights::Read | Rights::Delegate);
+    CHECK(root.holder == kAlice);
+    const auto same = *t.derive(root, Rights::Read);
+    CHECK(same.holder == kAlice);  // by default the holder does not change
+    const PrincipalId agent{1ULL << 32U};
+    const auto given = *t.derive(root, Rights::Read, agent);
+    CHECK(given.holder == agent);
+    CHECK(given.delegated_by == kAlice);  // authority still traces to the root
+    CHECK(t.live(given));
+    Cap forged = given;
+    forged.holder = kAlice;  // changing the holder makes it a counterfeit
+    CHECK_FALSE(t.live(forged));
+}
+
+TEST_CASE("M8.1c: the table, not the presented Cap, vouches for who holds it") {
+    CapTable t;
+    const auto root = *t.mint_root(kAlice, kDoc, Rights::Read | Rights::Delegate);
+    const PrincipalId agent{1ULL << 32U};
+    const auto given = *t.derive(root, Rights::Read, agent);
+    CHECK(t.holder_of(given) == agent);
+    Cap forged = given;
+    forged.holder = kAlice;
+    CHECK_FALSE(t.holder_of(forged).has_value());  // a counterfeit names no one
+    t.revoke(root.id);
+    CHECK(t.holder_of(given) == agent);  // revocation ends authority, not attribution
+    CapTable other;
+    CHECK_FALSE(other.holder_of(given).has_value());
+}

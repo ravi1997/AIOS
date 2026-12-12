@@ -2,11 +2,13 @@
 
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "../support/fixtures.hpp"
 #include "aios/core/governor.hpp"
 
 using namespace aios::core;
@@ -57,7 +59,7 @@ struct Harness {
     }();
     AuditLog audit;
     Governor gov{Policy{}, contracts, table(), audit};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
 
     Harness() {
         REQUIRE(memory.open_space(kAliceSpace, kAlice));
@@ -142,7 +144,10 @@ TEST_CASE("sharing is explicit, per record, and revocable") {
 TEST_CASE("forget erases content and leaves an audit tombstone with the hash, never the content") {
     Harness h;
     h.record(kAliceSpace, alice(Rights::Create), episode(1, "my secret diary entry"));
-    const Digest hash = MemoryService::content_hash(episode(1, "my secret diary entry"));
+    // The owner can read the record's salt while it exists and keep it as private proof.
+    const auto salt = h.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1});
+    REQUIRE(salt.has_value());
+    const Digest hash = MemoryService::content_hash(episode(1, "my secret diary entry"), *salt);
 
     SUBCASE("forget is irreversible, so the Governor asks the user") {
         auto auth = h.authorize("memory.forget", Operation::Delete, kAliceSpace,
@@ -165,6 +170,9 @@ TEST_CASE("forget erases content and leaves an audit tombstone with the hash, ne
         CHECK(tombstone.contract == "memory.forget");
         CHECK(tombstone.verdict == Verdict::Committed);
         CHECK(tombstone.args == hash);
+        // Without the (now erased) salt the content cannot be confirmed by guessing it.
+        CHECK(tombstone.args != MemoryService::content_hash(episode(1, "my secret diary entry"), Digest{}));
+        CHECK_FALSE(h.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1}).has_value());
         CHECK(tombstone.actor == kAlice);
         CHECK(tombstone.step == StepId{1});
         CHECK(tombstone.effective == Reversibility::Irreversible);
@@ -177,6 +185,8 @@ TEST_CASE("retention expires records by kind and tombstones each one") {
     h.memory.set_retention("conversation", 100);
     h.record(kAliceSpace, alice(Rights::Create), episode(1, "chat", 10), "conversation");
     h.record(kAliceSpace, alice(Rights::Create), episode(2, "likes tea", 10), "preference");
+    const auto salt = h.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1});
+    REQUIRE(salt.has_value());
     const std::size_t before = h.audit.entries().size();
 
     CHECK(h.memory.expire(109) == 0);
@@ -187,7 +197,7 @@ TEST_CASE("retention expires records by kind and tombstones each one") {
     const AuditRecord& tombstone = h.audit.entries().back();
     CHECK(tombstone.contract == "memory.forget");
     CHECK(tombstone.actor == MemoryService::kRetentionActor);
-    CHECK(tombstone.args == MemoryService::content_hash(episode(1, "chat", 10)));
+    CHECK(tombstone.args == MemoryService::content_hash(episode(1, "chat", 10), *salt));
 }
 
 TEST_CASE("an authorization names one record; it cannot be reused for another") {
@@ -215,7 +225,7 @@ TEST_CASE("forget fails closed: no tombstone, no erasure") {
     ContractRegistry contracts = ContractRegistry::builtin();
     REQUIRE(MemoryService::register_contracts(contracts));
     Governor gov{Policy{}, contracts, table(), audit};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
     REQUIRE(memory.open_space(kAliceSpace, kAlice));
 
     const StepSpec rec{StepId{1},
@@ -259,4 +269,33 @@ TEST_CASE("a forged capability recalls nothing, and a revoked one stops forget")
     table().revoke(del.caps().front().id);
     CHECK(h.memory.forget(*auth, ClaimId{1}).error().code == MemoryError::Code::MissingCapability);
     CHECK(h.memory.size() == 1);
+}
+
+TEST_CASE("each record gets its own salt, so equal contents leave unlinkable tombstones") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "same words"));
+    h.record(kAliceSpace, alice(Rights::Create), episode(2, "same words"));
+    const auto a = h.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1});
+    const auto b = h.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{2});
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    CHECK(*a != *b);
+    // Only the owner's space capability reads a salt.
+    CHECK_FALSE(h.memory.salt_of(bob(Rights::Read), kBobSpace, ClaimId{1}).has_value());
+}
+
+TEST_CASE("salts are deterministic for a given service secret, so replays match") {
+    Harness one;
+    Harness two;
+    one.record(kAliceSpace, alice(Rights::Create), episode(1, "x"));
+    two.record(kAliceSpace, alice(Rights::Create), episode(1, "x"));
+    CHECK(one.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1}) ==
+          two.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1}));
+}
+
+TEST_CASE("a public all-zero secret is refused") {
+    AuditLog audit;
+    const ContractRegistry contracts = ContractRegistry::builtin();
+    Governor gov{Policy{}, contracts, table(), audit};
+    CHECK_THROWS_AS(MemoryService(audit, gov, table(), Digest{}), std::invalid_argument);
 }

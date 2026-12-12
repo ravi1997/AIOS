@@ -66,6 +66,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
 - [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
+- [x] M2.3b Per-record tombstone salt, erased with the content, so a forgotten short content cannot be confirmed by hashing guesses; deterministic from a service secret for replay
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
 - [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
@@ -106,7 +107,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
-- [ ] M5.12 Arena allocator for tensor storage: no heap in numeric kernels, ready to build freestanding
+- [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
+- [ ] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [x] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
 - [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
@@ -126,7 +128,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
 - [x] M6.8 Protection domains in user mode; syscall entry
 - [x] M6.9a Synchronous typed IPC engine (send, receive, call, reply; FIFO, message copy, peer death), hosted-tested
-- [ ] M6.9b Kernel threads with context switching; IPC system calls between two user domains in QEMU
+- [x] M6.9b Kernel threads with context switching; IPC system calls between two user domains in QEMU
 - [ ] M6.10 Scheduling contexts (CPU budget as a capability, seL4 MCS style)
 - [ ] M6.11 Run the core Governor test suite inside the kernel image
 
@@ -141,7 +143,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [x] M8.1a Agent as a protection domain: own principal, capabilities attenuated from its user's, created per Goal, all revoked on retire
 - [x] M8.1b An agent runs its Goal through the Governor with only its own capabilities and is retired when the Goal completes
-- [ ] M8.1c Audit records name the agent domain as actor (Governor takes the acting principal explicitly)
+- [x] M8.1c Audit records name the agent domain as actor (each capability records its holder; the Governor's actor is that holder)
+- [ ] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
 - [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 

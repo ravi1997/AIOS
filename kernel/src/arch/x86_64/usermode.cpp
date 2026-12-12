@@ -16,6 +16,7 @@ std::uint64_t aios_syscall_stack_top = 0;
 std::uint64_t aios_enter_user(aios::kernel::arch::KernelContext* ctx, std::uint64_t entry, std::uint64_t stack,
                               std::uint64_t arg0, std::uint64_t arg1);
 [[noreturn]] void aios_resume_kernel(const aios::kernel::arch::KernelContext* ctx, std::uint64_t status);
+void aios_switch_context(std::uint64_t* save_rsp, std::uint64_t load_rsp);
 }
 
 // SYSCALL: rax = number, rdi/rsi/rdx/r10/r8 = arguments, rcx = user rip, r11 = user rflags.
@@ -28,6 +29,7 @@ asm(R"(
 aios_syscall_entry:
     movq %rsp, aios_user_rsp(%rip)
     movq aios_syscall_stack_top(%rip), %rsp
+    pushq aios_user_rsp(%rip)
     pushq %rcx
     pushq %r11
     pushq %rdi
@@ -36,6 +38,7 @@ aios_syscall_entry:
     pushq %r8
     pushq %r9
     pushq %r10
+    subq $8, %rsp
     movq %r8, %r9
     movq %r10, %r8
     movq %rdx, %rcx
@@ -44,6 +47,7 @@ aios_syscall_entry:
     movq %rax, %rdi
     cld
     call aios_syscall_dispatch
+    addq $8, %rsp
     popq %r10
     popq %r9
     popq %r8
@@ -52,7 +56,7 @@ aios_syscall_entry:
     popq %rdi
     popq %r11
     popq %rcx
-    movq aios_user_rsp(%rip), %rsp
+    popq %rsp
     sysretq
 
     .global aios_enter_user
@@ -86,6 +90,25 @@ aios_enter_user:
     xorl %r14d, %r14d
     xorl %r15d, %r15d
     iretq
+
+    .global aios_switch_context
+    .type aios_switch_context, @function
+aios_switch_context:
+    pushq %rbx
+    pushq %rbp
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+    movq %rsp, (%rdi)
+    movq %rsi, %rsp
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %rbp
+    popq %rbx
+    ret
 
     .global aios_resume_kernel
     .type aios_resume_kernel, @function
@@ -168,6 +191,14 @@ std::uint64_t enter_user(KernelContext& ctx, std::uint64_t entry, std::uint64_t 
 
 void resume_kernel(const KernelContext& ctx, std::uint64_t status) noexcept {
     aios_resume_kernel(&ctx, status);
+}
+
+void switch_context(KernelContext& save, const KernelContext& load) noexcept {
+    aios_switch_context(&save.rsp, load.rsp);
+}
+
+void set_syscall_stack(std::uint64_t top) noexcept {
+    aios_syscall_stack_top = top;
 }
 
 }  // namespace aios::kernel::arch
