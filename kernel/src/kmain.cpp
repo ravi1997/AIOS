@@ -3,6 +3,7 @@
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
@@ -135,6 +136,21 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
+
+    namespace lapic = aios::kernel::arch::lapic;
+    constexpr std::uint32_t kTickHz = 1000;
+    if (!lapic::start_timer(kTickHz)) {
+        serial::write("AIOS kernel: LAPIC timer setup failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: LAPIC timer at 1000 Hz\n");
+    aios::kernel::arch::enable_interrupts();
+    while (lapic::ticks() < 10) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    serial::write("AIOS kernel: 10 timer ticks observed\n");
     run_selftests(info.cmdline);
 
     serial::write("AIOS kernel: ready\n");
