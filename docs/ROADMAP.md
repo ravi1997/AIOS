@@ -79,6 +79,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.10b Memory review fixes: non-copyable service, retired Claim ids never reused, no write after the audit log is exhausted, tombstone actor matches the Governor's, zero TTL never expires future records, retention tombstones keep claim id and owner
 - [ ] M2.10c Context and vector review fixes: `ContextService::run` judges an owned snapshot (a Judge that releases its view cannot cause a use-after-free); `cosine` safe at extreme magnitudes
 - [x] M2.12 Knowledge contradictions: a predicate declared single-valued refuses an assert or promote that gives a subject another value over an overlapping valid interval in the same scope, naming the conflicting Claim; the caller retracts first, and as-of history is unchanged
+- [x] M2.15a `TokenTableEmbedder`: an `Embedder` from the native engine's BPE tokenizer and a learned [vocab, dim] token table, averaged in token order (bit-exact), with a model hash over merges and weight bits
+- [ ] M2.15b The vector index records its embedder's model hash and rebuilds from the Claim log when Knowledge is given a different model, without losing a Claim
 
 ## M3. Objects, transactions and events (System Services)
 

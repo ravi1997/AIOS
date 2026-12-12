@@ -96,7 +96,8 @@ aios_add_test(services_tests
   unit/promotion_test.cpp
   unit/context_test.cpp
   unit/vector_index_test.cpp
-  unit/semantic_test.cpp)
+  unit/semantic_test.cpp
+  unit/token_embedder_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 aios_add_test(services_experiments
