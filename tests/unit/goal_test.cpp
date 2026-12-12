@@ -4,6 +4,7 @@
 
 #include <array>
 #include <optional>
+#include <type_traits>
 #include <utility>
 
 #include <doctest/doctest.h>
@@ -65,12 +66,13 @@ struct Harness {
     CapTable table;
     Governor gov{Policy{}, contracts, table, log};
 
-    Authorized<StepSpec> authorized() {
+    Authorized<Plan> authorized(GoalId goal = GoalId{1}) {
         const auto cap = *table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read);
         CapSet held;
         held.add(cap);
         const Effect read{Operation::Read, ObjectId{1}, "", Reversibility::Pure, kTrusted, "object.read"};
-        const Proposal<StepSpec> p{StepSpec{StepId{1}, "r", {read}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{1}};
+        const Proposal<Plan> p{
+            Plan{goal, {StepSpec{StepId{1}, "r", {read}, Budget{}}}, {}}, {}, {}, kTrusted, {}, JudgeId{1}};
         return *gov.authorize(p, held, Budget{1'000'000, 0, 0});
     }
 };
@@ -132,6 +134,15 @@ TEST_CASE("replanning drops the old authorisation") {
     CHECK_FALSE(g.apply(E::Start));  // must be authorised again from scratch
 }
 
+TEST_CASE("a Step token or another Goal's plan cannot authorise a Goal") {
+    Harness h;
+    Goal g{GoalId{1}, PrincipalId{1}};
+    REQUIRE(g.apply(E::Plan));
+    static_assert(!std::is_invocable_v<decltype(&Goal::authorize), Goal&, const Authorized<StepSpec>&>);
+    CHECK_FALSE(g.authorize(h.authorized(GoalId{2})));
+    CHECK(g.state() == S::Planned);
+}
+
 TEST_CASE("a token from before a replan cannot authorise the new plan") {
     Harness h;
     Goal g{GoalId{1}, PrincipalId{1}};
@@ -157,7 +168,8 @@ TEST_CASE("an unaudited token cannot authorise a Goal") {
     CapSet held;
     held.add(*table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read));
     const Effect read{Operation::Read, ObjectId{1}, "", Reversibility::Pure, kTrusted, "object.read"};
-    const Proposal<StepSpec> p{StepSpec{StepId{1}, "r", {read}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{1}};
+    const Proposal<Plan> p{
+        Plan{GoalId{1}, {StepSpec{StepId{1}, "r", {read}, Budget{}}}, {}}, {}, {}, kTrusted, {}, JudgeId{1}};
     const auto unaudited = gov.authorize(p, held, Budget{1'000'000, 0, 0});  // reads pass, unaudited
     REQUIRE(unaudited.has_value());
     REQUIRE(unaudited->audit().v == 0);

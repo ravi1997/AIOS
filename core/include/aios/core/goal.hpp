@@ -2,7 +2,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <type_traits>
 
 #include "aios/core/governor.hpp"
 #include "aios/core/id.hpp"
@@ -116,21 +115,16 @@ public:
         return true;
     }
 
-    /// Moves Planned or AwaitingApproval to Authorized, bound to the Governor's decision.
-    /// Each authorisation must be a fresh, audited decision: a token whose audit record is not
-    /// newer than the last one this Goal accepted (for example one kept from before a replan)
-    /// is refused, and so is an unaudited token (AuditId 0, from an exhausted log).
-    template <class T>
-    bool authorize(const Authorized<T>& token) noexcept {
+    /// Moves Planned or AwaitingApproval to Authorized, bound to the Governor's decision on
+    /// this Goal's own Plan. Each authorisation must be a fresh, audited decision: a token whose
+    /// audit record is not newer than the last one this Goal accepted (for example one kept from
+    /// before a replan) is refused, and so is an unaudited token (AuditId 0, from an exhausted
+    /// log) or another Goal's Plan. Step tokens do not fit: a Goal runs only on a whole Plan.
+    bool authorize(const Authorized<Plan>& token) noexcept {
         const auto to = next(state_, GoalEvent::Authorize);
         const AuditId audit = token.audit();
-        if (!to || audit.v == 0 || (last_accepted_ && audit <= *last_accepted_)) {
+        if (!to || audit.v == 0 || (last_accepted_ && audit <= *last_accepted_) || token.value().goal != id_) {
             return false;
-        }
-        if constexpr (std::is_same_v<T, Plan>) {
-            if (token.value().goal != id_) {
-                return false;  // another Goal's plan
-            }
         }
         state_ = *to;
         authorization_ = audit;

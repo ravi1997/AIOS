@@ -85,7 +85,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     return false;
 }
 
-std::expected<AuditId, Denial> Governor::decide(const StepSpec& step, std::span<const StepId> owners,
+std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& step, std::span<const StepId> owners,
                                                 const Label& evidence, JudgeId judge, const CapSet& delegated,
                                                 const Budget& available, std::optional<PrincipalId> approver,
                                                 std::optional<Denial> forced) {
@@ -104,7 +104,7 @@ std::expected<AuditId, Denial> Governor::decide(const StepSpec& step, std::span<
         return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
     }
 
-    // TODO(roadmap M4.2): the actor and goal come from the Goal that owns this Step.
+    // TODO(roadmap M4.4): the actor comes from the Goal's owner, not the first capability.
     const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().delegated_by;
     const Digest effects_digest = hash_effects(step.effects);
 
@@ -121,6 +121,7 @@ std::expected<AuditId, Denial> Governor::decide(const StepSpec& step, std::span<
         for (std::size_t i = 0; i < n; ++i) {
             AuditRecord r;
             r.actor = actor;
+            r.goal = goal;
             r.step = i < owners.size() ? owners[i] : step.id;
             r.proposed_by = judge;
             r.verdict = verdict;
@@ -240,7 +241,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     const auto approver = approval && approval->step == step.id && !approval->goal
                               ? std::optional<PrincipalId>{approval->user}
                               : std::nullopt;
-    auto id = decide(step, {}, proposal.label, proposal.judge, delegated, available, approver, std::nullopt);
+    auto id = decide(GoalId{}, step, {}, proposal.label, proposal.judge, delegated, available, approver, std::nullopt);
     if (!id) {
         return std::unexpected(std::move(id.error()));
     }
@@ -272,7 +273,8 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     }
     const auto approver =
         approval && approval->goal == plan.goal ? std::optional<PrincipalId>{approval->user} : std::nullopt;
-    auto id = decide(flat, owners, proposal.label, proposal.judge, delegated, available, approver, std::move(forced));
+    auto id = decide(plan.goal, flat, owners, proposal.label, proposal.judge, delegated, available, approver,
+                     std::move(forced));
     if (!id) {
         return std::unexpected(std::move(id.error()));
     }

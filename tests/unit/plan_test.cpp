@@ -68,6 +68,8 @@ TEST_CASE("an authorised plan records one audit entry per effect, tagged with it
     REQUIRE(h.log.entries().size() == 2);
     CHECK(h.log.entries()[0].step == StepId{1});
     CHECK(h.log.entries()[1].step == StepId{2});
+    CHECK(h.log.entries()[0].goal == kGoal);  // every record names the owning Goal
+    CHECK(h.log.entries()[1].goal == kGoal);
     CHECK(a->value().steps.size() == 2);
 
     Goal g{kGoal, kUser};

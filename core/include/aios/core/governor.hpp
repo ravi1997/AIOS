@@ -108,12 +108,13 @@ public:
     [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
 
 private:
-    /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited. `owners[i]`, when given, is the Step
-    /// that effect i belongs to. `approver` is the user whose approval matched this decision.
-    /// A `forced` denial skips the rules but is still audited.
-    std::expected<AuditId, Denial> decide(const StepSpec& step, std::span<const StepId> owners, const Label& evidence,
-                                          JudgeId judge, const CapSet& delegated, const Budget& available,
-                                          std::optional<PrincipalId> approver, std::optional<Denial> forced);
+    /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step). `owners[i]`, when
+    /// given, is the Step that effect i belongs to. `approver` is the user whose approval matched this decision. A
+    /// `forced` denial skips the rules but is still audited.
+    std::expected<AuditId, Denial> decide(GoalId goal, const StepSpec& step, std::span<const StepId> owners,
+                                          const Label& evidence, JudgeId judge, const CapSet& delegated,
+                                          const Budget& available, std::optional<PrincipalId> approver,
+                                          std::optional<Denial> forced);
     [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
 
     Policy policy_;
