@@ -1,9 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <vector>
+#include <span>
 
 #include "aios/core/id.hpp"
 
@@ -55,23 +57,37 @@ struct Cap {
 };
 
 /// The capabilities a principal delegated to one Goal or Step.
-/// TODO(roadmap M1): fixed-capacity storage so the Governor never allocates.
+///
+/// Fixed capacity, no heap: the Governor checks authority without allocating, and the same
+/// type works in the freestanding kernel.
 class CapSet {
 public:
-    CapSet() = default;
-    explicit CapSet(std::vector<Cap> caps) : caps_(std::move(caps)) {}
+    static constexpr std::size_t kCapacity = 32;
 
-    void add(Cap cap) { caps_.push_back(cap); }
+    constexpr CapSet() = default;
 
-    /// True when some capability in the set grants `need` over `target`.
-    [[nodiscard]] bool grants(ObjectId target, Rights need) const {
-        return std::ranges::any_of(caps_, [&](const Cap& c) { return c.target == target && includes(c.rights, need); });
+    /// Adds a capability. Returns false (and changes nothing) when the set is full.
+    constexpr bool add(const Cap& cap) noexcept {
+        if (size_ == kCapacity) {
+            return false;
+        }
+        caps_[size_++] = cap;
+        return true;
     }
 
-    [[nodiscard]] const std::vector<Cap>& caps() const noexcept { return caps_; }
+    /// True when some capability in the set grants `need` over `target`.
+    [[nodiscard]] constexpr bool grants(ObjectId target, Rights need) const noexcept {
+        return std::ranges::any_of(caps(),
+                                   [&](const Cap& c) { return c.target == target && includes(c.rights, need); });
+    }
+
+    [[nodiscard]] constexpr std::span<const Cap> caps() const noexcept { return {caps_.data(), size_}; }
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] constexpr bool full() const noexcept { return size_ == kCapacity; }
 
 private:
-    std::vector<Cap> caps_;
+    std::array<Cap, kCapacity> caps_{};
+    std::size_t size_{0};
 };
 
 }  // namespace aios::core

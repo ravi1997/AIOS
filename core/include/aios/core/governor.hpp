@@ -29,7 +29,7 @@ public:
 
 private:
     friend class Governor;
-    Authorized(T value, CapSet caps, AuditId audit) : value_(std::move(value)), caps_(std::move(caps)), audit_(audit) {}
+    Authorized(T value, const CapSet& caps, AuditId audit) : value_(std::move(value)), caps_(caps), audit_(audit) {}
 
     T value_;
     CapSet caps_;
