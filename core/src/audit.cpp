@@ -58,12 +58,12 @@ Digest record_digest(const AuditRecord& r) {
 
 std::expected<AuditId, AuditError> AuditLog::append(AuditRecord draft) {
     std::vector<AuditRecord> one;
-    one.push_back(std::move(draft));
+    one.push_back(draft);
     return append_batch(std::move(one));
 }
 
 std::expected<AuditId, AuditError> AuditLog::append_batch(std::vector<AuditRecord> drafts) {
-    return append_each(drafts.size(), [&](std::size_t i) { return std::move(drafts[i]); });
+    return append_each(drafts.size(), [&](std::size_t i) { return drafts[i]; });
 }
 
 void AuditLog::seal(AuditRecord draft) {
@@ -72,7 +72,7 @@ void AuditLog::seal(AuditRecord draft) {
     draft.at = clock_ ? clock_() : Instant{0};
     draft.prev = head();
     draft.self = record_digest(draft);
-    entries_.push_back(std::move(draft));
+    entries_.push_back(draft);
 }
 
 std::expected<AuditId, AuditError> AuditLog::commit(std::size_t first) {

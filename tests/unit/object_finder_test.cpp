@@ -49,7 +49,7 @@ struct Harness {
     void run(const ContractId& contract, Operation op, ClaimId arg, Rights r,
              const std::function<void(const Authorized<StepSpec>&)>& apply) {
         const StepSpec spec{StepId{arg.v},
-                            contract,
+                            contract.str(),
                             {Effect{op, kScope, services::KnowledgeService::payload_for(arg), Reversibility::Reversible,
                                     kTrusted, contract}},
                             Budget{1, 0, 0}};

@@ -1,6 +1,9 @@
 #include "aios/core/service_contract.hpp"
 
 #include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <type_traits>
 
 #include <doctest/doctest.h>
 
@@ -136,4 +139,39 @@ TEST_CASE("privileged contracts are never authorized for a proposal") {
                       caps(Rights::Write), kPlenty, UserApproval{StepId{1}, kUser});
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().reason == DenialReason::Privileged);
+}
+
+TEST_CASE("a ContractId keeps its name inline, up to a fixed size") {
+    static_assert(sizeof(ContractId) <= ContractId::kMaxSize + 8, "stored inline, no heap pointer");
+    static_assert(std::is_trivially_copyable_v<ContractId>);
+
+    constexpr ContractId send{"mail.send"};
+    static_assert(send.view() == "mail.send");
+    CHECK(send == "mail.send");
+    CHECK(send == ContractId{"mail.send"});
+    CHECK(send != ContractId{"mail.sendx"});
+    CHECK(ContractId{}.empty());
+    CHECK(ContractId{"a.b"} < ContractId{"a.c"});
+
+    const std::string longest(ContractId::kMaxSize, 'x');
+    const auto fits = ContractId::parse(longest);
+    REQUIRE(fits.has_value());
+    CHECK(fits->size() == ContractId::kMaxSize);
+}
+
+TEST_CASE("a ContractId that does not fit is refused, never truncated") {
+    // Truncating could make two operations share an id, so the Governor would check the wrong one.
+    const std::string too_long(ContractId::kMaxSize + 1, 'x');
+    const auto parsed = ContractId::parse(too_long);
+    REQUIRE_FALSE(parsed.has_value());
+    CHECK(parsed.error() == ContractIdError::TooLong);
+    CHECK(ContractId::parse("").error() == ContractIdError::Empty);
+    CHECK_THROWS_AS(ContractId{std::string_view{too_long}}, std::length_error);
+}
+
+TEST_CASE("the registry finds contracts by ContractId and by text") {
+    auto reg = ContractRegistry::builtin();
+    const ContractId id{"object.write"};
+    CHECK(reg.find(id) == reg.find("object.write"));
+    CHECK(reg.find(id) != nullptr);
 }

@@ -95,6 +95,19 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const 
     return out;
 }
 
+bool KnowledgeService::use_embedder(const Embedder& embedder) {
+    if (index_ && index_->embedder().model_hash() == embedder.model_hash()) {
+        return false;
+    }
+    index_.emplace(embedder);
+    index_stale_ = true;  // rebuilt from the log on the next semantic query
+    return true;
+}
+
+std::optional<core::Digest> KnowledgeService::embedder_model() const {
+    return index_ ? std::optional{index_->embedder().model_hash()} : std::nullopt;
+}
+
 std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::semantic_query(const core::CapSet& caps,
                                                                                    ObjectId scope,
                                                                                    std::string_view text, std::size_t k,

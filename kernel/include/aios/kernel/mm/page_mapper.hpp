@@ -150,6 +150,19 @@ public:
         }
     }
 
+    /// Unmaps the whole lower half (user space) and hands every frame it used, mapped pages and
+    /// page tables alike, to `free`. The upper half, shared with the kernel, is left alone.
+    template <class Free>
+    void release_lower_half(Free&& free) {
+        std::uint64_t* root = env_.table(root_);
+        for (int i = 0; i < 256; ++i) {
+            if ((root[i] & kPresent) != 0) {
+                release_table(PhysAddr{root[i] & kAddrMask}, 3, free);
+                root[i] = 0;
+            }
+        }
+    }
+
     [[nodiscard]] std::expected<PhysAddr, MmError> translate(std::uint64_t virt) {
         return leaf_entry(virt).transform([virt](std::uint64_t entry) {
             const bool large = (entry & kLarge) != 0;
@@ -175,6 +188,30 @@ private:
     static constexpr std::uint64_t index(std::uint64_t virt, int level) noexcept {
         return (virt >> (12 + 9 * (level - 1))) & 511U;
     }
+    // Depth is at most three below the root, so the recursion is bounded.
+    template <class Free>
+    void release_table(PhysAddr table_frame, int level, Free& free) {
+        std::uint64_t* table = env_.table(table_frame);
+        for (int i = 0; i < 512; ++i) {
+            const std::uint64_t entry = table[i];
+            if ((entry & kPresent) == 0) {
+                continue;
+            }
+            const PhysAddr next{entry & kAddrMask};
+            if (level == 1) {
+                free(next);
+            } else if (level == 2 && (entry & kLarge) != 0) {
+                for (std::uint64_t off = 0; off < kLargePageSize; off += kPageSize) {
+                    free(PhysAddr{next.value + off});
+                }
+            } else if ((entry & kLarge) == 0) {        // 1 GiB pages are never mapped in user space
+                release_table(next, level - 1, free);  // NOLINT(misc-no-recursion)
+            }
+            table[i] = 0;
+        }
+        free(table_frame);
+    }
+
     static constexpr bool canonical(std::uint64_t virt) noexcept {
         const std::uint64_t top = virt >> 47;
         return top == 0 || top == 0x1ffff;

@@ -122,3 +122,18 @@ TEST_CASE("deep delegation chains revoke without recursion limits") {
     CHECK(t.revoke(0, root).value() == 60);
     CHECK(t.used_slots() == 1);
 }
+
+TEST_CASE("clear_space removes every capability in a space and what it delegated") {
+    Tables t;
+    const CapHandle root = t.create(kRoot, kFrame, kAll).value();
+    const CapHandle agent = t.delegate(kRoot, root, kAgent, kAll).value();
+    const CapHandle own = t.create(kAgent, kFrame, KRights::Read).value();
+    const CapHandle driver = t.delegate(kAgent, agent, kDriver, KRights::Read).value();
+    CHECK(t.clear_space(kAgent) == 3);
+    CHECK(t.lookup(kAgent, agent, KRights::Read).error() == CapError::InvalidHandle);
+    CHECK(t.lookup(kAgent, own, KRights::Read).error() == CapError::InvalidHandle);
+    CHECK(t.lookup(kDriver, driver, KRights::Read).error() == CapError::InvalidHandle);
+    CHECK(t.lookup(kRoot, root, KRights::Read).has_value());  // what the space was given from stays
+    CHECK(t.used_slots() == 1);
+    CHECK(t.clear_space(7) == 0);
+}
