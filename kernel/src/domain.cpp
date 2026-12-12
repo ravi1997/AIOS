@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/cpu_block.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
@@ -70,16 +71,14 @@ SchedContext g_sched_contexts[kMaxSchedContexts];
 std::uint64_t g_deadline = UINT64_MAX;  // run_until_idle's deadline, also enforced from the timer
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-/// The calling processor's state. TODO(roadmap M6.16f): reach it without CPUID once domains run
-/// on application processors and this is on every kernel entry.
-CpuState& this_cpu() noexcept {
-    return g_cpus.at(arch::smp::current_cpu());
+/// The calling processor's index, from its per-CPU block (installed before any domain runs).
+sched::CpuId this_cpu_index() noexcept {
+    return arch::cpu_block_index();
 }
 
-/// The calling processor's index for the run queues (0 before processors are numbered).
-sched::CpuId this_cpu_index() noexcept {
-    const std::uint32_t cpu = arch::smp::current_cpu();
-    return cpu == smp::kNotStarted ? 0 : cpu;
+/// The calling processor's state.
+CpuState& this_cpu() noexcept {
+    return g_cpus.at(this_cpu_index());
 }
 
 /// Timer tick: charge the running ring-3 thread and decide whether it must give up the CPU.

@@ -44,6 +44,10 @@ enum class GgmlType : std::uint32_t { F32 = 0, F16 = 1, Q4_0 = 2, Q8_0 = 8 };
 
 /// IEEE-754 binary16 to binary32, exactly: every half value, subnormals, infinities and NaN payloads.
 [[nodiscard]] float f16_to_f32(std::uint16_t h) noexcept;
+/// binary32 to binary16, rounding to nearest even: overflow gives infinity, underflow a subnormal or
+/// signed zero, NaN stays NaN (quiet, top 10 payload bits kept). f32_to_f16(f16_to_f32(h)) == h for
+/// every h that is not a NaN.
+[[nodiscard]] std::uint16_t f32_to_f16(float f) noexcept;
 
 /// Scalars widen: unsigned to u64, signed to i64, floats to double.
 using GgufScalar = std::variant<std::uint64_t, std::int64_t, double, bool, std::string>;
