@@ -30,6 +30,7 @@ constexpr std::uint32_t kCalibrationMs = 10;
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 volatile std::uint32_t* g_regs = nullptr;
 std::atomic<std::uint64_t> g_ticks{0};
+void (*g_tick_hook)(InterruptFrame&) noexcept = nullptr;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 std::uint32_t read(std::uint32_t reg) noexcept {
@@ -68,9 +69,12 @@ std::uint32_t calibrate() noexcept {
     return elapsed;
 }
 
-void on_timer(InterruptFrame& /*frame*/) noexcept {
+void on_timer(InterruptFrame& frame) noexcept {
     g_ticks.fetch_add(1, std::memory_order_relaxed);
     eoi();
+    if (g_tick_hook != nullptr) {
+        g_tick_hook(frame);
+    }
 }
 
 }  // namespace
@@ -91,6 +95,10 @@ std::expected<void, mm::MmError> start_timer(std::uint32_t hz) noexcept {
     write(kLvtTimer, kPeriodic | kTimerVector);
     write(kTimerInitial, per_tick == 0 ? 1 : per_tick);
     return {};
+}
+
+void set_tick_hook(void (*hook)(InterruptFrame& frame) noexcept) noexcept {
+    g_tick_hook = hook;
 }
 
 std::uint64_t ticks() noexcept {

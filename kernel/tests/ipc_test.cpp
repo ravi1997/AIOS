@@ -1,6 +1,8 @@
 #include "aios/kernel/ipc/ipc.hpp"
 
+#include <algorithm>
 #include <cstdint>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -156,4 +158,26 @@ TEST_CASE("a server must reply before it receives again") {
     CHECK(e.recv(kServer, kEp).error() == IpcError::ReplyPending);
     CHECK(e.reply(kServer, Message{}).has_value());
     CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
+}
+
+namespace {
+struct RecordingQueue {
+    static inline std::vector<int> shared;  // +t on push, -t-1 on remove
+    void push(ThreadId t) { shared.push_back(static_cast<int>(t)); }
+    void remove(ThreadId t) { shared.push_back(-static_cast<int>(t) - 1); }
+    [[nodiscard]] bool empty() const { return true; }
+    ThreadId pop() { return kNoThread; }
+};
+}  // namespace
+
+TEST_CASE("a pluggable ready queue sees every wake-up and block") {
+    RecordingQueue::shared.clear();
+    Ipc<4, 1, RecordingQueue> e;
+    REQUIRE(e.start(1).has_value());
+    REQUIRE(e.start(2).has_value());
+    (void)e.recv(2, 0);
+    (void)e.send(1, 0, Message{});
+    // start pushes; recv removes 2; send wakes 2.
+    CHECK(std::find(RecordingQueue::shared.begin(), RecordingQueue::shared.end(), -3) != RecordingQueue::shared.end());
+    CHECK(RecordingQueue::shared.back() == 2);
 }

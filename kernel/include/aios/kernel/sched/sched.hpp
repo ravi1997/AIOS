@@ -6,7 +6,8 @@
 // starts. The highest-priority eligible thread runs; equal priorities take turns in arrival order,
 // and a thread that depletes its budget goes to the back of the line. All time is in ticks and
 // every choice depends only on the calls made, so a schedule can be replayed exactly.
-// Header-only, fixed capacity, no allocation. TODO(roadmap M6.10b): bind via SchedContext caps.
+// Header-only, fixed capacity, no allocation. The kernel binds threads to scheduling contexts through
+// SchedContext capabilities (domain.cpp).
 
 #include <array>
 #include <cstddef>

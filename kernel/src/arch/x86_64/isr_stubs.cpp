@@ -1,7 +1,9 @@
 // Interrupt entry stubs: the kernel's only hand-written assembly for interrupts. Vectors 0-31 are CPU
 // exceptions, 32-255 are hardware and software interrupts (none push an error code). Each stub pushes a
 // zero error code when the CPU does not push one, then its vector number, and jumps to the common
-// path, which saves the general registers as an InterruptFrame and calls aios_isr_dispatch.
+// path, which saves the general registers as an InterruptFrame and calls aios_isr_dispatch. The
+// dispatcher returns the frame to resume (the same one, or a copy on the interrupted thread's kernel
+// stack when it is being preempted); aios_interrupt_exit then runs on that stack and may switch away.
 // Stack at the call: 5 CPU words + error + vector + 15 registers = 22 words, so RSP stays 16-aligned.
 
 // clang-format off
@@ -87,6 +89,8 @@ aios_isr_common:
     movq %rsp, %rdi
     cld
     call aios_isr_dispatch
+    movq %rax, %rsp
+    call aios_interrupt_exit
     popq %r15
     popq %r14
     popq %r13

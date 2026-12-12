@@ -5,9 +5,11 @@
 
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
 #include "aios/kernel/ipc/ipc.hpp"
+#include "aios/kernel/sched/sched.hpp"
 #include "aios/kernel/serial.hpp"
 #include "aios/kernel/syscall.hpp"
 
@@ -30,13 +32,45 @@ struct Thread {
     bool reported = false;
 };
 
+constexpr std::size_t kMaxSchedContexts = 16;
+
+struct SchedContext {
+    std::uint8_t priority = 0;
+    sched::Budget budget;
+    bool used = false;
+};
+
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+sched::Scheduler<kMaxThreads> g_sched;
+
+/// Routes the IPC engine's wake-ups and blocks into the scheduler.
+struct SchedulerReadyQueue {
+    void push(ipc::ThreadId t) noexcept { g_sched.make_ready(t); }
+    void remove(ipc::ThreadId t) noexcept { g_sched.block(t); }
+    [[nodiscard]] bool empty() const noexcept { return true; }
+    ipc::ThreadId pop() noexcept { return ipc::kNoThread; }  // the kernel picks through g_sched
+};
+
 Thread g_threads[kMaxThreads];
 alignas(16) std::uint8_t g_stacks[kMaxThreads][kKernelStack];
-ipc::Ipc<kMaxThreads, kMaxEndpoints> g_ipc;
+ipc::Ipc<kMaxThreads, kMaxEndpoints, SchedulerReadyQueue> g_ipc;
+SchedContext g_sched_contexts[kMaxSchedContexts];
 arch::KernelContext g_scheduler;
 ipc::ThreadId g_current = ipc::kNoThread;
+bool g_preempting = false;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+
+/// Timer tick: charge the running ring-3 thread and decide whether it must give up the CPU.
+void on_tick(arch::InterruptFrame& frame) noexcept {
+    if (g_current == ipc::kNoThread || (frame.cs & 3U) != 3U) {
+        return;  // idle or in the kernel: kernel paths never get preempted
+    }
+    const std::uint64_t now = arch::lapic::ticks();
+    g_sched.charge(g_current, 1, now);
+    if (g_sched.should_preempt(g_current, now)) {
+        g_preempting = true;
+    }
+}
 
 Thread& current() noexcept {
     return g_threads[g_current];
@@ -202,12 +236,36 @@ std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId 
         .id = id, .space = space, .memory = *memory, .entry = kUserCode, .stack_top = kUserStackPage + mm::kPageSize};
 }
 
-bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1) noexcept {
+std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t priority, std::uint64_t budget,
+                                                                  std::uint64_t period) noexcept {
+    std::size_t i = 0;
+    while (i < kMaxSchedContexts && g_sched_contexts[i].used) {
+        ++i;
+    }
+    if (i == kMaxSchedContexts || period == 0) {
+        return std::unexpected(cap::CapError::OutOfSlots);
+    }
+    g_sched_contexts[i] =
+        SchedContext{.priority = priority, .budget = {.budget = budget, .period = period}, .used = true};
+    return cap::tables().create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::SchedContext, .id = i},
+                                cap::KRights::Read | cap::KRights::Delegate);
+}
+
+bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::CapHandle sched_context) noexcept {
+    auto sc = cap::tables().lookup(cap::kBootRootSpace, sched_context, cap::KRights::Read);
+    if (!sc || sc->object.type != cap::KObjectType::SchedContext || sc->object.id >= kMaxSchedContexts) {
+        return false;
+    }
     ipc::ThreadId t = 0;
     while (t < kMaxThreads && g_threads[t].used) {
         ++t;
     }
-    if (t == kMaxThreads || !g_ipc.start(t)) {
+    if (t == kMaxThreads) {
+        return false;
+    }
+    const SchedContext& params = g_sched_contexts[sc->object.id];
+    g_sched.configure(t, params.priority, params.budget, arch::lapic::ticks());
+    if (!g_ipc.start(t)) {
         return false;
     }
     g_threads[t] = Thread{
@@ -223,8 +281,21 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1) noexcep
     return true;
 }
 
-std::uint32_t run_until_idle() noexcept {
-    for (ipc::ThreadId t = g_ipc.pick_next(); t != ipc::kNoThread; t = g_ipc.pick_next()) {
+std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
+    arch::lapic::set_tick_hook(on_tick);
+    while (arch::lapic::ticks() < deadline) {
+        const ipc::ThreadId t = g_sched.pick(arch::lapic::ticks());
+        if (t == ipc::kNoThread) {
+            bool waiting_for_budget = false;
+            for (ipc::ThreadId i = 0; i < kMaxThreads; ++i) {
+                waiting_for_budget = waiting_for_budget || g_ipc.state(i) == ipc::ThreadState::Ready;
+            }
+            if (!waiting_for_budget) {
+                break;
+            }
+            asm volatile("sti; hlt; cli" ::: "memory");  // idle until a period starts again
+            continue;
+        }
         g_current = t;
         mm::activate(current().domain.memory);
         arch::set_syscall_stack(stack_top(t));
@@ -234,6 +305,16 @@ std::uint32_t run_until_idle() noexcept {
     }
     g_current = ipc::kNoThread;
     mm::activate_kernel();
+    for (ipc::ThreadId t = 0; t < kMaxThreads; ++t) {
+        if (g_threads[t].used && g_ipc.state(t) == ipc::ThreadState::Ready) {
+            serial::write("AIOS kernel: domain ");
+            serial::write_dec(g_threads[t].domain.id);
+            serial::write(" stopped at its deadline\n");
+            g_threads[t].exit = DomainExit{.faulted = true, .status = 0};
+            g_threads[t].reported = true;
+            g_ipc.exit(t);
+        }
+    }
     std::uint32_t blocked = 0;
     for (ipc::ThreadId t = 0; t < kMaxThreads; ++t) {
         Thread& th = g_threads[t];
@@ -265,6 +346,17 @@ DomainExit exit_of(std::uint32_t id) noexcept {
     return DomainExit{.faulted = true, .status = 0};
 }
 
+arch::InterruptFrame* frame_to_resume(arch::InterruptFrame* frame) noexcept {
+    if (!g_preempting) {
+        return frame;
+    }
+    // Move the frame from the IST stack to the thread's own kernel stack, which is empty while the
+    // thread is in ring 3, so the thread can be switched away from and resumed later.
+    auto* copy = reinterpret_cast<arch::InterruptFrame*>(stack_top(g_current) - sizeof(arch::InterruptFrame));
+    *copy = *frame;
+    return copy;
+}
+
 void kill_current_domain(std::uint64_t vector) noexcept {
     serial::write("AIOS kernel: domain ");
     serial::write_dec(current().domain.id);
@@ -275,6 +367,15 @@ void kill_current_domain(std::uint64_t vector) noexcept {
 }
 
 }  // namespace aios::kernel
+
+/// Runs on the stack of the frame about to be resumed. A preempted thread yields here and later
+/// returns through this function to its saved frame.
+extern "C" void aios_interrupt_exit() noexcept {
+    if (aios::kernel::g_preempting) {
+        aios::kernel::g_preempting = false;
+        aios::kernel::yield_to_scheduler();
+    }
+}
 
 extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
                                                std::uint64_t /*a3*/, std::uint64_t /*a4*/) noexcept {

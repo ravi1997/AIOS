@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <expected>
 
+#include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/mm/frame_allocator.hpp"
 
 namespace aios::kernel::arch::lapic {
@@ -20,6 +21,9 @@ std::expected<void, mm::MmError> start_timer(std::uint32_t hz) noexcept;
 
 /// Ticks since start_timer, counted by the timer interrupt.
 std::uint64_t ticks() noexcept;
+
+/// Called on every tick, after the count is updated and the interrupt acknowledged.
+void set_tick_hook(void (*hook)(InterruptFrame& frame) noexcept) noexcept;
 
 /// Signals end of interrupt to the local APIC.
 void eoi() noexcept;

@@ -1,8 +1,6 @@
 #pragma once
 
-// Entering and leaving user mode on x86-64. A domain runs until it calls exit or faults; then
-// control comes back to the kernel code that called enter_user, which returns the exit status.
-// TODO(roadmap M6.10): preemptive switching between domains instead of run-to-completion.
+// Entering and leaving user mode on x86-64, the SYSCALL entry, and kernel context switching.
 
 #include <cstdint>
 
