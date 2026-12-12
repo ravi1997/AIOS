@@ -1,13 +1,32 @@
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/cpu.hpp"
+#include "aios/kernel/arch/x86_64/gdt.hpp"
+#include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/boot/limine.hpp"
+#include "aios/kernel/cmdline.hpp"
+#include "aios/kernel/qemu.hpp"
 #include "aios/kernel/serial.hpp"
 
 namespace {
 
 [[noreturn]] void halt() noexcept {
-    for (;;) {
-        asm volatile("cli; hlt");
+    aios::kernel::arch::halt_forever();
+}
+
+// Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
+void run_selftests(const char* cmdline) noexcept {
+    using aios::kernel::cmdline::has_flag;
+    if (has_flag(cmdline, "selftest-int3")) {
+        asm volatile("int3");
+        aios::kernel::serial::write("AIOS kernel: selftest resumed after #BP\n");
+    }
+    if (has_flag(cmdline, "selftest-ud2")) {
+        asm volatile("ud2");
+    }
+    if (has_flag(cmdline, "selftest-pf")) {
+        constexpr std::uint64_t kUnmapped = 0x10;  // the lower half is not mapped
+        asm volatile("movq $1, (%0)" : : "r"(kUnmapped) : "memory");
     }
 }
 
@@ -35,8 +54,12 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     const limine::BootInfo info = limine::collect();
+    if (aios::kernel::cmdline::has_flag(info.cmdline, "qemu-exit")) {
+        aios::kernel::qemu::enable_exit();
+    }
     if (info.hhdm_offset == 0 || info.memmap == nullptr) {
         serial::write("AIOS kernel: missing HHDM or memory map response\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
 
@@ -48,6 +71,13 @@ extern "C" [[noreturn]] void kmain() {
     serial::write(" KiB in ");
     serial::write_dec(info.memmap_count);
     serial::write(" memory map entries\n");
+
+    aios::kernel::arch::load_gdt();
+    aios::kernel::arch::load_idt();
+    serial::write("AIOS kernel: descriptor tables loaded\n");
+    run_selftests(info.cmdline);
+
     serial::write("AIOS kernel: ready\n");
+    aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);
     halt();
 }
