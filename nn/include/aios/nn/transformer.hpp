@@ -85,9 +85,16 @@ public:
 
     [[nodiscard]] const TransformerConfig& config() const noexcept { return config_; }
 
+    /// Every parameter tensor in the fixed file order (model_file.hpp): token and position embeddings,
+    /// then per layer attn_gain, wq, wk, wv, wo, mlp_gain, w1, w2, then final_gain and w_out.
+    [[nodiscard]] std::vector<const Tensor*> parameters() const;
+
 private:
     /// Throws std::invalid_argument unless 1 <= tokens.size() <= max_seq and every token < vocab.
     void check_tokens(std::span<const std::uint32_t> tokens) const;
+
+    friend class ModelFileAccess;
+    [[nodiscard]] std::vector<Tensor*> mutable_parameters();
 
     TransformerConfig config_;
     /// Identifies these weights for KvCache binding: unique per constructed model, shared by copies.

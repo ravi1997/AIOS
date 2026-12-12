@@ -77,12 +77,13 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
 - [x] M2.10a Knowledge review fixes: reads only through capability-checked `find` (no public log), assert cannot supersede, a retraction keeps its target's taint, a promotion authorization binds the new Claim id, a failed index add is rebuilt on the next semantic query
 - [x] M2.10b Memory review fixes: non-copyable service, retired Claim ids never reused, no write after the audit log is exhausted, tombstone actor matches the Governor's, zero TTL never expires future records, retention tombstones keep claim id and owner
-- [ ] M2.10c Context and vector review fixes: `ContextService::run` judges an owned snapshot (a Judge that releases its view cannot cause a use-after-free); `cosine` safe at extreme magnitudes
+- [x] M2.10c Context and vector review fixes: `ContextService::run` judges an owned snapshot (a Judge that releases its view cannot cause a use-after-free); `cosine` safe at extreme magnitudes
 - [x] M2.11 Memory retention on the clock: `MemoryService::next_expiry()` and a `sim::RetentionSweeper` that sweeps at each deadline on the virtual clock (no polling) and stops, failed closed, when a tombstone cannot be written
 - [x] M2.12 Knowledge contradictions: a predicate declared single-valued refuses an assert or promote that gives a subject another value over an overlapping valid interval in the same scope, naming the conflicting Claim; the caller retracts first, and as-of history is unchanged
-- [ ] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline) without content of records shared to them, so the user can review and forget
+- [x] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline, who it is shared with) and no content, so the user can review and forget; records others shared to them are not listed
 - [ ] M2.14 Context explanation: each assembled view keeps why every Claim is in it (tag, similarity, recency rank) and what was cut for budget; the shell's explain shows it
-- [ ] M2.15 Learned embedder hookup (with M5): an `Embedder` backed by the native inference engine, bit-exact against its scalar reference; the vector index rebuilds when the embedder's model id changes
+- [x] M2.15a `TokenTableEmbedder`: an `Embedder` from the native engine's BPE tokenizer and a learned [vocab, dim] token table, averaged in token order (bit-exact), with a model hash over merges and weight bits
+- [ ] M2.15b The vector index records its embedder's model hash and rebuilds from the Claim log when Knowledge is given a different model, without losing a Claim
 - [x] M2.16 Context charges real token counts: with the reading model's BPE tokenizer, `assemble` counts each Claim's tokens instead of estimating
 - [ ] M2.17 Conjunctive Knowledge queries: subjects that match every one of several patterns in a scope, as of a time (first step towards graph patterns)
 - [ ] M2.18 Knowledge scopes as objects: creating a scope mints its root capability for the creator; delegation uses the "scope" right
@@ -130,7 +131,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
 - [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [x] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
-- [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
+- [x] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
 
 ## M6. Deterministic microkernel and HAL
 

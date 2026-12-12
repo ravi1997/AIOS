@@ -6,6 +6,7 @@ add_library(aios_services
   src/knowledge.cpp
   src/memory.cpp
   src/promotion.cpp
+  src/token_embedder.cpp
   src/vector_index.cpp)
 add_library(aios::services ALIAS aios_services)
 target_include_directories(aios_services PUBLIC
