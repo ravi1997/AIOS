@@ -135,6 +135,22 @@ public:
         return {};
     }
 
+    /// Removes every capability held in `space` and everything derived from them, wherever it was
+    /// delegated; the capabilities they were derived from stay. Returns how many were removed.
+    std::size_t clear_space(SpaceId space) noexcept {
+        if (space >= Spaces) {
+            return 0;
+        }
+        const std::size_t before = used_;
+        for (CapHandle h = 0; h < HandlesPerSpace; ++h) {
+            if (const std::uint32_t slot = spaces_[space][h]; slot != kNone) {
+                remove_descendants(slot);
+                release(slot);
+            }
+        }
+        return before - used_;
+    }
+
     /// The capability behind `handle` if it grants at least `need`.
     [[nodiscard]] std::expected<CapView, CapError> lookup(SpaceId space, CapHandle handle,
                                                           KRights need) const noexcept {

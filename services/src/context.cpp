@@ -40,6 +40,14 @@ ContextCost ContextService::cost(const Claim& claim) {
     return ContextCost{kClaimOverheadBytes + text, 1 + ((text + kBytesPerToken - 1) / kBytesPerToken)};
 }
 
+ContextCost ContextService::charge(const Claim& claim) const {
+    ContextCost c = cost(claim);
+    if (tokenizer_ != nullptr) {
+        c.tokens = 1 + tokenizer_->encode(claim_text(claim)).size();
+    }
+    return c;
+}
+
 std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
                                                              const ContextQuery& query) {
     std::vector<Claim> pool;
@@ -85,11 +93,16 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     });
 
     std::vector<Claim> chosen;
+    std::vector<ContextReason> reasons;
+    reasons.reserve(ranked.size());
     ContextCost used;
     for (Ranked& r : ranked) {
         Claim& c = r.claim;
-        const ContextCost k = cost(c);
-        if (used.bytes + k.bytes <= query.budget.memory_bytes && used.tokens + k.tokens <= query.budget.tokens) {
+        const ContextCost k = charge(c);
+        const bool fits =
+            used.bytes + k.bytes <= query.budget.memory_bytes && used.tokens + k.tokens <= query.budget.tokens;
+        reasons.push_back(ContextReason{c.id, reasons.size(), r.relevant, r.similarity, c.recorded_at, k, fits});
+        if (fits) {
             used.bytes += k.bytes;
             used.tokens += k.tokens;
             chosen.push_back(std::move(c));
@@ -101,14 +114,21 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     total.tokens += used.tokens;
 
     const ViewId id{next_view_++};
-    views_.emplace(id, Entry{step, core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens},
-                                                     core::AssemblyKey{}, id}});
+    views_.emplace(id, Entry{step,
+                             core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens},
+                                               core::AssemblyKey{}, id},
+                             std::move(reasons)});
     return id;
 }
 
 const core::ContextView* ContextService::view(ViewId id) const {
     const auto it = views_.find(id);
     return it == views_.end() ? nullptr : &it->second.view;
+}
+
+const std::vector<ContextReason>* ContextService::explain(ViewId id) const {
+    const auto it = views_.find(id);
+    return it == views_.end() ? nullptr : &it->second.reasons;
 }
 
 bool ContextService::release(ViewId id) {

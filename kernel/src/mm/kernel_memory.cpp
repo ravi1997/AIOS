@@ -151,6 +151,12 @@ std::expected<AddressSpace, MmError> new_user_space() noexcept {
     return AddressSpace{created->root()};
 }
 
+void destroy_user_space(AddressSpace space) noexcept {
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    mapper.release_lower_half([](PhysAddr p) { (void)g_frames->free(p); });
+    (void)g_frames->free(space.root);
+}
+
 const std::byte* firmware_bytes(std::uint64_t phys, std::uint64_t size) noexcept {
     if (g_boot == nullptr || size == 0 || phys > UINT64_MAX - size) {
         return nullptr;
@@ -296,6 +302,10 @@ std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept
             return std::unexpected(r.error());
         }
     }
+    // The HHDM alias of the kernel's text and rodata is read-only too, or a stray write through the
+    // HHDM could patch code that the higher-half mapping protects.
+    const std::uint64_t ro_begin = (addr(__text_start) + to_phys) & ~(kPageSize - 1);
+    const std::uint64_t ro_end = (addr(__rodata_end) + to_phys + kPageSize - 1) & ~(kPageSize - 1);
     for (std::uint64_t i = 0; i < boot.memmap_count; ++i) {
         const MemmapEntry& e = *boot.memmap[i];
         if (!in_hhdm(e.type)) {
@@ -303,8 +313,19 @@ std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept
         }
         const std::uint64_t begin = e.base & ~(kPageSize - 1);
         const std::uint64_t end = (e.base + e.length + kPageSize - 1) & ~(kPageSize - 1);
-        if (auto r = map_range(*space, g_hhdm + begin, begin, end - begin, PageFlags::Writable | nx); !r) {
-            return std::unexpected(r.error());
+        const std::uint64_t cut_begin = std::clamp(ro_begin, begin, end);
+        const std::uint64_t cut_end = std::clamp(ro_end, cut_begin, end);
+        const PageFlags part_flags[] = {PageFlags::Writable | nx, nx, PageFlags::Writable | nx};
+        const std::uint64_t bounds[] = {begin, cut_begin, cut_end, end};
+        for (int p = 0; p < 3; ++p) {
+            const std::uint64_t from = bounds[p];
+            const std::uint64_t to = bounds[p + 1];
+            if (from == to) {
+                continue;
+            }
+            if (auto r = map_range(*space, g_hhdm + from, from, to - from, part_flags[p]); !r) {
+                return std::unexpected(r.error());
+            }
         }
     }
 

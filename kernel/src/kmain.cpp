@@ -99,6 +99,8 @@ bool run_ipc_domains() noexcept {
     constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 0};
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     auto& t = cap::tables();
+    const std::uint64_t free_before = aios::kernel::mm::frames().free_frames();
+    const std::size_t caps_before = t.used_slots();
     const auto all = cap::KRights::Send | cap::KRights::Receive | cap::KRights::Write | cap::KRights::Delegate;
     auto ep = t.create(cap::kBootRootSpace, kEndpoint, all);
     auto console = t.create(cap::kBootRootSpace, kConsole, all);
@@ -123,8 +125,16 @@ bool run_ipc_domains() noexcept {
         serial::write("AIOS kernel: IPC domains deadlocked\n");
         return false;
     }
+    // Checked before the roots go, since removing them would also remove what the domains held:
+    // only the two roots and the SchedContext may be left.
+    const bool clean = aios::kernel::mm::frames().free_frames() == free_before && t.used_slots() == caps_before + 3;
     (void)t.remove(cap::kBootRootSpace, *ep);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!clean) {
+        serial::write("AIOS kernel: finished domains kept frames or capabilities\n");
+        return false;
+    }
+    serial::write("AIOS kernel: finished domains returned every frame and capability\n");
     const auto s = aios::kernel::exit_of(2);
     const auto c = aios::kernel::exit_of(3);
     return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
@@ -224,8 +234,9 @@ bool check_sched_context_slots() noexcept {
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
-void run_selftests(const char* cmdline) noexcept {
+void run_selftests(const aios::kernel::limine::BootInfo& info) noexcept {
     using aios::kernel::cmdline::has_flag;
+    const char* cmdline = info.cmdline;
     if (has_flag(cmdline, "selftest-int3")) {
         asm volatile("int3");
         aios::kernel::serial::write("AIOS kernel: selftest resumed after #BP\n");
@@ -239,6 +250,17 @@ void run_selftests(const char* cmdline) noexcept {
     if (has_flag(cmdline, "selftest-write-rodata")) {
         static const std::uint64_t kReadOnly = 0;  // in .rodata, which is mapped read-only
         asm volatile("movq $1, (%0)" : : "r"(&kReadOnly) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-write-hhdm-rodata")) {
+        static const std::uint64_t kReadOnly = 0;  // its HHDM alias must be read-only as well
+        const std::uint64_t phys =
+            reinterpret_cast<std::uint64_t>(&kReadOnly) - info.kernel_virt_base + info.kernel_phys_base;
+        asm volatile("movq $1, (%0)" : : "r"(info.hhdm_offset + phys) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-double-fault")) {
+        // #BP cannot push its frame on an unmapped stack, nor can the #PF that follows: the CPU
+        // raises #DF, which runs on its own IST stack and must still report.
+        asm volatile("movq $0x1000, %%rsp; int3" : : : "memory");
     }
     if (has_flag(cmdline, "selftest-exec-data")) {
         static std::uint8_t ret_instruction = 0xC3;  // in .data, which is mapped no-execute
@@ -516,7 +538,7 @@ extern "C" [[noreturn]] void kmain() {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
-    run_selftests(info.cmdline);
+    run_selftests(info);
 
     serial::write("AIOS kernel: ready\n");
     aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);

@@ -141,3 +141,16 @@ TEST_CASE("explain shows only the last goal's decisions, not an intent typed whi
     CHECK(has(why, "memory.record step 1"));
     CHECK_FALSE(has(why, "memory.record step 2"));
 }
+
+TEST_CASE("explain shows which Claims the goal was judged on and why") {
+    Shell sh;
+    CHECK(has(sh.handle("do archive 1"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "context:"));
+    CHECK(has(why, "claim #1 rank 0 kept"));
+
+    CHECK(has(sh.handle("do archive 2"), "completed"));
+    const auto next = sh.handle("explain");
+    CHECK(has(next, "claim #2 rank 0 kept"));
+    CHECK_FALSE(has(next, "claim #1"));  // only the last goal's view
+}

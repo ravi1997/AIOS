@@ -66,6 +66,7 @@ aios_add_test(nn_tests
   unit/graph_test.cpp
   unit/judge_router_test.cpp
   unit/tunable_test.cpp
+  unit/model_registry_test.cpp
   unit/model_file_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
@@ -79,6 +80,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/msix_test.cpp
   ../kernel/tests/acpi_test.cpp
   ../kernel/tests/pci_test.cpp
+  ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
   ../kernel/tests/spinlock_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)

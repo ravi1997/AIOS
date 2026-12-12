@@ -85,6 +85,8 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    /// Why each Claim was in the last goal's context view (M2.14b).
+    std::vector<services::ContextReason> last_context_;
     bool done_{false};
 };
 

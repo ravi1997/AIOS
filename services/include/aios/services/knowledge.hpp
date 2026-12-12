@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -76,12 +77,27 @@ public:
     /// TODO(roadmap M2.2): declared by a schema under a scope capability, not by the host.
     void declare_single_valued(std::string predicate) { single_valued_.insert(std::move(predicate)); }
 
+    /// Gives Knowledge the embedding model for `semantic_query`. A model with a different hash
+    /// than the current one replaces the index, which is rebuilt from the Claim log on the next
+    /// semantic query: embeddings are derived data, so no Claim is lost. Returns true when the index
+    /// is rebuilt, false when the model is the one already in use. `embedder` must outlive the service.
+    /// TODO(roadmap M5.7): the model manager swaps models and audits each swap.
+    bool use_embedder(const Embedder& embedder);
+    /// The model hash of the embedder in use, if any.
+    [[nodiscard]] std::optional<core::Digest> embedder_model() const;
+
     /// How many Claims the log holds (every version, retractions included).
     [[nodiscard]] std::size_t size() const noexcept { return log_.size(); }
 
     /// knowledge.query: Claims in `scope` matching `pattern` as believed at `t`.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> query(const core::CapSet& caps, ObjectId scope,
                                                                           const Pattern& pattern, AsOf t) const;
+
+    /// knowledge.query, conjunctive: the subjects in `scope` that have, as believed at `t`, a Claim
+    /// matching each of `patterns` (a pattern's own subject, if set, still applies). Ascending ids.
+    /// No patterns match nothing. TODO(roadmap M2.2): variables joined across subject and object.
+    [[nodiscard]] std::expected<std::vector<ObjectId>, KnowledgeError> subjects_matching(
+        const core::CapSet& caps, ObjectId scope, std::span<const Pattern> patterns, AsOf t) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
