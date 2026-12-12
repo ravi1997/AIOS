@@ -52,5 +52,9 @@ if(NOT AIOS_ENABLE_SANITIZERS)
   aios_add_test(alloc_tests alloc/governor_alloc_test.cpp)
 endif()
 
+aios_add_test(services_tests
+  unit/claim_log_test.cpp)
+target_link_libraries(services_tests PRIVATE aios::services)
+
 add_test(NAME aios_sim_demo COMMAND aios-sim)
 set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")
