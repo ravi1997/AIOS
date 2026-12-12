@@ -9,7 +9,8 @@ add_library(aios_nn
   src/tokenizer.cpp
   src/attention.cpp
   src/quant.cpp
-  src/transformer.cpp)
+  src/transformer.cpp
+  src/graph.cpp)
 add_library(aios::nn ALIAS aios_nn)
 target_include_directories(aios_nn PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

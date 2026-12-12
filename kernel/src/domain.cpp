@@ -58,6 +58,7 @@ SchedContext g_sched_contexts[kMaxSchedContexts];
 arch::KernelContext g_scheduler;
 ipc::ThreadId g_current = ipc::kNoThread;
 bool g_preempting = false;
+std::uint64_t g_deadline = UINT64_MAX;  // run_until_idle's deadline, also enforced from the timer
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// Timer tick: charge the running ring-3 thread and decide whether it must give up the CPU.
@@ -67,7 +68,7 @@ void on_tick(arch::InterruptFrame& frame) noexcept {
     }
     const std::uint64_t now = arch::lapic::ticks();
     g_sched.charge(g_current, 1, now);
-    if (g_sched.should_preempt(g_current, now)) {
+    if (now >= g_deadline || g_sched.should_preempt(g_current, now)) {
         g_preempting = true;
     }
 }
@@ -245,10 +246,14 @@ std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t p
     if (i == kMaxSchedContexts || period == 0) {
         return std::unexpected(cap::CapError::OutOfSlots);
     }
-    g_sched_contexts[i] =
-        SchedContext{.priority = priority, .budget = {.budget = budget, .period = period}, .used = true};
-    return cap::tables().create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::SchedContext, .id = i},
-                                cap::KRights::Read | cap::KRights::Delegate);
+    auto handle =
+        cap::tables().create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::SchedContext, .id = i},
+                             cap::KRights::Read | cap::KRights::Delegate);
+    if (handle) {  // only a context that a capability names takes up a slot
+        g_sched_contexts[i] =
+            SchedContext{.priority = priority, .budget = {.budget = budget, .period = period}, .used = true};
+    }
+    return handle;
 }
 
 bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::CapHandle sched_context) noexcept {
@@ -283,6 +288,7 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
 
 std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
     arch::lapic::set_tick_hook(on_tick);
+    g_deadline = deadline;
     while (arch::lapic::ticks() < deadline) {
         const ipc::ThreadId t = g_sched.pick(arch::lapic::ticks());
         if (t == ipc::kNoThread) {
@@ -304,9 +310,15 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
         arch::disable_interrupts();
     }
     g_current = ipc::kNoThread;
+    g_deadline = UINT64_MAX;
     mm::activate_kernel();
+    // At the deadline every live thread stops, blocked ones too; otherwise only runnable ones are
+    // left (waiting for budget), and blocked threads are a deadlock that the caller is told about.
+    const bool deadline_passed = arch::lapic::ticks() >= deadline;
     for (ipc::ThreadId t = 0; t < kMaxThreads; ++t) {
-        if (g_threads[t].used && g_ipc.state(t) == ipc::ThreadState::Ready) {
+        const ipc::ThreadState state = g_ipc.state(t);
+        const bool live = state != ipc::ThreadState::Dead && state != ipc::ThreadState::Inactive;
+        if (g_threads[t].used && (state == ipc::ThreadState::Ready || (deadline_passed && live))) {
             serial::write("AIOS kernel: domain ");
             serial::write_dec(g_threads[t].domain.id);
             serial::write(" stopped at its deadline\n");
