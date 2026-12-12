@@ -2,20 +2,15 @@
 
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/io.hpp"
+
 namespace aios::kernel::serial {
 namespace {
 
+using arch::inb;
+using arch::outb;
+
 constexpr std::uint16_t kCom1 = 0x3F8;
-
-inline void outb(std::uint16_t port, std::uint8_t value) noexcept {
-    asm volatile("outb %0, %1" : : "a"(value), "Nd"(port));
-}
-
-inline std::uint8_t inb(std::uint16_t port) noexcept {
-    std::uint8_t value = 0;
-    asm volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
-    return value;
-}
 
 }  // namespace
 

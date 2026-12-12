@@ -14,6 +14,7 @@ if [[ ! -f "${dest}/.aios-${LIMINE_COMMIT}" ]]; then
     echo "limine ${LIMINE_TAG} is ${actual}, expected ${LIMINE_COMMIT}" >&2
     exit 1
   fi
-  cc -O2 -std=c99 -o "${dest}/limine" "${dest}/limine.c"
+  host_cc="${CC:-$(command -v cc || command -v gcc-14)}"
+  "${host_cc}" -O2 -std=c99 -o "${dest}/limine" "${dest}/limine.c"
   touch "${dest}/.aios-${LIMINE_COMMIT}"
 fi

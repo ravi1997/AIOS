@@ -53,11 +53,23 @@ struct MemmapRequest {
     MemmapResponse* response;
 };
 
+struct ExecutableCmdlineResponse {
+    std::uint64_t revision;
+    const char* cmdline;
+};
+
+struct ExecutableCmdlineRequest {
+    std::uint64_t id[4];
+    std::uint64_t revision;
+    ExecutableCmdlineResponse* response;
+};
+
 /// What the kernel learned from the bootloader. Filled by `boot::collect()` before anything else runs.
 struct BootInfo {
     std::uint64_t hhdm_offset = 0;
     MemmapEntry** memmap = nullptr;
     std::uint64_t memmap_count = 0;
+    const char* cmdline = nullptr;  // null when the bootloader passed none
 };
 
 }  // namespace aios::kernel::limine

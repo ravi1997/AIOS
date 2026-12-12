@@ -49,17 +49,28 @@ jobs:
           path: build/${{ matrix.preset }}/Testing/Temporary/LastTest.log
           if-no-files-found: ignore
 
-  kernel-stub:
+  kernel:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Install toolchain
-        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14
-      - name: Build freestanding kernel stub
+        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-14 xorriso qemu-system-x86
+      - name: Build freestanding kernel
         run: |
           cmake --preset kernel
           cmake --build --preset kernel
           file build/kernel/kernel/aios-kernel.elf
+      - name: Boot in QEMU and check the serial log
+        run: |
+          boot/make-iso.sh build/kernel/kernel/aios-kernel.elf build/kernel/aios.iso qemu-exit
+          boot/qemu-smoke.sh build/kernel/aios.iso 60
+      - name: Upload serial log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kernel-serial-log
+          path: build/kernel/serial.log
+          if-no-files-found: ignore
 
   docker:
     runs-on: ubuntu-24.04
