@@ -30,6 +30,7 @@ enum class DenialReason : std::uint8_t {
     NeedsApproval,
     AuditUnavailable,
     MalformedPlan,  ///< A Plan that is not a DAG of distinct Steps.
+    MixedHolders,   ///< Delegated capabilities held by different domains (one actor per request).
 };
 
 /// One fixed-schema audit record (design doc, "Audit record format").

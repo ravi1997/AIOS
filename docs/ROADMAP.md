@@ -138,7 +138,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M8.1a Agent as a protection domain: own principal, capabilities attenuated from its user's, created per Goal, all revoked on retire
 - [x] M8.1b An agent runs its Goal through the Governor with only its own capabilities and is retired when the Goal completes
 - [x] M8.1c Audit records name the agent domain as actor (each capability records its holder; the Governor's actor is that holder)
-- [ ] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
+- [x] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
 - [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 

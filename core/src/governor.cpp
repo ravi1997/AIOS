@@ -105,7 +105,7 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
     }
 
     // The actor is the domain holding the delegated authority: the user, or an agent (M8.1c).
-    // TODO(roadmap M8.1d): refuse a CapSet whose capabilities have different holders.
+    // A request acts for exactly one domain, so mixed holders are refused below (M8.1d).
     const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().holder;
     const Digest effects_digest = hash_effects(step.effects);
 
@@ -152,6 +152,11 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
 
     if (forced) {
         return deny(forced->reason, std::move(forced->detail));
+    }
+
+    // One actor per request: an agent cannot borrow its user's capabilities, nor the reverse.
+    if (std::ranges::any_of(delegated.caps(), [&](const Cap& c) { return c.holder != actor; })) {
+        return deny(DenialReason::MixedHolders, "delegated capabilities are held by different domains");
     }
 
     // 5. Contracts: every effect names a known, non-privileged service whose declared effect

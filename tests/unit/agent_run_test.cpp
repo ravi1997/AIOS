@@ -124,3 +124,21 @@ TEST_CASE("an agent runs only its own Goal") {
               .error() == sim::AgentRunError::NoSuchAgent);
     CHECK(w.store.get(ObjectId{1}) == "doc");
 }
+
+TEST_CASE("M8.1d: a delegated set mixing the user's and an agent's capabilities is refused and audited") {
+    World w;
+    const std::array grants{sim::Grant{ObjectId{1}, Rights::Read | Rights::Write}};
+    const auto agent = w.agents.spawn(core::GoalId{1}, kUser, w.user_caps, grants);
+    REQUIRE(agent.has_value());
+    core::CapSet mixed = w.agents.find(*agent)->caps;
+    REQUIRE(mixed.add(w.user_caps.caps()[1]));  // the user's own capability for object 2
+
+    core::Goal goal{core::GoalId{1}, kUser};
+    planning::RulePlanner planner{core::JudgeId{1}, goal.id(), w.rules};
+    planning::AskUserJudge asker{core::JudgeId{2}};
+    const auto result = sim::run_goal(goal, planner, asker, World::intent(1), w.governor, w.executor, mixed, kBudget);
+    CHECK(result.outcome == sim::Outcome::AskedUser);
+    CHECK(w.store.get(ObjectId{1}) == "doc");
+    REQUIRE_FALSE(w.log.entries().empty());
+    CHECK(w.log.entries().back().reason == core::DenialReason::MixedHolders);
+}
