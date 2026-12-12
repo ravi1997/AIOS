@@ -1,12 +1,14 @@
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 
-#include <algorithm>
 #include <atomic>
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/io.hpp"
+#include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/time/timer_math.hpp"
 
 namespace aios::kernel::arch::lapic {
 namespace {
@@ -31,6 +33,8 @@ constexpr std::uint32_t kCalibrationMs = 10;
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 volatile std::uint32_t* g_regs = nullptr;
 std::atomic<std::uint64_t> g_ticks{0};
+std::atomic<std::uint64_t> g_cpu_ticks[kMaxCpus] = {};
+std::uint32_t g_initial_count = 0;  // set by start_timer before any other processor starts its timer
 void (*g_tick_hook)(InterruptFrame&) noexcept = nullptr;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -71,12 +75,28 @@ std::uint32_t calibrate() noexcept {
     return elapsed;
 }
 
+// Every processor counts its own ticks. Only the boot CPU advances the kernel's clock and runs the
+// scheduler hook, so time stays one sequence of ticks however many processors are running.
 void on_timer(InterruptFrame& frame) noexcept {
-    g_ticks.fetch_add(1, std::memory_order_relaxed);
+    const std::uint32_t cpu = smp::on_boot_cpu() ? 0 : smp::current_cpu();
+    if (cpu < kMaxCpus) {
+        g_cpu_ticks[cpu].fetch_add(1, std::memory_order_relaxed);
+    }
     eoi();
+    if (cpu != 0) {
+        return;
+    }
+    g_ticks.fetch_add(1, std::memory_order_relaxed);
     if (g_tick_hook != nullptr) {
         g_tick_hook(frame);
     }
+}
+
+void enable_periodic() noexcept {
+    write(kSpurious, 0x100U | kSpuriousVector);  // software enable
+    write(kTimerDivide, kDivideBy16);
+    write(kLvtTimer, kPeriodic | kTimerVector);
+    write(kTimerInitial, g_initial_count);
 }
 
 }  // namespace
@@ -94,12 +114,21 @@ std::expected<void, mm::MmError> start_timer(std::uint32_t hz) noexcept {
 
     set_interrupt_handler(kTimerVector, on_timer);
     write(kSpurious, 0x100U | kSpuriousVector);  // software enable
-    const std::uint32_t per_calibration = calibrate();
-    const std::uint64_t per_tick = std::uint64_t{per_calibration} * (1000 / kCalibrationMs) / hz;
-    write(kTimerDivide, kDivideBy16);
-    write(kLvtTimer, kPeriodic | kTimerVector);
-    write(kTimerInitial, per_tick == 0 ? 1 : static_cast<std::uint32_t>(std::min<std::uint64_t>(per_tick, UINT32_MAX)));
+    g_initial_count = time::timer_initial_count(calibrate(), kCalibrationMs, hz);
+    enable_periodic();
     return {};
+}
+
+bool start_timer_on_this_cpu() noexcept {
+    if (g_regs == nullptr || g_initial_count == 0) {
+        return false;
+    }
+    enable_periodic();
+    return true;
+}
+
+std::uint64_t cpu_ticks(std::uint32_t cpu) noexcept {
+    return cpu < kMaxCpus ? g_cpu_ticks[cpu].load(std::memory_order_relaxed) : 0;
 }
 
 void set_tick_hook(void (*hook)(InterruptFrame& frame) noexcept) noexcept {
