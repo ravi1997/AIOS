@@ -60,8 +60,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
-- [ ] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
-- [ ] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
+- [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
+- [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [ ] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
 - [ ] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
@@ -78,16 +78,16 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M4. Goals and planning (Intent System)
 
-- [ ] M4.1 Intent recorded as an immutable `UserAsserted` Claim
-- [ ] M4.2 Goal state machine: Received, Planned, AwaitingApproval, Authorized, Executing, Verifying, Completed, Replanning, Paused, Cancelled, Failed (exhaustive transition tests)
-- [ ] M4.3 Plan as a DAG of StepSpecs; Governor static check of a whole plan (capabilities, worst reversibility, budget)
-- [ ] M4.4 Interruption: resume re-enters Authorized, not Executing; unacknowledged External effects are never auto-retried
-- [ ] M4.5 L0 rule planner and an "ask the user" judge
-- [ ] M4.6 E2: every simulator scenario completes or asks the user with all judges replaced by L0 stubs
+- [x] M4.1 Intent recorded as an immutable `UserAsserted` Claim
+- [x] M4.2 Goal state machine: Received, Planned, AwaitingApproval, Authorized, Executing, Verifying, Completed, Replanning, Paused, Cancelled, Failed (exhaustive transition tests)
+- [x] M4.3 Plan as a DAG of StepSpecs; Governor static check of a whole plan (capabilities, worst reversibility, budget)
+- [x] M4.4 Interruption: resume re-enters Authorized, not Executing; unacknowledged External effects are never auto-retried
+- [x] M4.5 L0 rule planner and an "ask the user" judge
+- [x] M4.6 E2: every simulator scenario completes or asks the user with all judges replaced by L0 stubs
 
 ## M5. Native numerics and intelligence (Intelligence Services: Reasoning, Model Manager, Learning, Prediction)
 
-- [ ] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
+- [x] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
 - [ ] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
 - [ ] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [ ] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed

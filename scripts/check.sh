@@ -16,13 +16,13 @@ fi
 echo "== clang-format"
 clang-format-19 --dry-run --Werror "${sources[@]}"
 
-for preset in ci-gcc ci-clang ci-asan; do
+for preset in ci-gcc ci-clang ci-asan ci-gcc-v3; do
   echo "== ${preset}"
   cmake --workflow --preset "${preset}"
 done
 
 echo "== clang-tidy"
-run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'core/src|sim/src|sim/app'
+run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'core/src|sim/src|sim/app|services/src|planning/src|nn/src'
 
 echo "== kernel"
 cmake --preset kernel >/dev/null

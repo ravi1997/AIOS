@@ -28,7 +28,10 @@ if(AIOS_FREESTANDING)
 endif()
 
 add_subdirectory(core)
+add_subdirectory(nn)
 add_subdirectory(sim)
+add_subdirectory(services)
+add_subdirectory(planning)
 
 if(AIOS_BUILD_TESTS)
   enable_testing()
