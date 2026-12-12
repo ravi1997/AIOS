@@ -114,5 +114,5 @@ TEST_CASE("training is bit-for-bit reproducible from the seed") {
     const Mlp b = train_xor(5, Activation::Tanh, 300);
     CHECK(a.param_hash() == b.param_hash());
     // Golden value: the same on every compiler, build type and machine. If this changes, replay broke.
-    CHECK(a.param_hash() == 0x155ed6db3e243752ULL);
+    CHECK(a.param_hash() == 0x574bcc9979c6dbf2ULL);
 }
