@@ -57,6 +57,7 @@ aios_add_test(nn_tests
   unit/attention_test.cpp
   unit/arena_test.cpp
   unit/quant_test.cpp
+  unit/view_ops_test.cpp
   unit/transformer_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 

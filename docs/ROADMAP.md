@@ -59,7 +59,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
-- [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
+- [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
@@ -69,7 +69,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.3b Per-record tombstone salt, erased with the content, so a forgotten short content cannot be confirmed by hashing guesses; deterministic from a service secret for replay
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
-- [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
+- [x] M2.5b Provenance stamp: `ContextView::assembled()` and `view_id()`, set only through an `AssemblyKey` passkey that only the Context service can create (hand-built views stay for Judge unit tests)
+- [ ] M2.5c `context.assemble` is the only path into a Judge that is acted on: `sim::run_goal` (and so `run_as_agent`) refuses unassembled views; the shell, E2 and agent-run tests go through `context.assemble`
 - [x] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 - [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
 - [x] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
@@ -108,7 +109,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
-- [ ] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
+- [x] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [x] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
 - [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
@@ -130,8 +131,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.9a Synchronous typed IPC engine (send, receive, call, reply; FIFO, message copy, peer death), hosted-tested
 - [x] M6.9b Kernel threads with context switching; IPC system calls between two user domains in QEMU
 - [x] M6.10a Scheduling contexts: budget, period and priority with deterministic selection, hosted-tested
-- [ ] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
-- [ ] M6.11 Run the core Governor test suite inside the kernel image
+- [x] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
+- [x] M6.11 Run the core Governor test suite inside the kernel image
 
 ## M7. System services on the kernel (System Services, HAL)
 

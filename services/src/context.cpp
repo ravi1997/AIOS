@@ -96,7 +96,8 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     total.tokens += used.tokens;
 
     const ViewId id{next_view_++};
-    views_.emplace(id, Entry{step, core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens}}});
+    views_.emplace(id, Entry{step, core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens},
+                                                     core::AssemblyKey{}, id}});
     return id;
 }
 

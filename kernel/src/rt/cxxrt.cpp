@@ -4,7 +4,7 @@
 // image using the .eh_frame_hdr the linker builds (-Wl,--eh-frame-hdr). libsupc++ keeps its
 // per-thread exception state in __thread variables, so the boot CPU gets a static TLS block
 // (x86-64 TLS variant II: FS points just past the block, and [FS:0] holds FS itself).
-// The pthread calls are single-CPU stubs. TODO(roadmap M6.10): real locks and per-CPU TLS for SMP.
+// The pthread calls are single-CPU stubs. TODO(smp): real locks and per-CPU TLS once APs are started.
 // Interrupt handlers never throw, and GCC's libraries use the red zone, so hardware interrupts
 // run on an IST stack (arch::ist::kInterrupt).
 

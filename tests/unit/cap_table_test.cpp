@@ -1,5 +1,6 @@
 #include "aios/core/cap_table.hpp"
 
+#include <optional>
 #include <type_traits>
 
 #include <doctest/doctest.h>
@@ -90,6 +91,60 @@ TEST_CASE("a capability minted by one table is not live in another") {
     (void)b.mint_root(kAlice, kDoc, Rights::Read);  // same slot, same fields
     CHECK(a.live(in_a));
     CHECK_FALSE(b.live(in_a));
+}
+
+TEST_CASE("M1.8: a revoked slot is reused and its stale handle stays dead") {
+    CapTable t;
+    std::optional<Cap> first;
+    for (std::size_t i = 0; i < CapTable::kCapacity; ++i) {
+        const auto c = t.mint_root(kAlice, kDoc, Rights::Read);
+        REQUIRE(c.has_value());
+        if (i == 0) {
+            first = c;
+        }
+    }
+    CHECK(t.available() == 0);
+    CHECK_FALSE(t.mint_root(kAlice, kDoc, Rights::Read).has_value());
+    t.revoke(first->id);
+    CHECK(t.available() == 1);
+    const auto reused = t.mint_root(kAlice, kDoc, Rights::Read);
+    REQUIRE(reused.has_value());
+    CHECK(reused->id != first->id);  // same slot, new generation
+    CHECK(t.live(*reused));
+    CHECK_FALSE(t.live(*first));
+    CHECK_FALSE(t.holder_of(*first).has_value());
+    t.revoke(first->id);  // a stale handle cannot revoke the slot's new occupant
+    CHECK(t.live(*reused));
+}
+
+TEST_CASE("M1.8: reusing an ancestor's slot never revives its descendants") {
+    CapTable t;
+    const Rights all = Rights::Read | Rights::Delegate;
+    const auto root = *t.mint_root(kAlice, kDoc, all);
+    const auto child = *t.derive(root, all);
+    const auto grandchild = *t.derive(child, Rights::Read);
+    t.revoke(root.id);
+    CHECK(t.available() == CapTable::kCapacity);  // the whole subtree is free again
+    // Refill every slot, so the old root's and child's slots are certainly reused.
+    for (std::size_t i = 0; i < CapTable::kCapacity; ++i) {
+        REQUIRE(t.mint_root(kAlice, kDoc, all).has_value());
+    }
+    CHECK_FALSE(t.live(child));
+    CHECK_FALSE(t.live(grandchild));
+    CHECK_FALSE(t.derive(child, Rights::Read).has_value());
+}
+
+TEST_CASE("M1.8: revoking twice frees a slot once") {
+    CapTable t;
+    const auto a = *t.mint_root(kAlice, kDoc, Rights::Read);
+    t.revoke(a.id);
+    t.revoke(a.id);
+    CHECK(t.available() == CapTable::kCapacity);
+    const auto b = *t.mint_root(kAlice, kDoc, Rights::Read);
+    const auto c = *t.mint_root(kAlice, kDoc, Rights::Read);
+    CHECK(b.id != c.id);
+    CHECK(t.live(b));
+    CHECK(t.live(c));
 }
 
 // Copying or moving the table would let a saved copy undo a revocation.

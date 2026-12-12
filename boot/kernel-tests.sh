@@ -10,9 +10,13 @@ limit="${3:-60}"
 mkdir -p "${out}"
 
 run() {
-  local name="$1" cmdline="$2"
-  shift 2
-  "${here}/make-iso.sh" "${kernel}" "${out}/${name}.iso" "${cmdline}" >/dev/null 2>&1
+  run_image "${kernel}" "$@"
+}
+
+run_image() {
+  local image="$1" name="$2" cmdline="$3"
+  shift 3
+  "${here}/make-iso.sh" "${image}" "${out}/${name}.iso" "${cmdline}" >/dev/null 2>&1
   echo "== kernel test: ${name} (${cmdline})"
   "${here}/qemu-run.sh" "${out}/${name}.iso" "${limit}" "$@"
 }
@@ -27,7 +31,8 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \
   "AIOS user: client got 40 + 2 = 42 over IPC" "AIOS kernel: domain 3 syscall denied: missing Receive right" \
   "AIOS kernel: domain 2 exited with code 0" "AIOS kernel: domain 3 exited with code 0" \
-  "AIOS kernel: ready"
+  "AIOS user: domain 5 ran while domain 4 was spinning" "AIOS kernel: domain 5 exited with code 0" \
+  "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
@@ -51,5 +56,9 @@ run exec-data "qemu-exit selftest-exec-data" 35 \
 # A user-mode fault kills only the domain; the kernel carries on.
 run user-fault "qemu-exit selftest-user-fault" 33 \
   "AIOS kernel: domain 1 killed by #PF" "AIOS kernel: ready"
+
+# The core Governor suite (tests/unit/governor_test.cpp) compiled into a kernel image and run at boot.
+run_image "${kernel%.elf}-governor-tests.elf" governor-suite "qemu-exit" 33 \
+  "AIOS kernel: governor tests: " "AIOS kernel: ready"
 
 echo "kernel-tests: all scenarios passed"

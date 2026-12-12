@@ -38,19 +38,19 @@ void announce(const char* kind, const InterruptFrame& f) noexcept {
 
 }  // namespace
 
-extern "C" void aios_isr_dispatch(InterruptFrame* frame) noexcept {
+extern "C" InterruptFrame* aios_isr_dispatch(InterruptFrame* frame) noexcept {
     const InterruptFrame& f = *frame;
     if (f.vector == kBreakpoint) {
         announce("trap", f);
-        return;
+        return frame;
     }
     if (f.vector >= 32) {
         if (auto handler = aios::kernel::arch::interrupt_handler(f.vector); handler != nullptr) {
             handler(*frame);
-            return;
+            return aios::kernel::frame_to_resume(frame);
         }
         if (f.vector == kSpuriousVector) {
-            return;  // spurious LAPIC interrupts need no EOI
+            return frame;  // spurious LAPIC interrupts need no EOI
         }
         serial::write("AIOS kernel: unexpected interrupt vector ");
         serial::write_dec(f.vector);
