@@ -67,26 +67,55 @@ TEST_CASE("commits are recorded only while Executing") {
     CHECK_FALSE(g.record_commit(StepId{1}));
 }
 
+TEST_CASE("an External effect can be recorded only for a checkpointed Step") {
+    Harness h;
+    Goal g = h.executing();
+    // Outbound effects leave only after the local commit, so the Step is never re-run.
+    CHECK_FALSE(g.record_external_sent(StepId{2}, 0));
+    REQUIRE(g.record_commit(StepId{2}));
+    CHECK(g.record_external_sent(StepId{2}, 0));
+    CHECK_FALSE(g.record_external_sent(StepId{2}, 0));  // already outstanding
+}
+
 TEST_CASE("an unacknowledged External effect sends the Goal to AwaitingApproval on resume") {
     Harness h;
     Goal g = h.executing();
-    REQUIRE(g.record_external_sent(StepId{2}));
-    CHECK(g.unacknowledged() == std::vector<StepId>{StepId{2}});
+    REQUIRE(g.record_commit(StepId{2}));
+    REQUIRE(g.record_external_sent(StepId{2}, 0));
+    CHECK(g.unacknowledged() == std::vector<OutboundRef>{{StepId{2}, 0}});
 
     REQUIRE(g.apply(GoalEvent::Pause));
     REQUIRE(g.apply(GoalEvent::Resume));
     CHECK(g.state() == GoalState::AwaitingApproval);  // never retried automatically
-    CHECK_FALSE(g.authorization().has_value());       // the user decides, then a fresh authorisation
+    CHECK_FALSE(g.authorization().has_value());
     CHECK_FALSE(g.apply(GoalEvent::Start));
+    // No authorisation, even a fresh one (say via a standing grant), until the effect is resolved.
+    CHECK_FALSE(g.authorize(h.authorized()));
+    REQUIRE(g.acknowledge(StepId{2}, 0));
     CHECK(g.authorize(h.authorized()));
+    CHECK(remaining_steps(h.plan, g) == std::vector<std::size_t>{0, 2});  // Step 2 is not sent again
+}
+
+TEST_CASE("each outbound effect of a Step is tracked on its own") {
+    Harness h;
+    Goal g = h.executing();
+    REQUIRE(g.record_commit(StepId{2}));
+    REQUIRE(g.record_external_sent(StepId{2}, 0));
+    REQUIRE(g.record_external_sent(StepId{2}, 1));
+    CHECK(g.acknowledge(StepId{2}, 0));
+    CHECK(g.unacknowledged() == std::vector<OutboundRef>{{StepId{2}, 1}});
+    REQUIRE(g.apply(GoalEvent::Pause));
+    REQUIRE(g.apply(GoalEvent::Resume));
+    CHECK(g.state() == GoalState::AwaitingApproval);
 }
 
 TEST_CASE("an acknowledged External effect resumes normally") {
     Harness h;
     Goal g = h.executing();
-    REQUIRE(g.record_external_sent(StepId{2}));
-    CHECK(g.acknowledge(StepId{2}));
-    CHECK_FALSE(g.acknowledge(StepId{2}));
+    REQUIRE(g.record_commit(StepId{2}));
+    REQUIRE(g.record_external_sent(StepId{2}, 0));
+    CHECK(g.acknowledge(StepId{2}, 0));
+    CHECK_FALSE(g.acknowledge(StepId{2}, 0));
     CHECK(g.unacknowledged().empty());
     REQUIRE(g.apply(GoalEvent::Pause));
     REQUIRE(g.apply(GoalEvent::Resume));
@@ -97,8 +126,35 @@ TEST_CASE("replanning clears the checkpoint but not the uncertainty") {
     Harness h;
     Goal g = h.executing();
     REQUIRE(g.record_commit(StepId{1}));
-    REQUIRE(g.record_external_sent(StepId{2}));
+    REQUIRE(g.record_external_sent(StepId{1}, 0));
     REQUIRE(g.apply(GoalEvent::Replan));
     CHECK_FALSE(g.committed(StepId{1}));    // the new plan is checked whole
     CHECK(g.unacknowledged().size() == 1);  // the world may still have changed
+    REQUIRE(g.apply(GoalEvent::Plan));
+    CHECK_FALSE(g.authorize(h.authorized()));  // still blocked until resolved
+}
+
+TEST_CASE("the checkpoint belongs to the plan it was made under") {
+    Harness h;
+    Goal g = h.executing();
+    REQUIRE(g.record_commit(StepId{1}));
+    REQUIRE(g.record_commit(StepId{2}));
+    REQUIRE(g.record_external_sent(StepId{2}, 0));
+    REQUIRE(g.apply(GoalEvent::Pause));
+    REQUIRE(g.apply(GoalEvent::Resume));
+    REQUIRE(g.state() == GoalState::AwaitingApproval);
+    REQUIRE(g.acknowledge(StepId{2}, 0));
+
+    // The same plan keeps its checkpoint.
+    Goal same = h.executing();
+    REQUIRE(same.record_commit(StepId{1}));
+    REQUIRE(same.apply(GoalEvent::Pause));
+    REQUIRE(same.apply(GoalEvent::Resume));
+    CHECK(same.committed(StepId{1}));
+
+    // A different plan that reuses Step id 1 for other work starts with an empty checkpoint.
+    h.plan.steps[0].effects[0].payload = "different work";
+    REQUIRE(g.authorize(h.authorized()));
+    CHECK_FALSE(g.committed(StepId{1}));
+    CHECK(remaining_steps(h.plan, g) == std::vector<std::size_t>{0, 1, 2});
 }
