@@ -1,6 +1,7 @@
 // Two user programs that talk over an IPC endpoint (see syscall.hpp for the calls and the message
 // layout). The server (rdi = endpoint handle with Receive) answers Add requests (tag 0xadd, two
-// int64) with Sum replies (tag 0x5a, one int64) until it gets tag 0. The client (rdi = endpoint
+// int64) with Sum replies (tag 0x5a, one int64) until it gets tag 0, and exits 5 unless it received
+// exactly the client's two valid requests (so a rejected call that leaked through fails). The client (rdi = endpoint
 // handle with Send, rsi = console handle) first checks that it cannot receive on the endpoint, then
 // checks that calls with a missing (0) or read-only reply buffer fail with BadUserPointer and an
 // oversized message with TooLarge, all before anything reaches the server, then asks for 40 + 2,
@@ -15,6 +16,7 @@ asm(R"(
     .global aios_server_image_end
 aios_server_image_start:
     movq %rdi, %r12
+    xorl %r13d, %r13d
     subq $256, %rsp
 1:
     movl $3, %eax
@@ -23,6 +25,7 @@ aios_server_image_start:
     syscall
     testq %rax, %rax
     jnz 3f
+    incq %r13
     cmpq $0, (%rsp)
     je 2f
     movq 16(%rsp), %rax
@@ -43,6 +46,10 @@ aios_server_image_start:
     leaq 128(%rsp), %rdi
     syscall
     xorl %edi, %edi
+    cmpq $2, %r13
+    je 4f
+    movl $5, %edi
+4:
     xorl %eax, %eax
     syscall
 3:
