@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,8 @@ struct ContextQuery {
     core::Budget budget;                     ///< memory_bytes and tokens bound the view.
     /// Explicit relevance tags: Claims with these predicates rank first.
     std::vector<std::string> relevant_predicates;
+    /// When set (and the service has an Embedder), rank by similarity to this text next.
+    std::optional<std::string> semantic_text;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -45,7 +48,8 @@ enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
 ///
 /// `assemble` pulls copies of Claims from Knowledge and Memory under the requester's own
-/// capabilities, ranks them deterministically (relevance tags, then recency, then id), and keeps
+/// capabilities, ranks them deterministically (relevance tags, then similarity to the query text
+/// when an Embedder is present, then recency, then id), and keeps
 /// the ranked Claims that fit the byte and token budget. The bytes and tokens are charged to the
 /// Goal like CPU time. A view lives until `release` or until its Step ends.
 ///
@@ -56,6 +60,8 @@ class ContextService {
 public:
     ContextService(const KnowledgeService& knowledge, const MemoryService& memory)
         : knowledge_(&knowledge), memory_(&memory) {}
+    ContextService(const KnowledgeService& knowledge, const MemoryService& memory, const Embedder& embedder)
+        : knowledge_(&knowledge), memory_(&memory), embedder_(&embedder) {}
 
     /// Adds context.assemble and context.release.
     static bool register_contracts(core::ContractRegistry& registry);
@@ -85,6 +91,7 @@ private:
 
     const KnowledgeService* knowledge_;
     const MemoryService* memory_;
+    const Embedder* embedder_{nullptr};
     std::uint64_t next_view_{1};
     std::map<ViewId, Entry> views_;
     std::map<GoalId, ContextCost> charged_;
