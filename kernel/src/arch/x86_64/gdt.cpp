@@ -31,34 +31,44 @@ constexpr std::uint64_t kUserData = 0x00cff2000000ffff;
 constexpr std::uint64_t kUserCode = 0x00affa000000ffff;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-alignas(16) std::uint8_t g_ist_stacks[4][kIstStackSize];
-Tss g_tss{};
-alignas(8) std::uint64_t g_gdt[7] = {0, kKernelCode, kKernelData, kUserData, kUserCode, 0, 0};
+alignas(16) std::uint8_t g_ist_stacks[kMaxCpus][4][kIstStackSize];
+Tss g_tss[kMaxCpus]{};
+alignas(8) std::uint64_t g_gdt[kMaxCpus][7]{};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
-void set_tss_descriptor() noexcept {
-    const auto base = reinterpret_cast<std::uint64_t>(&g_tss);
+void set_tss_descriptor(std::uint64_t (&gdt)[7], const Tss& tss) noexcept {
+    const auto base = reinterpret_cast<std::uint64_t>(&tss);
     constexpr std::uint64_t limit = sizeof(Tss) - 1;
     constexpr std::uint64_t kAvailableTss64 = 0x89;  // present, DPL 0, type 9
-    g_gdt[5] = (limit & 0xFFFF) | ((base & 0xFFFFFF) << 16) | (kAvailableTss64 << 40) | (((limit >> 16) & 0xF) << 48) |
-               (((base >> 24) & 0xFF) << 56);
-    g_gdt[6] = base >> 32;
+    gdt[5] = (limit & 0xFFFF) | ((base & 0xFFFFFF) << 16) | (kAvailableTss64 << 40) | (((limit >> 16) & 0xF) << 48) |
+             (((base >> 24) & 0xFF) << 56);
+    gdt[6] = base >> 32;
 }
 
 }  // namespace
 
 void set_ring0_stack(std::uint64_t top) noexcept {
-    g_tss.rsp[0] = top;
+    g_tss[0].rsp[0] = top;
 }
 
-void load_gdt() noexcept {
-    for (std::size_t i = 0; i < 4; ++i) {
-        g_tss.ist[i] = reinterpret_cast<std::uint64_t>(&g_ist_stacks[i][kIstStackSize]);
+void load_gdt(std::uint32_t cpu) noexcept {
+    if (cpu >= kMaxCpus) {
+        return;
     }
-    g_tss.iomap_base = sizeof(Tss);  // no I/O permission bitmap
-    set_tss_descriptor();
+    Tss& tss = g_tss[cpu];
+    auto& gdt = g_gdt[cpu];
+    for (std::size_t i = 0; i < 4; ++i) {
+        tss.ist[i] = reinterpret_cast<std::uint64_t>(&g_ist_stacks[cpu][i][kIstStackSize]);
+    }
+    tss.iomap_base = sizeof(Tss);  // no I/O permission bitmap
+    gdt[0] = 0;
+    gdt[1] = kKernelCode;
+    gdt[2] = kKernelData;
+    gdt[3] = kUserData;
+    gdt[4] = kUserCode;
+    set_tss_descriptor(gdt, tss);
 
-    const DescriptorPointer gdtr{.limit = sizeof(g_gdt) - 1, .base = reinterpret_cast<std::uint64_t>(&g_gdt[0])};
+    const DescriptorPointer gdtr{.limit = sizeof(gdt) - 1, .base = reinterpret_cast<std::uint64_t>(&gdt[0])};
     asm volatile(
         "lgdt %[gdtr]\n\t"
         "pushq %[code]\n\t"

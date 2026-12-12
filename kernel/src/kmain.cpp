@@ -6,6 +6,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
@@ -98,6 +99,8 @@ bool run_ipc_domains() noexcept {
     constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 0};
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     auto& t = cap::tables();
+    const std::uint64_t free_before = aios::kernel::mm::frames().free_frames();
+    const std::size_t caps_before = t.used_slots();
     const auto all = cap::KRights::Send | cap::KRights::Receive | cap::KRights::Write | cap::KRights::Delegate;
     auto ep = t.create(cap::kBootRootSpace, kEndpoint, all);
     auto console = t.create(cap::kBootRootSpace, kConsole, all);
@@ -122,8 +125,16 @@ bool run_ipc_domains() noexcept {
         serial::write("AIOS kernel: IPC domains deadlocked\n");
         return false;
     }
+    // Checked before the roots go, since removing them would also remove what the domains held:
+    // only the two roots and the SchedContext may be left.
+    const bool clean = aios::kernel::mm::frames().free_frames() == free_before && t.used_slots() == caps_before + 3;
     (void)t.remove(cap::kBootRootSpace, *ep);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!clean) {
+        serial::write("AIOS kernel: finished domains kept frames or capabilities\n");
+        return false;
+    }
+    serial::write("AIOS kernel: finished domains returned every frame and capability\n");
     const auto s = aios::kernel::exit_of(2);
     const auto c = aios::kernel::exit_of(3);
     return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
@@ -360,6 +371,32 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     return report_pci(*tables);
 }
 
+// Releases the application processors and waits up to a second (in timer ticks) for each to report.
+bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace smp = aios::kernel::arch::smp;
+    namespace lapic = aios::kernel::arch::lapic;
+    const smp::StartReport report = smp::start_application_processors(info);
+    if (report.refused) {
+        serial::write("AIOS kernel: SMP: inconsistent MP response, application processors left parked\n");
+        return false;
+    }
+    const std::uint32_t expected = report.started + 1;
+    const std::uint64_t deadline = lapic::ticks() + 1000;
+    aios::kernel::arch::enable_interrupts();
+    while (smp::cpus_online() < expected && lapic::ticks() < deadline) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    const std::uint32_t online = smp::cpus_online();
+    serial::write("AIOS kernel: SMP: ");
+    serial::write_dec(online);
+    serial::write(" of ");
+    serial::write_dec(report.listed == 0 ? 1 : report.listed);
+    serial::write(" CPUs online\n");
+    return online == expected;
+}
+
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
     std::uint64_t total = 0;
     for (std::uint64_t i = 0; i < info.memmap_count; ++i) {
@@ -452,6 +489,10 @@ extern "C" [[noreturn]] void kmain() {
     }
     aios::kernel::arch::disable_interrupts();
     serial::write("AIOS kernel: 10 timer ticks observed\n");
+    if (!bring_up_cpus(info)) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
 
     if (!aios::kernel::cap::selftest()) {
         serial::write("AIOS kernel: capability tables self-check failed\n");

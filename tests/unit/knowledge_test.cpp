@@ -62,7 +62,7 @@ struct Harness {
         const std::string payload =
             promoted_as ? KnowledgeService::promote_payload(arg, *promoted_as) : KnowledgeService::payload_for(arg);
         const Effect e{op, kScope, payload, Reversibility::Reversible, arg_label, contract};
-        const StepSpec spec{StepId{1}, contract, {e}, Budget{1, 0, 0}};
+        const StepSpec spec{StepId{1}, contract.str(), {e}, Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty, approval);
     }
 
@@ -373,4 +373,53 @@ TEST_CASE("a promoted inference cannot contradict what Knowledge already holds")
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().code == KnowledgeError::Code::Contradiction);
     CHECK(r.error().conflict == ClaimId{1});
+}
+
+namespace {
+Claim fact(std::uint64_t id, std::uint64_t subject, std::string predicate, std::string object) {
+    Claim c = claim(id);
+    c.subject = ObjectId{subject};
+    c.predicate = std::move(predicate);
+    c.object = std::move(object);
+    return c;
+}
+}  // namespace
+
+TEST_CASE("a conjunctive query finds the subjects that match every pattern") {
+    Harness h;
+    h.assert_ok(fact(1, 10, "colour", "red"));
+    h.assert_ok(fact(2, 10, "size", "big"));
+    h.assert_ok(fact(3, 11, "colour", "red"));
+    h.assert_ok(fact(4, 11, "size", "small"));
+    h.assert_ok(fact(5, 12, "size", "big"));
+    const AsOf now{.valid_at = 10, .known_at = 10};
+
+    const std::vector<Pattern> red_and_big{{.predicate = "colour", .object = "red"},
+                                           {.predicate = "size", .object = "big"}};
+    auto both = h.knowledge.subjects_matching(caps(Rights::Read), kScope, red_and_big, now);
+    REQUIRE(both.has_value());
+    CHECK(*both == std::vector<ObjectId>{ObjectId{10}});
+
+    const std::vector<Pattern> red{{.predicate = "colour", .object = "red"}};
+    CHECK(*h.knowledge.subjects_matching(caps(Rights::Read), kScope, red, now) ==
+          std::vector<ObjectId>{ObjectId{10}, ObjectId{11}});
+
+    // No patterns match nothing (rather than every subject); no capability, no answer.
+    CHECK(h.knowledge.subjects_matching(caps(Rights::Read), kScope, {}, now)->empty());
+    CHECK(h.knowledge.subjects_matching(caps(Rights::Write), kScope, red, now).error().code ==
+          KnowledgeError::Code::MissingCapability);
+}
+
+TEST_CASE("a conjunctive query is as of a time: a retracted fact stops matching from then on") {
+    Harness h;
+    h.assert_ok(fact(1, 10, "colour", "red"));
+    h.assert_ok(fact(2, 10, "size", "big"));
+    auto auth = h.authorize("knowledge.retract", Operation::Write, ClaimId{2}, kTrusted, caps(Rights::Write));
+    REQUIRE(auth.has_value());
+    REQUIRE(h.knowledge.retract(*auth, ClaimId{2}, ClaimId{3}, 20).has_value());
+
+    const std::vector<Pattern> red_and_big{{.predicate = "colour", .object = "red"},
+                                           {.predicate = "size", .object = "big"}};
+    CHECK(h.knowledge.subjects_matching(caps(Rights::Read), kScope, red_and_big, AsOf{10, 10})->size() == 1);
+    CHECK(h.knowledge.subjects_matching(caps(Rights::Read), kScope, red_and_big, AsOf{30, 30})->empty());
 }

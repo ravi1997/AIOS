@@ -108,7 +108,7 @@ struct World {
                                                      std::string payload, Label label, Rights r,
                                                      std::optional<UserApproval> approval = std::nullopt) {
         const StepSpec spec{StepId{50},
-                            contract,
+                            contract.str(),
                             {Effect{op, target, std::move(payload), Reversibility::Reversible, label, contract}},
                             Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, one(target, r), kPlenty,

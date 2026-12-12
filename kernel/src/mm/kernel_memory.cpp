@@ -151,6 +151,12 @@ std::expected<AddressSpace, MmError> new_user_space() noexcept {
     return AddressSpace{created->root()};
 }
 
+void destroy_user_space(AddressSpace space) noexcept {
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    mapper.release_lower_half([](PhysAddr p) { (void)g_frames->free(p); });
+    (void)g_frames->free(space.root);
+}
+
 const std::byte* firmware_bytes(std::uint64_t phys, std::uint64_t size) noexcept {
     if (g_boot == nullptr || size == 0 || phys > UINT64_MAX - size) {
         return nullptr;

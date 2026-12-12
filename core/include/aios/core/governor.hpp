@@ -96,7 +96,7 @@ struct Denial {
 /// covers them (4). Every decision is audited, one AuditRecord per effect.
 /// If the audit log is exhausted, the Governor fails closed: it denies everything except
 /// Steps made only of ReadLocal effects.
-/// TODO(roadmap M1.5c): authorising a Plan still flattens it into a heap-allocated Step.
+/// TODO(roadmap M1.5c2): authorising a Plan still flattens it into a heap-allocated Step.
 class Governor {
 public:
     Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
@@ -111,7 +111,7 @@ public:
     /// The approved Step is copied into `Authorized`, never moved: a moved vector would keep
     /// the proposer's references to its effects alive, letting it swap a payload after approval.
     /// That copy is the only allocation on this path when the audit log has room reserved.
-    /// TODO(roadmap M1.5c): fixed-capacity, inline StepSpec so the private copy needs no heap.
+    /// TODO(roadmap M1.5c2): fixed-capacity, inline StepSpec so the private copy needs no heap.
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
