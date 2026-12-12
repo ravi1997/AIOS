@@ -21,7 +21,8 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: booted by Limine" "AIOS kernel: hhdm offset 0x" "AIOS kernel: usable memory" \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
   "AIOS kernel: paging on, kernel page tables at 0x" "AIOS kernel: frame allocator self-check ok" \
-  "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" "AIOS kernel: ready"
+  "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" \
+  "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
