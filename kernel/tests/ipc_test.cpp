@@ -1,0 +1,183 @@
+#include "aios/kernel/ipc/ipc.hpp"
+
+#include <algorithm>
+#include <cstdint>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+using namespace aios::kernel::ipc;
+
+namespace {
+
+using Engine = Ipc<8, 4>;  // 8 threads, 4 endpoints
+constexpr ThreadId kClient = 1;
+constexpr ThreadId kServer = 2;
+constexpr ThreadId kOther = 3;
+constexpr EndpointId kEp = 0;
+
+struct Add {
+    std::int64_t a;
+    std::int64_t b;
+};
+struct Sum {
+    std::int64_t value;
+};
+constexpr std::uint64_t kAddTag = 0xadd;
+constexpr std::uint64_t kSumTag = 0x5a;
+
+Engine started(std::initializer_list<ThreadId> threads) {
+    Engine e;
+    for (ThreadId t : threads) {
+        REQUIRE(e.start(t).has_value());
+    }
+    return e;
+}
+
+}  // namespace
+
+TEST_CASE("typed messages round-trip and refuse the wrong tag or type size") {
+    const Message m = Message::of(kAddTag, Add{.a = 40, .b = 2});
+    CHECK(m.tag == kAddTag);
+    CHECK(m.length == sizeof(Add));
+    CHECK(m.as<Add>(kAddTag).value().b == 2);
+    CHECK_FALSE(m.as<Add>(kSumTag).has_value());
+    CHECK_FALSE(m.as<Sum>(kAddTag).has_value());
+}
+
+TEST_CASE("started threads run in FIFO order") {
+    Engine e = started({kClient, kServer, kOther});
+    CHECK(e.pick_next() == kClient);
+    CHECK(e.pick_next() == kServer);
+    CHECK(e.pick_next() == kOther);
+    CHECK(e.pick_next() == kNoThread);
+}
+
+TEST_CASE("a receiver waiting first gets the message; the sender does not block") {
+    Engine e = started({kClient, kServer});
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
+    CHECK(e.state(kServer) == ThreadState::RecvBlocked);
+    CHECK(e.send(kClient, kEp, Message::of(kAddTag, Add{1, 2})).value() == Outcome::Continue);
+    CHECK(e.state(kServer) == ThreadState::Ready);
+    CHECK(e.inbox(kServer).as<Add>(kAddTag).value().a == 1);
+    CHECK(e.inbox(kServer).sender == kClient);
+}
+
+TEST_CASE("a sender waiting first blocks until a receiver takes the message") {
+    Engine e = started({kClient, kServer});
+    (void)e.pick_next();
+    (void)e.pick_next();
+    CHECK(e.send(kClient, kEp, Message::of(kAddTag, Add{5, 6})).value() == Outcome::Blocked);
+    CHECK(e.state(kClient) == ThreadState::SendBlocked);
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Continue);
+    CHECK(e.inbox(kServer).as<Add>(kAddTag).value().b == 6);
+    CHECK(e.state(kClient) == ThreadState::Ready);
+    CHECK(e.pick_next() == kClient);
+}
+
+TEST_CASE("call blocks for the reply, and reply wakes exactly the caller") {
+    Engine e = started({kClient, kServer});
+    (void)e.pick_next();
+    (void)e.pick_next();
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
+    CHECK(e.call(kClient, kEp, Message::of(kAddTag, Add{40, 2})).value() == Outcome::Blocked);
+    CHECK(e.state(kClient) == ThreadState::ReplyBlocked);
+    CHECK(e.pick_next() == kServer);
+    const Add req = e.inbox(kServer).as<Add>(kAddTag).value();
+    CHECK(e.reply(kServer, Message::of(kSumTag, Sum{req.a + req.b})).has_value());
+    CHECK(e.state(kClient) == ThreadState::Ready);
+    CHECK(e.inbox(kClient).as<Sum>(kSumTag).value().value == 42);
+    CHECK(e.reply(kServer, Message::of(kSumTag, Sum{0})).error() == IpcError::NoCaller);
+}
+
+TEST_CASE("a call that finds no receiver queues, then waits for the reply") {
+    Engine e = started({kClient, kServer});
+    (void)e.pick_next();
+    (void)e.pick_next();
+    CHECK(e.call(kClient, kEp, Message::of(kAddTag, Add{1, 1})).value() == Outcome::Blocked);
+    CHECK(e.state(kClient) == ThreadState::SendBlocked);
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Continue);
+    CHECK(e.state(kClient) == ThreadState::ReplyBlocked);
+    CHECK(e.reply(kServer, Message::of(kSumTag, Sum{2})).has_value());
+    CHECK(e.inbox(kClient).as<Sum>(kSumTag).value().value == 2);
+}
+
+TEST_CASE("queued senders are served in arrival order") {
+    Engine e = started({kClient, kServer, kOther});
+    for (int i = 0; i < 3; ++i) {
+        (void)e.pick_next();
+    }
+    (void)e.send(kClient, kEp, Message::of(kAddTag, Add{1, 0}));
+    (void)e.send(kOther, kEp, Message::of(kAddTag, Add{2, 0}));
+    (void)e.recv(kServer, kEp);
+    CHECK(e.inbox(kServer).sender == kClient);
+    (void)e.recv(kServer, kEp);
+    CHECK(e.inbox(kServer).sender == kOther);
+}
+
+TEST_CASE("blocked or unknown threads cannot issue IPC, and bad endpoints are refused") {
+    Engine e = started({kClient, kServer});
+    (void)e.recv(kServer, kEp);
+    CHECK(e.send(kServer, kEp, Message{}).error() == IpcError::NotRunnable);
+    CHECK(e.send(7, kEp, Message{}).error() == IpcError::NotRunnable);
+    CHECK(e.send(kClient, 9, Message{}).error() == IpcError::InvalidEndpoint);
+    CHECK(e.send(99, kEp, Message{}).error() == IpcError::InvalidThread);
+}
+
+TEST_CASE("when a server dies, its caller wakes with PeerDied and its queues are cleaned") {
+    Engine e = started({kClient, kServer, kOther});
+    for (int i = 0; i < 3; ++i) {
+        (void)e.pick_next();
+    }
+    (void)e.recv(kServer, kEp);
+    (void)e.call(kClient, kEp, Message::of(kAddTag, Add{1, 1}));
+    (void)e.pick_next();  // server runs
+    e.exit(kServer);
+    CHECK(e.state(kServer) == ThreadState::Dead);
+    CHECK(e.state(kClient) == ThreadState::Ready);
+    CHECK(e.result(kClient) == IpcError::PeerDied);
+
+    (void)e.send(kOther, kEp, Message{});  // other queues on the endpoint, then dies
+    e.exit(kOther);
+    CHECK(e.recv(kClient, kEp).value() == Outcome::Blocked);  // nobody left to receive from
+}
+
+TEST_CASE("messages are copied: changing the original after send does not change the delivery") {
+    Engine e = started({kClient, kServer});
+    (void)e.recv(kServer, kEp);
+    Message m = Message::of(kAddTag, Add{7, 7});
+    (void)e.send(kClient, kEp, m);
+    m = Message::of(kAddTag, Add{0, 0});
+    CHECK(e.inbox(kServer).as<Add>(kAddTag).value().a == 7);
+}
+
+TEST_CASE("a server must reply before it receives again") {
+    Engine e = started({kClient, kServer});
+    (void)e.recv(kServer, kEp);
+    (void)e.call(kClient, kEp, Message::of(kAddTag, Add{1, 1}));
+    CHECK(e.recv(kServer, kEp).error() == IpcError::ReplyPending);
+    CHECK(e.reply(kServer, Message{}).has_value());
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
+}
+
+namespace {
+struct RecordingQueue {
+    static inline std::vector<int> shared;  // +t on push, -t-1 on remove
+    void push(ThreadId t) { shared.push_back(static_cast<int>(t)); }
+    void remove(ThreadId t) { shared.push_back(-static_cast<int>(t) - 1); }
+    [[nodiscard]] bool empty() const { return true; }
+    ThreadId pop() { return kNoThread; }
+};
+}  // namespace
+
+TEST_CASE("a pluggable ready queue sees every wake-up and block") {
+    RecordingQueue::shared.clear();
+    Ipc<4, 1, RecordingQueue> e;
+    REQUIRE(e.start(1).has_value());
+    REQUIRE(e.start(2).has_value());
+    (void)e.recv(2, 0);
+    (void)e.send(1, 0, Message{});
+    // start pushes; recv removes 2; send wakes 2.
+    CHECK(std::find(RecordingQueue::shared.begin(), RecordingQueue::shared.end(), -3) != RecordingQueue::shared.end());
+    CHECK(RecordingQueue::shared.back() == 2);
+}

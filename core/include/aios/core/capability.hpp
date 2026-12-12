@@ -48,12 +48,15 @@ struct Cap {
     CapId id;
     ObjectId target;
     Rights rights{Rights::None};
-    PrincipalId delegated_by;
+    PrincipalId delegated_by;  ///< The principal at the root of the delegation chain.
+    PrincipalId holder;        ///< Who acts with it: the root, or the domain it was derived for.
     // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes)
 
     constexpr Cap() = default;
     constexpr Cap(CapId id_, ObjectId target_, Rights rights_, PrincipalId delegated_by_) noexcept
-        : id(id_), target(target_), rights(rights_), delegated_by(delegated_by_) {}
+        : Cap(id_, target_, rights_, delegated_by_, delegated_by_) {}
+    constexpr Cap(CapId id_, ObjectId target_, Rights rights_, PrincipalId delegated_by_, PrincipalId holder_) noexcept
+        : id(id_), target(target_), rights(rights_), delegated_by(delegated_by_), holder(holder_) {}
 
     bool operator==(const Cap&) const = default;
 
@@ -71,6 +74,9 @@ public:
     static constexpr std::size_t kCapacity = 32;
 
     constexpr CapSet() = default;
+    /// A set held by `domain`. The Governor names the domain in the audit when no capability in
+    /// the set is vouched for by the CapTable (an empty set, or only counterfeits).
+    explicit constexpr CapSet(PrincipalId domain) noexcept : domain_(domain) {}
 
     /// Adds a capability. Returns false (and changes nothing) when the set is full.
     constexpr bool add(const Cap& cap) noexcept {
@@ -90,8 +96,10 @@ public:
     [[nodiscard]] constexpr std::span<const Cap> caps() const noexcept { return {caps_.data(), size_}; }
     [[nodiscard]] constexpr std::size_t size() const noexcept { return size_; }
     [[nodiscard]] constexpr bool full() const noexcept { return size_ == kCapacity; }
+    [[nodiscard]] constexpr PrincipalId domain() const noexcept { return domain_; }
 
 private:
+    PrincipalId domain_{};  // the boot root unless given
     std::array<Cap, kCapacity> caps_{};
     std::size_t size_{0};
 };

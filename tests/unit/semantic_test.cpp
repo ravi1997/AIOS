@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include "../support/fixtures.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/services/context.hpp"
 #include "aios/services/knowledge.hpp"
@@ -51,7 +52,7 @@ struct Harness {
     AuditLog audit;
     Governor gov{Policy{}, contracts, table(), audit};
     KnowledgeService knowledge{gov, table(), embedder};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
     ContextService context{knowledge, memory, embedder};
 
     Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }

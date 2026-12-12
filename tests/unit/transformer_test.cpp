@@ -98,4 +98,11 @@ TEST_CASE("bad configurations and inputs are rejected") {
     CHECK_THROWS_AS((void)model.forward(std::span<const std::uint32_t>{}), std::invalid_argument);
     const std::array<std::uint32_t, 2> prompt{1, 2};
     CHECK(model.generate(prompt, 100).size() == kConfig.max_seq);  // stops at the context limit
+    // generate validates the prompt whether or not any decoding step runs.
+    CHECK_THROWS_AS((void)model.generate(too_long, 1), std::invalid_argument);
+    CHECK_THROWS_AS((void)model.generate(bad_token, 0), std::invalid_argument);
+    CHECK_THROWS_AS((void)model.generate(std::span<const std::uint32_t>{}, 0), std::invalid_argument);
+    std::vector<std::uint32_t> full_with_bad(kConfig.max_seq, 0);
+    full_with_bad.back() = 32;
+    CHECK_THROWS_AS((void)model.generate(full_with_bad, 3), std::invalid_argument);
 }

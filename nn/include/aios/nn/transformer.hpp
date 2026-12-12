@@ -64,6 +64,7 @@ public:
     [[nodiscard]] Tensor forward(std::span<const std::uint32_t> tokens) const;
 
     /// Greedy decoding: appends the arg-max token (lowest id on ties) n times or until max_seq tokens.
+    /// The prompt must satisfy forward()'s rules (checked up front, even for n == 0).
     /// Recomputes the whole prefix each step; the KV cache (M5.17) must reproduce it bit for bit.
     [[nodiscard]] std::vector<std::uint32_t> generate(std::span<const std::uint32_t> prompt, std::size_t n) const;
 
@@ -83,6 +84,9 @@ public:
     [[nodiscard]] const TransformerConfig& config() const noexcept { return config_; }
 
 private:
+    /// Throws std::invalid_argument unless 1 <= tokens.size() <= max_seq and every token < vocab.
+    void check_tokens(std::span<const std::uint32_t> tokens) const;
+
     TransformerConfig config_;
     Tensor tok_emb_{Shape{}};  ///< [vocab, d_model]
     Tensor pos_emb_{Shape{}};  ///< [max_seq, d_model]

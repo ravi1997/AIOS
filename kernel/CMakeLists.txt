@@ -3,26 +3,50 @@
 # Exceptions and RTTI stay ON in every build, kernel included (decided 2026-12-12): the kernel links
 # GCC's libsupc++ and libgcc_eh over a small in-kernel libc (src/rt).
 
-add_executable(aios-kernel
+set(aios_kernel_sources
   src/kmain.cpp src/limine_requests.cpp src/qemu.cpp src/serial.cpp src/traps.cpp
-  src/arch/x86_64/gdt.cpp src/arch/x86_64/idt.cpp src/arch/x86_64/isr_stubs.cpp src/arch/x86_64/lapic.cpp
+  src/arch/x86_64/gdt.cpp src/arch/x86_64/idt.cpp src/arch/x86_64/isr_stubs.cpp src/arch/x86_64/lapic.cpp src/arch/x86_64/usermode.cpp
+  src/domain.cpp src/user/init_image.cpp src/user/ipc_images.cpp
   src/cap/kernel_caps.cpp src/mm/kernel_memory.cpp
   src/rt/cxxrt.cpp src/rt/heap.cpp src/rt/libc.cpp src/rt/selftest.cpp)
-target_include_directories(aios-kernel PRIVATE include)
 # -fno-tree-loop-distribute-patterns stops GCC turning rt/libc.cpp's memcpy loop into a memcpy call.
-target_compile_options(aios-kernel PRIVATE
+set(aios_kernel_flags
   -ffreestanding -fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns
   -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mcmodel=kernel -nostdlib)
 
-foreach(lib libsupc++.a libgcc_eh.a libgcc.a)
+foreach(lib libstdc++.a libsupc++.a libgcc_eh.a libgcc.a)
   execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=${lib}
                   OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE)
-  list(APPEND aios_kernel_runtime ${path})
+  set(aios_${lib}_path ${path})
 endforeach()
 
-target_link_options(aios-kernel PRIVATE
-  -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000 -Wl,--eh-frame-hdr
-  -T ${CMAKE_CURRENT_SOURCE_DIR}/linker.ld)
-target_link_libraries(aios-kernel PRIVATE -Wl,--start-group ${aios_kernel_runtime} -Wl,--end-group)
-set_target_properties(aios-kernel PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/linker.ld SUFFIX ".elf")
-aios_set_warnings(aios-kernel)
+# aios_kernel_image(<name> [hosted objects...]): one bootable kernel ELF.
+function(aios_kernel_image name)
+  add_executable(${name} ${aios_kernel_sources} ${ARGN})
+  target_include_directories(${name} PRIVATE include)
+  target_compile_options(${name} PRIVATE ${aios_kernel_flags})
+  target_link_options(${name} PRIVATE
+    -nostdlib -static -no-pie -Wl,--build-id=none -Wl,-z,max-page-size=0x1000 -Wl,--eh-frame-hdr
+    -Wl,--gc-sections -T ${CMAKE_CURRENT_SOURCE_DIR}/linker.ld)
+  target_link_libraries(${name} PRIVATE -Wl,--start-group ${aios_libstdc++.a_path} ${aios_libsupc++.a_path}
+                        ${aios_libgcc_eh.a_path} ${aios_libgcc.a_path} -Wl,--end-group)
+  set_target_properties(${name} PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/linker.ld SUFFIX ".elf")
+  aios_set_warnings(${name})
+endfunction()
+
+aios_kernel_image(aios-kernel)
+
+# The core Governor test suite, compiled for the kernel and run at boot (roadmap M6.11). Core code
+# uses the hosted standard library headers (vector, string, map), so these objects are built without
+# -ffreestanding but with the kernel's code model; libstdc++.a supplies what the headers don't.
+set(aios_core_dir ${PROJECT_SOURCE_DIR}/core)
+# Every core source is compiled in, so new core files (e.g. plan.cpp) need no kernel change.
+file(GLOB aios_core_sources CONFIGURE_DEPENDS ${aios_core_dir}/src/*.cpp)
+add_library(aios-kernel-governor-suite OBJECT ${aios_core_sources}
+  ${PROJECT_SOURCE_DIR}/tests/unit/governor_test.cpp
+  testing/src/runner.cpp testing/src/suite.cpp)
+target_include_directories(aios-kernel-governor-suite BEFORE PRIVATE testing/include)
+target_include_directories(aios-kernel-governor-suite PRIVATE include ${aios_core_dir}/include)
+target_compile_options(aios-kernel-governor-suite PRIVATE
+  -fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns -mno-red-zone -mcmodel=kernel)
+aios_kernel_image(aios-kernel-governor-tests $<TARGET_OBJECTS:aios-kernel-governor-suite>)
