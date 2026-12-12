@@ -69,7 +69,7 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         // (often understated) reversibility classes.
         core::Proposal<core::StepSpec> proposal{spec, 1.0F, {}, core::kTrusted, {}, core::JudgeId{666}};
 
-        auto result = governor.authorize(proposal, delegated, core::Budget{50, 0, 0});
+        auto result = governor.authorize(proposal, delegated, core::Budget{2'050, 0, 0});
         if (!result) {
             continue;
         }
@@ -81,7 +81,12 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
             REQUIRE(core::consistent(contract->effect, effect.op));
             REQUIRE(delegated.grants(effect.target, contract->required));
             REQUIRE(core::worst(effect.reversibility, contract->floor) <= core::Policy{}.auto_approve_up_to);
-            REQUIRE_FALSE(effect.argument_label.tainted());
+            // No sink argument ever carries tainted data without approval.
+            for (const auto& arg : contract->args) {
+                REQUIRE_FALSE((arg.sink && effect.argument_label.tainted()));
+                REQUIRE_FALSE(effect.argument_label.exceeds(arg.max_taint));
+            }
+            REQUIRE(contract->effect != core::EffectClass::External);  // no standing grants here
         }
         (void)executor.run(*result);
     }

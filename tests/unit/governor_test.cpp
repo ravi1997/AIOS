@@ -94,15 +94,25 @@ TEST_CASE("high model confidence never skips approval") {
     CHECK_FALSE(gov.authorize(p, caps(Rights::Send), kPlenty).has_value());
 }
 
-TEST_CASE("tainted arguments or evidence require approval even for reversible effects") {
+TEST_CASE("tainted arguments or evidence reaching a sink require approval") {
     AuditLog log;
-    Governor gov{Policy{}, kContracts, log};
+    Policy policy;
+    policy.auto_approve_up_to = Reversibility::Irreversible;  // only taint can stop these
+    Governor gov{policy, kContracts, log};
+    policy.standing_grants.push_back(StandingGrant{"mail.send", {"payload"}});
+    Governor granted{policy, kContracts, log};
+    CHECK(granted.authorize(propose(Operation::Send, Reversibility::Irreversible), caps(Rights::Send), kPlenty)
+              .has_value());
     CHECK_FALSE(
-        gov.authorize(propose(Operation::Write, Reversibility::Reversible, kUntrusted), caps(Rights::Write), kPlenty)
+        granted
+            .authorize(propose(Operation::Send, Reversibility::Irreversible, kUntrusted), caps(Rights::Send), kPlenty)
             .has_value());
-    CHECK_FALSE(gov.authorize(propose(Operation::Write, Reversibility::Reversible, kTrusted, kUntrusted),
-                              caps(Rights::Write), kPlenty)
+    CHECK_FALSE(granted
+                    .authorize(propose(Operation::Send, Reversibility::Irreversible, kTrusted, kUntrusted),
+                               caps(Rights::Send), kPlenty)
                     .has_value());
+    CHECK_FALSE(
+        gov.authorize(propose(Operation::Send, Reversibility::Irreversible), caps(Rights::Send), kPlenty).has_value());
 }
 
 TEST_CASE("a proposal cannot understate how reversible an effect is") {

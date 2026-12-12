@@ -30,6 +30,10 @@ aios_add_test(unit_tests
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
+  unit/governor_rules_test.cpp)
+
+# Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
+aios_add_test(nn_tests
   unit/tensor_test.cpp)
 
 aios_add_test(experiments
