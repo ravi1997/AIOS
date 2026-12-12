@@ -1,8 +1,10 @@
 #include "aios/nn/gguf.hpp"
 
 #include <array>
+#include <bit>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -143,14 +145,73 @@ TEST_CASE("duplicate keys, unknown value types and out-of-range tensors are refu
     CHECK(parse_gguf(t.out).error() == GgufError::TensorOutOfRange);
 }
 
-TEST_CASE("only F32 tensors are read; other types are reported, not guessed") {
+TEST_CASE("F16 tensors convert exactly, including subnormals, infinities and NaN") {
+    CHECK(f16_to_f32(0x3C00) == 1.0F);
+    CHECK(f16_to_f32(0xC000) == -2.0F);
+    CHECK(f16_to_f32(0x7BFF) == 65504.0F);
+    CHECK(f16_to_f32(0x0001) == 0x1p-24F);                                   // smallest subnormal
+    CHECK(f16_to_f32(0x03FF) == 0x3FFp-24F);                                 // largest subnormal
+    CHECK(std::bit_cast<std::uint32_t>(f16_to_f32(0x8000)) == 0x80000000U);  // -0 keeps its sign
+    CHECK(f16_to_f32(0x7C00) == std::numeric_limits<float>::infinity());
+    CHECK(std::bit_cast<std::uint32_t>(f16_to_f32(0x7E01)) == 0x7FC02000U);  // NaN payload carried over
+
     Writer w;
     w.num(kMagic).num<std::uint32_t>(3).num<std::uint64_t>(1).num<std::uint64_t>(0);
     w.str("h").num<std::uint32_t>(1).num<std::uint64_t>(2).num<std::uint32_t>(1).num<std::uint64_t>(0);  // F16
     w.pad_to(32);
-    w.num<std::uint16_t>(0).num<std::uint16_t>(0);
+    w.num<std::uint16_t>(0x3C00).num<std::uint16_t>(0xC000);
     auto f = parse_gguf(w.out);
     REQUIRE(f.has_value());
     CHECK(f->tensors.front().type == GgmlType::F16);
-    CHECK(read_f32_tensor(*f, w.out, "h").error() == GgufError::UnsupportedTensorType);
+    auto h = read_f32_tensor(*f, w.out, "h");
+    REQUIRE(h.has_value());
+    CHECK(h->data()[0] == 1.0F);
+    CHECK(h->data()[1] == -2.0F);
+}
+
+TEST_CASE("Q8_0 and Q4_0 blocks dequantise exactly") {
+    Writer w;
+    w.num(kMagic).num<std::uint32_t>(3).num<std::uint64_t>(2).num<std::uint64_t>(0);
+    w.str("q8").num<std::uint32_t>(1).num<std::uint64_t>(32).num<std::uint32_t>(8).num<std::uint64_t>(0);
+    w.str("q4").num<std::uint32_t>(1).num<std::uint64_t>(32).num<std::uint32_t>(2).num<std::uint64_t>(64);
+    w.pad_to(32);
+    w.num<std::uint16_t>(0x3800);  // d = 0.5
+    for (int i = 0; i < 32; ++i) {
+        w.num(static_cast<std::int8_t>(i - 16));
+    }
+    w.pad_to(32);
+    w.num<std::uint16_t>(0x4000);  // d = 2
+    for (int i = 0; i < 16; ++i) {
+        w.num(static_cast<std::uint8_t>((15 - i) << 4U | i));  // low nibble -> element i, high -> i + 16
+    }
+    auto f = parse_gguf(w.out);
+    REQUIRE(f.has_value());
+    CHECK(f->tensors[0].bytes == 34);
+    CHECK(f->tensors[1].bytes == 18);
+
+    auto q8 = read_f32_tensor(*f, w.out, "q8");
+    REQUIRE(q8.has_value());
+    CHECK(q8->data()[0] == -8.0F);
+    CHECK(q8->data()[31] == 7.5F);
+
+    auto q4 = read_f32_tensor(*f, w.out, "q4");
+    REQUIRE(q4.has_value());
+    CHECK(q4->data()[0] == -16.0F);   // (0 - 8) * 2
+    CHECK(q4->data()[15] == 14.0F);   // (15 - 8) * 2
+    CHECK(q4->data()[16] == 14.0F);   // high nibble of byte 0 is 15
+    CHECK(q4->data()[31] == -16.0F);  // high nibble of byte 15 is 0
+}
+
+TEST_CASE("block types need whole blocks along the fastest dimension; unknown types are refused") {
+    Writer w;
+    w.num(kMagic).num<std::uint32_t>(3).num<std::uint64_t>(1).num<std::uint64_t>(0);
+    w.str("q").num<std::uint32_t>(1).num<std::uint64_t>(31).num<std::uint32_t>(8).num<std::uint64_t>(0);
+    w.pad_to(32);
+    CHECK(parse_gguf(w.out).error() == GgufError::BadTensorShape);
+
+    Writer u;
+    u.num(kMagic).num<std::uint32_t>(3).num<std::uint64_t>(1).num<std::uint64_t>(0);
+    u.str("q").num<std::uint32_t>(1).num<std::uint64_t>(32).num<std::uint32_t>(12).num<std::uint64_t>(0);  // Q4_K
+    u.pad_to(32);
+    CHECK(parse_gguf(u.out).error() == GgufError::UnsupportedTensorType);
 }
