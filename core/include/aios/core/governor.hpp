@@ -30,14 +30,19 @@ public:
     [[nodiscard]] const T& value() const noexcept { return value_; }
     [[nodiscard]] const CapSet& caps() const noexcept { return caps_; }
     [[nodiscard]] AuditId audit() const noexcept { return audit_; }
+    /// The domain the Governor attributed the decision to, fixed at authorisation so later
+    /// aborts are audited under it even after the capabilities' slots are reused (M1.8).
+    [[nodiscard]] PrincipalId actor() const noexcept { return actor_; }
 
 private:
     friend class Governor;
-    Authorized(T value, const CapSet& caps, AuditId audit) : value_(std::move(value)), caps_(caps), audit_(audit) {}
+    Authorized(T value, const CapSet& caps, AuditId audit, PrincipalId actor)
+        : value_(std::move(value)), caps_(caps), audit_(audit), actor_(actor) {}
 
     T value_;
     CapSet caps_;
     AuditId audit_;
+    PrincipalId actor_;
 };
 
 /// A user's standing permission for one contract over an exact set of argument values,
