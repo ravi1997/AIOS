@@ -70,7 +70,36 @@ enum class IpcError : std::uint8_t {
     PeerDied,
 };
 
-template <std::size_t MaxThreads, std::size_t MaxEndpoints>
+/// FIFO of thread ids with O(n) removal; n is small and bounded. Also the default ready queue.
+template <std::size_t Capacity>
+struct FifoQueue {
+    std::array<ThreadId, Capacity> ids{};
+    std::size_t size = 0;
+
+    [[nodiscard]] bool empty() const noexcept { return size == 0; }
+    void push(ThreadId t) noexcept { ids[size++] = t; }
+    ThreadId pop() noexcept {
+        const ThreadId t = ids[0];
+        for (std::size_t i = 1; i < size; ++i) {
+            ids[i - 1] = ids[i];
+        }
+        --size;
+        return t;
+    }
+    void remove(ThreadId t) noexcept {
+        std::size_t out = 0;
+        for (std::size_t i = 0; i < size; ++i) {
+            if (ids[i] != t) {
+                ids[out++] = ids[i];
+            }
+        }
+        size = out;
+    }
+};
+
+/// `ReadyQueue` receives every wake-up (push) and block (remove); the kernel plugs its scheduler in
+/// here, tests use the FIFO default. pick_next() pops from it.
+template <std::size_t MaxThreads, std::size_t MaxEndpoints, class ReadyQueue = FifoQueue<MaxThreads>>
 class Ipc {
 public:
     /// Makes an inactive thread ready.
@@ -175,32 +204,6 @@ public:
     [[nodiscard]] IpcError result(ThreadId t) const noexcept { return threads_[t].result; }
 
 private:
-    /// FIFO of thread ids with O(n) removal; n is small and bounded.
-    struct Queue {
-        std::array<ThreadId, MaxThreads> ids{};
-        std::size_t size = 0;
-
-        [[nodiscard]] bool empty() const noexcept { return size == 0; }
-        void push(ThreadId t) noexcept { ids[size++] = t; }
-        ThreadId pop() noexcept {
-            const ThreadId t = ids[0];
-            for (std::size_t i = 1; i < size; ++i) {
-                ids[i - 1] = ids[i];
-            }
-            --size;
-            return t;
-        }
-        void remove(ThreadId t) noexcept {
-            std::size_t out = 0;
-            for (std::size_t i = 0; i < size; ++i) {
-                if (ids[i] != t) {
-                    ids[out++] = ids[i];
-                }
-            }
-            size = out;
-        }
-    };
-
     struct Thread {
         ThreadState state = ThreadState::Inactive;
         bool is_call = false;
@@ -212,8 +215,8 @@ private:
     };
 
     struct Endpoint {
-        Queue senders;
-        Queue receivers;
+        FifoQueue<MaxThreads> senders;
+        FifoQueue<MaxThreads> receivers;
     };
 
     [[nodiscard]] IpcError check(ThreadId t, EndpointId ep) const noexcept {
@@ -288,7 +291,7 @@ private:
 
     std::array<Thread, MaxThreads> threads_{};
     std::array<Endpoint, MaxEndpoints> endpoints_{};
-    Queue ready_;
+    ReadyQueue ready_;
 };
 
 }  // namespace aios::kernel::ipc

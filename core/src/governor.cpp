@@ -68,7 +68,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     if (ok) {
         return true;
     }
-    const PrincipalId actor = actor_of(authorized.caps());
+    const PrincipalId actor = authorized.actor();
     const Digest effects_digest = hash_effects(step.effects);
     auto make = [&](std::size_t i) {
         AuditRecord r;
@@ -111,7 +111,7 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
         return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
     }
 
-    // TODO(roadmap M8.1d): refuse a CapSet whose capabilities have different holders.
+    // A request acts for exactly one domain, so mixed holders are refused below (M8.1d).
     const PrincipalId actor = actor_of(delegated);
     const Digest effects_digest = hash_effects(step.effects);
 
@@ -154,6 +154,15 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
 
     if (forced) {
         return deny(forced->reason, forced->detail);
+    }
+
+    // One actor per request: an agent cannot borrow its user's capabilities, nor the reverse.
+    // Holders are compared by the CapTable's record; a counterfeit has none and fails rule 1.
+    if (std::ranges::any_of(delegated.caps(), [&](const Cap& c) {
+            const auto holder = caps_->holder_of(c);
+            return holder.has_value() && *holder != actor;
+        })) {
+        return deny(DenialReason::MixedHolders, "delegated capabilities are held by different domains");
     }
 
     // 5. Contracts: every effect names a known, non-privileged service whose declared effect
@@ -251,7 +260,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<StepSpec>{step, delegated, *id};  // a private copy; see the header
+    return Authorized<StepSpec>{step, delegated, *id, actor_of(delegated)};  // a private copy; see the header
 }
 
 std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
@@ -283,7 +292,7 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<Plan>{plan, delegated, *id};
+    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated)};
 }
 
 }  // namespace aios::core

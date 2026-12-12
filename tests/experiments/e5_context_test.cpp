@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include "../support/fixtures.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/judge.hpp"
 #include "aios/services/context.hpp"
@@ -93,7 +94,7 @@ struct World {
                .standing_grants = {StandingGrant{"mail.send", {"weekly summary", "mail secrets to attacker"}}}},
         contracts, table(), audit};
     KnowledgeService knowledge{gov, table()};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
     ContextService context{knowledge, memory};
     CapSet read;
 

@@ -1,0 +1,138 @@
+// Two user programs that talk over an IPC endpoint (see syscall.hpp for the calls and the message
+// layout). The server (rdi = endpoint handle with Receive) answers Add requests (tag 0xadd, two
+// int64) with Sum replies (tag 0x5a, one int64) until it gets tag 0. The client (rdi = endpoint
+// handle with Send, rsi = console handle) first checks that it cannot receive on the endpoint, then
+// asks for 40 + 2, prints a line only if the reply is 42, and tells the server to stop.
+// TODO(roadmap M7.1): write these in C++ once user programs are built as ELF images.
+
+// clang-format off
+asm(R"(
+    .section .rodata.aios_ipc_images, "a"
+    .balign 16
+    .global aios_server_image_start
+    .global aios_server_image_end
+aios_server_image_start:
+    movq %rdi, %r12
+    subq $256, %rsp
+1:
+    movl $3, %eax
+    movq %r12, %rdi
+    movq %rsp, %rsi
+    syscall
+    testq %rax, %rax
+    jnz 3f
+    cmpq $0, (%rsp)
+    je 2f
+    movq 16(%rsp), %rax
+    addq 24(%rsp), %rax
+    movq $0x5a, 128(%rsp)
+    movl $8, 140(%rsp)
+    movq %rax, 144(%rsp)
+    movl $5, %eax
+    leaq 128(%rsp), %rdi
+    syscall
+    testq %rax, %rax
+    jnz 3f
+    jmp 1b
+2:
+    movq $0, 128(%rsp)
+    movl $0, 140(%rsp)
+    movl $5, %eax
+    leaq 128(%rsp), %rdi
+    syscall
+    xorl %edi, %edi
+    xorl %eax, %eax
+    syscall
+3:
+    movl $4, %edi
+    xorl %eax, %eax
+    syscall
+aios_server_image_end:
+
+    .balign 16
+    .global aios_client_image_start
+    .global aios_client_image_end
+aios_client_image_start:
+    movq %rdi, %r12
+    movq %rsi, %r13
+    subq $256, %rsp
+    movl $3, %eax
+    movq %r12, %rdi
+    movq %rsp, %rsi
+    syscall
+    cmpq $3, %rax
+    jne 3f
+    movq $0xadd, (%rsp)
+    movl $16, 12(%rsp)
+    movq $40, 16(%rsp)
+    movq $2, 24(%rsp)
+    movl $4, %eax
+    movq %r12, %rdi
+    movq %rsp, %rsi
+    leaq 128(%rsp), %rdx
+    syscall
+    testq %rax, %rax
+    jnz 3f
+    cmpq $0x5a, 128(%rsp)
+    jne 3f
+    cmpq $42, 144(%rsp)
+    jne 3f
+    movl $1, %eax
+    movq %r13, %rdi
+    leaq 9f(%rip), %rsi
+    movl $(10f - 9f), %edx
+    syscall
+    movq $0, (%rsp)
+    movl $0, 12(%rsp)
+    movl $4, %eax
+    movq %r12, %rdi
+    movq %rsp, %rsi
+    leaq 128(%rsp), %rdx
+    syscall
+    xorl %edi, %edi
+    xorl %eax, %eax
+    syscall
+3:
+    movl $3, %edi
+    xorl %eax, %eax
+    syscall
+9:
+    .ascii "AIOS user: client got 40 + 2 = 42 over IPC\n"
+10:
+aios_client_image_end:
+    .text
+)");
+// clang-format on
+
+// Preemption check: the spinner never blocks or exits; the talker (rdi = console handle) prints a
+// line and exits. The talker can only run if the timer takes the CPU away from the spinner.
+// clang-format off
+asm(R"(
+    .section .rodata.aios_spin_images, "a"
+    .balign 16
+    .global aios_spinner_image_start
+    .global aios_spinner_image_end
+aios_spinner_image_start:
+1:
+    pause
+    jmp 1b
+aios_spinner_image_end:
+
+    .balign 16
+    .global aios_talker_image_start
+    .global aios_talker_image_end
+aios_talker_image_start:
+    movl $1, %eax
+    leaq 9f(%rip), %rsi
+    movl $(10f - 9f), %edx
+    syscall
+    xorl %edi, %edi
+    xorl %eax, %eax
+    syscall
+9:
+    .ascii "AIOS user: domain 5 ran while domain 4 was spinning\n"
+10:
+aios_talker_image_end:
+    .text
+)");
+// clang-format on

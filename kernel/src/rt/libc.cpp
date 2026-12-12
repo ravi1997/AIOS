@@ -212,5 +212,26 @@ int __sprintf_chk(char* out, int /*flag*/, std::size_t cap, const char* fmt, ...
     return static_cast<int>(n);
 }
 
+// The rest is what libstdc++.a (needed by images that run hosted test suites) asks for.
+
+// The kernel never exits, so static destructors never run and need no registration.
+int __cxa_atexit(void (* /*fn*/)(void*), void* /*arg*/, void* /*dso*/) {
+    return 0;
+}
+void* __dso_handle = &__dso_handle;
+
+// One CPU for now, so libstdc++ may skip atomic reference counting.
+char __libc_single_threaded = 1;
+
+// No message catalogues in the kernel.
+char* gettext(const char* message) {
+    return const_cast<char*>(message);
+}
+
+// GNU strerror_r: returns a message instead of filling the buffer.
+char* strerror_r(int /*error*/, char* /*buf*/, std::size_t /*size*/) {
+    return const_cast<char*>("error");
+}
+
 }  // extern "C"
 // NOLINTEND(readability-identifier-naming, cppcoreguidelines-avoid-non-const-global-variables)
