@@ -11,7 +11,7 @@ set(aios_kernel_sources
   src/rt/cxxrt.cpp src/rt/heap.cpp src/rt/libc.cpp src/rt/selftest.cpp)
 # -fno-tree-loop-distribute-patterns stops GCC turning rt/libc.cpp's memcpy loop into a memcpy call.
 set(aios_kernel_flags
-  -ffreestanding -fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns
+  -ffreestanding -fno-stack-protector -fno-pic $<$<CXX_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns>
   -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mcmodel=kernel -nostdlib)
 
 foreach(lib libstdc++.a libsupc++.a libgcc_eh.a libgcc.a)
@@ -48,5 +48,6 @@ add_library(aios-kernel-governor-suite OBJECT ${aios_core_sources}
 target_include_directories(aios-kernel-governor-suite BEFORE PRIVATE testing/include)
 target_include_directories(aios-kernel-governor-suite PRIVATE include ${aios_core_dir}/include)
 target_compile_options(aios-kernel-governor-suite PRIVATE
-  -fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns -mno-red-zone -mcmodel=kernel)
+  -fno-stack-protector -fno-pic $<$<CXX_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns> -mno-red-zone
+  -mcmodel=kernel)
 aios_kernel_image(aios-kernel-governor-tests $<TARGET_OBJECTS:aios-kernel-governor-suite>)

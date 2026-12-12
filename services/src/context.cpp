@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace aios::services {
 
@@ -39,6 +40,14 @@ ContextCost ContextService::cost(const Claim& claim) {
     return ContextCost{kClaimOverheadBytes + text, 1 + ((text + kBytesPerToken - 1) / kBytesPerToken)};
 }
 
+ContextCost ContextService::charge(const Claim& claim) const {
+    ContextCost c = cost(claim);
+    if (tokenizer_ != nullptr) {
+        c.tokens = 1 + tokenizer_->encode(claim_text(claim)).size();
+    }
+    return c;
+}
+
 std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
                                                              const ContextQuery& query) {
     std::vector<Claim> pool;
@@ -50,13 +59,17 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
         std::ranges::move(*got, std::back_inserter(pool));
     }
     for (const ObjectId space : query.memory_spaces) {
-        auto got = memory_->recall(caps, space, query.pattern, query.now);
+        auto got = memory_->recall(caps, space, query.pattern, query.now, query.only);
         if (!got) {
             return std::unexpected(got.error().code == MemoryError::Code::UnknownSpace
                                        ? ContextError::UnknownSource
                                        : ContextError::MissingCapability);
         }
         std::ranges::move(*got, std::back_inserter(pool));
+    }
+
+    if (!query.only.empty()) {  // Memory already filtered before copying; this narrows Knowledge
+        std::erase_if(pool, [&](const Claim& c) { return !std::ranges::contains(query.only, c.id); });
     }
 
     struct Ranked {
@@ -83,7 +96,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     ContextCost used;
     for (Ranked& r : ranked) {
         Claim& c = r.claim;
-        const ContextCost k = cost(c);
+        const ContextCost k = charge(c);
         if (used.bytes + k.bytes <= query.budget.memory_bytes && used.tokens + k.tokens <= query.budget.tokens) {
             used.bytes += k.bytes;
             used.tokens += k.tokens;

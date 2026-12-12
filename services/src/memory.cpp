@@ -1,6 +1,8 @@
 #include "aios/services/memory.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -22,6 +24,7 @@ namespace {
 
 constexpr const char* kRecord = "memory.record";
 constexpr const char* kRecall = "memory.recall";
+constexpr const char* kList = "memory.list";
 constexpr const char* kForget = "memory.forget";
 constexpr const char* kShare = "memory.share";
 constexpr const char* kUnshare = "memory.unshare";
@@ -49,13 +52,14 @@ std::unexpected<MemoryError> fail(Code code) {
 }  // namespace
 
 bool MemoryService::register_contracts(core::ContractRegistry& registry) {
-    for (const char* id : {kRecord, kRecall, kForget, kShare, kUnshare}) {
+    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
     }
     registry.add(contract(kRecord, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create));
     registry.add(contract(kRecall, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
+    registry.add(contract(kList, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
     registry.add(contract(kForget, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delete));
     auto share = contract(kShare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate);
     share.inverse = kUnshare;
@@ -140,7 +144,7 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     if (space == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
     }
-    if (records_.contains(claim.id)) {
+    if (records_.contains(claim.id) || retired_.contains(claim.id)) {
         return fail(Code::DuplicateId);
     }
     claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
@@ -150,7 +154,8 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
 }
 
 std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
-                                                                     const Pattern& pattern, Instant now) const {
+                                                                     const Pattern& pattern, Instant now,
+                                                                     std::span<const ClaimId> only) const {
     const auto it = owner_of_space_.find(space);
     if (it == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
@@ -161,6 +166,9 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     const PrincipalId who = it->second;
     std::vector<const Record*> hits;
     for (const auto& [id, r] : records_) {
+        if (!only.empty() && !std::ranges::contains(only, id)) {
+            continue;
+        }
         const bool visible = r.space == space || r.shared_with.contains(who);
         if (visible && pattern.matches(r.claim) && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
             hits.push_back(&r);
@@ -217,6 +225,10 @@ std::expected<const core::Effect*, MemoryError> MemoryService::authorized(const 
     if (e == nullptr) {
         return fail(Code::NotAuthorized);
     }
+    // Audit integrity outranks everything: once the log is exhausted, Memory changes nothing.
+    if (audit_->exhausted()) {
+        return fail(Code::AuditUnavailable);
+    }
     // Authority is checked again now, not trusted from decision time; a failure is audited.
     if (!governor_->revalidate(auth)) {
         return fail(Code::MissingCapability);
@@ -230,7 +242,8 @@ std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec
         return std::unexpected(r.error());
     }
     const auto it = records_.find(id);
-    if (!erase(it, it->second.claim.owner, auth.value().id)) {
+    // The tombstone names the same actor as the Governor's decision; the owner goes in effects.
+    if (!erase(it, auth.actor(), auth.value().id)) {
         return fail(Code::AuditUnavailable);
     }
     return {};
@@ -260,7 +273,8 @@ std::size_t MemoryService::expire(Instant now) {
     for (auto it = records_.begin(); it != records_.end();) {
         const auto ttl = retention_.find(it->second.kind);
         const auto next = std::next(it);
-        if (ttl != retention_.end() && now - std::min(now, it->second.claim.recorded_at) >= ttl->second) {
+        const Instant at = it->second.claim.recorded_at;
+        if (ttl != retention_.end() && now >= at && now - at >= ttl->second) {
             if (!erase(it, kRetentionActor, core::StepId{0})) {
                 return n;  // fail closed: keep everything we could not tombstone
             }
@@ -269,6 +283,44 @@ std::size_t MemoryService::expire(Instant now) {
         it = next;
     }
     return n;
+}
+
+std::optional<Instant> MemoryService::deadline(const Record& r) const {
+    const auto ttl = retention_.find(r.kind);
+    if (ttl == retention_.end()) {
+        return std::nullopt;
+    }
+    const Instant at = r.claim.recorded_at;
+    return ttl->second > UINT64_MAX - at ? UINT64_MAX : at + ttl->second;
+}
+
+std::optional<Instant> MemoryService::next_expiry() const {
+    std::optional<Instant> earliest;
+    for (const auto& [id, r] : records_) {
+        const auto due = deadline(r);
+        if (due && (!earliest || *due < *earliest)) {
+            earliest = due;
+        }
+    }
+    return earliest;
+}
+
+std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const core::CapSet& caps,
+                                                                         ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<RecordEntry> out;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space) {
+            out.push_back(RecordEntry{id, r.kind, r.claim.recorded_at, deadline(r),
+                                      std::vector<PrincipalId>(r.shared_with.begin(), r.shared_with.end())});
+        }
+    }
+    return out;
 }
 
 bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step) {
@@ -282,12 +334,17 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     tombstone.args_label = r.claim.label;
     tombstone.verdict = core::Verdict::Committed;
     tombstone.effective = Reversibility::Irreversible;
-    tombstone.effects = core::Sha256::hash("erase " + claim_payload(r.claim.id));
+    tombstone.effects = tombstone_effects(r.claim.id, r.claim.owner);
+    retired_.insert(it->first);  // first, so nothing after the tombstone can throw
     if (!audit_->append(tombstone)) {
         return false;
     }
     records_.erase(it);
     return true;
+}
+
+core::Digest MemoryService::tombstone_effects(ClaimId id, PrincipalId owner) {
+    return core::Sha256::hash("erase " + claim_payload(id) + " owner:" + std::to_string(owner.v));
 }
 
 std::optional<PrincipalId> MemoryService::owner_of(ClaimId id) const {

@@ -14,6 +14,7 @@
 #include "aios/core/id.hpp"
 #include "aios/core/judge.hpp"
 #include "aios/core/service_contract.hpp"
+#include "aios/nn/tokenizer.hpp"
 #include "aios/services/knowledge.hpp"
 #include "aios/services/memory.hpp"
 
@@ -33,6 +34,9 @@ struct ContextQuery {
     std::vector<std::string> relevant_predicates;
     /// When set (and the service has an Embedder), rank by similarity to this text next.
     std::optional<std::string> semantic_text;
+    /// When non-empty, only these Claims (still read under the requester's capabilities), for a
+    /// Step that must judge exactly the records it names, such as the intent a user just typed.
+    std::vector<ClaimId> only;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -55,7 +59,7 @@ enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 ///
 /// Only this service holds a core::AssemblyKey, so only `assemble` makes views that
 /// sim::run_goal accepts: it is the only path from storage into a Judge whose output is acted on.
-/// TODO(roadmap M5.8): the ranker becomes a Tunable; the token estimate becomes the tokenizer's.
+/// TODO(roadmap M5.8): the ranker becomes a Tunable.
 class ContextService {
 public:
     ContextService(const KnowledgeService& knowledge, const MemoryService& memory)
@@ -66,7 +70,14 @@ public:
     /// Adds context.assemble and context.release.
     static bool register_contracts(core::ContractRegistry& registry);
 
+    /// The estimate: bytes of the Claim, and one token per four bytes of its text plus one.
     [[nodiscard]] static ContextCost cost(const Claim& claim);
+    /// What `assemble` charges for `claim`: `cost`, with tokens counted by the model's tokenizer
+    /// (plus one per Claim for its framing) once `use_tokenizer` gave one.
+    [[nodiscard]] ContextCost charge(const Claim& claim) const;
+    /// Counts tokens with the tokenizer of the model that will read the views. Must outlive the service.
+    /// TODO(roadmap M5.7): taken from the model manager with the Judge's model.
+    void use_tokenizer(const nn::BpeTokenizer& tokenizer) { tokenizer_ = &tokenizer; }
 
     /// context.assemble.
     std::expected<ViewId, ContextError> assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
@@ -80,21 +91,28 @@ public:
     template <core::Judge J>
     std::expected<core::Proposal<typename J::output_type>, core::JudgeError> run(ViewId id, J& judge,
                                                                                  core::Budget budget) const {
-        const core::ContextView* v = view(id);
-        if (v == nullptr) {
+        const core::ContextView* live = view(id);
+        if (live == nullptr) {
             return std::unexpected(core::JudgeError{core::JudgeErrorCode::Internal, "no such context view"});
         }
-        auto proposal = judge.judge(*v, budget);
+        // The Judge sees an owned snapshot: it may hold this service and release the view
+        // mid-judgment, and nothing here may then read the freed view.
+        const core::ContextView snapshot = *live;
+        auto proposal = judge.judge(snapshot, budget);
         if (!proposal) {
             return proposal;
         }
+        if (view(id) == nullptr) {
+            return std::unexpected(
+                core::JudgeError{core::JudgeErrorCode::Internal, "context view released during judgment"});
+        }
         for (const ClaimId cited : proposal->justification) {
-            if (!std::ranges::any_of(v->claims(), [&](const Claim& c) { return c.id == cited; })) {
+            if (!std::ranges::any_of(snapshot.claims(), [&](const Claim& c) { return c.id == cited; })) {
                 return std::unexpected(
                     core::JudgeError{core::JudgeErrorCode::Internal, "justification cites a claim outside the view"});
             }
         }
-        proposal->label = proposal->label.join(v->label());
+        proposal->label = proposal->label.join(snapshot.label());
         return proposal;
     }
 
@@ -116,6 +134,7 @@ private:
     const KnowledgeService* knowledge_;
     const MemoryService* memory_;
     const Embedder* embedder_{nullptr};
+    const nn::BpeTokenizer* tokenizer_{nullptr};
     std::uint64_t next_view_{1};
     std::map<ViewId, Entry> views_;
     std::map<GoalId, ContextCost> charged_;
