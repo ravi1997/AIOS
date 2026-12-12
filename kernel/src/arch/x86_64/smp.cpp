@@ -10,6 +10,7 @@
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/smp/cpu_plan.hpp"
+#include "aios/kernel/sync/ticket_lock.hpp"
 
 namespace aios::kernel::arch::smp {
 namespace {
@@ -29,6 +30,13 @@ struct ControlState {
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 ControlState g_control{};
 std::atomic<std::uint32_t> g_online{1};
+std::uint32_t g_index_by_apic[256];  // filled before any processor is released; read-only after
+bool g_index_ready = false;
+std::atomic<bool> g_lock_go{false};
+std::atomic<std::uint32_t> g_lock_finished{0};
+std::atomic<bool> g_identity_ok{true};
+sync::TicketLock g_lock;
+std::uint64_t g_lock_counter = 0;  // plain on purpose: only g_lock keeps it exact
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 std::uint64_t read_msr(std::uint32_t msr) noexcept {
@@ -42,6 +50,13 @@ void write_msr(std::uint32_t msr, std::uint64_t value) noexcept {
     asm volatile("wrmsr"
                  :
                  : "c"(msr), "a"(static_cast<std::uint32_t>(value)), "d"(static_cast<std::uint32_t>(value >> 32)));
+}
+
+void add_under_lock() noexcept {
+    for (std::uint32_t i = 0; i < kLockRounds; ++i) {
+        const sync::LockGuard guard(g_lock);
+        g_lock_counter = g_lock_counter + 1;
+    }
 }
 
 ControlState read_control() noexcept {
@@ -67,7 +82,15 @@ ControlState read_control() noexcept {
     reload_idt();
     const std::uint32_t mxcsr = 0x1F80;  // as on the boot CPU: exceptions masked, round to nearest
     asm volatile("fninit; ldmxcsr %0" : : "m"(mxcsr));
+    if (current_cpu() != cpu) {
+        g_identity_ok.store(false, std::memory_order_relaxed);
+    }
     g_online.fetch_add(1, std::memory_order_release);
+    while (!g_lock_go.load(std::memory_order_acquire)) {
+        asm volatile("pause");
+    }
+    add_under_lock();
+    g_lock_finished.fetch_add(1, std::memory_order_release);
     halt_forever();
 }
 
@@ -95,6 +118,15 @@ StartReport start_application_processors(const limine::BootInfo& boot) noexcept 
         report.refused = true;
         return report;
     }
+    for (auto& slot : g_index_by_apic) {
+        slot = aios::kernel::smp::kNotStarted;
+    }
+    for (std::uint64_t i = 0; i < mp->cpu_count; ++i) {
+        if (ids[i] < 256) {
+            g_index_by_apic[ids[i]] = index[i];
+        }
+    }
+    g_index_ready = true;
     g_control = read_control();
     for (std::uint64_t i = 0; i < mp->cpu_count; ++i) {
         if (index[i] == 0 || index[i] == aios::kernel::smp::kNotStarted) {
@@ -111,6 +143,36 @@ StartReport start_application_processors(const limine::BootInfo& boot) noexcept 
 
 std::uint32_t cpus_online() noexcept {
     return g_online.load(std::memory_order_acquire);
+}
+
+std::uint32_t current_cpu() noexcept {
+    std::uint32_t eax = 1;
+    std::uint32_t ebx = 0;
+    std::uint32_t ecx = 0;
+    std::uint32_t edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    return g_index_ready ? g_index_by_apic[ebx >> 24] : aios::kernel::smp::kNotStarted;
+}
+
+void start_lock_check() noexcept {
+    if (current_cpu() != 0) {
+        g_identity_ok.store(false, std::memory_order_relaxed);
+    }
+    g_lock_go.store(true, std::memory_order_release);
+    add_under_lock();
+}
+
+std::uint32_t lock_check_finished() noexcept {
+    return g_lock_finished.load(std::memory_order_acquire);
+}
+
+std::uint64_t lock_check_total() noexcept {
+    const sync::LockGuard guard(g_lock);
+    return g_lock_counter;
+}
+
+bool every_cpu_knew_its_index() noexcept {
+    return g_identity_ok.load(std::memory_order_relaxed);
 }
 
 }  // namespace aios::kernel::arch::smp
