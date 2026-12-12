@@ -71,6 +71,10 @@ public:
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now) const;
 
+    /// One record of the space's own owner (never one merely shared to it): the read-own right.
+    [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
+                                                             ClaimId id) const;
+
     /// memory.forget: erases one record and writes its tombstone.
     std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id, Instant now);
 

@@ -150,6 +150,20 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     return out;
 }
 
+std::expected<Claim, MemoryError> MemoryService::read_own(const core::CapSet& caps, ObjectId space, ClaimId id) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!caps.grants(space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const auto it = records_.find(id);
+    if (it == records_.end() || it->second.space != space) {
+        return fail(Code::UnknownRecord);
+    }
+    return it->second.claim;
+}
+
 std::expected<MemoryService::Record*, MemoryError> MemoryService::authorized_record(const Authorized<StepSpec>& auth,
                                                                                     const char* contract, ClaimId id,
                                                                                     const std::string& payload,
