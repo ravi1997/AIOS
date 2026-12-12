@@ -107,7 +107,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.12 Arena allocator for tensor storage: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [ ] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
-- [ ] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
+- [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
 - [ ] M5.16 Transformer block on the reference backend: embedding, RMSNorm, attention with causal mask, softmax, MLP
 - [ ] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
 - [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
