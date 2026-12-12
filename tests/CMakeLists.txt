@@ -44,6 +44,7 @@ aios_add_test(unit_tests
   unit/names_test.cpp
   unit/agent_test.cpp
   unit/agent_run_test.cpp
+  unit/object_finder_test.cpp
   unit/budget_broker_test.cpp)
 
 # Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
@@ -60,6 +61,7 @@ aios_add_test(nn_tests
   unit/quant_test.cpp
   unit/view_ops_test.cpp
   unit/transformer_test.cpp
+  unit/kv_cache_test.cpp
   unit/graph_test.cpp
   unit/tunable_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)

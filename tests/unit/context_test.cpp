@@ -229,3 +229,17 @@ TEST_CASE("only the Context service stamps a view as assembled") {
     const ContextView copy = *view;
     CHECK(copy.assembled());
 }
+
+TEST_CASE("assemble can be narrowed to named Claims, still under the requester's capabilities") {
+    Harness h;
+    h.know(claim(1, "colour", "red", 10));
+    h.remember(claim(2, "said", "hello", 20));
+    h.know(claim(3, "size", "big", 30));
+    h.know(claim(4, "shape", "round", 40), kOtherScope);  // no capability on this scope
+
+    ContextQuery q = query(kPlenty);
+    q.only = {ClaimId{1}, ClaimId{2}, ClaimId{4}};
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, q);
+    REQUIRE(id.has_value());
+    CHECK(ids(*h.context.view(*id)) == std::vector<std::uint64_t>{2, 1});
+}
