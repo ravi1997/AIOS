@@ -46,6 +46,11 @@ std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t vir
 std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t virt, void* out,
                                             std::uint64_t size) noexcept;
 
+/// Copies `size` bytes from `in` to user address `virt` after checking that every byte is mapped
+/// user-writable. Writes through the HHDM, so it works with SMAP on.
+std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
+                                          std::uint64_t size) noexcept;
+
 /// Loads `space`'s tables into CR3.
 void activate(AddressSpace space) noexcept;
 

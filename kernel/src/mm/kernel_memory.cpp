@@ -188,6 +188,30 @@ std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t vi
     return {};
 }
 
+std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
+                                          std::uint64_t size) noexcept {
+    if (size > kUserTop || virt > kUserTop - size) {
+        return std::unexpected(MmError::OutOfRange);
+    }
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    for (std::uint64_t at = virt & ~(kPageSize - 1); at < virt + size; at += kPageSize) {
+        if (!mapper.user_accessible(at, true)) {
+            return std::unexpected(MmError::NotMapped);  // checked whole range before writing a byte
+        }
+    }
+    const auto* src = static_cast<const std::uint8_t*>(in);
+    for (std::uint64_t done = 0; done < size;) {
+        const std::uint64_t at = virt + done;
+        const std::uint64_t chunk = std::min(size - done, kPageSize - at % kPageSize);
+        auto* dst = static_cast<std::uint8_t*>(phys_to_virt(*mapper.translate(at)));
+        for (std::uint64_t i = 0; i < chunk; ++i) {
+            dst[i] = src[done + i];
+        }
+        done += chunk;
+    }
+    return {};
+}
+
 void activate(AddressSpace space) noexcept {
     asm volatile("mov %0, %%cr3" : : "r"(space.root.value) : "memory");
 }

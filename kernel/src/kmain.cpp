@@ -17,6 +17,10 @@
 
 extern "C" const std::byte aios_init_image_start[];
 extern "C" const std::byte aios_init_image_end[];
+extern "C" const std::byte aios_server_image_start[];
+extern "C" const std::byte aios_server_image_end[];
+extern "C" const std::byte aios_client_image_start[];
+extern "C" const std::byte aios_client_image_end[];
 
 namespace {
 
@@ -60,15 +64,55 @@ bool run_init_domain(const char* cmdline) noexcept {
         return false;
     }
     const std::uint64_t mode = aios::kernel::cmdline::has_flag(cmdline, "selftest-user-fault") ? 1 : 0;
-    const auto exit = aios::kernel::run_domain(*domain, mode, *console);
-    (void)tables.remove(cap::kBootRootSpace, *root);
-    if (exit.faulted) {
-        return true;  // already reported by the trap handler; the kernel carries on
+    if (!aios::kernel::spawn(*domain, mode, *console) || aios::kernel::run_until_idle() != 0) {
+        return false;
     }
-    serial::write("AIOS kernel: domain 1 exited with code ");
-    serial::write_dec(exit.status);
-    serial::write("\n");
-    return exit.status == 0;
+    (void)tables.remove(cap::kBootRootSpace, *root);
+    const auto exit = aios::kernel::exit_of(1);
+    return exit.faulted || exit.status == 0;  // a fault was reported by the trap handler; the kernel carries on
+}
+
+std::uint64_t image_size(const std::byte* begin, const std::byte* end) noexcept {
+    return static_cast<std::uint64_t>(end - begin);
+}
+
+// Domain 2 serves additions over endpoint 0 (Receive only); domain 3 is its client (Send only,
+// plus the console). Both must exit 0.
+bool run_ipc_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kServerSpace = 2;
+    constexpr cap::SpaceId kClientSpace = 3;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 0};
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    const auto all = cap::KRights::Send | cap::KRights::Receive | cap::KRights::Write | cap::KRights::Delegate;
+    auto ep = t.create(cap::kBootRootSpace, kEndpoint, all);
+    auto console = t.create(cap::kBootRootSpace, kConsole, all);
+    if (!ep || !console) {
+        return false;
+    }
+    auto server_ep = t.delegate(cap::kBootRootSpace, *ep, kServerSpace, cap::KRights::Receive);
+    auto client_ep = t.delegate(cap::kBootRootSpace, *ep, kClientSpace, cap::KRights::Send);
+    auto client_console = t.delegate(cap::kBootRootSpace, *console, kClientSpace, cap::KRights::Write);
+    auto server = aios::kernel::create_domain(2, kServerSpace, aios_server_image_start,
+                                              image_size(aios_server_image_start, aios_server_image_end));
+    auto client = aios::kernel::create_domain(3, kClientSpace, aios_client_image_start,
+                                              image_size(aios_client_image_start, aios_client_image_end));
+    if (!server_ep || !client_ep || !client_console || !server || !client ||
+        !aios::kernel::spawn(*server, *server_ep, 0) || !aios::kernel::spawn(*client, *client_ep, *client_console)) {
+        serial::write("AIOS kernel: could not create the IPC domains\n");
+        return false;
+    }
+    if (aios::kernel::run_until_idle() != 0) {
+        serial::write("AIOS kernel: IPC domains deadlocked\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto s = aios::kernel::exit_of(2);
+    const auto c = aios::kernel::exit_of(3);
+    return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -198,7 +242,7 @@ extern "C" [[noreturn]] void kmain() {
     serial::write_dec(aios::kernel::cap::kMaxSpaces);
     serial::write(" spaces)\n");
 
-    if (!run_init_domain(info.cmdline)) {
+    if (!run_init_domain(info.cmdline) || !run_ipc_domains()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
