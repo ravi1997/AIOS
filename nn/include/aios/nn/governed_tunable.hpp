@@ -24,11 +24,12 @@ template <class T>
 class GovernedTunable {
 public:
     GovernedTunable(Tunable<T> tunable, core::ObjectId object) : tunable_(std::move(tunable)), object_(object) {}
-    // A copy or an assignment would carry an older replay record, letting a consumed
-    // authorisation commit again; moving into a new object is fine, replacing one is not.
+    // A copy, a move or an assignment would leave two replay records for one object (or bring
+    // back an older one), letting a consumed authorisation commit twice. Construct it in place.
+    // TODO(roadmap M5.9): one registry per ObjectId so two separately built instances cannot share it.
     GovernedTunable(const GovernedTunable&) = delete;
     GovernedTunable& operator=(const GovernedTunable&) = delete;
-    GovernedTunable(GovernedTunable&&) noexcept = default;
+    GovernedTunable(GovernedTunable&&) = delete;
     GovernedTunable& operator=(GovernedTunable&&) = delete;
     ~GovernedTunable() = default;
 

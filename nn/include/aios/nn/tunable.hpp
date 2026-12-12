@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -103,10 +104,11 @@ public:
             return std::unexpected(TunableError::StaleChange);
         }
         // Reserve first so that a failed allocation leaves value and history untouched.
+        core::Claim copy = c;  // the copy may allocate: make it before anything changes
         grow(previous_);
         grow(claims_);
         previous_.push_back(value_);
-        claims_.push_back(c);
+        claims_.push_back(std::move(copy));  // room reserved and Claim moves without throwing
         value_ = *v;
         return {};
     }
@@ -132,6 +134,8 @@ public:
         }
         return v;
     }
+
+    static_assert(std::is_nothrow_move_constructible_v<core::Claim>);
 
     /// Makes room for one more element with geometric growth, so the next push_back cannot throw.
     template <class V>
