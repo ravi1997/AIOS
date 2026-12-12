@@ -29,6 +29,7 @@ aios_add_test(unit_tests
   unit/fixed_text_test.cpp
   unit/event_queue_test.cpp
   unit/retention_sweeper_test.cpp
+  unit/consolidation_sweep_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
