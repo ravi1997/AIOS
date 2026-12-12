@@ -28,10 +28,19 @@ enum class GgufModelError : std::uint8_t {
     MissingTensor,      ///< a tensor the configuration needs is absent
     UnexpectedTensor,   ///< the file holds tensors the model does not use
     ShapeMismatch,      ///< a tensor's dims differ from what the configuration implies
+    WrongTensorType,    ///< load_gguf_q8_transformer: a weight matrix is not stored as Q8_0
 };
 
-/// F32 GGUF v3 with 32-byte alignment. Deterministic: the same model always gives the same bytes.
-[[nodiscard]] std::vector<std::uint8_t> save_gguf(const TinyTransformer& model);
+/// How save_gguf stores the weight matrices (attention, MLP and output projections). Embeddings and
+/// norm gains always stay F32.
+enum class GgufWeights : std::uint8_t {
+    F32,
+    Q8_0,  ///< quantize_q8_0 (q8.hpp); every matrix's input width must be a multiple of kQ8Block
+};
+
+/// GGUF v3 with 32-byte alignment. Deterministic: the same model always gives the same bytes.
+/// Throws std::invalid_argument when Q8_0 is asked for and an input width is not whole blocks.
+[[nodiscard]] std::vector<std::uint8_t> save_gguf(const TinyTransformer& model, GgufWeights weights = GgufWeights::F32);
 
 /// Every shape is checked against the configuration before the model is allocated, so a header can
 /// only claim as many weights as the buffer holds.

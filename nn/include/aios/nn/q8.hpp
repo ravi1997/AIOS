@@ -32,6 +32,11 @@ struct Q8Matrix {
 /// [rows, cols] in F32. Throws std::invalid_argument when !well_formed(w).
 [[nodiscard]] Tensor dequantize(const Q8Matrix& w);
 
+/// ggml's reference Q8_0 quantiser, per block: d = max|x| / 127, q = round_half_away(x * (1 / d)),
+/// stored scale f32_to_f16(d); an all-zero block has d = 0 and q = 0. Throws std::invalid_argument
+/// unless w has rank 2 with whole blocks per row and every element is finite.
+[[nodiscard]] Q8Matrix quantize_q8_0(const Tensor& w);
+
 /// x [m, k] times the transpose of w_t [n, k] (one output per row, as ggml stores weights) -> [m, n],
 /// bit-identical to ref::matmul(x, transpose(dequantize(w_t))), NaN policy included. Scratch is one
 /// row of k floats. RankMismatch unless x has rank 2; ShapeMismatch on a width mismatch or a

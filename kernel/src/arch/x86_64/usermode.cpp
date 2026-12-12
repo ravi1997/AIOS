@@ -2,6 +2,7 @@
 
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/cpu_block.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 
 // Called from the syscall entry stub with interrupts off, on the kernel syscall stack.
@@ -10,9 +11,6 @@ extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a
 
 extern "C" {
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-std::uint64_t aios_user_rsp = 0;
-std::uint64_t aios_syscall_stack_top = 0;
-std::uint64_t aios_kernel_fs_base = 0;  // the kernel's TLS pointer; set by rt::init
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t aios_enter_user(aios::kernel::arch::KernelContext* ctx, std::uint64_t entry, std::uint64_t stack,
                               std::uint64_t arg0, std::uint64_t arg1);
@@ -24,15 +22,18 @@ void aios_switch_context(aios::kernel::arch::KernelContext* save, const aios::ke
 // Everything but rax, rcx and r11 is preserved for the caller. Ring 3 can change the FS base (by
 // loading a segment selector), so entry loads the kernel's and exit hands ring 3 a zero base.
 // wrmsr takes ecx/eax/edx: rax moves to r9 (not an argument) and rdx is reloaded from its slot.
+// SWAPGS on entry makes GS point at this CPU's CpuBlock (stack top at 0, user rsp at 8); the
+// second SWAPGS, just before SYSRET, hands ring 3 its own GS base back.
 // clang-format off
 asm(R"(
     .section .text
     .global aios_syscall_entry
     .type aios_syscall_entry, @function
 aios_syscall_entry:
-    movq %rsp, aios_user_rsp(%rip)
-    movq aios_syscall_stack_top(%rip), %rsp
-    pushq aios_user_rsp(%rip)
+    swapgs
+    movq %rsp, %gs:8
+    movq %gs:0, %rsp
+    pushq %gs:8
     pushq %rcx
     pushq %r11
     pushq %rdi
@@ -43,8 +44,8 @@ aios_syscall_entry:
     pushq %r10
     movq %rax, %r9
     movl $0xC0000100, %ecx
-    movl aios_kernel_fs_base(%rip), %eax
-    movl aios_kernel_fs_base+4(%rip), %edx
+    movl %gs:24, %eax
+    movl %gs:28, %edx
     wrmsr
     movq %r9, %rax
     movq 24(%rsp), %rdx
@@ -72,6 +73,7 @@ aios_syscall_entry:
     popq %rdi
     popq %r11
     popq %rcx
+    swapgs
     popq %rsp
     sysretq
 
@@ -111,6 +113,7 @@ aios_enter_user:
     xorl %r13d, %r13d
     xorl %r14d, %r14d
     xorl %r15d, %r15d
+    swapgs
     iretq
 
     .global aios_switch_context
@@ -158,6 +161,7 @@ constexpr std::size_t kStackSize = 16 * 1024;
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 alignas(16) std::uint8_t g_syscall_stack[kStackSize];
 alignas(16) std::uint8_t g_ring0_stack[kStackSize];
+CpuBlock g_cpu_blocks[kMaxCpus];
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 void write_msr(std::uint32_t msr, std::uint64_t value) noexcept {
@@ -197,7 +201,8 @@ void init_usermode() noexcept {
     constexpr std::uint32_t kStar = 0xC0000081;
     constexpr std::uint32_t kLstar = 0xC0000082;
     constexpr std::uint32_t kSfmask = 0xC0000084;
-    aios_syscall_stack_top = reinterpret_cast<std::uint64_t>(&g_syscall_stack[kStackSize]);
+    install_cpu_block(0);
+    set_syscall_stack(reinterpret_cast<std::uint64_t>(&g_syscall_stack[kStackSize]));
     set_ring0_stack(reinterpret_cast<std::uint64_t>(&g_ring0_stack[kStackSize]));
     write_msr(kEfer, read_msr(kEfer) | 1U);  // SCE
     // SYSCALL loads CS = 0x08, SS = 0x10. SYSRET loads SS = 0x10 + 8 = user data, CS = 0x10 + 16 = user code.
@@ -223,7 +228,7 @@ void switch_context(KernelContext& save, const KernelContext& load) noexcept {
 }
 
 void set_kernel_fs_base(std::uint64_t base) noexcept {
-    aios_kernel_fs_base = base;
+    g_cpu_blocks[cpu_block_index()].kernel_fs_base = base;
 }
 
 bool kernel_entry_state_ok() noexcept {
@@ -231,11 +236,25 @@ bool kernel_entry_state_ok() noexcept {
     constexpr std::uint64_t kAc = 1ULL << 18;
     std::uint64_t rflags = 0;
     asm volatile("pushfq; popq %0" : "=r"(rflags));
-    return read_msr(kFsBase) == aios_kernel_fs_base && (rflags & kAc) == 0;
+    return read_msr(kFsBase) == g_cpu_blocks[cpu_block_index()].kernel_fs_base && (rflags & kAc) == 0;
+}
+
+void install_cpu_block(std::uint32_t cpu) noexcept {
+    constexpr std::uint32_t kGsBase = 0xC0000101;
+    constexpr std::uint32_t kKernelGsBase = 0xC0000102;
+    g_cpu_blocks[cpu].index = cpu;
+    write_msr(kGsBase, reinterpret_cast<std::uint64_t>(&g_cpu_blocks[cpu]));
+    write_msr(kKernelGsBase, 0);
+}
+
+std::uint32_t cpu_block_index() noexcept {
+    std::uint64_t index = 0;
+    asm volatile("movq %%gs:16, %0" : "=r"(index));
+    return static_cast<std::uint32_t>(index);
 }
 
 void set_syscall_stack(std::uint64_t top) noexcept {
-    aios_syscall_stack_top = top;
+    g_cpu_blocks[cpu_block_index()].syscall_stack_top = top;
 }
 
 }  // namespace aios::kernel::arch

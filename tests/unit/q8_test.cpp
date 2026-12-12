@@ -3,6 +3,8 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
+#include <stdexcept>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -144,4 +146,62 @@ TEST_CASE("a Q8_0 GGUF tensor can be read without dequantising it") {
     REQUIRE(t.has_value());
     CHECK(aios::nn::bit_equal(*t, aios::nn::dequantize(*q)));  // NOLINT(bugprone-unchecked-optional-access)
     CHECK(aios::nn::read_q8_0_tensor(*file, f, "nope").error() == aios::nn::GgufError::NoSuchTensor);  // NOLINT
+}
+
+TEST_CASE("f32_to_f16 inverts f16_to_f32 on every non-NaN half, and rounds to nearest even") {
+    for (std::uint32_t h = 0; h <= 0xFFFFU; ++h) {
+        const auto half = static_cast<std::uint16_t>(h);
+        if ((half & 0x7C00U) == 0x7C00U && (half & 0x3FFU) != 0) {
+            continue;  // NaN: checked below
+        }
+        REQUIRE(aios::nn::f32_to_f16(aios::nn::f16_to_f32(half)) == half);
+    }
+    using aios::nn::f32_to_f16;
+    CHECK(f32_to_f16(1.0F + 0x1p-11F) == 0x3C00);    // halfway: ties to even (down)
+    CHECK(f32_to_f16(1.0F + 0x3p-11F) == 0x3C02);    // halfway: ties to even (up)
+    CHECK(f32_to_f16(1.0F + 0x1.8p-11F) == 0x3C01);  // above halfway
+    CHECK(f32_to_f16(65519.0F) == 0x7BFF);           // largest half
+    CHECK(f32_to_f16(65520.0F) == 0x7C00);           // rounds to infinity
+    CHECK(f32_to_f16(-1e30F) == 0xFC00);
+    CHECK(f32_to_f16(0x1p-25F) == 0x0000);  // halfway to the smallest subnormal: even
+    CHECK(f32_to_f16(0x1.000002p-25F) == 0x0001);
+    CHECK(f32_to_f16(0x1.8p-24F) == 0x0002);    // 1.5 subnormal units: ties to even
+    CHECK(f32_to_f16(0x1.ffcp-15F) == 0x0400);  // rounds up into the smallest normal
+    CHECK(f32_to_f16(-0.0F) == 0x8000);
+    CHECK(f32_to_f16(std::bit_cast<float>(0x7FC02000U)) == 0x7E01);  // quiet NaN keeps its top payload
+    CHECK(f32_to_f16(std::bit_cast<float>(0x7F800001U)) == 0x7E00);  // a NaN never becomes infinity
+}
+
+TEST_CASE("quantize_q8_0 follows ggml: d = max|x| / 127 stored as F16, q = round(x / d)") {
+    Tensor w(Shape{2, 64});
+    aios::nn::SplitMix64 rng(5);
+    for (float& v : w.data()) {
+        v = (rng.uniform() - 0.5F) * 3.0F;
+    }
+    for (std::size_t c = 32; c < 64; ++c) {
+        w.at(1, c) = 0.0F;  // an all-zero block
+    }
+    w.at(0, 5) = -2.0F;  // block 0 maximum: d = 2/127, q = -127
+    for (std::size_t c = 0; c < 32; ++c) {
+        if (c != 5) {
+            w.at(0, c) = w.at(0, c) * 0.5F;  // keep |x| < 2 elsewhere in block 0
+        }
+    }
+    const Q8Matrix q = aios::nn::quantize_q8_0(w);
+    REQUIRE(aios::nn::well_formed(q));
+    CHECK(q.scales[0] == aios::nn::f32_to_f16(2.0F / 127.0F));
+    CHECK(q.values[5] == -127);
+    CHECK(q.scales[3] == 0);
+    CHECK(q.values[64 + 40] == 0);
+    // Every element lands within half a step (plus the F16 rounding of d) of its original value.
+    const Tensor back = aios::nn::dequantize(q);
+    for (std::size_t i = 0; i < w.numel(); ++i) {
+        const float d = aios::nn::f16_to_f32(q.scales[i / aios::nn::kQ8Block]);
+        const float err = back.data()[i] - w.data()[i];
+        CHECK((err < 0.0F ? -err : err) <= (0.5F * d) + (0.01F * d * 127.0F));
+    }
+    CHECK_THROWS_AS((void)aios::nn::quantize_q8_0(Tensor(Shape{1, 48})), std::invalid_argument);
+    Tensor bad(Shape{1, 32});
+    bad.data()[3] = std::numeric_limits<float>::infinity();
+    CHECK_THROWS_AS((void)aios::nn::quantize_q8_0(bad), std::invalid_argument);
 }
