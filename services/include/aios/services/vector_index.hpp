@@ -89,7 +89,7 @@ public:
 private:
     struct Entry {
         Embedding v;
-        float norm{0.0F};
+        double norm{0.0};
     };
 
     const Embedder* embedder_;
