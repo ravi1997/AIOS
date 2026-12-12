@@ -10,6 +10,7 @@
 #include "aios/core/cap_table.hpp"
 #include "aios/core/goal.hpp"
 #include "aios/core/governor.hpp"
+#include "aios/core/intent.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
 #include "aios/planning/ask_user.hpp"
@@ -23,7 +24,7 @@ namespace aios::shell {
 /// plan, approves what needs approval, and asks why. Every action goes through the same
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
-/// Commands: help, ls, do <verb> <object>, approve, cancel, explain, audit, outbox, quit.
+/// Commands: help, ls, do <verb> <object>, approve, cancel, history, explain, audit, outbox, quit.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -47,14 +48,15 @@ private:
     std::string run(std::string_view verb, std::string_view object);
     std::string approve();
     std::string cancel();
+    std::string history() const;
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;
 
     struct Pending {
         core::Goal goal;
-        core::Claim intent;
-        core::Digest shown;  ///< Digest of the plan the user was shown and is approving.
+        core::ClaimId intent;  ///< In intents_.
+        core::Digest shown;    ///< Digest of the plan the user was shown and is approving.
     };
 
     sim::ObjectStore store_;
@@ -68,7 +70,8 @@ private:
     planning::RuleTable rules_;
     std::optional<Pending> pending_;
     std::uint64_t next_goal_{1};
-    std::uint64_t next_claim_{1};
+    core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
+    core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
     bool done_{false};
 };

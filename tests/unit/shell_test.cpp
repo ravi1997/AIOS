@@ -17,7 +17,7 @@ bool has(const std::string& text, const std::string& part) {
 TEST_CASE("help lists the commands") {
     Shell sh;
     const auto out = sh.handle("help");
-    for (const char* cmd : {"ls", "do", "approve", "cancel", "explain", "audit", "outbox", "quit"}) {
+    for (const char* cmd : {"ls", "do", "approve", "cancel", "history", "explain", "audit", "outbox", "quit"}) {
         CHECK(has(out, cmd));
     }
 }
@@ -109,4 +109,24 @@ TEST_CASE("tabs and CRLF line endings separate words like spaces") {
     Shell sh;
     CHECK(has(sh.handle("help\r"), "commands"));
     CHECK(has(sh.handle("do\tarchive\t1\r\n"), "completed"));
+}
+
+TEST_CASE("every intent typed at the shell is kept, in order, including ones that only asked") {
+    Shell sh;
+    CHECK(has(sh.handle("history"), "no intents"));
+    (void)sh.handle("do archive 1");
+    (void)sh.handle("do fly 2");
+    const auto out = sh.handle("history");
+    CHECK(has(out, "archive object#1"));
+    CHECK(has(out, "fly object#2"));
+    CHECK(out.find("archive") < out.find("fly"));
+    CHECK(has(sh.handle("history x"), "usage"));
+}
+
+TEST_CASE("an intent refused while approval is pending is still kept in history") {
+    Shell sh;
+    (void)sh.handle("do mail 2");
+    CHECK(has(sh.handle("do fly 1"), "waiting for approval"));
+    CHECK(has(sh.handle("history"), "fly object#1"));
+    CHECK(has(sh.handle("approve"), "completed"));  // the pending goal is untouched
 }
