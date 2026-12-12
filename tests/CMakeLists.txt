@@ -46,7 +46,8 @@ aios_add_test(services_tests
   unit/memory_test.cpp
   unit/promotion_test.cpp
   unit/context_test.cpp
-  unit/vector_index_test.cpp)
+  unit/vector_index_test.cpp
+  unit/semantic_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)

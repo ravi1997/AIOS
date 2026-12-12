@@ -49,6 +49,9 @@ private:
     std::size_t dim_;
 };
 
+/// Cosine similarity with fixed-order sums; 0 when either vector is zero.
+[[nodiscard]] float cosine(const Embedding& a, const Embedding& b);
+
 /// The text of a Claim that gets embedded.
 [[nodiscard]] std::string claim_text(const Claim& claim);
 

@@ -67,6 +67,28 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const 
     return out;
 }
 
+std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::semantic_query(const core::CapSet& caps,
+                                                                                   ObjectId scope,
+                                                                                   std::string_view text, std::size_t k,
+                                                                                   AsOf t) const {
+    if (!caps.grants(scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    if (!index_) {
+        return fail(Code::NoEmbedder);
+    }
+    const auto visible = [&](ClaimId id) {
+        const Claim* c = log_.find(id);
+        return scope_of_.at(id) == scope && log_.believed(id, t.known_at) && c->valid_from <= t.valid_at &&
+               (!c->valid_to || t.valid_at < *c->valid_to);
+    };
+    std::vector<Claim> out;
+    for (const VectorHit& hit : index_->search(text, k, visible)) {
+        out.push_back(*log_.find(hit.id));
+    }
+    return out;
+}
+
 std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authorized<StepSpec>& auth, Claim claim) {
     const core::Effect* e = find_effect(auth, kAssert, payload_for(claim.id));
     if (e == nullptr) {
@@ -151,6 +173,9 @@ std::expected<void, KnowledgeError> KnowledgeService::append(Claim claim, Object
     if (!r) {
         scope_of_.erase(id);
         return std::unexpected(KnowledgeError{Code::LogRejected, r.error()});
+    }
+    if (index_) {
+        index_->add(*log_.find(id));  // derived data: rebuildable from the log if this throws
     }
     return {};
 }

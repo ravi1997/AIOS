@@ -13,6 +13,7 @@
 #include "aios/core/governor.hpp"
 #include "aios/core/service_contract.hpp"
 #include "aios/services/claim_log.hpp"
+#include "aios/services/vector_index.hpp"
 
 namespace aios::services {
 
@@ -24,6 +25,7 @@ struct KnowledgeError {
         LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
         UnknownClaim,
         LogRejected,  ///< The Claim log refused the append; see `log`.
+        NoEmbedder,   ///< Semantic query on a service built without an Embedder.
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -44,6 +46,10 @@ struct KnowledgeError {
 /// TODO(roadmap M2.2): the "scope" right (creating and delegating scopes) is not modelled yet.
 class KnowledgeService {
 public:
+    KnowledgeService() = default;
+    /// With an Embedder, every Claim is also indexed for `semantic_query`.
+    explicit KnowledgeService(const Embedder& embedder) : index_(std::in_place, embedder) {}
+
     /// Adds knowledge.query, knowledge.assert, knowledge.retract and knowledge.promote.
     /// Returns false if any of them is already registered.
     static bool register_contracts(core::ContractRegistry& registry);
@@ -54,6 +60,13 @@ public:
     /// knowledge.query: Claims in `scope` matching `pattern` as believed at `t`.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> query(const core::CapSet& caps, ObjectId scope,
                                                                           const Pattern& pattern, AsOf t) const;
+
+    /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
+    /// believed and valid at `t`. Most similar first.
+    [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> semantic_query(const core::CapSet& caps,
+                                                                                   ObjectId scope,
+                                                                                   std::string_view text, std::size_t k,
+                                                                                   AsOf t) const;
 
     /// knowledge.assert: records `claim` in the scope the authorization targets.
     std::expected<void, KnowledgeError> assert_claim(const core::Authorized<core::StepSpec>& auth, Claim claim);
@@ -74,6 +87,7 @@ private:
 
     ClaimLog log_;
     std::map<ClaimId, ObjectId> scope_of_;
+    std::optional<VectorIndex> index_;
 };
 
 }  // namespace aios::services
