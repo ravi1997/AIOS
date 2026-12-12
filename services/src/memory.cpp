@@ -101,16 +101,14 @@ void MemoryService::set_retention(std::string kind, Instant ttl) {
 
 std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec>& auth, Claim claim,
                                                        std::string kind) {
-    const core::Effect* e = find_effect(auth, kRecord, payload_for(claim.id));
-    if (e == nullptr) {
-        return fail(Code::NotAuthorized);
+    auto found = authorized(auth, kRecord, payload_for(claim.id));
+    if (!found) {
+        return std::unexpected(found.error());
     }
+    const core::Effect* e = *found;
     const auto space = owner_of_space_.find(e->target);
     if (space == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
-    }
-    if (!auth.caps().grants(e->target, Rights::Create)) {
-        return fail(Code::MissingCapability);
     }
     if (records_.contains(claim.id)) {
         return fail(Code::DuplicateId);
@@ -127,7 +125,7 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     if (it == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
     }
-    if (!caps.grants(space, Rights::Read)) {
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
     const PrincipalId who = it->second;
@@ -154,18 +152,32 @@ std::expected<MemoryService::Record*, MemoryError> MemoryService::authorized_rec
                                                                                     const char* contract, ClaimId id,
                                                                                     const std::string& payload,
                                                                                     Rights need) {
+    auto found = authorized(auth, contract, payload);
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    const auto it = records_.find(id);
+    if (it == records_.end() || it->second.space != (*found)->target) {
+        return fail(Code::UnknownRecord);
+    }
+    if (!auth.caps().grants((*found)->target, need)) {
+        return fail(Code::MissingCapability);
+    }
+    return &it->second;
+}
+
+std::expected<const core::Effect*, MemoryError> MemoryService::authorized(const Authorized<StepSpec>& auth,
+                                                                          const char* contract,
+                                                                          const std::string& payload) {
     const core::Effect* e = find_effect(auth, contract, payload);
     if (e == nullptr) {
         return fail(Code::NotAuthorized);
     }
-    const auto it = records_.find(id);
-    if (it == records_.end() || it->second.space != e->target) {
-        return fail(Code::UnknownRecord);
-    }
-    if (!auth.caps().grants(e->target, need)) {
+    // Authority is checked again now, not trusted from decision time; a failure is audited.
+    if (!governor_->revalidate(auth)) {
         return fail(Code::MissingCapability);
     }
-    return &it->second;
+    return e;
 }
 
 std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec>& auth, ClaimId id) {

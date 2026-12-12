@@ -1,5 +1,6 @@
 add_library(aios_core
   src/audit.cpp
+  src/cap_table.cpp
   src/governor.cpp
   src/service_contract.cpp
   src/sha256.cpp)

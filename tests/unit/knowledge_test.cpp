@@ -22,9 +22,14 @@ ContractRegistry registry() {
     return r;
 }
 
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
 CapSet caps(Rights r, ObjectId target = kScope) {
     CapSet set;
-    set.add(Cap{CapId{1}, target, r, kUser});
+    set.add(*table().mint_root(kUser, target, r));
     return set;
 }
 
@@ -44,8 +49,8 @@ Claim claim(std::uint64_t id, EpistemicStatus status = EpistemicStatus::Observed
 struct Harness {
     ContractRegistry contracts = registry();
     AuditLog audit;
-    Governor gov{Policy{}, contracts, audit};
-    KnowledgeService knowledge;
+    Governor gov{Policy{}, contracts, table(), audit};
+    KnowledgeService knowledge{gov, table()};
 
     std::expected<Authorized<StepSpec>, Denial> authorize(const ContractId& contract, Operation op, ClaimId arg,
                                                           Label arg_label, const CapSet& held,
@@ -168,4 +173,24 @@ TEST_CASE("promoting a trusted memory claim needs no approval") {
     auto auth = h.authorize("knowledge.promote", Operation::Create, remembered.id, kTrusted, caps(Rights::Create));
     REQUIRE(auth.has_value());
     CHECK(h.knowledge.promote(*auth, remembered, ClaimId{2}, 20).has_value());
+}
+
+TEST_CASE("a forged capability reads nothing") {
+    Harness h;
+    h.assert_ok(claim(1));
+    CapSet forged;
+    forged.add(Cap{CapId{77}, kScope, Rights::Read, kUser});  // built from fields, never minted
+    CHECK(h.knowledge.query(forged, kScope, {}, AsOf{.valid_at = 10, .known_at = 10}).error().code ==
+          KnowledgeError::Code::MissingCapability);
+}
+
+TEST_CASE("revoking a capability after authorization stops the write") {
+    Harness h;
+    const CapSet held = caps(Rights::Create);
+    auto auth = h.authorize("knowledge.assert", Operation::Create, ClaimId{1}, kTrusted, held);
+    REQUIRE(auth.has_value());
+    table().revoke(held.caps().front().id);
+    CHECK(h.knowledge.assert_claim(*auth, claim(1)).error().code == KnowledgeError::Code::MissingCapability);
+    CHECK(h.knowledge.log().size() == 0);
+    CHECK(h.audit.entries().back().verdict == Verdict::Aborted);
 }
