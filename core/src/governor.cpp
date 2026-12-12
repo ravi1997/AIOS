@@ -59,6 +59,14 @@ bool Governor::held(const Effect& effect, const ServiceContract& contract, const
     });
 }
 
+bool Governor::consume(const Authorized<StepSpec>& authorized) {
+    if (std::ranges::find(consumed_, authorized.audit()) != consumed_.end()) {
+        return false;
+    }
+    consumed_.push_back(authorized.audit());
+    return true;
+}
+
 bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     const StepSpec& step = authorized.value();
     // Fail closed at the commit boundary too: with the log exhausted, only Steps made of reads

@@ -220,3 +220,15 @@ TEST_CASE("an exhausted audit log stops a pending commit even though the capabil
     CHECK(knob.tunable().value() == 1.0F);
     CHECK(knob.tunable().history().empty());
 }
+
+TEST_CASE("a second wrapper bound to the same object cannot replay a committed authorisation") {
+    Rig rig;
+    GovernedTunable<float> twin{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    auto p = rig.knob.propose(0.25F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
+    REQUIRE(p.has_value());
+    auto auth = rig.gov.authorize(*p, rig.caps(), kPlenty);
+    REQUIRE(auth.has_value());
+    REQUIRE(rig.knob.commit(rig.gov, *auth, meta(1)).has_value());
+    CHECK(twin.commit(rig.gov, *auth, meta(2)).error() == TunableError::Replayed);
+    CHECK(twin.tunable().value() == 1.0F);
+}
