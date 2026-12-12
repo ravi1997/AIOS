@@ -135,7 +135,7 @@ TEST_CASE("sharing is explicit, per record, and revocable") {
 TEST_CASE("forget erases content and leaves an audit tombstone with the hash, never the content") {
     Harness h;
     h.record(kAliceSpace, alice(Rights::Create), episode(1, "my secret diary entry"));
-    const std::uint64_t hash = MemoryService::content_hash(episode(1, "my secret diary entry"));
+    const Digest hash = MemoryService::content_hash(episode(1, "my secret diary entry"));
 
     SUBCASE("forget is irreversible, so the Governor asks the user") {
         auto auth = h.authorize("memory.forget", Operation::Delete, kAliceSpace,
@@ -148,18 +148,19 @@ TEST_CASE("forget erases content and leaves an audit tombstone with the hash, ne
             h.authorize("memory.forget", Operation::Delete, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
                         alice(Rights::Delete), Reversibility::Irreversible, UserApproval{StepId{1}, kAlice});
         REQUIRE(auth.has_value());
-        REQUIRE(h.memory.forget(*auth, ClaimId{1}, 50).has_value());
+        REQUIRE(h.memory.forget(*auth, ClaimId{1}).has_value());
 
         CHECK(h.recall(alice(Rights::Read), kAliceSpace).empty());
         CHECK(h.memory.size() == 0);
 
-        const std::string& tombstone = h.audit.entries().back().event;
-        CHECK(tombstone.find("memory.forget") != std::string::npos);
-        CHECK(tombstone.find(std::to_string(hash)) != std::string::npos);
-        CHECK(tombstone.find("diary") == std::string::npos);
-        for (const auto& e : h.audit.entries()) {
-            CHECK(e.event.find("secret") == std::string::npos);
-        }
+        // Audit records hold digests only, so the content cannot be in the log at all.
+        const AuditRecord& tombstone = h.audit.entries().back();
+        CHECK(tombstone.contract == "memory.forget");
+        CHECK(tombstone.verdict == Verdict::Committed);
+        CHECK(tombstone.args == hash);
+        CHECK(tombstone.actor == kAlice);
+        CHECK(tombstone.step == StepId{1});
+        CHECK(tombstone.effective == Reversibility::Irreversible);
         CHECK(h.audit.verify());
     }
 }
@@ -176,7 +177,10 @@ TEST_CASE("retention expires records by kind and tombstones each one") {
     CHECK(h.memory.size() == 1);
     CHECK(h.memory.owner_of(ClaimId{2}) == kAlice);
     REQUIRE(h.audit.entries().size() == before + 1);
-    CHECK(h.audit.entries().back().event.find("retention") != std::string::npos);
+    const AuditRecord& tombstone = h.audit.entries().back();
+    CHECK(tombstone.contract == "memory.forget");
+    CHECK(tombstone.actor == MemoryService::kRetentionActor);
+    CHECK(tombstone.args == MemoryService::content_hash(episode(1, "chat", 10)));
 }
 
 TEST_CASE("an authorization names one record; it cannot be reused for another") {
@@ -186,4 +190,50 @@ TEST_CASE("an authorization names one record; it cannot be reused for another") 
                             alice(Rights::Create));
     REQUIRE(auth.has_value());
     CHECK(h.memory.record(*auth, episode(3, "b"), "episode").error().code == MemoryError::Code::NotAuthorized);
+}
+
+namespace {
+
+class SwitchableSink final : public AuditSink {
+public:
+    bool ok{true};
+    [[nodiscard]] bool write(const AuditRecord&) noexcept override { return ok; }
+};
+
+}  // namespace
+
+TEST_CASE("forget fails closed: no tombstone, no erasure") {
+    SwitchableSink sink;
+    AuditLog audit{sink};
+    ContractRegistry contracts = ContractRegistry::builtin();
+    REQUIRE(MemoryService::register_contracts(contracts));
+    Governor gov{Policy{}, contracts, audit};
+    MemoryService memory{audit};
+    REQUIRE(memory.open_space(kAliceSpace, kAlice));
+
+    const StepSpec rec{StepId{1},
+                       "r",
+                       {Effect{Operation::Create, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
+                               Reversibility::Reversible, kTrusted, "memory.record"}},
+                       Budget{1, 0, 0}};
+    auto r = gov.authorize(Proposal<StepSpec>{rec, {}, {}, kTrusted, {}, JudgeId{1}}, alice(Rights::Create), kPlenty);
+    REQUIRE(r.has_value());
+    REQUIRE(memory.record(*r, episode(1, "x"), "conversation").has_value());
+
+    const StepSpec fgt{StepId{2},
+                       "f",
+                       {Effect{Operation::Delete, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
+                               Reversibility::Irreversible, kTrusted, "memory.forget"}},
+                       Budget{1, 0, 0}};
+    auto f = gov.authorize(Proposal<StepSpec>{fgt, {}, {}, kTrusted, {}, JudgeId{1}}, alice(Rights::Delete), kPlenty,
+                           UserApproval{StepId{2}, kAlice});
+    REQUIRE(f.has_value());
+
+    sink.ok = false;  // the disk fills up after the Governor decided
+    CHECK(memory.forget(*f, ClaimId{1}).error().code == MemoryError::Code::AuditUnavailable);
+    CHECK(memory.size() == 1);
+
+    memory.set_retention("conversation", 1);
+    CHECK(memory.expire(1'000) == 0);
+    CHECK(memory.size() == 1);
 }
