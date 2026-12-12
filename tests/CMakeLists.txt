@@ -16,7 +16,7 @@ target_link_libraries(aios_test_main PUBLIC doctest::doctest)
 
 function(aios_add_test name)
   add_executable(${name} ${ARGN} $<TARGET_OBJECTS:aios_test_main>)
-  target_link_libraries(${name} PRIVATE aios::sim aios::planning aios::shell doctest::doctest)
+  target_link_libraries(${name} PRIVATE aios::sim aios::planning aios::shell aios::nn doctest::doctest)
   aios_set_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -41,6 +41,10 @@ aios_add_test(unit_tests
   unit/shell_test.cpp
   unit/intent_test.cpp)
 
+# Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
+aios_add_test(nn_tests
+  unit/tensor_test.cpp)
+
 aios_add_test(experiments
   experiments/e1_authority_test.cpp
   experiments/e3_replay_test.cpp
@@ -55,7 +59,8 @@ if(NOT AIOS_ENABLE_SANITIZERS)
 endif()
 
 aios_add_test(services_tests
-  unit/claim_log_test.cpp)
+  unit/claim_log_test.cpp
+  unit/knowledge_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)

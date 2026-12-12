@@ -61,7 +61,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
 - [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
-- [ ] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
+- [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [ ] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
 - [ ] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
@@ -87,7 +87,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M5. Native numerics and intelligence (Intelligence Services: Reasoning, Model Manager, Learning, Prediction)
 
-- [ ] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
+- [x] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
 - [ ] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
 - [ ] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [ ] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
@@ -103,8 +103,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [x] M6.1 Boot via Limine (or Multiboot2) into long mode; kmain prints to COM1
 - [x] M6.2 QEMU smoke test in CI: boot, read serial, assert banner, exit through isa-debug-exit
-- [ ] M6.3 GDT, IDT, exception handlers with serial diagnostics
-- [ ] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
+- [x] M6.3 GDT, IDT, exception handlers with serial diagnostics
+- [x] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
 - [ ] M6.5 Physical frame allocator and kernel paging
 - [ ] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
 - [ ] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)

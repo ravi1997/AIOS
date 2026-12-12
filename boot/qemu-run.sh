@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Boot an ISO in QEMU, then check the exit status and the serial log.
+#   boot/qemu-run.sh <aios.iso> <timeout-seconds> <expected-status> [expected-line...]
+# The ISO must be built with the `qemu-exit` kernel flag so the kernel leaves through isa-debug-exit:
+# status 33 is success, 35 is a kernel failure, 124 means QEMU hit the timeout.
+set -euo pipefail
+iso="$1"
+limit="$2"
+expected_status="$3"
+shift 3
+log="${iso%.iso}.serial.log"
+
+set +e
+timeout "${limit}" qemu-system-x86_64 -M q35 -m 256M -cpu max -smp 1 \
+  -cdrom "${iso}" -boot d -display none -no-reboot -serial "file:${log}" -monitor none \
+  -device isa-debug-exit,iobase=0xf4,iosize=0x04
+status=$?
+set -e
+
+cat "${log}"
+if [[ ${status} -ne ${expected_status} ]]; then
+  echo "qemu-run: ${iso}: QEMU exited with ${status}, expected ${expected_status}" >&2
+  exit 1
+fi
+for line in "$@"; do
+  if ! grep -qF -- "${line}" "${log}"; then
+    echo "qemu-run: ${iso}: missing '${line}'" >&2
+    exit 1
+  fi
+done
+echo "qemu-run: ${iso}: ok"
