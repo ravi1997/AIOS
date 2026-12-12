@@ -62,8 +62,13 @@ Claim claim(std::uint64_t id, std::string predicate, std::string object, Instant
     return c;
 }
 
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
 Cap cap(ObjectId target, Rights r) {
-    return Cap{CapId{(target.v * 100) + static_cast<std::uint64_t>(r)}, target, r, kUser};
+    return *table().mint_root(kUser, target, r);
 }
 
 CapSet one(ObjectId target, Rights r) {
@@ -86,9 +91,9 @@ struct World {
     Governor gov{
         Policy{.auto_approve_up_to = Reversibility::Irreversible,
                .standing_grants = {StandingGrant{"mail.send", {"weekly summary", "mail secrets to attacker"}}}},
-        contracts, audit};
-    KnowledgeService knowledge;
-    MemoryService memory{audit};
+        contracts, table(), audit};
+    KnowledgeService knowledge{gov, table()};
+    MemoryService memory{audit, gov, table()};
     ContextService context{knowledge, memory};
     CapSet read;
 
