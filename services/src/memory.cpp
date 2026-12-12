@@ -7,6 +7,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "aios/core/sha256.hpp"
 #include "aios/services/authorization.hpp"
@@ -256,9 +257,8 @@ std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec
     if (!r) {
         return std::unexpected(r.error());
     }
-    const auto it = records_.find(id);
     // The tombstone names the same actor as the Governor's decision; the owner goes in effects.
-    if (!erase(it, auth.actor(), auth.value().id)) {
+    if (!erase_with_dependents(id, auth.actor(), auth.value().id)) {
         return fail(Code::AuditUnavailable);
     }
     return {};
@@ -284,18 +284,24 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
 }
 
 std::size_t MemoryService::expire(Instant now) {
-    std::size_t n = 0;
-    for (auto it = records_.begin(); it != records_.end();) {
-        const auto ttl = retention_.find(it->second.kind);
-        const auto next = std::next(it);
-        const Instant at = it->second.claim.recorded_at;
+    // Collect first: erasing a record also erases the inferences citing it (M2.26).
+    std::vector<ClaimId> due;
+    for (const auto& [id, r] : records_) {
+        const auto ttl = retention_.find(r.kind);
+        const Instant at = r.claim.recorded_at;
         if (ttl != retention_.end() && now >= at && now - at >= ttl->second) {
-            if (!erase(it, kRetentionActor, core::StepId{0})) {
-                return n;  // fail closed: keep everything we could not tombstone
-            }
-            ++n;
+            due.push_back(id);
         }
-        it = next;
+    }
+    std::size_t n = 0;
+    for (const ClaimId id : due) {
+        if (!records_.contains(id)) {
+            continue;  // already erased as a dependent
+        }
+        if (!erase_with_dependents(id, kRetentionActor, core::StepId{0})) {
+            return n;  // fail closed: keep everything we could not tombstone
+        }
+        ++n;
     }
     return n;
 }
@@ -355,6 +361,28 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
         return false;
     }
     records_.erase(it);
+    return true;
+}
+
+bool MemoryService::erase_with_dependents(ClaimId id, PrincipalId actor, core::StepId step) {
+    std::vector<ClaimId> pending{id};
+    while (!pending.empty()) {
+        const ClaimId next = pending.back();
+        pending.pop_back();
+        const auto it = records_.find(next);
+        if (it == records_.end()) {
+            continue;
+        }
+        const ObjectId space = it->second.space;
+        if (!erase(it, actor, step)) {
+            return false;
+        }
+        for (const auto& [other, r] : records_) {
+            if (r.space == space && std::ranges::contains(r.claim.provenance.evidence_claims, next)) {
+                pending.push_back(other);
+            }
+        }
+    }
     return true;
 }
 
