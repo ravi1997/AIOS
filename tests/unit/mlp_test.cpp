@@ -116,3 +116,25 @@ TEST_CASE("training is bit-for-bit reproducible from the seed") {
     // Golden value: the same on every compiler, build type and machine. If this changes, replay broke.
     CHECK(a.param_hash() == 0x574bcc9979c6dbf2ULL);
 }
+
+TEST_CASE("cross-entropy stays accurate under a large common logit shift") {
+    Mlp net(std::array<std::size_t, 2>{1, 2}, Activation::Tanh, 1);
+    Dense& out = net.mutable_layers()[0];
+    out.w.data()[0] = 0.0F;
+    out.w.data()[1] = 0.0F;
+    out.b.data()[0] = 1e8F;
+    out.b.data()[1] = 1e8F;
+    const Tensor x(Shape{1, 1});
+    const std::array<std::size_t, 1> label{0};
+    CHECK(net.loss(x, label) == doctest::Approx(0.693147).epsilon(1e-6));
+}
+
+TEST_CASE("malformed batches and parameters are rejected") {
+    Mlp net(kXorSizes, Activation::Tanh, 2);
+    const Tensor empty(Shape{0, 2});
+    CHECK_THROWS_AS((void)net.loss(empty, std::span<const std::size_t>{}), std::invalid_argument);
+    CHECK_THROWS_AS((void)net.gradients(empty, std::span<const std::size_t>{}), std::invalid_argument);
+    net.mutable_layers()[0].b = Tensor(Shape{1});
+    const Tensor x(Shape{1, 2});
+    CHECK_THROWS_AS((void)net.forward(x), std::invalid_argument);
+}

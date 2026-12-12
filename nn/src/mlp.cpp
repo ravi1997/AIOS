@@ -30,6 +30,9 @@ Tensor unwrap(std::expected<Tensor, TensorError> t, const char* what) {
 Tensor affine(const Tensor& x, const Dense& layer) {
     Tensor z = unwrap(ref::matmul(x, layer.w), "aios::nn::Mlp: input width does not match the layer");
     const std::size_t cols = z.shape()[1];
+    if (layer.b.shape().rank() != 1 || layer.b.shape()[0] != cols) {
+        throw std::invalid_argument("aios::nn::Mlp: bias must have one entry per output");
+    }
     const auto bias = layer.b.data();
     for (std::size_t r = 0; r < z.shape()[0]; ++r) {
         for (std::size_t c = 0; c < cols; ++c) {
@@ -114,6 +117,9 @@ float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, s
     const Tensor& logits = t.acts.back();
     const std::size_t batch = logits.shape()[0];
     const std::size_t classes = logits.shape()[1];
+    if (batch == 0) {
+        throw std::invalid_argument("aios::nn::Mlp: empty batch");
+    }
     if (labels.size() != batch) {
         throw std::invalid_argument("aios::nn::Mlp: one label per row");
     }
@@ -135,7 +141,8 @@ float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, s
             e[c] = math::exp(logits.at(r, c) - m);
         }
         const float s = ref::sum(e);
-        row_loss[r] = (math::log(s) + m) - logits.at(r, labels[r]);
+        // log s - (z_label - m): the difference is taken first so a large shared offset cancels exactly.
+        row_loss[r] = math::log(s) - (logits.at(r, labels[r]) - m);
         for (std::size_t c = 0; c < classes; ++c) {
             const float p = e[c] / s;
             dz.at(r, c) = (p - (c == labels[r] ? 1.0F : 0.0F)) * inv_batch;
