@@ -25,7 +25,17 @@ using ViewId = Id<ViewTag>;
 /// Passkey that only the Context service can create: it stamps a ContextView as assembled by
 /// `context.assemble`. Unforgeable by C++ access rules in one address space only.
 /// TODO(roadmap M6): across protection domains the stamp becomes a kernel-checked view handle.
+/// Not copyable and not trivially copyable, with a user-provided destructor, so it is not an
+/// implicit-lifetime type either: it cannot be conjured with std::bit_cast or memcpy.
 class AssemblyKey {
+public:
+    AssemblyKey(const AssemblyKey&) = delete;
+    AssemblyKey(AssemblyKey&&) = delete;
+    AssemblyKey& operator=(const AssemblyKey&) = delete;
+    AssemblyKey& operator=(AssemblyKey&&) = delete;
+    ~AssemblyKey() {}  // NOLINT(modernize-use-equals-default): must be user-provided
+
+private:
     friend class ::aios::services::ContextService;
     AssemblyKey() = default;
 };
