@@ -37,4 +37,24 @@ void write(const char* s) noexcept {
     }
 }
 
+void write_hex(std::uint64_t value) noexcept {
+    constexpr const char* kDigits = "0123456789abcdef";
+    char buf[19] = {'0', 'x'};
+    for (int i = 0; i < 16; ++i) {
+        buf[2 + i] = kDigits[(value >> (60 - 4 * i)) & 0xFU];
+    }
+    buf[18] = '\0';
+    write(buf);
+}
+
+void write_dec(std::uint64_t value) noexcept {
+    char buf[21] = {};
+    int pos = 20;
+    do {
+        buf[--pos] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    write(&buf[pos]);
+}
+
 }  // namespace aios::kernel::serial
