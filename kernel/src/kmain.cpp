@@ -148,6 +148,10 @@ bool run_preemption_domains() noexcept {
     constexpr std::uint64_t kRunTicks = 50;
     (void)aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!aios::kernel::arch::kernel_entry_state_ok()) {
+        aios::kernel::serial::write("AIOS kernel: ring 3 changed the kernel's FS base or RFLAGS.AC\n");
+        return false;
+    }
     const auto talked = aios::kernel::exit_of(5);
     return !talked.faulted && talked.status == 0;
 }
