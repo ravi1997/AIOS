@@ -39,6 +39,17 @@ Digest hash_effects(const EffectSet& effects) {
 
 }  // namespace
 
+PrincipalId Governor::actor_of(const CapSet& delegated) const {
+    // The actor is the domain holding the delegated authority: the user, or an agent (M8.1c).
+    // Only the CapTable's record of a holder is trusted; a Cap's own holder field could be forged.
+    for (const Cap& c : delegated.caps()) {
+        if (const auto holder = caps_->holder_of(c)) {
+            return *holder;
+        }
+    }
+    return delegated.domain();
+}
+
 bool Governor::held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const {
     // The contract's rights and the primitive's own, so a Delete filed under object.write
     // cannot ride on a Write capability.
@@ -57,8 +68,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     if (ok) {
         return true;
     }
-    const PrincipalId actor =
-        authorized.caps().caps().empty() ? PrincipalId{} : authorized.caps().caps().front().delegated_by;
+    const PrincipalId actor = actor_of(authorized.caps());
     const Digest effects_digest = hash_effects(step.effects);
     auto make = [&](std::size_t i) {
         AuditRecord r;
@@ -101,8 +111,8 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
         return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
     }
 
-    // TODO(roadmap M4.4): the actor comes from the Goal's owner, not the first capability.
-    const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().delegated_by;
+    // TODO(roadmap M8.1d): refuse a CapSet whose capabilities have different holders.
+    const PrincipalId actor = actor_of(delegated);
     const Digest effects_digest = hash_effects(step.effects);
 
     // Writes one record per effect (one for an empty Step) as a single atomic batch, so a

@@ -25,13 +25,13 @@ std::optional<Cap> CapTable::mint_root(PrincipalId root, ObjectId target, Rights
     return add(Cap{CapId{}, target, rights, root}, kNoParent);
 }
 
-std::optional<Cap> CapTable::derive(const Cap& parent, Rights subset) noexcept {
+std::optional<Cap> CapTable::derive(const Cap& parent, Rights subset, std::optional<PrincipalId> holder) noexcept {
     const auto parent_index = index_of(parent.id);
     if (!parent_index || !live(parent) || !includes(parent.rights, Rights::Delegate) ||
         !includes(parent.rights, subset)) {
         return std::nullopt;
     }
-    return add(Cap{CapId{}, parent.target, subset, parent.delegated_by}, *parent_index);
+    return add(Cap{CapId{}, parent.target, subset, parent.delegated_by, holder.value_or(parent.holder)}, *parent_index);
 }
 
 void CapTable::revoke(CapId id) noexcept {
@@ -51,6 +51,14 @@ bool CapTable::live(const Cap& cap) const noexcept {
         }
     }
     return true;
+}
+
+std::optional<PrincipalId> CapTable::holder_of(const Cap& cap) const noexcept {
+    const auto i = index_of(cap.id);
+    if (!i || cap.issuer_ != this || entries_[*i].cap != cap) {
+        return std::nullopt;
+    }
+    return entries_[*i].cap.holder;
 }
 
 std::optional<PrincipalId> CapTable::root_of(const Cap& cap) const noexcept {
