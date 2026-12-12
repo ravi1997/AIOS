@@ -104,7 +104,10 @@ TEST_CASE("a trusted memory becomes knowledge through one Governor-checked step"
 
 TEST_CASE("the step carries the record's real label, so a model inference needs approval") {
     Harness h;
-    h.record(remembered(1, EpistemicStatus::ModelInferred, kUntrusted));
+    h.record(remembered(2, EpistemicStatus::UserAsserted, kTrusted));
+    Claim inferred = remembered(1, EpistemicStatus::ModelInferred, kUntrusted);
+    inferred.provenance.evidence_claims = {ClaimId{2}};  // an inference cites its episodes (M2.19a)
+    h.record(inferred);
     const PromotionRequest req{StepId{2}, kAliceSpace, ClaimId{1}, kScope, ClaimId{50}};
     auto proposal = propose_promotion(h.memory, kAliceCaps, req, JudgeId{3});
     REQUIRE(proposal.has_value());

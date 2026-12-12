@@ -30,6 +30,8 @@ struct MemoryError {
         UnknownRecord,
         DuplicateId,
         AuditUnavailable,  ///< The tombstone could not be written, so nothing was erased.
+        UncitedInference,  ///< A model inference must cite the episodes it was drawn from.
+        UnknownEvidence,   ///< A cited record is not a live record of this space's own owner.
     };
     Code code{Code::NotAuthorized};
 };
@@ -104,6 +106,9 @@ public:
     void set_retention(std::string kind, Instant ttl);
 
     /// memory.record: stores `claim` in the space the authorization targets.
+    /// A model inference (e.g. a preference a Judge consolidated from episodes, M2.19) must cite
+    /// in its provenance at least one live record of the space's own owner, none merely shared to
+    /// it, and is stored with the join of their labels and untrusted, whatever label it carried.
     std::expected<void, MemoryError> record(const core::Authorized<core::StepSpec>& auth, Claim claim,
                                             std::string kind);
 
