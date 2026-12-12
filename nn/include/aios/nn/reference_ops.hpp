@@ -18,10 +18,9 @@ namespace aios::nn::ref {
 [[nodiscard]] Tensor scale(const Tensor& a, float s);
 /// max(x, 0) elementwise; negative inputs and -0 become +0.
 [[nodiscard]] Tensor relu(const Tensor& a);
-/// [m,k] x [k,n] -> [m,n]. Each output starts at +0 and adds a[i,p]*b[p,j] for p = 0..k-1 in order.
+/// [m,k] x [k,n] -> [m,n]. Each output is the canonical dot (see reduce.hpp) of row i of a and column j of b.
 [[nodiscard]] std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b);
-/// Sum of all elements in row-major order, starting from +0.
-// TODO(roadmap M5.2): replace with the fixed blocked order that SIMD widths and thread counts can match.
+/// Canonical sum (see reduce.hpp) of all elements in row-major order.
 [[nodiscard]] float sum(const Tensor& a) noexcept;
 /// [m,n] -> [n,m].
 [[nodiscard]] std::expected<Tensor, TensorError> transpose(const Tensor& a);

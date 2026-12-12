@@ -2,6 +2,8 @@
 
 #include <cstddef>
 
+#include "aios/nn/reduce.hpp"
+
 namespace aios::nn::ref {
 namespace {
 
@@ -68,23 +70,14 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
     const auto z = c.data();
     for (std::size_t i = 0; i < m; ++i) {
         for (std::size_t j = 0; j < n; ++j) {
-            float acc = 0.0F;
-            for (std::size_t p = 0; p < k; ++p) {
-                const float prod = x[(i * k) + p] * y[(p * n) + j];
-                acc = acc + prod;
-            }
-            z[(i * n) + j] = acc;
+            z[(i * n) + j] = dot_strided(&x[i * k], 1, &y[j], n, k);
         }
     }
     return c;
 }
 
 float sum(const Tensor& a) noexcept {
-    float acc = 0.0F;
-    for (const float v : a.data()) {
-        acc = acc + v;
-    }
-    return acc;
+    return sum(a.data());
 }
 
 std::expected<Tensor, TensorError> transpose(const Tensor& a) {
