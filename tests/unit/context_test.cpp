@@ -33,10 +33,19 @@ Claim claim(std::uint64_t id, std::string predicate, std::string object, Instant
     return c;
 }
 
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
+Cap mint(PrincipalId who, ObjectId target, Rights r) {
+    return *table().mint_root(who, target, r);
+}
+
 CapSet read_caps() {
     CapSet set;
-    set.add(Cap{CapId{1}, kScope, Rights::Read, kAlice});
-    set.add(Cap{CapId{2}, kSpace, Rights::Read, kAlice});
+    set.add(mint(kAlice, kScope, Rights::Read));
+    set.add(mint(kAlice, kSpace, Rights::Read));
     return set;
 }
 
@@ -49,16 +58,16 @@ struct Harness {
         return r;
     }();
     AuditLog audit;
-    Governor gov{Policy{}, contracts, audit};
-    KnowledgeService knowledge;
-    MemoryService memory{audit};
+    Governor gov{Policy{}, contracts, table(), audit};
+    KnowledgeService knowledge{gov, table()};
+    MemoryService memory{audit, gov, table()};
     ContextService context{knowledge, memory};
 
     Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }
 
     void know(const Claim& c, ObjectId scope = kScope) {
         CapSet held;
-        held.add(Cap{CapId{9}, scope, Rights::Create, kAlice});
+        held.add(mint(kAlice, scope, Rights::Create));
         const StepSpec spec{StepId{9},
                             "assert",
                             {Effect{Operation::Create, scope, KnowledgeService::payload_for(c.id),
@@ -72,7 +81,7 @@ struct Harness {
 
     void remember(const Claim& c) {
         CapSet held;
-        held.add(Cap{CapId{10}, kSpace, Rights::Create, kAlice});
+        held.add(mint(kAlice, kSpace, Rights::Create));
         const StepSpec spec{StepId{10},
                             "record",
                             {Effect{Operation::Create, kSpace, MemoryService::payload_for(c.id),
