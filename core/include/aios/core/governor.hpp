@@ -1,12 +1,15 @@
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <expected>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "aios/core/audit.hpp"
+#include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/proposal.hpp"
@@ -27,20 +30,32 @@ public:
 
 private:
     friend class Governor;
-    Authorized(T value, CapSet caps, AuditId audit) : value_(std::move(value)), caps_(std::move(caps)), audit_(audit) {}
+    Authorized(T value, const CapSet& caps, AuditId audit) : value_(std::move(value)), caps_(caps), audit_(audit) {}
 
     T value_;
     CapSet caps_;
     AuditId audit_;
 };
 
+/// A user's standing permission for one contract over an exact set of argument values,
+/// e.g. "mail.send to alice@example" without asking each time. It waives the approval that
+/// External and Irreversible effects need (rule 4), never the approval taint needs (rule 3).
+/// TODO(roadmap M1.7): grants must be signed by a user principal.
+struct StandingGrant {
+    ContractId contract;
+    std::vector<std::string> payloads;  ///< Exact argument values covered; empty covers none.
+
+    [[nodiscard]] bool covers(const Effect& e) const {
+        return e.contract == contract && std::ranges::find(payloads, e.payload) != payloads.end();
+    }
+};
+
 /// User-signed rules the Governor applies. Agents may draft one only as a Proposal.
-/// TODO(open-question-3): precedence between kernel integrity, audit and user control.
+/// Principle order (decided 2026-12-12): kernel integrity, then audit integrity, then user control.
 struct Policy {
-    /// Effects up to this class run without asking the user.
+    /// Local effects up to this class run without asking the user.
     Reversibility auto_approve_up_to{Reversibility::Reversible};
-    /// Any effect whose arguments are tainted needs approval regardless of class.
-    bool tainted_arguments_need_approval{true};
+    std::vector<StandingGrant> standing_grants;
 };
 
 /// An explicit user approval for one specific Step.
@@ -50,15 +65,6 @@ struct UserApproval {
     PrincipalId user;
 };
 
-enum class DenialReason : std::uint8_t {
-    UnknownContract,
-    ContractMismatch,
-    Privileged,
-    MissingCapability,
-    OverBudget,
-    NeedsApproval,
-};
-
 struct Denial {
     DenialReason reason{DenialReason::MissingCapability};
     std::string detail;
@@ -66,19 +72,35 @@ struct Denial {
 
 /// The single gate between proposing and acting.
 ///
-/// Authority enters only through `delegated` (from a user), never through the Proposal.
+/// Authority enters only through `delegated` (from a user), never through the Proposal, and
+/// only capabilities that are live in the CapTable (minted there, chain unrevoked) count.
+/// Rules, in order (design doc interface specs v0.2): contract known and not privileged (5);
+/// capability with the contract's rights (1); cost bounds fit the budget (6); effective
+/// reversibility is the stricter of floor and declaration (2); tainted sink arguments need
+/// approval (3); External and Irreversible effects need approval unless a standing grant
+/// covers them (4). Every decision is audited, one AuditRecord per effect.
+/// If the audit log is exhausted, the Governor fails closed: it denies everything except
+/// Steps made only of ReadLocal effects.
 class Governor {
 public:
-    Governor(Policy policy, const ContractRegistry& contracts, AuditLog& log)
-        : policy_(policy), contracts_(&contracts), log_(&log) {}
+    Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
+        : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log) {}
 
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
 
+    /// Rechecks rule 1 just before an authorised Step commits: every effect must still be
+    /// covered by a live capability, so revoking one after authorisation stops the commit.
+    /// A failed recheck is a decision, audited as Aborted. Returns true when the Step may commit.
+    [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
+
 private:
+    [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
+
     Policy policy_;
     const ContractRegistry* contracts_;
+    const CapTable* caps_;
     AuditLog* log_;
 };
 
