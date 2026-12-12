@@ -109,7 +109,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
 - [x] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
-- [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
+- [x] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [x] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
 - [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
 - [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
