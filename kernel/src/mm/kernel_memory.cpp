@@ -1,0 +1,195 @@
+#include "aios/kernel/mm/kernel_memory.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+
+#include "aios/kernel/mm/page_mapper.hpp"
+
+extern "C" {
+extern const std::byte __kernel_start[];
+extern const std::byte __text_start[];
+extern const std::byte __text_end[];
+extern const std::byte __rodata_start[];
+extern const std::byte __rodata_end[];
+extern const std::byte __data_start[];
+extern const std::byte __kernel_end[];
+}
+
+namespace aios::kernel::mm {
+namespace {
+
+using limine::MemmapEntry;
+using limine::MemmapType;
+
+// NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
+std::optional<FrameAllocator> g_frames;
+std::uint64_t g_hhdm = 0;
+PageFlags g_nx = PageFlags::None;
+// NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
+
+struct KernelEnv {
+    std::uint64_t hhdm;
+    std::expected<PhysAddr, MmError> allocate_frame() noexcept { return g_frames->allocate(); }
+    std::uint64_t* table(PhysAddr p) const noexcept { return reinterpret_cast<std::uint64_t*>(hhdm + p.value); }
+};
+
+// Regions that hold RAM or firmware data the kernel may touch through the HHDM.
+bool in_hhdm(MemmapType t) noexcept {
+    switch (t) {
+        case MemmapType::Usable:
+        case MemmapType::BootloaderReclaimable:
+        case MemmapType::ExecutableAndModules:
+        case MemmapType::AcpiReclaimable:
+        case MemmapType::AcpiNvs:
+        case MemmapType::Framebuffer:
+        case MemmapType::ReservedMapped: return true;
+        default: return false;
+    }
+}
+
+std::uint64_t addr(const std::byte* p) noexcept {
+    return reinterpret_cast<std::uint64_t>(p);
+}
+
+bool nx_enabled() noexcept {
+    std::uint32_t lo = 0;
+    std::uint32_t hi = 0;
+    constexpr std::uint32_t kEfer = 0xC0000080;
+    asm volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(kEfer));
+    return (lo & (1U << 11)) != 0;
+}
+
+std::expected<void, MmError> build_frames(const limine::BootInfo& boot) noexcept {
+    std::uint64_t top = 0;
+    for (std::uint64_t i = 0; i < boot.memmap_count; ++i) {
+        const MemmapEntry& e = *boot.memmap[i];
+        if (e.type == MemmapType::Usable || e.type == MemmapType::BootloaderReclaimable ||
+            e.type == MemmapType::ExecutableAndModules) {
+            top = std::max(top, e.base + e.length);
+        }
+    }
+    const std::uint64_t frame_count = top / kPageSize;
+    const std::uint64_t bitmap_bytes = FrameAllocator::words_for(frame_count) * sizeof(std::uint64_t);
+    const std::uint64_t bitmap_span = (bitmap_bytes + kPageSize - 1) & ~(kPageSize - 1);
+
+    // The bitmap lives at the start of the first usable region big enough to hold it.
+    std::optional<Region> bitmap_region;
+    for (std::uint64_t i = 0; i < boot.memmap_count && !bitmap_region; ++i) {
+        const MemmapEntry& e = *boot.memmap[i];
+        if (e.type == MemmapType::Usable && e.base != 0 && e.length >= bitmap_span) {
+            bitmap_region = Region{.base = e.base, .length = bitmap_span};
+        }
+    }
+    if (!bitmap_region) {
+        return std::unexpected(MmError::OutOfMemory);
+    }
+    auto* words = static_cast<std::uint64_t*>(phys_to_virt(PhysAddr{bitmap_region->base}));
+    g_frames.emplace(std::span<std::uint64_t>(words, FrameAllocator::words_for(frame_count)), frame_count);
+    for (std::uint64_t i = 0; i < boot.memmap_count; ++i) {
+        const MemmapEntry& e = *boot.memmap[i];
+        if (e.type == MemmapType::Usable) {
+            g_frames->add_free(Region{.base = e.base, .length = e.length});
+        }
+    }
+    g_frames->reserve(*bitmap_region);
+    // TODO(roadmap M6.8): reclaim BootloaderReclaimable memory once nothing uses the boot stack or responses.
+    return {};
+}
+
+std::expected<void, MmError> map_range(PageMapper<KernelEnv>& space, std::uint64_t virt, std::uint64_t phys,
+                                       std::uint64_t length, PageFlags flags) noexcept {
+    std::uint64_t off = 0;
+    while (off < length) {
+        const std::uint64_t v = virt + off;
+        const std::uint64_t p = phys + off;
+        const bool large = v % kLargePageSize == 0 && p % kLargePageSize == 0 && length - off >= kLargePageSize;
+        auto mapped = large ? space.map_large(v, PhysAddr{p}, flags) : space.map(v, PhysAddr{p}, flags);
+        if (!mapped) {
+            return mapped;
+        }
+        off += large ? kLargePageSize : kPageSize;
+    }
+    return {};
+}
+
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::optional<PageMapper<KernelEnv>> g_space;
+
+}  // namespace
+
+std::expected<void*, MmError> map_mmio(PhysAddr phys) noexcept {
+    if (phys.value % kPageSize != 0) {
+        return std::unexpected(MmError::Misaligned);
+    }
+    const std::uint64_t virt = g_hhdm + phys.value;
+    if (auto existing = g_space->translate(virt); existing && *existing == phys) {
+        return reinterpret_cast<void*>(virt);
+    }
+    auto mapped = g_space->map(virt, phys, PageFlags::Writable | PageFlags::CacheDisable | g_nx);
+    if (!mapped) {
+        return std::unexpected(mapped.error());
+    }
+    asm volatile("invlpg (%0)" : : "r"(virt) : "memory");
+    return reinterpret_cast<void*>(virt);
+}
+
+FrameAllocator& frames() noexcept {
+    return *g_frames;
+}
+
+void* phys_to_virt(PhysAddr p) noexcept {
+    return reinterpret_cast<void*>(g_hhdm + p.value);
+}
+
+std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept {
+    g_hhdm = boot.hhdm_offset;
+    if (auto built = build_frames(boot); !built) {
+        return std::unexpected(built.error());
+    }
+    auto created = PageMapper<KernelEnv>::create(KernelEnv{.hhdm = g_hhdm});
+    if (!created) {
+        return std::unexpected(created.error());
+    }
+    g_space.emplace(std::move(*created));
+    auto& space = g_space;
+
+    g_nx = nx_enabled() ? PageFlags::NoExecute : PageFlags::None;
+    const PageFlags nx = g_nx;
+    const std::uint64_t to_phys = boot.kernel_phys_base - boot.kernel_virt_base;
+    struct Section {
+        const std::byte* begin;
+        const std::byte* end;
+        PageFlags flags;
+    };
+    const Section sections[] = {
+        {__kernel_start, __text_start, PageFlags::Writable | nx},  // Limine requests and responses
+        {__text_start, __text_end, PageFlags::None},
+        {__rodata_start, __rodata_end, nx},
+        {__data_start, __kernel_end, PageFlags::Writable | nx},
+    };
+    for (const Section& s : sections) {
+        const std::uint64_t begin = addr(s.begin) & ~(kPageSize - 1);
+        const std::uint64_t end = (addr(s.end) + kPageSize - 1) & ~(kPageSize - 1);
+        if (auto r = map_range(*space, begin, begin + to_phys, end - begin, s.flags | PageFlags::Global); !r) {
+            return std::unexpected(r.error());
+        }
+    }
+    for (std::uint64_t i = 0; i < boot.memmap_count; ++i) {
+        const MemmapEntry& e = *boot.memmap[i];
+        if (!in_hhdm(e.type)) {
+            continue;
+        }
+        const std::uint64_t begin = e.base & ~(kPageSize - 1);
+        const std::uint64_t end = (e.base + e.length + kPageSize - 1) & ~(kPageSize - 1);
+        if (auto r = map_range(*space, g_hhdm + begin, begin, end - begin, PageFlags::Writable | nx); !r) {
+            return std::unexpected(r.error());
+        }
+    }
+
+    const std::uint64_t cr3 = space->root().value;
+    asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
+    return MemoryReport{.page_tables = space->root(), .free_frames = g_frames->free_frames()};
+}
+
+}  // namespace aios::kernel::mm

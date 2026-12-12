@@ -1,10 +1,159 @@
+#include <cstdint>
+
+#include "aios/kernel/arch/x86_64/cpu.hpp"
+#include "aios/kernel/arch/x86_64/gdt.hpp"
+#include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/boot/limine.hpp"
+#include "aios/kernel/cmdline.hpp"
+#include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/qemu.hpp"
+#include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
 
-// Entered from the (future) boot stub in 64-bit long mode with a valid stack.
-extern "C" [[noreturn]] void kmain() {
-    aios::kernel::serial::init();
-    aios::kernel::serial::write("AIOS kernel stub: hello from long mode\n");
-    for (;;) {
-        asm volatile("cli; hlt");
+namespace {
+
+[[noreturn]] void halt() noexcept {
+    aios::kernel::arch::halt_forever();
+}
+
+// Allocate a frame, write and read it back through the HHDM under the new page tables, free it.
+bool frame_selftest() noexcept {
+    namespace mm = aios::kernel::mm;
+    const std::uint64_t before = mm::frames().free_frames();
+    const auto frame = mm::frames().allocate();
+    if (!frame) {
+        return false;
     }
+    auto* words = static_cast<volatile std::uint64_t*>(mm::phys_to_virt(*frame));
+    for (std::uint64_t i = 0; i < mm::kPageSize / 8; ++i) {
+        words[i] = i * 0x9E3779B97F4A7C15ULL;
+    }
+    for (std::uint64_t i = 0; i < mm::kPageSize / 8; ++i) {
+        if (words[i] != i * 0x9E3779B97F4A7C15ULL) {
+            return false;
+        }
+    }
+    return mm::frames().free(*frame).has_value() && mm::frames().free_frames() == before;
+}
+
+// Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
+void run_selftests(const char* cmdline) noexcept {
+    using aios::kernel::cmdline::has_flag;
+    if (has_flag(cmdline, "selftest-int3")) {
+        asm volatile("int3");
+        aios::kernel::serial::write("AIOS kernel: selftest resumed after #BP\n");
+    }
+    if (has_flag(cmdline, "selftest-ud2")) {
+        asm volatile("ud2");
+    }
+    if (has_flag(cmdline, "selftest-uncaught")) {
+        aios::kernel::rt::throw_uncaught();
+    }
+    if (has_flag(cmdline, "selftest-write-rodata")) {
+        static const std::uint64_t kReadOnly = 0;  // in .rodata, which is mapped read-only
+        asm volatile("movq $1, (%0)" : : "r"(&kReadOnly) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-exec-data")) {
+        static std::uint8_t ret_instruction = 0xC3;  // in .data, which is mapped no-execute
+        asm volatile("call *%0" : : "r"(&ret_instruction) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-pf")) {
+        constexpr std::uint64_t kUnmapped = 0x10;  // the lower half is not mapped
+        asm volatile("movq $1, (%0)" : : "r"(kUnmapped) : "memory");
+    }
+}
+
+std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
+    std::uint64_t total = 0;
+    for (std::uint64_t i = 0; i < info.memmap_count; ++i) {
+        const auto* entry = info.memmap[i];
+        if (entry->type == aios::kernel::limine::MemmapType::Usable) {
+            total += entry->length;
+        }
+    }
+    return total;
+}
+
+}  // namespace
+
+// Entered by Limine in 64-bit long mode, higher half, interrupts off, on a bootloader stack.
+extern "C" [[noreturn]] void kmain() {
+    namespace serial = aios::kernel::serial;
+    namespace limine = aios::kernel::limine;
+
+    serial::init();
+    if (!limine::base_revision_supported()) {
+        serial::write("AIOS kernel: bootloader does not support Limine base revision 6\n");
+        halt();
+    }
+    const limine::BootInfo info = limine::collect();
+    if (aios::kernel::cmdline::has_flag(info.cmdline, "qemu-exit")) {
+        aios::kernel::qemu::enable_exit();
+    }
+    if (info.hhdm_offset == 0 || info.memmap == nullptr) {
+        serial::write("AIOS kernel: missing HHDM or memory map response\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+
+    serial::write("AIOS kernel: booted by Limine (base revision 6)\n");
+    serial::write("AIOS kernel: hhdm offset ");
+    serial::write_hex(info.hhdm_offset);
+    serial::write("\nAIOS kernel: usable memory ");
+    serial::write_dec(usable_bytes(info) / 1024);
+    serial::write(" KiB in ");
+    serial::write_dec(info.memmap_count);
+    serial::write(" memory map entries\n");
+
+    aios::kernel::arch::load_gdt();
+    aios::kernel::arch::load_idt();
+    serial::write("AIOS kernel: descriptor tables loaded\n");
+
+    aios::kernel::rt::init();
+    if (!aios::kernel::rt::cxx_selftest()) {
+        serial::write("AIOS kernel: C++ runtime selftest failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: C++ runtime ok (throw, catch, RTTI)\n");
+
+    namespace mm = aios::kernel::mm;
+    const auto memory = mm::init(info);
+    if (!memory) {
+        serial::write("AIOS kernel: memory init failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: paging on, kernel page tables at ");
+    serial::write_hex(memory->page_tables.value);
+    serial::write(", ");
+    serial::write_dec(memory->free_frames * mm::kPageSize / 1024);
+    serial::write(" KiB free\n");
+    if (!frame_selftest()) {
+        serial::write("AIOS kernel: frame allocator self-check failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: frame allocator self-check ok\n");
+
+    namespace lapic = aios::kernel::arch::lapic;
+    constexpr std::uint32_t kTickHz = 1000;
+    if (!lapic::start_timer(kTickHz)) {
+        serial::write("AIOS kernel: LAPIC timer setup failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: LAPIC timer at 1000 Hz\n");
+    aios::kernel::arch::enable_interrupts();
+    while (lapic::ticks() < 10) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    serial::write("AIOS kernel: 10 timer ticks observed\n");
+    run_selftests(info.cmdline);
+
+    serial::write("AIOS kernel: ready\n");
+    aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);
+    halt();
 }

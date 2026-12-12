@@ -20,7 +20,7 @@ AIOS is a research AI-first operating system in C++23. Design source of truth: t
 
 - Test first: write the failing doctest, then the code. Experiments live in tests/experiments.
 - `scripts/check.sh` must pass before a PR: clang-format, GCC 14, Clang 19, ASan+UBSan, clang-tidy,
-  kernel stub. `scripts/check.sh --fix` formats.
+  kernel boot in QEMU. `scripts/check.sh --fix` formats.
 - One roadmap item per PR, under ~400 changed lines. Branch `roadmap/<item-id>` (e.g. `roadmap/m1.1`).
   Tick the item's checkbox in docs/ROADMAP.md in the same PR. Mark unresolved design points as
   `TODO(roadmap Mx.y)` instead of guessing.
