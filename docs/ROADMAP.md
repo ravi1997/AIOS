@@ -57,6 +57,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M1.5b The Governor performs no heap allocation: fixed-size contract ids and denial details, records written to a preallocated ring (extend the counting-allocator test to `authorize`)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
+- [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
@@ -134,7 +135,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)
 
-- [ ] M8.1 Agent as a protection domain holding a Goal, a Judge and attenuated capabilities; created per Goal, destroyed after
+- [x] M8.1a Agent as a protection domain: own principal, capabilities attenuated from its user's, created per Goal, all revoked on retire
+- [ ] M8.1b The agent holds its Goal's Judge and runs the Goal through the Governor with only its own capabilities
 - [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 
