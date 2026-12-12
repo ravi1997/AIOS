@@ -69,7 +69,8 @@ aios_add_test(nn_tests
   unit/model_registry_test.cpp
   unit/model_file_test.cpp
   unit/governed_tunable_test.cpp
-  unit/shadow_test.cpp)
+  unit/shadow_test.cpp
+  unit/gguf_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
