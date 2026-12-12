@@ -1,5 +1,6 @@
 #include "aios/nn/q8.hpp"
 
+#include <cmath>
 #include <cstring>
 #include <stdexcept>
 
@@ -28,6 +29,39 @@ bool well_formed(const Q8Matrix& w) noexcept {
         return false;
     }
     return w.values.size() == w.rows * w.cols && w.scales.size() == w.rows * (w.cols / kQ8Block);
+}
+
+Q8Matrix quantize_q8_0(const Tensor& w) {
+    if (w.shape().rank() != 2 || w.shape()[1] % kQ8Block != 0) {
+        throw std::invalid_argument("aios::nn::quantize_q8_0: need [rows, cols] with whole blocks");
+    }
+    Q8Matrix q{.rows = w.shape()[0], .cols = w.shape()[1], .scales = {}, .values = {}};
+    q.scales.resize(q.rows * (q.cols / kQ8Block));
+    q.values.resize(w.numel());
+    for (std::size_t b = 0; b < q.scales.size(); ++b) {
+        const auto x = w.data().subspan(b * kQ8Block, kQ8Block);
+        float amax = 0.0F;
+        for (const float v : x) {
+            if (!std::isfinite(v)) {
+                throw std::invalid_argument("aios::nn::quantize_q8_0: non-finite element");
+            }
+            const float a = v < 0.0F ? -v : v;
+            amax = a > amax ? a : amax;
+        }
+        const float d = amax / 127.0F;
+        const float id = d != 0.0F ? 1.0F / d : 0.0F;
+        q.scales[b] = f32_to_f16(d);
+        for (std::size_t j = 0; j < kQ8Block; ++j) {
+            // Half away from zero; the offset is added in double, exact for any float. Clamped before
+            // the conversion so it stays defined.
+            auto t = static_cast<double>(x[j] * id);
+            t = t >= 0.0 ? t + 0.5 : t - 0.5;
+            t = t > 127.0 ? 127.0 : t;
+            t = t < -127.0 ? -127.0 : t;
+            q.values[(b * kQ8Block) + j] = static_cast<std::int8_t>(static_cast<int>(t));
+        }
+    }
+    return q;
 }
 
 Tensor dequantize(const Q8Matrix& w) {

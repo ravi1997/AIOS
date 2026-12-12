@@ -9,6 +9,7 @@
 #include <variant>
 
 #include "aios/nn/gguf.hpp"
+#include "aios/nn/q8.hpp"
 #include "aios/nn/reference_ops.hpp"
 
 namespace aios::nn {
@@ -89,6 +90,7 @@ public:
             out_.push_back(0);
         }
     }
+    void bytes(std::span<const std::uint8_t> b) { out_.insert(out_.end(), b.begin(), b.end()); }
     void floats(std::span<const float> v) {
         for (const float f : v) {
             num(std::bit_cast<std::uint32_t>(f));
@@ -106,10 +108,35 @@ std::uint64_t padded(std::uint64_t n) {
 
 }  // namespace
 
-std::vector<std::uint8_t> save_gguf(const TinyTransformer& model) {
+std::vector<std::uint8_t> save_gguf(const TinyTransformer& model, GgufWeights weights) {
     const TransformerConfig& c = model.config();
     const std::vector<const Tensor*> params = model.parameters();
     const std::vector<Slot> names = slots(c.n_layers);
+
+    // Encode every tensor first: its ggml type and data bytes.
+    std::vector<std::pair<GgmlType, std::vector<std::uint8_t>>> data;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        Writer d;
+        GgmlType type = GgmlType::F32;
+        if (names[i].transposed) {
+            const Tensor t = ref::transpose(*params[i]).value();
+            if (weights == GgufWeights::Q8_0) {
+                type = GgmlType::Q8_0;
+                const Q8Matrix q = quantize_q8_0(t);  // throws on partial blocks
+                for (std::size_t b = 0; b < q.scales.size(); ++b) {
+                    d.num(q.scales[b]);
+                    for (std::size_t j = 0; j < kQ8Block; ++j) {
+                        d.num(static_cast<std::uint8_t>(q.values[(b * kQ8Block) + j]));
+                    }
+                }
+            } else {
+                d.floats(t.data());
+            }
+        } else {
+            d.floats(params[i]->data());
+        }
+        data.emplace_back(type, std::move(d).take());
+    }
 
     Writer w;
     w.num<std::uint32_t>(0x46554747U);  // "GGUF"
@@ -133,17 +160,13 @@ std::vector<std::uint8_t> save_gguf(const TinyTransformer& model) {
         for (const std::uint64_t d : dims) {
             w.num(d);
         }
-        w.num<std::uint32_t>(0);  // F32
+        w.num(static_cast<std::uint32_t>(data[i].first));
         w.num(offset);
-        offset += padded(4 * params[i]->data().size());
+        offset += padded(data[i].second.size());
     }
     w.pad();
-    for (std::size_t i = 0; i < params.size(); ++i) {
-        if (names[i].transposed) {
-            w.floats(ref::transpose(*params[i]).value().data());
-        } else {
-            w.floats(params[i]->data());
-        }
+    for (const auto& [type, bytes] : data) {
+        w.bytes(bytes);
         w.pad();
     }
     return std::move(w).take();
