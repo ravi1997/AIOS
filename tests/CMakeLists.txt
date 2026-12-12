@@ -33,7 +33,8 @@ aios_add_test(unit_tests
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
-  unit/executor_test.cpp)
+  unit/executor_test.cpp
+  unit/goal_test.cpp)
 
 aios_add_test(experiments
   experiments/e1_authority_test.cpp
