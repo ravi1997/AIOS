@@ -2,7 +2,8 @@ add_library(aios_sim
   src/event_queue.cpp
   src/object_store.cpp
   src/executor.cpp
-  src/names.cpp)
+  src/names.cpp
+  src/agent.cpp)
 add_library(aios::sim ALIAS aios_sim)
 target_include_directories(aios_sim PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
