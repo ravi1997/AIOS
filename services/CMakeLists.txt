@@ -2,6 +2,7 @@
 # core Claim record; they run hosted in the simulator first and as user-mode servers later (M7).
 add_library(aios_services
   src/claim_log.cpp
+  src/context.cpp
   src/knowledge.cpp
   src/memory.cpp
   src/promotion.cpp)
