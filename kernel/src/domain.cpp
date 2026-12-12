@@ -144,20 +144,24 @@ sys::SysError debug_write(std::uint64_t handle, std::uint64_t ptr, std::uint64_t
         deny("write too large");
         return sys::SysError::TooLarge;
     }
-    char buf[sys::kMaxDebugWrite + 1] = {};
+    char buf[sys::kMaxDebugWrite] = {};
     if (!mm::copy_from_user(current().domain.memory, ptr, buf, len)) {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
     }
-    serial::write(buf);
+    serial::write(buf, len);
     return sys::SysError::Ok;
 }
 
 std::expected<ipc::Message, sys::SysError> message_from_user(std::uint64_t ptr) noexcept {
     ipc::Message m;
-    if (!mm::copy_from_user(current().domain.memory, ptr, &m, sizeof m) || m.length > ipc::Message::kMaxPayload) {
+    if (!mm::copy_from_user(current().domain.memory, ptr, &m, sizeof m)) {
         deny("bad user pointer");
         return std::unexpected(sys::SysError::BadUserPointer);
+    }
+    if (m.length > ipc::Message::kMaxPayload) {
+        deny("message too large");
+        return std::unexpected(sys::SysError::TooLarge);
     }
     return m;
 }
@@ -204,6 +208,14 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
         return ep.error();
     }
     const auto id = static_cast<ipc::EndpointId>(ep->object.id);
+    // Recv and Call deliver into a user buffer: check it before anything is taken off the endpoint,
+    // so a bad pointer never consumes a message or a reply.
+    const std::uint64_t out = receive ? a1 : a2;
+    if (nr != Number::Send &&
+        (out == 0 || !mm::check_user_range(current().domain.memory, out, sizeof(ipc::Message), true))) {
+        deny("bad user pointer");
+        return sys::SysError::BadUserPointer;
+    }
     if (receive) {
         return finish_ipc(g_ipc.recv(g_current, id), a1);
     }
@@ -221,6 +233,10 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
 
 std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId space, const void* code,
                                                  std::uint64_t code_size) noexcept {
+    if (code_size > mm::kPageSize) {
+        return std::unexpected(mm::MmError::OutOfRange);  // before anything is allocated
+    }
+    // TODO(roadmap M6.13): free the address space when a later step fails, once spaces can be torn down.
     auto memory = mm::new_user_space();
     if (!memory) {
         return std::unexpected(memory.error());
