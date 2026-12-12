@@ -1,5 +1,6 @@
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 
@@ -51,17 +52,18 @@ std::uint64_t read_msr(std::uint32_t msr) noexcept {
 std::uint32_t calibrate() noexcept {
     constexpr std::uint16_t kGate = 0x61;
     constexpr auto kPitCount = static_cast<std::uint16_t>(kPitHz / (1000 / kCalibrationMs));
-    outb(kGate, static_cast<std::uint8_t>((inb(kGate) & 0xFDU) | 0x01U));  // gate on, speaker off
-    outb(0x43, 0xB0);                                                      // channel 2, lo/hi, mode 0
+    // Channel 2 holds while its gate is low, so program it gated off, start the LAPIC countdown,
+    // then raise the gate: both clocks start together.
+    const auto gate_off = static_cast<std::uint8_t>(inb(kGate) & 0xFCU);  // gate off, speaker off
+    outb(kGate, gate_off);
+    outb(0x43, 0xB0);  // channel 2, lo/hi, mode 0
     outb(0x42, static_cast<std::uint8_t>(kPitCount & 0xFFU));
     outb(0x42, static_cast<std::uint8_t>(kPitCount >> 8));
 
     write(kTimerDivide, kDivideBy16);
     write(kLvtTimer, kMasked);
-    const std::uint8_t gate = inb(kGate);
-    outb(kGate, static_cast<std::uint8_t>(gate & 0xFEU));  // restart channel 2
-    outb(kGate, static_cast<std::uint8_t>(gate | 0x01U));
     write(kTimerInitial, 0xFFFFFFFF);
+    outb(kGate, static_cast<std::uint8_t>(gate_off | 0x01U));
     while ((inb(kGate) & 0x20U) == 0) {
     }
     const std::uint32_t elapsed = 0xFFFFFFFF - read(kTimerCurrent);
@@ -80,6 +82,9 @@ void on_timer(InterruptFrame& frame) noexcept {
 }  // namespace
 
 std::expected<void, mm::MmError> start_timer(std::uint32_t hz) noexcept {
+    if (hz == 0) {
+        return std::unexpected(mm::MmError::OutOfRange);
+    }
     const std::uint64_t base = read_msr(kApicBaseMsr) & 0x000FFFFFFFFFF000ULL;
     auto regs = mm::map_mmio(mm::PhysAddr{base});
     if (!regs) {
@@ -90,10 +95,10 @@ std::expected<void, mm::MmError> start_timer(std::uint32_t hz) noexcept {
     set_interrupt_handler(kTimerVector, on_timer);
     write(kSpurious, 0x100U | kSpuriousVector);  // software enable
     const std::uint32_t per_calibration = calibrate();
-    const std::uint32_t per_tick = per_calibration * (1000 / kCalibrationMs) / hz;
+    const std::uint64_t per_tick = std::uint64_t{per_calibration} * (1000 / kCalibrationMs) / hz;
     write(kTimerDivide, kDivideBy16);
     write(kLvtTimer, kPeriodic | kTimerVector);
-    write(kTimerInitial, per_tick == 0 ? 1 : per_tick);
+    write(kTimerInitial, per_tick == 0 ? 1 : static_cast<std::uint32_t>(std::min<std::uint64_t>(per_tick, UINT32_MAX)));
     return {};
 }
 

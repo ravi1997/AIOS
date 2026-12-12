@@ -78,6 +78,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/sched_test.cpp
   ../kernel/tests/msix_test.cpp
   ../kernel/tests/acpi_test.cpp
+  ../kernel/tests/pci_test.cpp
   ../kernel/tests/smp_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
