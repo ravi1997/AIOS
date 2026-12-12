@@ -1,45 +1,125 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
 
+#include "aios/core/claim.hpp"
 #include "aios/core/id.hpp"
+#include "aios/core/label.hpp"
+#include "aios/core/reversibility.hpp"
+#include "aios/core/service_contract.hpp"
+#include "aios/core/sha256.hpp"
 
 namespace aios::core {
 
-struct AuditEntry {
-    AuditId id;
-    std::uint64_t prev_hash{0};
-    std::uint64_t hash{0};
-    std::string event;
+enum class Verdict : std::uint8_t { Allowed, Denied, Approved, Committed, Aborted };
+
+/// Why a request was denied. Kept here so audit records carry the reason as data.
+enum class DenialReason : std::uint8_t {
+    None,
+    UnknownContract,
+    ContractMismatch,
+    Privileged,
+    MissingCapability,
+    OverBudget,
+    NeedsApproval,
+    AuditUnavailable,
 };
 
-/// Append-only, hash-chained log. Tampering with any entry breaks every later hash.
+/// One fixed-schema audit record (design doc, "Audit record format").
+///
+/// Hashes, not content: arguments and effects are stored by digest, so forgetting content
+/// never breaks the chain.
+struct AuditRecord {
+    std::uint64_t seq{0};  ///< Strictly increasing from 1, no gaps. Set by AuditLog.
+    Instant at{0};         ///< Simulator clock; wall clock on hardware. Set by AuditLog.
+    Digest prev{};         ///< `self` of record seq-1. Set by AuditLog.
+    PrincipalId actor;     ///< Who asked (user, agent domain, service).
+    GoalId goal;           ///< Zero for direct user actions.
+    StepId step;
+    ContractId contract;  ///< Empty when the request named no contract.
+    SemVer contract_version;
+    Digest args{};  ///< Hash of the arguments, never the arguments.
+    Label args_label;
+    std::optional<JudgeId> proposed_by;  ///< Empty if a user, not a Judgment, proposed it.
+    Verdict verdict{Verdict::Denied};
+    DenialReason reason{DenialReason::None};
+    std::optional<PrincipalId> approved_by;
+    Reversibility effective{Reversibility::Irreversible};
+    Digest effects{};  ///< Hash of the EffectSet.
+    Digest self{};     ///< Hash over every field above. Set by AuditLog.
+};
+
+/// Hash over every field of `r` except `self`, in a fixed little-endian encoding.
+[[nodiscard]] Digest record_digest(const AuditRecord& r);
+
+/// Durable storage behind the log (a disk on hardware, a vector in tests).
+class AuditSink {
+public:
+    AuditSink() = default;
+    AuditSink(const AuditSink&) = delete;
+    AuditSink& operator=(const AuditSink&) = delete;
+    AuditSink(AuditSink&&) = delete;
+    AuditSink& operator=(AuditSink&&) = delete;
+    virtual ~AuditSink() = default;
+
+    /// Makes `records` durable all-or-nothing. Returns false when none of them could be
+    /// written (e.g. disk full); a sink must never keep part of a batch.
+    [[nodiscard]] virtual bool write(std::span<const AuditRecord> records) noexcept = 0;
+};
+
+enum class AuditError : std::uint8_t { Exhausted };
+
+/// Append-only, SHA-256 hash-chained log of AuditRecords.
 ///
 /// Audit integrity ranks above user control (decided 2026-12-12): there is deliberately no
 /// way to disable, clear, truncate or rewrite the log, for any principal.
-/// TODO(roadmap M1): AuditRecord schema (argument/effect hashes, not content) and fail-closed
-/// behaviour when the log cannot be written.
 ///
-/// TODO(phase-zero): FNV-1a is a placeholder; a cryptographic hash (and signing) is required
-/// before the log can be called tamper-evident.
+/// Exhaustion fails closed: once a write to the sink fails, the log is exhausted and refuses
+/// every later append; the Governor then denies everything except reads.
+/// TODO(roadmap M1.7): user-signed recovery from exhaustion; sign the head with the system key.
 class AuditLog {
 public:
-    AuditId append(std::string event);
+    using Clock = std::function<Instant()>;
 
-    [[nodiscard]] const std::vector<AuditEntry>& entries() const noexcept { return entries_; }
-    [[nodiscard]] std::uint64_t head() const noexcept { return entries_.empty() ? 0 : entries_.back().hash; }
+    AuditLog() = default;
+    explicit AuditLog(AuditSink& sink) : sink_(&sink) {}
+    // One log, one chain: copying or moving would let a reset log replace an exhausted one, or
+    // two chains write duplicate sequence numbers to the same sink.
+    AuditLog(const AuditLog&) = delete;
+    AuditLog& operator=(const AuditLog&) = delete;
+    AuditLog(AuditLog&&) = delete;
+    AuditLog& operator=(AuditLog&&) = delete;
+    ~AuditLog() = default;
 
-    /// Recompute the chain and report whether it is intact.
+    /// Seals `draft` (seq, at, prev, self) and appends it. Fails once the sink has failed.
+    std::expected<AuditId, AuditError> append(AuditRecord draft);
+
+    /// Seals and appends `drafts` as one atomic batch: all become durable or none do.
+    /// Returns the id of the last record.
+    std::expected<AuditId, AuditError> append_batch(std::vector<AuditRecord> drafts);
+
+    void set_clock(Clock clock) { clock_ = std::move(clock); }
+
+    [[nodiscard]] bool exhausted() const noexcept { return exhausted_; }
+    [[nodiscard]] const std::vector<AuditRecord>& entries() const noexcept { return entries_; }
+    /// `self` of the newest record; all zeros for an empty log.
+    [[nodiscard]] Digest head() const noexcept { return entries_.empty() ? Digest{} : entries_.back().self; }
+
     [[nodiscard]] bool verify() const { return verify(entries_); }
-
-    /// Verify any sequence of entries, e.g. a copy read back from storage.
-    [[nodiscard]] static bool verify(std::span<const AuditEntry> entries);
+    /// Verify any sequence of records, e.g. a copy read back from storage.
+    [[nodiscard]] static bool verify(std::span<const AuditRecord> records);
 
 private:
-    std::vector<AuditEntry> entries_;
+    AuditSink* sink_{nullptr};
+    Clock clock_;
+    std::vector<AuditRecord> entries_;
+    bool exhausted_{false};
 };
 
 }  // namespace aios::core

@@ -21,6 +21,7 @@ struct PrincipalTag;
 struct JudgeTag;
 struct CapTag;
 struct AuditTag;
+struct GoalTag;
 
 using ObjectId = Id<ObjectTag>;
 using ClaimId = Id<ClaimTag>;
@@ -29,6 +30,7 @@ using PrincipalId = Id<PrincipalTag>;
 using JudgeId = Id<JudgeTag>;
 using CapId = Id<CapTag>;
 using AuditId = Id<AuditTag>;
+using GoalId = Id<GoalTag>;
 
 }  // namespace aios::core
 

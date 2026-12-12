@@ -33,6 +33,7 @@ std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::apply(const core:
     }
     auto& objs = *staged_;
     switch (effect.op) {
+        case core::Operation::Read: return {};
         case core::Operation::Create:
             if (objs.contains(effect.target)) {
                 return std::unexpected(Error::AlreadyExists);
