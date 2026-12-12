@@ -44,18 +44,25 @@ std::vector<BudgetGrant> BudgetBroker::allocate() {
         }
         return a.seq < b.seq;
     });
+    // Stage everything, then commit with non-throwing swaps, so an allocation failure leaves the
+    // broker exactly as it was (strong guarantee): no budget spent without a grant, no grant
+    // still waiting to be charged again.
     std::vector<BudgetGrant> out;
     std::vector<Waiting> still;
+    std::map<core::GoalId, core::Budget> grants = grants_;
+    core::Budget available = available_;
     for (const Waiting& w : waiting_) {
-        if (available_.covers(w.request.need)) {
-            available_ = minus(available_, w.request.need);
-            grants_.emplace(w.request.goal, w.request.need);
+        if (available.covers(w.request.need)) {
+            grants.emplace(w.request.goal, w.request.need);
             out.push_back(BudgetGrant{w.request.goal, w.request.need});
+            available = minus(available, w.request.need);
         } else {
             still.push_back(w);
         }
     }
-    waiting_ = std::move(still);
+    grants_.swap(grants);
+    waiting_.swap(still);
+    available_ = available;
     return out;
 }
 
