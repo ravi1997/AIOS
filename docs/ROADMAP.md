@@ -162,7 +162,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.19c TinyTransformer runs on Q8_0 weights (a weight-storage variant loaded from GGUF), with logits identical to the dequantised model
 - [ ] M5.20 Train TinyTransformer in-repo
   - [x] M5.20a Backward passes of softmax, RMSNorm, causal attention and SiLU, canonical reductions, checked against finite differences
-  - [ ] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
+  - [x] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
   - [ ] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
 - [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
 - [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second

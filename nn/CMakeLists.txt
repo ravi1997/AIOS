@@ -11,6 +11,7 @@ add_library(aios_nn
   src/attention_grad.cpp
   src/quant.cpp
   src/transformer.cpp
+  src/transformer_grad.cpp
   src/graph.cpp
   src/model_file.cpp
   src/gguf.cpp
