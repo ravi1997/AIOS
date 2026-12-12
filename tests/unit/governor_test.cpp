@@ -160,10 +160,12 @@ TEST_CASE("revalidate fails closed once the audit log is exhausted, except for r
     REQUIRE(write.has_value());
     REQUIRE(read.has_value());
     CHECK(gov.revalidate(*write));
+    CHECK_FALSE(gov.audit_exhausted());
 
     sink.fail = true;
     CHECK_FALSE(gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty));
     REQUIRE(log.exhausted());
+    CHECK(gov.audit_exhausted());
 
     CHECK_FALSE(gov.revalidate(*write));  // its capability is still live
     CHECK(gov.revalidate(*read));

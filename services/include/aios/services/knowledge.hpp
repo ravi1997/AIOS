@@ -28,12 +28,13 @@ struct KnowledgeError {
         ModelInferredRejected,  ///< knowledge.assert never accepts a model inference.
         LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
         UnknownClaim,
-        LogRejected,     ///< The Claim log refused the append; see `log`.
-        NoEmbedder,      ///< Semantic query on a service built without an Embedder.
-        Contradiction,   ///< A current Claim in the scope gives a single-valued predicate another value.
-        ScopeExists,     ///< create_scope named a scope that was already created or already holds Claims.
-        CapTableFull,    ///< create_scope found no room to mint the scope's root capability.
-        AlreadyApplied,  ///< This effect of this authorisation was already applied (M2.21).
+        LogRejected,       ///< The Claim log refused the append; see `log`.
+        NoEmbedder,        ///< Semantic query on a service built without an Embedder.
+        Contradiction,     ///< A current Claim in the scope gives a single-valued predicate another value.
+        ScopeExists,       ///< create_scope named a scope that was already created or already holds Claims.
+        CapTableFull,      ///< create_scope found no room to mint the scope's root capability.
+        AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
+        AuditUnavailable,  ///< The audit log is exhausted, so no write commits (M2.22).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
