@@ -34,7 +34,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M1. Governance core (Policy & Validation layer)
 
-- [ ] M1.1 `ServiceContract`: EffectClass, `ArgSpec` (sink flag, max_taint label), reversibility floor, required rights, cost_bound, optional inverse. Replace `contract_floor(Operation)`. MCP-style external tools default to External, Irreversible, all-sink
+- [x] M1.1 `ServiceContract`: EffectClass, `ArgSpec` (sink flag, max_taint label), reversibility floor, required rights, cost_bound, optional inverse. Replace `contract_floor(Operation)`. MCP-style external tools default to External, Irreversible, all-sink
 - [ ] M1.2 Governor rules 1 to 6 from the design doc's interface specs, each with its own failing test first
 - [ ] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
 - [ ] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)

@@ -1,6 +1,8 @@
 #include "aios/core/governor.hpp"
 
+#include <cstddef>
 #include <string>
+#include <vector>
 
 namespace aios::core {
 namespace {
@@ -21,9 +23,28 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         return std::unexpected(Denial{reason, std::move(detail)});
     };
 
-    // 1. Authority: every effect must be covered by a delegated capability.
+    // 0. Contracts: every effect names a known, non-privileged service whose declared effect
+    //    class matches the primitive it performs.
+    std::vector<const ServiceContract*> contracts;
+    contracts.reserve(step.effects.size());
     for (const auto& effect : step.effects) {
-        if (!delegated.grants(effect.target, required_rights(effect.op))) {
+        const ServiceContract* c = contracts_->find(effect.contract);
+        if (c == nullptr) {
+            return deny(DenialReason::UnknownContract, "unknown contract '" + effect.contract + "'");
+        }
+        if (c->effect == EffectClass::Privileged) {
+            return deny(DenialReason::Privileged, "privileged contract '" + c->id + "'");
+        }
+        if (!consistent(c->effect, effect.op)) {
+            return deny(DenialReason::ContractMismatch, "effect does not match contract '" + c->id + "'");
+        }
+        contracts.push_back(c);
+    }
+
+    // 1. Authority: every effect must be covered by a delegated capability with the contract's rights.
+    for (std::size_t i = 0; i < step.effects.size(); ++i) {
+        const auto& effect = step.effects[i];
+        if (!delegated.grants(effect.target, contracts[i]->required)) {
             return deny(DenialReason::MissingCapability, "no capability for object#" + std::to_string(effect.target.v));
         }
     }
@@ -33,15 +54,19 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         return deny(DenialReason::OverBudget, "budget exceeded");
     }
 
-    // 3. Approval: keyed to reversibility and labels, never to model confidence.
-    bool needs_approval = step.worst_reversibility() > policy_.auto_approve_up_to;
-    if (policy_.tainted_arguments_need_approval) {
-        for (const auto& effect : step.effects) {
-            // A Proposal is as tainted as its evidence; an effect is as tainted as its arguments.
-            if (effect.argument_label.join(proposal.label).tainted() &&
-                effect.effective_reversibility() != Reversibility::Pure) {
-                needs_approval = true;
-            }
+    // 3. Approval: keyed to reversibility (raised to each contract's floor) and labels, never to
+    //    model confidence.
+    bool needs_approval = false;
+    for (std::size_t i = 0; i < step.effects.size(); ++i) {
+        const auto& effect = step.effects[i];
+        const Reversibility effective = worst(effect.reversibility, contracts[i]->floor);
+        if (effective > policy_.auto_approve_up_to) {
+            needs_approval = true;
+        }
+        // A Proposal is as tainted as its evidence; an effect is as tainted as its arguments.
+        if (policy_.tainted_arguments_need_approval && effective != Reversibility::Pure &&
+            effect.argument_label.join(proposal.label).tainted()) {
+            needs_approval = true;
         }
     }
     const bool approved = approval.has_value() && approval->step == step.id;

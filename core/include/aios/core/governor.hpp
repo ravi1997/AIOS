@@ -10,6 +10,7 @@
 #include "aios/core/capability.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/proposal.hpp"
+#include "aios/core/service_contract.hpp"
 
 namespace aios::core {
 
@@ -49,7 +50,14 @@ struct UserApproval {
     PrincipalId user;
 };
 
-enum class DenialReason : std::uint8_t { MissingCapability, NeedsApproval, OverBudget };
+enum class DenialReason : std::uint8_t {
+    UnknownContract,
+    ContractMismatch,
+    Privileged,
+    MissingCapability,
+    OverBudget,
+    NeedsApproval,
+};
 
 struct Denial {
     DenialReason reason{DenialReason::MissingCapability};
@@ -61,7 +69,8 @@ struct Denial {
 /// Authority enters only through `delegated` (from a user), never through the Proposal.
 class Governor {
 public:
-    Governor(Policy policy, AuditLog& log) : policy_(policy), log_(&log) {}
+    Governor(Policy policy, const ContractRegistry& contracts, AuditLog& log)
+        : policy_(policy), contracts_(&contracts), log_(&log) {}
 
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
@@ -69,6 +78,7 @@ public:
 
 private:
     Policy policy_;
+    const ContractRegistry* contracts_;
     AuditLog* log_;
 };
 

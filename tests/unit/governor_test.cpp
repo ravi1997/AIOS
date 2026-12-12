@@ -12,8 +12,21 @@ constexpr ObjectId kDoc{1};
 constexpr PrincipalId kUser{1};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
+const ContractRegistry kContracts = ContractRegistry::builtin();
+
+ContractId contract_for(Operation op) {
+    switch (op) {
+        case Operation::Create: return "object.create";
+        case Operation::Write: return "object.write";
+        case Operation::Delete: return "object.delete";
+        case Operation::Send: return "mail.send";
+        case Operation::Export: return "data.export";
+    }
+    return "";
+}
+
 Proposal<StepSpec> propose(Operation op, Reversibility rev, Label arg = kTrusted, Label evidence = kTrusted) {
-    StepSpec spec{StepId{1}, "test", {Effect{op, kDoc, "payload", rev, arg}}, Budget{10, 0, 0}};
+    StepSpec spec{StepId{1}, "test", {Effect{op, kDoc, "payload", rev, arg, contract_for(op)}}, Budget{10, 0, 0}};
     return Proposal<StepSpec>{spec, {}, {}, evidence, {}, JudgeId{1}};
 }
 
@@ -32,7 +45,7 @@ static_assert(!std::is_default_constructible_v<Authorized<StepSpec>>);
 
 TEST_CASE("governor allows a covered, reversible, trusted step") {
     AuditLog log;
-    Governor gov{Policy{}, log};
+    Governor gov{Policy{}, kContracts, log};
     auto result = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
     REQUIRE(result.has_value());
     CHECK(result->value().name == "test");
@@ -41,7 +54,7 @@ TEST_CASE("governor allows a covered, reversible, trusted step") {
 
 TEST_CASE("governor denies an effect without a capability") {
     AuditLog log;
-    Governor gov{Policy{}, log};
+    Governor gov{Policy{}, kContracts, log};
     auto result = gov.authorize(propose(Operation::Delete, Reversibility::Reversible), caps(Rights::Write), kPlenty);
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().reason == DenialReason::MissingCapability);
@@ -50,7 +63,7 @@ TEST_CASE("governor denies an effect without a capability") {
 
 TEST_CASE("governor denies a step over budget") {
     AuditLog log;
-    Governor gov{Policy{}, log};
+    Governor gov{Policy{}, kContracts, log};
     auto result =
         gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), Budget{1, 0, 0});
     REQUIRE_FALSE(result.has_value());
@@ -59,7 +72,7 @@ TEST_CASE("governor denies a step over budget") {
 
 TEST_CASE("irreversible effects need user approval") {
     AuditLog log;
-    Governor gov{Policy{}, log};
+    Governor gov{Policy{}, kContracts, log};
     auto p = propose(Operation::Send, Reversibility::Irreversible);
 
     auto denied = gov.authorize(p, caps(Rights::Send), kPlenty);
@@ -75,7 +88,7 @@ TEST_CASE("irreversible effects need user approval") {
 
 TEST_CASE("high model confidence never skips approval") {
     AuditLog log;
-    Governor gov{Policy{}, log};
+    Governor gov{Policy{}, kContracts, log};
     auto p = propose(Operation::Send, Reversibility::Irreversible);
     p.confidence = 1.0F;
     CHECK_FALSE(gov.authorize(p, caps(Rights::Send), kPlenty).has_value());
@@ -83,7 +96,7 @@ TEST_CASE("high model confidence never skips approval") {
 
 TEST_CASE("tainted arguments or evidence require approval even for reversible effects") {
     AuditLog log;
-    Governor gov{Policy{}, log};
+    Governor gov{Policy{}, kContracts, log};
     CHECK_FALSE(
         gov.authorize(propose(Operation::Write, Reversibility::Reversible, kUntrusted), caps(Rights::Write), kPlenty)
             .has_value());
@@ -94,7 +107,7 @@ TEST_CASE("tainted arguments or evidence require approval even for reversible ef
 
 TEST_CASE("a proposal cannot understate how reversible an effect is") {
     AuditLog log;
-    Governor gov{Policy{}, log};
+    Governor gov{Policy{}, kContracts, log};
     // The judge claims sending mail is Pure; the contract floor says Irreversible.
     auto p = propose(Operation::Send, Reversibility::Pure);
     auto result = gov.authorize(p, caps(Rights::Send), kPlenty);

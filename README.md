@@ -13,7 +13,7 @@ See [docs/phase-zero.md](docs/phase-zero.md) for the model and [docs/ROADMAP.md]
 
 | Path | What |
 | --- | --- |
-| `core/` | Core types: `Cap`, `Claim`, `Proposal`, `Judge`, `StepSpec`, `Effect`, `Governor`, `AuditLog` |
+| `core/` | Core types: `Cap`, `Claim`, `Proposal`, `Judge`, `StepSpec`, `Effect`, `ServiceContract`, `Governor`, `AuditLog` |
 | `sim/` | Deterministic discrete-event simulator: event queue, transactional object store, executor, L0 judges, `aios-sim` demo |
 | `kernel/` | Freestanding x86-64 kernel stub (builds, not yet bootable) |
 | `tests/unit`, `tests/experiments` | doctest unit tests and Phase Zero experiments E1, E3, E4, E5 |
