@@ -1,0 +1,85 @@
+#pragma once
+
+// The subset of the Limine boot protocol (base revision 6) that AIOS uses, as typed C++.
+// Layouts and magic numbers follow limine-protocol's PROTOCOL.md and limine.h (0BSD).
+// Requests live in the .limine_requests section, between the start and end markers.
+
+#include <cstdint>
+
+namespace aios::kernel::limine {
+
+inline constexpr std::uint64_t kCommonMagic0 = 0xc7b1dd30df4c8b88;
+inline constexpr std::uint64_t kCommonMagic1 = 0x0a82e883a194f07b;
+inline constexpr std::uint64_t kBaseRevision = 6;
+
+struct HhdmResponse {
+    std::uint64_t revision;
+    std::uint64_t offset;
+};
+
+struct HhdmRequest {
+    std::uint64_t id[4];
+    std::uint64_t revision;
+    HhdmResponse* response;
+};
+
+enum class MemmapType : std::uint64_t {
+    Usable = 0,
+    Reserved = 1,
+    AcpiReclaimable = 2,
+    AcpiNvs = 3,
+    BadMemory = 4,
+    BootloaderReclaimable = 5,
+    ExecutableAndModules = 6,
+    Framebuffer = 7,
+    ReservedMapped = 8,
+};
+
+struct MemmapEntry {
+    std::uint64_t base;
+    std::uint64_t length;
+    MemmapType type;
+};
+
+struct MemmapResponse {
+    std::uint64_t revision;
+    std::uint64_t entry_count;
+    MemmapEntry** entries;
+};
+
+struct MemmapRequest {
+    std::uint64_t id[4];
+    std::uint64_t revision;
+    MemmapResponse* response;
+};
+
+struct ExecutableCmdlineResponse {
+    std::uint64_t revision;
+    const char* cmdline;
+};
+
+struct ExecutableCmdlineRequest {
+    std::uint64_t id[4];
+    std::uint64_t revision;
+    ExecutableCmdlineResponse* response;
+};
+
+/// What the kernel learned from the bootloader. Filled by `boot::collect()` before anything else runs.
+struct BootInfo {
+    std::uint64_t hhdm_offset = 0;
+    MemmapEntry** memmap = nullptr;
+    std::uint64_t memmap_count = 0;
+    const char* cmdline = nullptr;  // null when the bootloader passed none
+};
+
+}  // namespace aios::kernel::limine
+
+namespace aios::kernel::limine {
+
+/// True when the loaded bootloader speaks base revision `kBaseRevision`.
+bool base_revision_supported() noexcept;
+
+/// Read the bootloader's responses. Call once, first thing in kmain.
+BootInfo collect() noexcept;
+
+}  // namespace aios::kernel::limine
