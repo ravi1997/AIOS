@@ -34,6 +34,15 @@ struct MemoryError {
     Code code{Code::NotAuthorized};
 };
 
+/// One line of `MemoryService::list`: what is kept and until when, never the content.
+struct RecordEntry {
+    ClaimId id;
+    std::string kind;
+    Instant recorded_at{0};
+    std::optional<Instant> expires_at;     ///< When retention erases it; nullopt if kept.
+    std::vector<PrincipalId> shared_with;  ///< Ascending.
+};
+
 /// The Memory service: episodes, preferences, conversations and agent histories.
 ///
 /// Each principal has one memory space (an ObjectId). A record belongs to exactly the
@@ -68,7 +77,7 @@ public:
     MemoryService& operator=(MemoryService&&) = delete;
     ~MemoryService() = default;
 
-    /// Adds memory.record, memory.recall, memory.forget, memory.share and memory.unshare.
+    /// Adds memory.record, memory.recall, memory.list, memory.forget, memory.share and memory.unshare.
     static bool register_contracts(core::ContractRegistry& registry);
 
     [[nodiscard]] static std::string payload_for(ClaimId id);
@@ -109,6 +118,12 @@ public:
     [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
                                                              ClaimId id) const;
 
+    /// memory.list ("what do you remember about me"): every record in `space` that belongs to its
+    /// owner, by id, without content (read one with `read_own`, erase one with `forget`). Records
+    /// shared into the space from other principals are not listed.
+    [[nodiscard]] std::expected<std::vector<RecordEntry>, MemoryError> list(const core::CapSet& caps,
+                                                                            ObjectId space) const;
+
     /// memory.forget: erases one record and writes its tombstone.
     std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id);
 
@@ -137,6 +152,8 @@ private:
     };
 
     [[nodiscard]] core::Digest next_salt();
+    /// When retention erases `r` (recorded time plus its kind's TTL, saturating), if ever.
+    [[nodiscard]] std::optional<Instant> deadline(const Record& r) const;
 
     /// The record named by an authorized effect of `contract`, checked against `need`.
     std::expected<Record*, MemoryError> authorized_record(const core::Authorized<core::StepSpec>& auth,
