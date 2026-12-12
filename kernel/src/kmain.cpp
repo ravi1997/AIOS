@@ -15,6 +15,9 @@
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
 
+// Defined only in kernel images built with a test suite (kernel/CMakeLists.txt).
+extern "C" [[gnu::weak]] bool aios_kernel_test_suite() noexcept;
+
 extern "C" const std::byte aios_init_image_start[];
 extern "C" const std::byte aios_init_image_end[];
 extern "C" const std::byte aios_server_image_start[];
@@ -275,6 +278,11 @@ extern "C" [[noreturn]] void kmain() {
     serial::write(" slots, ");
     serial::write_dec(aios::kernel::cap::kMaxSpaces);
     serial::write(" spaces)\n");
+
+    if (&aios_kernel_test_suite != nullptr && !aios_kernel_test_suite()) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
