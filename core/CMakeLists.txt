@@ -1,7 +1,8 @@
 add_library(aios_core
   src/audit.cpp
   src/governor.cpp
-  src/service_contract.cpp)
+  src/service_contract.cpp
+  src/sha256.cpp)
 add_library(aios::core ALIAS aios_core)
 
 target_include_directories(aios_core PUBLIC
