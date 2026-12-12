@@ -99,7 +99,8 @@ int main() {
 
     std::cout << "AIOS simulator v0.0.1\n";
     for (const auto& e : audit.entries()) {
-        std::cout << "  audit " << e.id.v << ": " << e.event << '\n';
+        std::cout << "  audit " << e.seq << ": step#" << e.step.v << " " << e.contract << " "
+                  << (e.verdict == core::Verdict::Denied ? "denied" : "allowed") << '\n';
     }
     std::cout << "report = \"" << store.get(report).value_or("<missing>") << "\"\n";
     std::cout << "outbox = " << outbox.sent.size() << " message(s)\n";

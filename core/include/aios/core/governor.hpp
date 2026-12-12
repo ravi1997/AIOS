@@ -64,15 +64,6 @@ struct UserApproval {
     PrincipalId user;
 };
 
-enum class DenialReason : std::uint8_t {
-    UnknownContract,
-    ContractMismatch,
-    Privileged,
-    MissingCapability,
-    OverBudget,
-    NeedsApproval,
-};
-
 struct Denial {
     DenialReason reason{DenialReason::MissingCapability};
     std::string detail;
@@ -85,7 +76,9 @@ struct Denial {
 /// capability with the contract's rights (1); cost bounds fit the budget (6); effective
 /// reversibility is the stricter of floor and declaration (2); tainted sink arguments need
 /// approval (3); External and Irreversible effects need approval unless a standing grant
-/// covers them (4). Every decision is audited.
+/// covers them (4). Every decision is audited, one AuditRecord per effect.
+/// If the audit log is exhausted, the Governor fails closed: it denies everything except
+/// Steps made only of ReadLocal effects.
 class Governor {
 public:
     Governor(Policy policy, const ContractRegistry& contracts, AuditLog& log)
