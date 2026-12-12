@@ -181,3 +181,36 @@ TEST_CASE("a pluggable ready queue sees every wake-up and block") {
     CHECK(std::find(RecordingQueue::shared.begin(), RecordingQueue::shared.end(), -3) != RecordingQueue::shared.end());
     CHECK(RecordingQueue::shared.back() == 2);
 }
+
+TEST_CASE("a notification wakes a waiting receiver with its bits and no sender") {
+    Engine e = started({kServer});
+    REQUIRE(e.recv(kServer, kEp).value() == Outcome::Blocked);
+    e.notify(kEp, 0b101);
+    CHECK(e.state(kServer) == ThreadState::Ready);
+    const Message& m = e.inbox(kServer);
+    CHECK(m.tag == kNotificationTag);
+    CHECK(m.sender == kNoThread);
+    CHECK(m.as<std::uint64_t>(kNotificationTag).value() == 0b101);
+}
+
+TEST_CASE("notifications with nobody waiting accumulate and are taken by the next receive") {
+    Engine e = started({kServer});
+    e.notify(kEp, 0b001);
+    e.notify(kEp, 0b100);
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Continue);
+    CHECK(e.inbox(kServer).as<std::uint64_t>(kNotificationTag).value() == 0b101);
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);  // consumed
+}
+
+TEST_CASE("pending notifications come before queued senders, and never block anyone") {
+    Engine e = started({kClient, kServer});
+    REQUIRE(e.send(kClient, kEp, Message::of(kAddTag, Add{.a = 1, .b = 2})).value() == Outcome::Blocked);
+    e.notify(kEp, 1);
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Continue);
+    CHECK(e.inbox(kServer).tag == kNotificationTag);
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Continue);
+    CHECK(e.inbox(kServer).tag == kAddTag);
+    e.notify(99, 1);   // an unknown endpoint is ignored
+    e.notify(kEp, 0);  // no bits, nothing to deliver
+    CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
+}

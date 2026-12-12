@@ -20,8 +20,7 @@
 namespace aios::services {
 
 using core::GoalId;
-struct ViewTag;
-using ViewId = core::Id<ViewTag>;
+using core::ViewId;
 
 /// What a Judgment's working set should contain.
 struct ContextQuery {
@@ -34,6 +33,9 @@ struct ContextQuery {
     std::vector<std::string> relevant_predicates;
     /// When set (and the service has an Embedder), rank by similarity to this text next.
     std::optional<std::string> semantic_text;
+    /// When non-empty, only these Claims (still read under the requester's capabilities), for a
+    /// Step that must judge exactly the records it names, such as the intent a user just typed.
+    std::vector<ClaimId> only;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -54,8 +56,8 @@ enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 /// the ranked Claims that fit the byte and token budget. The bytes and tokens are charged to the
 /// Goal like CPU time. A view lives until `release` or until its Step ends.
 ///
-/// TODO(roadmap M2.5b): make `assemble` the only way to construct a core::ContextView, so it is
-/// the only path from storage into a Judge (needs a core change).
+/// Only this service holds a core::AssemblyKey, so only `assemble` makes views that
+/// sim::run_goal accepts: it is the only path from storage into a Judge whose output is acted on.
 /// TODO(roadmap M5.8): the ranker becomes a Tunable; the token estimate becomes the tokenizer's.
 class ContextService {
 public:
@@ -81,21 +83,28 @@ public:
     template <core::Judge J>
     std::expected<core::Proposal<typename J::output_type>, core::JudgeError> run(ViewId id, J& judge,
                                                                                  core::Budget budget) const {
-        const core::ContextView* v = view(id);
-        if (v == nullptr) {
+        const core::ContextView* live = view(id);
+        if (live == nullptr) {
             return std::unexpected(core::JudgeError{core::JudgeErrorCode::Internal, "no such context view"});
         }
-        auto proposal = judge.judge(*v, budget);
+        // The Judge sees an owned snapshot: it may hold this service and release the view
+        // mid-judgment, and nothing here may then read the freed view.
+        const core::ContextView snapshot = *live;
+        auto proposal = judge.judge(snapshot, budget);
         if (!proposal) {
             return proposal;
         }
+        if (view(id) == nullptr) {
+            return std::unexpected(
+                core::JudgeError{core::JudgeErrorCode::Internal, "context view released during judgment"});
+        }
         for (const ClaimId cited : proposal->justification) {
-            if (!std::ranges::any_of(v->claims(), [&](const Claim& c) { return c.id == cited; })) {
+            if (!std::ranges::any_of(snapshot.claims(), [&](const Claim& c) { return c.id == cited; })) {
                 return std::unexpected(
                     core::JudgeError{core::JudgeErrorCode::Internal, "justification cites a claim outside the view"});
             }
         }
-        proposal->label = proposal->label.join(v->label());
+        proposal->label = proposal->label.join(snapshot.label());
         return proposal;
     }
 

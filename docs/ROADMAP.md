@@ -24,10 +24,10 @@ duplicates work. The scheduled run takes items only from the **core** workstream
 
 | Workstream | Milestones |
 | --- | --- |
-| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7, M8, M9, M10 |
+| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7 (except M7.2, M7.3), M8, M9, M10 |
 | knowledge, memory and context services | M2 |
 | native tensor and inference engine | M5 |
-| x86-64 microkernel | M6 |
+| x86-64 microkernel | M6, M7.2, M7.3 |
 
 A workstream that needs a change to a shared core type (`core/include/aios/core/`) opens a
 small PR for it alone, so other workstreams can rebase onto it quickly.
@@ -59,7 +59,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
-- [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
+- [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
@@ -69,11 +69,21 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.3b Per-record tombstone salt, erased with the content, so a forgotten short content cannot be confirmed by hashing guesses; deterministic from a service secret for replay
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
-- [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
+- [x] M2.5b Provenance stamp: `ContextView::assembled()` and `view_id()`, set only through an `AssemblyKey` passkey that only the Context service can create (hand-built views stay for Judge unit tests)
+- [x] M2.5c `context.assemble` is the only path into a Judge that is acted on: `sim::run_goal` (and so `run_as_agent`) refuses unassembled views; the shell, E2 and agent-run tests go through `context.assemble`
 - [x] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 - [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
 - [x] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
-- [ ] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
+- [x] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
+- [x] M2.10a Knowledge review fixes: reads only through capability-checked `find` (no public log), assert cannot supersede, a retraction keeps its target's taint, a promotion authorization binds the new Claim id, a failed index add is rebuilt on the next semantic query
+- [x] M2.10b Memory review fixes: non-copyable service, retired Claim ids never reused, no write after the audit log is exhausted, tombstone actor matches the Governor's, zero TTL never expires future records, retention tombstones keep claim id and owner
+- [x] M2.10c Context and vector review fixes: `ContextService::run` judges an owned snapshot (a Judge that releases its view cannot cause a use-after-free); `cosine` safe at extreme magnitudes
+- [x] M2.11 Memory retention on the clock: `MemoryService::next_expiry()` and a `sim::RetentionSweeper` that sweeps at each deadline on the virtual clock (no polling) and stops, failed closed, when a tombstone cannot be written
+- [x] M2.12 Knowledge contradictions: a predicate declared single-valued refuses an assert or promote that gives a subject another value over an overlapping valid interval in the same scope, naming the conflicting Claim; the caller retracts first, and as-of history is unchanged
+- [x] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline, who it is shared with) and no content, so the user can review and forget; records others shared to them are not listed
+- [ ] M2.14 Context explanation: each assembled view keeps why every Claim is in it (tag, similarity, recency rank) and what was cut for budget; the shell's explain shows it
+- [x] M2.15a `TokenTableEmbedder`: an `Embedder` from the native engine's BPE tokenizer and a learned [vocab, dim] token table, averaged in token order (bit-exact), with a model hash over merges and weight bits
+- [ ] M2.15b The vector index records its embedder's model hash and rebuilds from the Claim log when Knowledge is given a different model, without losing a Claim
 
 ## M3. Objects, transactions and events (System Services)
 
@@ -101,21 +111,22 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [x] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
 - [x] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
-- [ ] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
+- [x] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [ ] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
-- [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
+- [x] M5.8a `Tunable<T>` surfaces: type, bounds, default, metric; changes are reversible Claims, bounds enforced on apply
+- [ ] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
-- [ ] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
-- [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
+- [x] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
+- [x] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [x] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
 - [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
 - [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
-- [ ] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
-- [ ] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
-- [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
+- [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
+- [x] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
+- [x] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
 
 ## M6. Deterministic microkernel and HAL
 
@@ -139,11 +150,18 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.12e Hardening from review: LAPIC calibration (PIT gate, zero rate), MMIO cache attributes, GCC-only flags, ISO build log in kernel-tests, empty in-kernel test suite fails
 - [x] M6.12f Hardening from review: read-only HHDM alias of kernel text and rodata, #DF selftest that exercises the IST stack
 - [ ] M6.13 Tear down a domain: free its address space, capabilities and scheduling context
+- [ ] M6.15 Device interrupts reach driver domains through endpoints
+  - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
+  - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
+  - [ ] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
 
 ## M7. System services on the kernel (System Services, HAL)
 
 - [ ] M7.1 Object store, Governor and audit log as user-mode servers over IPC
 - [ ] M7.2 Device discovery (PCI enumeration, ACPI tables)
+  - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
+  - [x] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
+  - [ ] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
 - [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
 - [ ] M7.4 Persistent audit log and object store on disk
 
@@ -153,7 +171,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M8.1b An agent runs its Goal through the Governor with only its own capabilities and is retired when the Goal completes
 - [x] M8.1c Audit records name the agent domain as actor (each capability records its holder; the Governor's actor is that holder)
 - [x] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
-- [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
+- [x] M8.2a Budget broker: a fixed resource pool granted to Goals by priority, then submission order, deterministically; Goals return what they do not use
+- [ ] M8.2b Broker grants become scheduling-context capabilities (minted in the CapTable, revoked on release); waiting Goals age so low priority cannot starve
+- [ ] M8.2c The AI scheduler proposes Goal priorities as a Proposal; the broker only applies priorities the Governor authorised
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 
 ## M9. Human interaction

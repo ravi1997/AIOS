@@ -6,6 +6,11 @@
 // Every queue is FIFO and the ready queue is FIFO, so for a given sequence of operations the
 // resulting schedule is always the same (replay).
 //
+// Notifications are the one exception to rendezvous: the kernel (for example an interrupt handler)
+// sets bits on an endpoint without blocking. A receiver waiting there is woken with a message
+// tagged kNotificationTag carrying the bits as a uint64_t and no sender; otherwise the bits
+// accumulate and the next receive takes them before any queued sender.
+//
 // This is the kernel-independent core: thread ids, endpoint ids and kernel-side message buffers.
 // The system call layer copies user memory in and out, and checks Send/Receive capabilities before
 // calling it. Header-only, fixed capacity, no allocation.
@@ -22,6 +27,7 @@ namespace aios::kernel::ipc {
 using ThreadId = std::uint32_t;
 using EndpointId = std::uint32_t;
 inline constexpr ThreadId kNoThread = 0xFFFFFFFF;
+inline constexpr std::uint64_t kNotificationTag = 0xFFFF'0000'0000'0001;
 
 /// A fixed-size typed message. `tag` names the payload's type (a schema id agreed by both sides).
 struct Message {
@@ -141,6 +147,11 @@ public:
             return std::unexpected(IpcError::ReplyPending);
         }
         self.result = IpcError::None;
+        if (Endpoint& e = endpoints_[ep]; e.pending != 0) {
+            self.inbox = notification(e.pending);
+            e.pending = 0;
+            return Outcome::Continue;
+        }
         if (!endpoints_[ep].senders.empty()) {
             take_from(t, endpoints_[ep].senders.pop());
             return Outcome::Continue;
@@ -148,6 +159,23 @@ public:
         block(t, ThreadState::RecvBlocked);
         endpoints_[ep].receivers.push(t);
         return Outcome::Blocked;
+    }
+
+    /// Sets `bits` on endpoint `ep` without blocking: wakes the first waiting receiver with them, or
+    /// keeps them for the next receive. Safe to call from an interrupt handler on this CPU.
+    void notify(EndpointId ep, std::uint64_t bits) noexcept {
+        if (ep >= MaxEndpoints || bits == 0) {
+            return;
+        }
+        Endpoint& e = endpoints_[ep];
+        e.pending |= bits;
+        if (e.receivers.empty()) {
+            return;
+        }
+        const ThreadId r = e.receivers.pop();
+        threads_[r].inbox = notification(e.pending);
+        e.pending = 0;
+        make_ready(r);
     }
 
     std::expected<void, IpcError> reply(ThreadId t, const Message& m) noexcept {
@@ -218,7 +246,14 @@ private:
     struct Endpoint {
         FifoQueue<MaxThreads> senders;
         FifoQueue<MaxThreads> receivers;
+        std::uint64_t pending = 0;  // notification bits nobody has received yet
     };
+
+    static Message notification(std::uint64_t bits) noexcept {
+        Message m = Message::of(kNotificationTag, bits);
+        m.sender = kNoThread;
+        return m;
+    }
 
     [[nodiscard]] IpcError check(ThreadId t, EndpointId ep) const noexcept {
         if (t >= MaxThreads) {

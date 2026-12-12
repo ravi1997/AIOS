@@ -4,6 +4,7 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,11 +26,13 @@ struct KnowledgeError {
         ModelInferredRejected,  ///< knowledge.assert never accepts a model inference.
         LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
         UnknownClaim,
-        LogRejected,  ///< The Claim log refused the append; see `log`.
-        NoEmbedder,   ///< Semantic query on a service built without an Embedder.
+        LogRejected,    ///< The Claim log refused the append; see `log`.
+        NoEmbedder,     ///< Semantic query on a service built without an Embedder.
+        Contradiction,  ///< A current Claim in the scope gives a single-valued predicate another value.
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
+    std::optional<ClaimId> conflict = std::nullopt;  ///< The contradicted Claim, for Contradiction.
 };
 
 /// The Knowledge service: what the system holds true about objects and the world.
@@ -60,6 +63,21 @@ public:
 
     /// The effect payload that binds an authorization to one Claim.
     [[nodiscard]] static std::string payload_for(ClaimId id);
+    /// The payload of a knowledge.promote effect: binds the source and the one Claim it creates.
+    [[nodiscard]] static std::string promote_payload(ClaimId source, ClaimId new_id);
+
+    /// One Claim by id, for a caller holding Read on its scope. A Claim the caller may not read
+    /// is reported exactly like one that does not exist.
+    [[nodiscard]] std::expected<Claim, KnowledgeError> find(const core::CapSet& caps, ClaimId id) const;
+
+    /// Marks `predicate` single-valued: a subject has at most one value for it at any valid time
+    /// within a scope. An assert that contradicts a currently believed Claim is refused with the
+    /// conflict's id; the caller retracts the old Claim first. Other predicates stay multi-valued.
+    /// TODO(roadmap M2.2): declared by a schema under a scope capability, not by the host.
+    void declare_single_valued(std::string predicate) { single_valued_.insert(std::move(predicate)); }
+
+    /// How many Claims the log holds (every version, retractions included).
+    [[nodiscard]] std::size_t size() const noexcept { return log_.size(); }
 
     /// knowledge.query: Claims in `scope` matching `pattern` as believed at `t`.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> query(const core::CapSet& caps, ObjectId scope,
@@ -72,22 +90,25 @@ public:
                                                                                    std::string_view text, std::size_t k,
                                                                                    AsOf t) const;
 
-    /// knowledge.assert: records `claim` in the scope the authorization targets.
+    /// knowledge.assert: records `claim` in the scope the authorization targets. A new Claim only:
+    /// one that names a Claim it supersedes is refused (corrections go through retract).
     std::expected<void, KnowledgeError> assert_claim(const core::Authorized<core::StepSpec>& auth, Claim claim);
 
-    /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval.
+    /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval. It
+    /// repeats the target's content, so it keeps at least the target's taint.
     std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
                                                 ClaimId retraction_id, Instant now);
 
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
-    /// keeping its status and label and citing it as evidence.
+    /// keeping its status and label and citing it as evidence. The authorization names both ids
+    /// (promote_payload), so it creates exactly one Claim.
     std::expected<void, KnowledgeError> promote(const core::Authorized<core::StepSpec>& auth, const Claim& source,
                                                 ClaimId new_id, Instant now);
 
-    [[nodiscard]] const ClaimLog& log() const noexcept { return log_; }
-
 private:
     std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
+    /// A believed Claim in `scope` that `claim` contradicts (see declare_single_valued).
+    [[nodiscard]] std::optional<ClaimId> contradiction(const Claim& claim, ObjectId scope) const;
 
     /// The effect authorising `contract` on `payload`, after rechecking authority now.
     std::expected<const core::Effect*, KnowledgeError> authorized(const core::Authorized<core::StepSpec>& auth,
@@ -97,7 +118,10 @@ private:
     const core::CapTable* caps_;
     ClaimLog log_;
     std::map<ClaimId, ObjectId> scope_of_;
-    std::optional<VectorIndex> index_;
+    std::set<std::string, std::less<>> single_valued_;
+    /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
+    mutable std::optional<VectorIndex> index_;
+    mutable bool index_stale_{false};
 };
 
 }  // namespace aios::services

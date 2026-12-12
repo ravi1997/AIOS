@@ -28,7 +28,8 @@ run_image() {
 run boot "qemu-exit" 33 \
   "AIOS kernel: booted by Limine" "AIOS kernel: hhdm offset 0x" "AIOS kernel: usable memory" \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
-  "AIOS kernel: paging on, kernel page tables at 0x" "AIOS kernel: frame allocator self-check ok" \
+  "AIOS kernel: paging on, kernel page tables at 0x" \
+  "AIOS kernel: ACPI MADT: 2 CPUs, 1 I/O APICs, first at 0x00000000fec00000, local APIC at 0x00000000fee00000" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" \
   "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" \
   "AIOS kernel: domain 1 syscall denied: invalid capability" "AIOS user: hello from domain 1" \

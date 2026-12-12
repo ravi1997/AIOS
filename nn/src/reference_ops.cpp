@@ -1,79 +1,174 @@
 #include "aios/nn/reference_ops.hpp"
 
 #include <cstddef>
+#include <functional>
 
 #include "aios/nn/reduce.hpp"
 
 namespace aios::nn::ref {
 namespace {
 
-template <typename F>
-std::expected<Tensor, TensorError> zip(const Tensor& a, const Tensor& b, F f) {
-    if (a.shape() != b.shape()) {
-        return std::unexpected(TensorError::ShapeMismatch);
+bool well_formed(const ConstTensorView& v) noexcept {
+    return v.data.size() == v.shape.numel();
+}
+
+/// True when the two ranges share at least one element. std::less gives a total order on pointers
+/// into unrelated arrays, where the built-in < does not.
+bool overlaps(std::span<const float> x, std::span<const float> y) noexcept {
+    if (x.empty() || y.empty()) {
+        return false;
     }
-    Tensor out(a.shape());
-    const auto x = a.data();
-    const auto y = b.data();
-    const auto z = out.data();
-    for (std::size_t i = 0; i < z.size(); ++i) {
-        z[i] = f(x[i], y[i]);
-    }
-    return out;
+    const std::less<> lt;
+    return lt(x.data(), y.data() + y.size()) && lt(y.data(), x.data() + x.size());
+}
+
+/// Elementwise kernels read element i before writing element i, so only exact aliasing is safe.
+bool bad_alias(std::span<const float> in, std::span<const float> out) noexcept {
+    return overlaps(in, out) && in.data() != out.data();
 }
 
 template <typename F>
-Tensor map(const Tensor& a, F f) {
-    Tensor out(a.shape());
-    const auto x = a.data();
-    const auto z = out.data();
-    for (std::size_t i = 0; i < z.size(); ++i) {
-        z[i] = f(x[i]);
+std::expected<void, TensorError> zip_into(ConstTensorView a, ConstTensorView b, TensorView out, F f) {
+    const ConstTensorView o = to_const(out);
+    if (a.shape != b.shape || out.shape != a.shape || !well_formed(a) || !well_formed(b) || !well_formed(o)) {
+        return std::unexpected(TensorError::ShapeMismatch);
+    }
+    if (bad_alias(a.data, o.data) || bad_alias(b.data, o.data)) {
+        return std::unexpected(TensorError::Overlap);
+    }
+    for (std::size_t i = 0; i < out.data.size(); ++i) {
+        out.data[i] = f(a.data[i], b.data[i]);
+    }
+    return {};
+}
+
+template <typename F>
+std::expected<void, TensorError> map_into(ConstTensorView a, TensorView out, F f) {
+    const ConstTensorView o = to_const(out);
+    if (out.shape != a.shape || !well_formed(a) || !well_formed(o)) {
+        return std::unexpected(TensorError::ShapeMismatch);
+    }
+    if (bad_alias(a.data, o.data)) {
+        return std::unexpected(TensorError::Overlap);
+    }
+    for (std::size_t i = 0; i < out.data.size(); ++i) {
+        out.data[i] = f(a.data[i]);
+    }
+    return {};
+}
+
+/// Runs an `_into` kernel on a fresh Tensor of `shape`, so both forms share one implementation.
+template <typename K>
+std::expected<Tensor, TensorError> into_new(Shape shape, K kernel) {
+    Tensor out(shape);
+    if (auto r = kernel(view_of(out)); !r) {
+        return std::unexpected(r.error());
     }
     return out;
 }
 
 }  // namespace
 
+std::expected<void, TensorError> add_into(ConstTensorView a, ConstTensorView b, TensorView out) {
+    return zip_into(a, b, out, [](float x, float y) { return x + y; });
+}
+
+std::expected<void, TensorError> mul_into(ConstTensorView a, ConstTensorView b, TensorView out) {
+    return zip_into(a, b, out, [](float x, float y) { return x * y; });
+}
+
+std::expected<void, TensorError> scale_into(ConstTensorView a, float s, TensorView out) {
+    return map_into(a, out, [s](float x) { return x * s; });
+}
+
+std::expected<void, TensorError> relu_into(ConstTensorView a, TensorView out) {
+    return map_into(a, out, [](float x) { return x > 0.0F ? x : 0.0F; });
+}
+
+std::expected<void, TensorError> matmul_into(ConstTensorView a, ConstTensorView b, TensorView out) {
+    if (a.shape.rank() != 2 || b.shape.rank() != 2 || out.shape.rank() != 2) {
+        return std::unexpected(TensorError::RankMismatch);
+    }
+    const std::size_t m = a.shape[0];
+    const std::size_t k = a.shape[1];
+    const std::size_t n = b.shape[1];
+    const ConstTensorView o = to_const(out);
+    if (b.shape[0] != k || out.shape[0] != m || out.shape[1] != n || !well_formed(a) || !well_formed(b) ||
+        !well_formed(o)) {
+        return std::unexpected(TensorError::ShapeMismatch);
+    }
+    if (overlaps(a.data, o.data) || overlaps(b.data, o.data)) {
+        return std::unexpected(TensorError::Overlap);
+    }
+    if (out.data.empty() || k == 0) {
+        for (float& z : out.data) {
+            z = 0.0F;  // every dot is the empty sum +0
+        }
+        return {};
+    }
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            out.data[(i * n) + j] = dot_strided(&a.data[i * k], 1, &b.data[j], n, k);
+        }
+    }
+    return {};
+}
+
+std::expected<void, TensorError> transpose_into(ConstTensorView a, TensorView out) {
+    if (a.shape.rank() != 2 || out.shape.rank() != 2) {
+        return std::unexpected(TensorError::RankMismatch);
+    }
+    const std::size_t m = a.shape[0];
+    const std::size_t n = a.shape[1];
+    const ConstTensorView o = to_const(out);
+    if (out.shape[0] != n || out.shape[1] != m || !well_formed(a) || !well_formed(o)) {
+        return std::unexpected(TensorError::ShapeMismatch);
+    }
+    if (overlaps(a.data, o.data)) {
+        return std::unexpected(TensorError::Overlap);
+    }
+    if (out.data.empty()) {
+        return {};  // m or n is 0; skip the loops, which could still run m empty rows
+    }
+    for (std::size_t i = 0; i < m; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            out.data[(j * m) + i] = a.data[(i * n) + j];
+        }
+    }
+    return {};
+}
+
 std::expected<Tensor, TensorError> add(const Tensor& a, const Tensor& b) {
-    return zip(a, b, [](float x, float y) { return x + y; });
+    if (a.shape() != b.shape()) {
+        return std::unexpected(TensorError::ShapeMismatch);  // before allocating the output
+    }
+    return into_new(a.shape(), [&](TensorView out) { return add_into(view_of(a), view_of(b), out); });
 }
 
 std::expected<Tensor, TensorError> mul(const Tensor& a, const Tensor& b) {
-    return zip(a, b, [](float x, float y) { return x * y; });
+    if (a.shape() != b.shape()) {
+        return std::unexpected(TensorError::ShapeMismatch);  // before allocating the output
+    }
+    return into_new(a.shape(), [&](TensorView out) { return mul_into(view_of(a), view_of(b), out); });
 }
 
 Tensor scale(const Tensor& a, float s) {
-    return map(a, [s](float x) { return x * s; });
+    return *into_new(a.shape(), [&](TensorView out) { return scale_into(view_of(a), s, out); });
 }
 
 Tensor relu(const Tensor& a) {
-    return map(a, [](float x) { return x > 0.0F ? x : 0.0F; });
+    return *into_new(a.shape(), [&](TensorView out) { return relu_into(view_of(a), out); });
 }
 
 std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
     if (a.shape().rank() != 2 || b.shape().rank() != 2) {
         return std::unexpected(TensorError::RankMismatch);
     }
-    const std::size_t m = a.shape()[0];
-    const std::size_t k = a.shape()[1];
-    const std::size_t n = b.shape()[1];
-    if (b.shape()[0] != k) {
+    if (b.shape()[0] != a.shape()[1]) {
         return std::unexpected(TensorError::ShapeMismatch);
     }
-    Tensor c(Shape{m, n});
-    if (c.numel() == 0 || k == 0) {
-        return c;  // empty, or every dot is the empty sum +0
-    }
-    const auto x = a.data();
-    const auto y = b.data();
-    const auto z = c.data();
-    for (std::size_t i = 0; i < m; ++i) {
-        for (std::size_t j = 0; j < n; ++j) {
-            z[(i * n) + j] = dot_strided(&x[i * k], 1, &y[j], n, k);
-        }
-    }
-    return c;
+    return into_new(Shape{a.shape()[0], b.shape()[1]},
+                    [&](TensorView out) { return matmul_into(view_of(a), view_of(b), out); });
 }
 
 float sum(const Tensor& a) noexcept {
@@ -84,20 +179,7 @@ std::expected<Tensor, TensorError> transpose(const Tensor& a) {
     if (a.shape().rank() != 2) {
         return std::unexpected(TensorError::RankMismatch);
     }
-    const std::size_t m = a.shape()[0];
-    const std::size_t n = a.shape()[1];
-    Tensor t(Shape{n, m});
-    if (t.numel() == 0) {
-        return t;
-    }
-    const auto x = a.data();
-    const auto z = t.data();
-    for (std::size_t i = 0; i < m; ++i) {
-        for (std::size_t j = 0; j < n; ++j) {
-            z[(j * m) + i] = x[(i * n) + j];
-        }
-    }
-    return t;
+    return into_new(Shape{a.shape()[1], a.shape()[0]}, [&](TensorView out) { return transpose_into(view_of(a), out); });
 }
 
 }  // namespace aios::nn::ref

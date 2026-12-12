@@ -23,18 +23,32 @@ bool word_char(char c) {
     return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9');
 }
 
-/// Fixed-order dot product: the same sum on every machine and backend.
-float dot(const Embedding& a, const Embedding& b) {
-    float s = 0.0F;
+/// Fixed-order dot product, accumulated in double: the same sum on every machine and backend,
+/// and no overflow or underflow for any finite float input (float squares fit double's range).
+double dot(const Embedding& a, const Embedding& b) {
+    double s = 0.0;
     for (std::size_t i = 0; i < a.size() && i < b.size(); ++i) {
-        s += a[i] * b[i];
+        s += static_cast<double>(a[i]) * static_cast<double>(b[i]);
     }
     return s;
 }
 
 // sqrt is correctly rounded by IEEE 754, so it is bit-exact across conforming backends.
-float norm(const Embedding& v) {
+double norm(const Embedding& v) {
     return std::sqrt(dot(v, v));
+}
+
+/// A score in [-1, 1], or 0 when either side is zero or not finite, so ranking always has a
+/// strict weak order (no NaN reaches a comparator).
+float similarity(double d, double na, double nb) {
+    if (!(na > 0.0) || !(nb > 0.0) || !std::isfinite(na) || !std::isfinite(nb) || !std::isfinite(d)) {
+        return 0.0F;
+    }
+    const double c = d / (na * nb);
+    if (!std::isfinite(c)) {
+        return 0.0F;
+    }
+    return static_cast<float>(std::clamp(c, -1.0, 1.0));
 }
 
 }  // namespace
@@ -65,9 +79,7 @@ core::Digest HashingEmbedder::model_hash() const {
 }
 
 float cosine(const Embedding& a, const Embedding& b) {
-    const float na = norm(a);
-    const float nb = norm(b);
-    return (na == 0.0F || nb == 0.0F) ? 0.0F : dot(a, b) / (na * nb);
+    return similarity(dot(a, b), norm(a), norm(b));
 }
 
 std::string claim_text(const Claim& claim) {
@@ -76,7 +88,7 @@ std::string claim_text(const Claim& claim) {
 
 void VectorIndex::add(const Claim& claim) {
     Embedding v = embedder_->embed(claim_text(claim));
-    const float n = norm(v);
+    const double n = norm(v);
     vectors_.insert_or_assign(claim.id, Entry{std::move(v), n});
 }
 
@@ -94,15 +106,15 @@ std::vector<VectorHit> VectorIndex::search(std::string_view text, std::size_t k,
         return hits;
     }
     const Embedding q = embedder_->embed(text);
-    const float qn = norm(q);
-    if (qn == 0.0F) {
+    const double qn = norm(q);
+    if (!(qn > 0.0) || !std::isfinite(qn)) {
         return hits;
     }
     for (const auto& [id, e] : vectors_) {
-        if (e.norm == 0.0F || (filter && !filter(id))) {
+        if (!(e.norm > 0.0) || (filter && !filter(id))) {
             continue;
         }
-        hits.push_back(VectorHit{id, dot(q, e.v) / (qn * e.norm)});
+        hits.push_back(VectorHit{id, similarity(dot(q, e.v), qn, e.norm)});
     }
     const auto better = [](const VectorHit& a, const VectorHit& b) {
         return a.score != b.score ? a.score > b.score : a.id < b.id;
