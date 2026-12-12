@@ -5,9 +5,11 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 
 #include "aios/core/effect.hpp"
 #include "aios/core/id.hpp"
+#include "aios/core/sha256.hpp"
 
 namespace aios::sim {
 
@@ -15,12 +17,23 @@ using core::ObjectId;
 
 /// In-memory object store with transactional application of EffectSets.
 ///
-/// TODO(roadmap M1): objects should be content-addressed and immutable, with paths as Claims.
+/// Content is addressed by its SHA-256 and immutable (roadmap M3.1a): an object id names its
+/// current version, a write makes a new version, and every version ever stored stays readable
+/// by its digest. Identical content is stored once.
+/// TODO(roadmap M3.1b): object names become Claims. TODO(roadmap M3.2): reclaim blobs no version
+/// references once the undo log and audit no longer need them.
 class ObjectStore {
 public:
-    void put(ObjectId id, std::string content) { objects_[id] = std::move(content); }
+    void put(ObjectId id, std::string_view content) { objects_[id] = intern(content); }
     [[nodiscard]] std::optional<std::string> get(ObjectId id) const;
     [[nodiscard]] std::size_t size() const noexcept { return objects_.size(); }
+
+    /// The digest of the object's current content, or nullopt if there is no such object.
+    [[nodiscard]] std::optional<core::Digest> version(ObjectId id) const;
+    /// The content stored under `digest`, or nullopt if nothing was ever stored under it.
+    [[nodiscard]] std::optional<std::string> blob(const core::Digest& digest) const;
+    /// How many distinct contents are stored.
+    [[nodiscard]] std::size_t blob_count() const noexcept { return blobs_.size(); }
 
     /// Deterministic digest of the whole store, used by rollback and replay experiments.
     [[nodiscard]] std::uint64_t digest() const;
@@ -32,7 +45,10 @@ public:
 
         std::expected<void, Error> apply(const core::Effect& effect);
         void commit();
-        void rollback() noexcept { staged_.reset(); }
+        void rollback() noexcept {
+            staged_.reset();
+            new_blobs_.clear();
+        }
         [[nodiscard]] bool open() const noexcept { return staged_.has_value(); }
 
     private:
@@ -40,13 +56,21 @@ public:
         explicit Txn(ObjectStore& store) : store_(&store), staged_(store.objects_) {}
 
         ObjectStore* store_;
-        std::optional<std::map<ObjectId, std::string>> staged_;
+        /// Stages `content` (if the store lacks it) and returns its digest.
+        core::Digest stage(std::string_view content);
+
+        std::optional<std::map<ObjectId, core::Digest>> staged_;
+        std::map<core::Digest, std::string> new_blobs_;  ///< Published only on commit.
     };
 
     [[nodiscard]] Txn begin() { return Txn{*this}; }
 
 private:
-    std::map<ObjectId, std::string> objects_;
+    /// Stores `content` if it is new and returns its digest. Blobs are never changed or removed.
+    core::Digest intern(std::string_view content);
+
+    std::map<core::Digest, std::string> blobs_;
+    std::map<ObjectId, core::Digest> objects_;
 };
 
 }  // namespace aios::sim

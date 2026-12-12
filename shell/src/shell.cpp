@@ -1,0 +1,264 @@
+#include "aios/shell/shell.hpp"
+
+#include <array>
+#include <charconv>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "aios/sim/goal_runner.hpp"
+
+namespace aios::shell {
+namespace {
+
+constexpr core::Budget kBudget{1'000'000, 0, 0};
+constexpr std::uint64_t kObjects = 4;
+
+// Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
+constexpr bool is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
+std::vector<std::string_view> words(std::string_view line) {
+    std::vector<std::string_view> out;
+    std::size_t i = 0;
+    while (i < line.size()) {
+        while (i < line.size() && is_space(line[i])) {
+            ++i;
+        }
+        const std::size_t start = i;
+        while (i < line.size() && !is_space(line[i])) {
+            ++i;
+        }
+        if (i > start) {
+            out.push_back(line.substr(start, i - start));
+        }
+    }
+    return out;
+}
+
+const char* name(core::Verdict v) {
+    switch (v) {
+        case core::Verdict::Allowed: return "Allowed";
+        case core::Verdict::Denied: return "Denied";
+        case core::Verdict::Approved: return "Approved";
+        case core::Verdict::Committed: return "Committed";
+        case core::Verdict::Aborted: return "Aborted";
+    }
+    return "?";
+}
+
+const char* name(core::DenialReason r) {
+    switch (r) {
+        case core::DenialReason::None: return "";
+        case core::DenialReason::UnknownContract: return "UnknownContract";
+        case core::DenialReason::ContractMismatch: return "ContractMismatch";
+        case core::DenialReason::Privileged: return "Privileged";
+        case core::DenialReason::MissingCapability: return "MissingCapability";
+        case core::DenialReason::OverBudget: return "OverBudget";
+        case core::DenialReason::NeedsApproval: return "NeedsApproval";
+        case core::DenialReason::AuditUnavailable: return "AuditUnavailable";
+        case core::DenialReason::MalformedPlan: return "MalformedPlan";
+    }
+    return "?";
+}
+
+}  // namespace
+
+Shell::Shell() {
+    constexpr std::array<const char*, kObjects> kSeed{"Q3 report draft", "meeting notes", "budget", "holiday photo"};
+    for (std::uint64_t i = 1; i <= kObjects; ++i) {
+        const core::ObjectId id{i};
+        store_.put(id, kSeed.at(i - 1));
+        if (auto cap = table_.mint_root(
+                kUser, id, core::Rights::Read | core::Rights::Write | core::Rights::Delete | core::Rights::Send)) {
+            caps_.add(*cap);
+        }
+    }
+    rules_.add({"read", {{core::Operation::Read, "object.read", ""}}});
+    rules_.add({"archive",
+                {{core::Operation::Read, "object.read", ""}, {core::Operation::Write, "object.write", "[archived]"}}});
+    rules_.add({"delete", {{core::Operation::Delete, "object.delete", ""}}});
+    rules_.add({"mail", {{core::Operation::Send, "mail.send", "report"}}});
+}
+
+std::string Shell::handle(std::string_view line) {
+    const auto w = words(line);
+    if (w.empty()) {
+        return {};
+    }
+    const std::string_view cmd = w[0];
+    if (cmd == "help") {
+        return help();
+    }
+    if (cmd == "ls") {
+        return list();
+    }
+    if (cmd == "do") {
+        if (w.size() != 3) {
+            return "usage: do <verb> <object id>\n";
+        }
+        if (pending_) {
+            return "goal #" + std::to_string(pending_->goal.id().v) +
+                   " is waiting for approval; type approve or cancel first\n";
+        }
+        return run(w[1], w[2]);
+    }
+    if (cmd == "approve" || cmd == "cancel") {
+        if (w.size() != 1) {
+            return "usage: " + std::string(cmd) + " (no arguments)\n";
+        }
+        return cmd == "approve" ? approve() : cancel();
+    }
+    if (cmd == "explain") {
+        return explain();
+    }
+    if (cmd == "audit") {
+        return audit(w.size() > 1 ? w[1] : std::string_view{});
+    }
+    if (cmd == "outbox") {
+        return outbox();
+    }
+    if (cmd == "quit" || cmd == "exit") {
+        done_ = true;
+        return "bye\n";
+    }
+    return "unknown command '" + std::string(cmd) + "'; try help\n";
+}
+
+std::string Shell::help() {
+    return "commands:\n"
+           "  ls                     list objects\n"
+           "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
+           "  approve                approve the goal waiting for you\n"
+           "  cancel                 drop the goal waiting for you\n"
+           "  explain                show the Governor's decisions for the last goal\n"
+           "  audit                  verify the audit chain\n"
+           "  outbox                 show what left the machine\n"
+           "  quit                   leave\n";
+}
+
+std::string Shell::list() const {
+    std::string out;
+    for (std::uint64_t i = 1; i <= kObjects; ++i) {
+        const auto content = store_.get(core::ObjectId{i});
+        out += "  object#" + std::to_string(i) + "  " + (content ? *content : std::string("(deleted)")) + "\n";
+    }
+    return out;
+}
+
+std::string Shell::run(std::string_view verb, std::string_view object) {
+    std::uint64_t id = 0;
+    const auto [end, ec] = std::from_chars(object.data(), object.data() + object.size(), id);
+    if (ec != std::errc{} || end != object.data() + object.size() || id == 0) {
+        return "usage: do <verb> <object id>\n";
+    }
+    core::Claim intent{};
+    intent.id = core::ClaimId{next_claim_++};
+    intent.subject = core::ObjectId{id};
+    intent.predicate = "intent";
+    intent.object = std::string(verb);
+    intent.status = core::EpistemicStatus::UserAsserted;  // typed by the user at this console
+    intent.owner = kUser;
+
+    const core::GoalId goal_id{next_goal_++};
+    pending_.reset();
+    explain_from_ = log_.entries().size();
+    core::Goal goal{goal_id, kUser};
+
+    planning::RulePlanner planner{core::JudgeId{1}, goal_id, rules_};
+    planning::AskUserJudge asker{core::JudgeId{2}};
+    const core::ContextView view({intent}, {});
+    std::string out;
+    std::optional<core::Digest> shown;
+    if (auto plan = planner.judge(view, kBudget)) {
+        shown = core::plan_digest(plan->value);
+        out += "plan for goal #" + std::to_string(goal_id.v) + ":\n";
+        for (const auto& s : plan->value.steps) {
+            for (const auto& e : s.effects) {
+                out +=
+                    "  " + std::to_string(s.id.v) + ". " + e.contract + " object#" + std::to_string(e.target.v) + "\n";
+            }
+        }
+    }
+    const auto result = sim::run_goal(goal, planner, asker, view, governor_, executor_, caps_, kBudget);
+    if (result.outcome == sim::Outcome::Completed) {
+        return out + "completed (" + std::to_string(result.steps_committed) + " steps)\n";
+    }
+    if (goal.state() == core::GoalState::AwaitingApproval && shown) {
+        pending_ = Pending{goal, intent, *shown};
+    }
+    return out + result.question->text + (pending_ ? " Type approve to go ahead.\n" : "\n");
+}
+
+std::string Shell::approve() {
+    if (!pending_) {
+        return "nothing is waiting for approval\n";
+    }
+    Pending p = std::move(*pending_);
+    pending_.reset();
+    planning::RulePlanner planner{core::JudgeId{1}, p.goal.id(), rules_};
+    planning::AskUserJudge asker{core::JudgeId{2}};
+    const core::ContextView view({p.intent}, {});
+    // The user approved the plan they were shown; never let that approval cover a different one.
+    const auto plan = planner.judge(view, kBudget);
+    if (!plan || core::plan_digest(plan->value) != p.shown) {
+        return "the plan changed since you saw it; state the intent again\n";
+    }
+    // The approval is the user's own, typed at this console, for this goal only.
+    const auto result = sim::run_goal(p.goal, planner, asker, view, governor_, executor_, caps_, kBudget, kUser);
+    if (result.outcome == sim::Outcome::Completed) {
+        return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
+    }
+    return result.question->text + "\n";
+}
+
+std::string Shell::cancel() {
+    if (!pending_) {
+        return "nothing is waiting for approval\n";
+    }
+    const auto id = pending_->goal.id();
+    pending_.reset();
+    return "goal #" + std::to_string(id.v) + " cancelled; nothing ran\n";
+}
+
+std::string Shell::explain() const {
+    const auto& entries = log_.entries();
+    if (explain_from_ >= entries.size()) {
+        return "no decisions recorded for the last goal\n";
+    }
+    std::string out;
+    for (std::size_t i = explain_from_; i < entries.size(); ++i) {
+        const auto& r = entries[i];
+        out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
+        if (r.reason != core::DenialReason::None) {
+            out += std::string(" (") + name(r.reason) + ")";
+        }
+        out += " " + r.contract + " step " + std::to_string(r.step.v);
+        if (r.approved_by) {
+            out += " approved by principal " + std::to_string(r.approved_by->v);
+        }
+        out += "\n";
+    }
+    return out;
+}
+
+std::string Shell::audit(std::string_view arg) const {
+    if (!arg.empty()) {
+        return "the audit log cannot be changed by anyone, including you\n";
+    }
+    return std::to_string(log_.entries().size()) + " records, chain " + (log_.verify() ? "verified" : "BROKEN") + "\n";
+}
+
+std::string Shell::outbox() const {
+    if (outbox_.sent.empty()) {
+        return "outbox empty\n";
+    }
+    std::string out;
+    for (const auto& e : outbox_.sent) {
+        out += "  " + e.contract + " object#" + std::to_string(e.target.v) + " \"" + e.payload + "\"\n";
+    }
+    return out;
+}
+
+}  // namespace aios::shell
