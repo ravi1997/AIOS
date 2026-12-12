@@ -130,6 +130,10 @@ public:
     /// Once the audit log is exhausted only Steps made of reads may commit (fail closed).
     [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
 
+    /// True once the audit log this Governor writes to is exhausted (every write then fails
+    /// closed). Read-only, so services can report why a revalidation failed (roadmap M2.22).
+    [[nodiscard]] bool audit_exhausted() const noexcept { return log_->exhausted(); }
+
     /// Marks an authorised Step as used. Returns false if it was already consumed, or if another
     /// Governor minted it (even one sharing this audit log), so one authorisation commits at most
     /// once whichever component holds it. Call it after

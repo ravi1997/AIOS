@@ -118,6 +118,7 @@ aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
+  unit/knowledge_audit_test.cpp
   unit/knowledge_path_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
