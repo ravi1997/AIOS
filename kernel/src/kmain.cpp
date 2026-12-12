@@ -5,6 +5,7 @@
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cmdline.hpp"
+#include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
@@ -13,6 +14,26 @@ namespace {
 
 [[noreturn]] void halt() noexcept {
     aios::kernel::arch::halt_forever();
+}
+
+// Allocate a frame, write and read it back through the HHDM under the new page tables, free it.
+bool frame_selftest() noexcept {
+    namespace mm = aios::kernel::mm;
+    const std::uint64_t before = mm::frames().free_frames();
+    const auto frame = mm::frames().allocate();
+    if (!frame) {
+        return false;
+    }
+    auto* words = static_cast<volatile std::uint64_t*>(mm::phys_to_virt(*frame));
+    for (std::uint64_t i = 0; i < mm::kPageSize / 8; ++i) {
+        words[i] = i * 0x9E3779B97F4A7C15ULL;
+    }
+    for (std::uint64_t i = 0; i < mm::kPageSize / 8; ++i) {
+        if (words[i] != i * 0x9E3779B97F4A7C15ULL) {
+            return false;
+        }
+    }
+    return mm::frames().free(*frame).has_value() && mm::frames().free_frames() == before;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -27,6 +48,14 @@ void run_selftests(const char* cmdline) noexcept {
     }
     if (has_flag(cmdline, "selftest-uncaught")) {
         aios::kernel::rt::throw_uncaught();
+    }
+    if (has_flag(cmdline, "selftest-write-rodata")) {
+        static const std::uint64_t kReadOnly = 0;  // in .rodata, which is mapped read-only
+        asm volatile("movq $1, (%0)" : : "r"(&kReadOnly) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-exec-data")) {
+        static std::uint8_t ret_instruction = 0xC3;  // in .data, which is mapped no-execute
+        asm volatile("call *%0" : : "r"(&ret_instruction) : "memory");
     }
     if (has_flag(cmdline, "selftest-pf")) {
         constexpr std::uint64_t kUnmapped = 0x10;  // the lower half is not mapped
@@ -87,6 +116,25 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     serial::write("AIOS kernel: C++ runtime ok (throw, catch, RTTI)\n");
+
+    namespace mm = aios::kernel::mm;
+    const auto memory = mm::init(info);
+    if (!memory) {
+        serial::write("AIOS kernel: memory init failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: paging on, kernel page tables at ");
+    serial::write_hex(memory->page_tables.value);
+    serial::write(", ");
+    serial::write_dec(memory->free_frames * mm::kPageSize / 1024);
+    serial::write(" KiB free\n");
+    if (!frame_selftest()) {
+        serial::write("AIOS kernel: frame allocator self-check failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: frame allocator self-check ok\n");
     run_selftests(info.cmdline);
 
     serial::write("AIOS kernel: ready\n");

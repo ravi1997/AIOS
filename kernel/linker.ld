@@ -24,16 +24,21 @@ SECTIONS
     } :limine_requests
 
     . = ALIGN(4K);
+    __text_start = .;
     .text : { *(.text .text.*) } :text
+    __text_end = .;
 
     . = ALIGN(4K);
+    __rodata_start = .;
     .rodata : { *(.rodata .rodata.*) } :rodata
     /* Unwind tables for the C++ runtime (rt/cxxrt.cpp finds them through __eh_frame_hdr_start). */
     .eh_frame_hdr : { __eh_frame_hdr_start = .; *(.eh_frame_hdr) } :rodata :eh_frame
     .eh_frame : { KEEP(*(.eh_frame)) } :rodata
     .gcc_except_table : { *(.gcc_except_table .gcc_except_table.*) } :rodata
+    __rodata_end = .;
 
     . = ALIGN(4K);
+    __data_start = .;
     .init_array : {
         __init_array_start = .;
         KEEP(*(SORT_BY_INIT_PRIORITY(.init_array.*)))
@@ -47,6 +52,7 @@ SECTIONS
     __tbss_end = ADDR(.tbss) + SIZEOF(.tbss);
     __tls_align = MAX(ALIGNOF(.tdata), ALIGNOF(.tbss));
     .bss  : { *(COMMON) *(.bss .bss.*) } :data
+    . = ALIGN(4K);
     __kernel_end = .;
 
     /DISCARD/ : { *(.note .note.*) *(.comment) }
