@@ -77,12 +77,18 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
 - [x] M2.10a Knowledge review fixes: reads only through capability-checked `find` (no public log), assert cannot supersede, a retraction keeps its target's taint, a promotion authorization binds the new Claim id, a failed index add is rebuilt on the next semantic query
 - [x] M2.10b Memory review fixes: non-copyable service, retired Claim ids never reused, no write after the audit log is exhausted, tombstone actor matches the Governor's, zero TTL never expires future records, retention tombstones keep claim id and owner
-- [ ] M2.10c Context and vector review fixes: `ContextService::run` judges an owned snapshot (a Judge that releases its view cannot cause a use-after-free); `cosine` safe at extreme magnitudes
+- [x] M2.10c Context and vector review fixes: `ContextService::run` judges an owned snapshot (a Judge that releases its view cannot cause a use-after-free); `cosine` safe at extreme magnitudes
 - [x] M2.11 Memory retention on the clock: `MemoryService::next_expiry()` and a `sim::RetentionSweeper` that sweeps at each deadline on the virtual clock (no polling) and stops, failed closed, when a tombstone cannot be written
 - [x] M2.12 Knowledge contradictions: a predicate declared single-valued refuses an assert or promote that gives a subject another value over an overlapping valid interval in the same scope, naming the conflicting Claim; the caller retracts first, and as-of history is unchanged
-- [ ] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline) without content of records shared to them, so the user can review and forget
+- [x] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline, who it is shared with) and no content, so the user can review and forget; records others shared to them are not listed
 - [ ] M2.14 Context explanation: each assembled view keeps why every Claim is in it (tag, similarity, recency rank) and what was cut for budget; the shell's explain shows it
-- [ ] M2.15 Learned embedder hookup (with M5): an `Embedder` backed by the native inference engine, bit-exact against its scalar reference; the vector index rebuilds when the embedder's model id changes
+- [x] M2.15a `TokenTableEmbedder`: an `Embedder` from the native engine's BPE tokenizer and a learned [vocab, dim] token table, averaged in token order (bit-exact), with a model hash over merges and weight bits
+- [ ] M2.15b The vector index records its embedder's model hash and rebuilds from the Claim log when Knowledge is given a different model, without losing a Claim
+- [x] M2.16 Context charges real token counts: with the reading model's BPE tokenizer, `assemble` counts each Claim's tokens instead of estimating
+- [ ] M2.17 Conjunctive Knowledge queries: subjects that match every one of several patterns in a scope, as of a time (first step towards graph patterns)
+- [ ] M2.18 Knowledge scopes as objects: creating a scope mints its root capability for the creator; delegation uses the "scope" right
+- [ ] M2.19 Memory consolidation: a Judge proposes a preference from repeated episodes; it is recorded only through a Governor-checked memory.record that cites the episodes
+- [ ] M2.20 Durable services: Knowledge and Memory snapshot to the object store and reload bit-for-bit (with M3.6 encoding), forgotten content never written
 
 ## M3. Objects, transactions and events (System Services)
 
@@ -146,7 +152,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.12b Hardening from review: equal-priority round robin in should_preempt, deadline enforced from the timer, SchedContext slots taken only with a capability, deadline stops blocked threads
 - [x] M6.12c Hardening from review: per-thread x87/SSE state, kernel FS base on entry, SFMASK clears AC and NT, NMI/#DF/#MC fatal from ring 3
 - [x] M6.12d Hardening from review: Recv/Call vet the out buffer first, TooLarge for oversized messages, length-aware DebugWrite, NX only with EFER.NXE, image size checked first
-- [ ] M6.12e Hardening from review: LAPIC calibration (PIT gate, zero rate), MMIO cache attributes, read-only HHDM alias of kernel text, GCC-only flags, ISO build log in kernel-tests, #DF selftest
+- [x] M6.12e Hardening from review: LAPIC calibration (PIT gate, zero rate), MMIO cache attributes, GCC-only flags, ISO build log in kernel-tests, empty in-kernel test suite fails
+- [x] M6.12f Hardening from review: read-only HHDM alias of kernel text and rodata, #DF selftest that exercises the IST stack
 - [ ] M6.13 Tear down a domain: free its address space, capabilities and scheduling context
 - [ ] M6.15 Device interrupts reach driver domains through endpoints
   - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
@@ -156,10 +163,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 ## M7. System services on the kernel (System Services, HAL)
 
 - [ ] M7.1 Object store, Governor and audit log as user-mode servers over IPC
-- [ ] M7.2 Device discovery (PCI enumeration, ACPI tables)
+- [x] M7.2 Device discovery (PCI enumeration, ACPI tables)
   - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
   - [x] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
-  - [ ] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
+  - [x] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
 - [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
 - [ ] M7.4 Persistent audit log and object store on disk
 

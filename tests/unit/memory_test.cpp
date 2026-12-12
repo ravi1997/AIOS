@@ -95,7 +95,8 @@ struct Harness {
 
 TEST_CASE("memory registers its contracts; forget is irreversible") {
     Harness h;
-    for (const char* id : {"memory.record", "memory.recall", "memory.forget", "memory.share", "memory.unshare"}) {
+    for (const char* id :
+         {"memory.record", "memory.recall", "memory.list", "memory.forget", "memory.share", "memory.unshare"}) {
         CHECK(h.contracts.find(id) != nullptr);
     }
     CHECK(h.contracts.find("memory.forget")->floor == Reversibility::Irreversible);
@@ -370,4 +371,49 @@ TEST_CASE("retention tombstones keep the claim id and owner, and never expire fu
     const AuditRecord& tombstone = h.audit.entries().back();
     CHECK(tombstone.actor == MemoryService::kRetentionActor);
     CHECK(tombstone.effects == MemoryService::tombstone_effects(ClaimId{1}, kAlice));
+}
+
+TEST_CASE("memory.list shows the owner every record in their space, with kind, time and deadline") {
+    Harness h;
+    h.memory.set_retention("conversation", 100);
+    h.record(kAliceSpace, alice(Rights::Create), episode(2, "likes tea", 20), "preference");
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "chat", 10), "conversation");
+    h.record(kBobSpace, bob(Rights::Create), episode(3, "bob's", 30));
+    auto share = h.authorize("memory.share", Operation::Write, kAliceSpace,
+                             {MemoryService::share_payload(ClaimId{2}, kBob)}, alice(Rights::Write | Rights::Delegate));
+    REQUIRE(share.has_value());
+    REQUIRE(h.memory.share(*share, ClaimId{2}, kBob).has_value());
+
+    auto mine = h.memory.list(alice(Rights::Read), kAliceSpace);
+    REQUIRE(mine.has_value());
+    REQUIRE(mine->size() == 2);
+    CHECK((*mine)[0].id == ClaimId{1});
+    CHECK((*mine)[0].kind == "conversation");
+    CHECK((*mine)[0].recorded_at == 10);
+    CHECK((*mine)[0].expires_at == Instant{110});
+    CHECK((*mine)[1].id == ClaimId{2});
+    CHECK((*mine)[1].expires_at == std::nullopt);
+    CHECK((*mine)[1].shared_with == std::vector<PrincipalId>{kBob});
+
+    // Bob's list holds his own record only, not the one Alice shared with him.
+    auto his = h.memory.list(bob(Rights::Read), kBobSpace);
+    REQUIRE(his.has_value());
+    REQUIRE(his->size() == 1);
+    CHECK((*his)[0].id == ClaimId{3});
+}
+
+TEST_CASE("memory.list needs Read on the space and drops what was forgotten") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "x"));
+    CHECK(h.memory.list(bob(Rights::Read), kAliceSpace).error().code == MemoryError::Code::MissingCapability);
+    CHECK(h.memory.list(alice(Rights::Create), kAliceSpace).error().code == MemoryError::Code::MissingCapability);
+    CHECK(h.memory.list(alice(Rights::Read), ObjectId{999}).error().code == MemoryError::Code::UnknownSpace);
+
+    auto auth = h.authorize("memory.forget", Operation::Delete, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
+                            alice(Rights::Delete), Reversibility::Irreversible, UserApproval{StepId{1}, kAlice});
+    REQUIRE(auth.has_value());
+    REQUIRE(h.memory.forget(*auth, ClaimId{1}).has_value());
+    auto after = h.memory.list(alice(Rights::Read), kAliceSpace);
+    REQUIRE(after.has_value());
+    CHECK(after->empty());
 }
