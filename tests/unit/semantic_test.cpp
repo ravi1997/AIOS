@@ -61,7 +61,7 @@ struct Harness {
                const std::function<void(const Authorized<StepSpec>&)>& apply) {
         const StepSpec spec{
             StepId{arg.v},
-            contract.str(),
+            StepName{contract.view()},
             {Effect{op, scope, KnowledgeService::payload_for(arg), Reversibility::Reversible, kTrusted, contract}},
             Budget{1, 0, 0}};
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held(scope, r), kPlenty);
