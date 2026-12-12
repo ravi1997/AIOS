@@ -190,6 +190,10 @@ std::expected<core::Proposal<IntentKind>, core::JudgeError> IntentClassifier::ju
         if (claim.predicate != "intent" || claim.status != core::EpistemicStatus::UserAsserted) {
             continue;
         }
+        if (claim.object.size() > kMaxTextBytes) {
+            return std::unexpected(
+                core::JudgeError{.code = core::JudgeErrorCode::OverBudget, .detail = "intent text too long"});
+        }
         const Prediction p = classify(claim.object);
         return core::Proposal<IntentKind>{.value = p.kind,
                                           .confidence = p.confidence,
