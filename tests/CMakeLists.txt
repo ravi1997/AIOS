@@ -120,6 +120,7 @@ aios_add_test(services_tests
   unit/memory_consolidation_test.cpp
   unit/consolidation_test.cpp
   unit/promotion_test.cpp
+  unit/single_use_test.cpp
   unit/context_test.cpp
   unit/vector_index_test.cpp
   unit/semantic_test.cpp
