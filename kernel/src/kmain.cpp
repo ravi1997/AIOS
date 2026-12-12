@@ -1,6 +1,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/kernel/acpi/acpi.hpp"
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
@@ -11,6 +12,7 @@
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/pci/pci.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
@@ -269,6 +271,105 @@ void run_selftests(const aios::kernel::limine::BootInfo& info) noexcept {
     }
 }
 
+/// Reads ACPI tables straight from the HHDM, refusing ranges outside firmware memory it covers.
+struct FirmwareEnv {
+    [[nodiscard]] const std::byte* map(std::uint64_t phys, std::uint64_t size) const noexcept {
+        return aios::kernel::mm::firmware_bytes(phys, size);
+    }
+};
+
+namespace acpi = aios::kernel::acpi;
+
+/// ECAM configuration space through uncached MMIO mappings.
+struct EcamEnv {
+    [[nodiscard]] const volatile std::uint32_t* config(std::uint64_t phys) const noexcept {
+        auto mapped = aios::kernel::mm::map_mmio(aios::kernel::mm::PhysAddr{phys});
+        return mapped ? static_cast<const volatile std::uint32_t*>(*mapped) : nullptr;
+    }
+};
+
+void write_hex_digits(std::uint64_t value, int digits) noexcept {
+    constexpr const char* kDigits = "0123456789abcdef";
+    char buf[17] = {};
+    for (int i = 0; i < digits; ++i) {
+        buf[i] = kDigits[(value >> (4 * (digits - 1 - i))) & 0xFU];
+    }
+    aios::kernel::serial::write(buf);
+}
+
+/// Lists the PCI functions that ECAM shows. False when ACPI has an unreadable MCFG.
+bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
+    namespace pci = aios::kernel::pci;
+    namespace serial = aios::kernel::serial;
+    auto mcfg = pci::read_mcfg(tables);
+    if (!mcfg) {
+        if (mcfg.error() == acpi::AcpiError::NotFound) {
+            serial::write("AIOS kernel: no PCI Express configuration space (no MCFG)\n");
+            return true;
+        }
+        serial::write("AIOS kernel: MCFG unreadable\n");
+        return false;
+    }
+    EcamEnv env;
+    const pci::DeviceList list = pci::enumerate(env, *mcfg);
+    for (std::size_t i = 0; i < list.count; ++i) {
+        const pci::Device& d = list.devices[i];
+        serial::write("AIOS kernel: PCI ");
+        write_hex_digits(d.segment, 4);
+        serial::write(":");
+        write_hex_digits(d.bus, 2);
+        serial::write(":");
+        write_hex_digits(d.device, 2);
+        serial::write(".");
+        write_hex_digits(d.function, 1);
+        serial::write(" ");
+        write_hex_digits(d.vendor, 4);
+        serial::write(":");
+        write_hex_digits(d.device_id, 4);
+        serial::write(" class ");
+        write_hex_digits(d.class_code, 2);
+        serial::write(".");
+        write_hex_digits(d.subclass, 2);
+        serial::write(".");
+        write_hex_digits(d.prog_if, 2);
+        serial::write("\n");
+    }
+    serial::write("AIOS kernel: PCI: ");
+    serial::write_dec(list.count + list.dropped);
+    serial::write(" functions\n");
+    return true;
+}
+
+/// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
+bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
+    namespace serial = aios::kernel::serial;
+    if (info.rsdp_phys == 0) {
+        serial::write("AIOS kernel: no ACPI tables\n");
+        return true;
+    }
+    auto tables = acpi::Tables<FirmwareEnv>::open(FirmwareEnv{}, info.rsdp_phys);
+    auto madt = tables ? tables->madt() : std::expected<acpi::Madt, acpi::AcpiError>(std::unexpected(tables.error()));
+    if (!madt) {
+        serial::write("AIOS kernel: ACPI tables unreadable, error ");
+        serial::write_dec(static_cast<std::uint64_t>(madt.error()));
+        serial::write("\n");
+        return false;
+    }
+    serial::write("AIOS kernel: ACPI MADT: ");
+    serial::write_dec(madt->cpu_count);
+    serial::write(" CPUs, ");
+    serial::write_dec(madt->io_apic_count);
+    serial::write(" I/O APICs");
+    if (madt->io_apic_count > 0) {
+        serial::write(", first at ");
+        serial::write_hex(madt->io_apics[0].address);
+    }
+    serial::write(", local APIC at ");
+    serial::write_hex(madt->lapic_address);
+    serial::write("\n");
+    return report_pci(*tables);
+}
+
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
     std::uint64_t total = 0;
     for (std::uint64_t i = 0; i < info.memmap_count; ++i) {
@@ -336,6 +437,10 @@ extern "C" [[noreturn]] void kmain() {
     serial::write(", ");
     serial::write_dec(memory->free_frames * mm::kPageSize / 1024);
     serial::write(" KiB free\n");
+    if (!report_acpi(info)) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
     if (!frame_selftest()) {
         serial::write("AIOS kernel: frame allocator self-check failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);

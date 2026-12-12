@@ -27,6 +27,7 @@ using limine::MemmapType;
 std::optional<FrameAllocator> g_frames;
 std::uint64_t g_hhdm = 0;
 PageFlags g_nx = PageFlags::None;
+const limine::BootInfo* g_boot = nullptr;  // the memory map, for firmware_bytes (kmain's never ends)
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 struct KernelEnv {
@@ -156,6 +157,19 @@ void destroy_user_space(AddressSpace space) noexcept {
     (void)g_frames->free(space.root);
 }
 
+const std::byte* firmware_bytes(std::uint64_t phys, std::uint64_t size) noexcept {
+    if (g_boot == nullptr || size == 0 || phys > UINT64_MAX - size) {
+        return nullptr;
+    }
+    for (std::uint64_t i = 0; i < g_boot->memmap_count; ++i) {
+        const MemmapEntry& e = *g_boot->memmap[i];
+        if (in_hhdm(e.type) && phys >= e.base && phys + size <= e.base + e.length) {
+            return static_cast<const std::byte*>(phys_to_virt(PhysAddr{phys}));
+        }
+    }
+    return nullptr;
+}
+
 std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t virt, PageFlags flags,
                                            const void* contents, std::uint64_t size) noexcept {
     if (virt % kPageSize != 0 || virt >= kUserTop || size > kPageSize) {
@@ -256,6 +270,7 @@ void* phys_to_virt(PhysAddr p) noexcept {
 
 std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept {
     g_hhdm = boot.hhdm_offset;
+    g_boot = &boot;
     if (auto built = build_frames(boot); !built) {
         return std::unexpected(built.error());
     }

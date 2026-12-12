@@ -24,7 +24,6 @@ std::expected<core::PrincipalId, AgentManager::Error> AgentManager::spawn(core::
         return std::unexpected(Error::TooManyGrants);
     }
     // Check every grant first, so a refusal derives (and spends table slots on) nothing.
-    // TODO(roadmap M1.8): revoked slots are not reclaimed yet, so failures must not consume any.
     std::array<const core::Cap*, core::CapSet::kCapacity> parents{};
     for (std::size_t i = 0; i < grants.size(); ++i) {
         const auto& g = grants[i];
@@ -39,7 +38,7 @@ std::expected<core::PrincipalId, AgentManager::Error> AgentManager::spawn(core::
             return std::unexpected(Error::NotDelegable);
         }
     }
-    if (table_->size() + grants.size() > core::CapTable::kCapacity) {
+    if (grants.size() > table_->available()) {
         return std::unexpected(Error::TableFull);
     }
     const core::PrincipalId id = principals_->new_agent();
