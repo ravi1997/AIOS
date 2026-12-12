@@ -83,7 +83,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline, who it is shared with) and no content, so the user can review and forget; records others shared to them are not listed
 - [ ] M2.14 Context explanation: each assembled view keeps why every Claim is in it (tag, similarity, recency rank) and what was cut for budget; the shell's explain shows it
 - [x] M2.15a `TokenTableEmbedder`: an `Embedder` from the native engine's BPE tokenizer and a learned [vocab, dim] token table, averaged in token order (bit-exact), with a model hash over merges and weight bits
-- [x] M2.15b The vector index records its embedder's model hash and rebuilds from the Claim log when Knowledge is given a different model, without losing a Claim
+- [x] M2.15b Knowledge takes a new embedding model with `use_embedder`; a different model hash rebuilds the vector index from the Claim log on the next semantic query, without losing a Claim
 
 ## M3. Objects, transactions and events (System Services)
 
