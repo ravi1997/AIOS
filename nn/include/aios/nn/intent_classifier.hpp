@@ -1,0 +1,61 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <string_view>
+#include <vector>
+
+#include "aios/core/judge.hpp"
+#include "aios/nn/mlp.hpp"
+
+namespace aios::nn {
+
+/// What the user is asking the system to do, at the coarse grain the v0.1 planner needs.
+// TODO(roadmap M4.5): align these kinds with the L0 planner's goal templates.
+enum class IntentKind : std::uint8_t { Find, Organize, Status, Explain, Cancel };
+inline constexpr std::size_t kIntentKinds = 5;
+
+/// Width of the hashed bag-of-features vector.
+inline constexpr std::size_t kIntentFeatures = 128;
+
+/// Hashed features of an utterance: lowercase ASCII words and the character trigrams of " word ",
+/// each FNV-1a hashed into kIntentFeatures buckets; a bucket is 1 when any feature lands in it, else 0.
+[[nodiscard]] std::vector<float> text_features(std::string_view text);
+
+/// Small native intent classifier (roadmap M5.5): hashed text features into an Mlp, trained
+/// deterministically on the in-repo dataset. As a Judge it only proposes; it holds no authority.
+class IntentClassifier {
+public:
+    using output_type = IntentKind;
+
+    struct Prediction {
+        IntentKind kind;
+        float confidence;  ///< softmax probability of kind
+    };
+
+    /// Trains on the built-in dataset from a fixed seed. Same bits on every machine.
+    [[nodiscard]] static IntentClassifier train_default();
+
+    [[nodiscard]] Prediction classify(std::string_view text) const;
+
+    /// Reads the first UserAsserted Claim with predicate "intent" and proposes its IntentKind.
+    [[nodiscard]] std::expected<core::Proposal<IntentKind>, core::JudgeError> judge(const core::ContextView& view,
+                                                                                    core::Budget budget) const;
+
+    /// Identifies the model (weights and architecture). Also used as the JudgeId.
+    [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
+    [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
+
+    /// Fixed cost charged per judgment.
+    // TODO(roadmap M5.6): measure cost per level once the judge router exists.
+    static constexpr core::Budget kCost{.cpu_ns = 100'000, .memory_bytes = 0, .tokens = 0};
+
+private:
+    explicit IntentClassifier(Mlp net) : net_(std::move(net)) {}
+
+    Mlp net_;
+    float training_accuracy_{0.0F};
+};
+
+}  // namespace aios::nn

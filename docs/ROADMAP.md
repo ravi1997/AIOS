@@ -91,7 +91,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
 - [x] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [x] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
-- [ ] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
+- [x] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
 - [ ] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [ ] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
