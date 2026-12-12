@@ -7,6 +7,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "aios/core/cap_table.hpp"
@@ -37,6 +38,12 @@ struct KnowledgeError {
     std::optional<ClaimLog::Error> log;
     std::optional<ClaimId> conflict = std::nullopt;  ///< The contradicted Claim, for Contradiction.
 };
+
+/// A Claim object that names another object, for path queries: "@<decimal id>".
+/// TODO(roadmap M3.6): becomes a typed value once Claim objects have a value type system.
+[[nodiscard]] std::string object_ref(ObjectId id);
+/// The object a Claim object names, if it is exactly an object_ref.
+[[nodiscard]] std::optional<ObjectId> parse_object_ref(std::string_view object);
 
 /// The Knowledge service: what the system holds true about objects and the world.
 ///
@@ -107,6 +114,14 @@ public:
     /// No patterns match nothing. TODO(roadmap M2.2): variables joined across subject and object.
     [[nodiscard]] std::expected<std::vector<ObjectId>, KnowledgeError> subjects_matching(
         const core::CapSet& caps, ObjectId scope, std::span<const Pattern> patterns, AsOf t) const;
+
+    /// knowledge.query along a path: the objects reached from `start` by following, in order, a
+    /// Claim with each predicate of `path` whose object is an object_ref, as believed at `t`, all
+    /// in `scope`. Sorted and without duplicates; an empty path returns `start`.
+    [[nodiscard]] std::expected<std::vector<ObjectId>, KnowledgeError> follow(const core::CapSet& caps, ObjectId scope,
+                                                                              ObjectId start,
+                                                                              std::span<const std::string> path,
+                                                                              AsOf t) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
