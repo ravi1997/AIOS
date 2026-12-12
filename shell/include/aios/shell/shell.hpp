@@ -1,0 +1,76 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "aios/core/audit.hpp"
+#include "aios/core/cap_table.hpp"
+#include "aios/core/goal.hpp"
+#include "aios/core/governor.hpp"
+#include "aios/core/plan.hpp"
+#include "aios/core/service_contract.hpp"
+#include "aios/planning/ask_user.hpp"
+#include "aios/planning/rule_planner.hpp"
+#include "aios/sim/executor.hpp"
+#include "aios/sim/object_store.hpp"
+
+namespace aios::shell {
+
+/// The v0.1 text shell (roadmap M9.1a), over the simulator. One user states intents, sees the
+/// plan, approves what needs approval, and asks why. Every action goes through the same
+/// Governor as any agent; the shell holds no authority the user did not delegate to it.
+///
+/// Commands: help, ls, do <verb> <object>, approve, cancel, explain, audit, outbox, quit.
+/// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
+class Shell {
+public:
+    static constexpr core::PrincipalId kUser{1};
+
+    Shell();
+    Shell(const Shell&) = delete;
+    Shell& operator=(const Shell&) = delete;
+    Shell(Shell&&) = delete;
+    Shell& operator=(Shell&&) = delete;
+    ~Shell() = default;
+
+    /// Runs one command line and returns what to print (empty for a blank line).
+    std::string handle(std::string_view line);
+
+    [[nodiscard]] bool done() const noexcept { return done_; }
+
+private:
+    static std::string help();
+    std::string list() const;
+    std::string run(std::string_view verb, std::string_view object);
+    std::string approve();
+    std::string cancel();
+    std::string explain() const;
+    std::string audit(std::string_view arg) const;
+    std::string outbox() const;
+
+    struct Pending {
+        core::Goal goal;
+        core::Claim intent;
+        core::Digest shown;  ///< Digest of the plan the user was shown and is approving.
+    };
+
+    sim::ObjectStore store_;
+    sim::Outbox outbox_;
+    core::AuditLog log_;
+    core::ContractRegistry contracts_ = core::ContractRegistry::builtin();
+    core::CapTable table_;
+    core::Governor governor_{core::Policy{}, contracts_, table_, log_};
+    sim::Executor executor_{store_, outbox_, governor_};
+    core::CapSet caps_;
+    planning::RuleTable rules_;
+    std::optional<Pending> pending_;
+    std::uint64_t next_goal_{1};
+    std::uint64_t next_claim_{1};
+    std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    bool done_{false};
+};
+
+}  // namespace aios::shell
