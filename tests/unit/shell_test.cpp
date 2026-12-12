@@ -122,3 +122,11 @@ TEST_CASE("every intent typed at the shell is kept, in order, including ones tha
     CHECK(out.find("archive") < out.find("fly"));
     CHECK(has(sh.handle("history x"), "usage"));
 }
+
+TEST_CASE("an intent refused while approval is pending is still kept in history") {
+    Shell sh;
+    (void)sh.handle("do mail 2");
+    CHECK(has(sh.handle("do fly 1"), "waiting for approval"));
+    CHECK(has(sh.handle("history"), "fly object#1"));
+    CHECK(has(sh.handle("approve"), "completed"));  // the pending goal is untouched
+}

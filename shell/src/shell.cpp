@@ -98,10 +98,6 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() != 3) {
             return "usage: do <verb> <object id>\n";
         }
-        if (pending_) {
-            return "goal #" + std::to_string(pending_->goal.id().v) +
-                   " is waiting for approval; type approve or cancel first\n";
-        }
         return run(w[1], w[2]);
     }
     if (cmd == "history") {
@@ -167,6 +163,11 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
         return "internal error: intent not recorded\n";
     }
     const core::Claim& intent = *recorded_intent;
+    if (pending_) {
+        // Kept in history, but not run: the goal waiting for approval comes first.
+        return "goal #" + std::to_string(pending_->goal.id().v) +
+               " is waiting for approval; type approve or cancel first\n";
+    }
 
     const core::GoalId goal_id{next_goal_++};
     pending_.reset();
