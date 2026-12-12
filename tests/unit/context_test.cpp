@@ -204,6 +204,10 @@ TEST_CASE("knowledge is read as believed now and memory as valid now") {
 
 TEST_CASE("only the Context service stamps a view as assembled") {
     static_assert(!std::is_default_constructible_v<AssemblyKey>, "only ContextService may mint an AssemblyKey");
+    // Not forgeable from bytes either (std::bit_cast and memcpy need trivially copyable types).
+    static_assert(!std::is_trivially_copyable_v<AssemblyKey>);
+    static_assert(!std::is_copy_constructible_v<AssemblyKey> && !std::is_move_constructible_v<AssemblyKey>);
+    static_assert(!std::is_trivially_destructible_v<AssemblyKey>);
 
     const ContextView hand_built({claim(1, "colour", "red", 10)}, {});
     CHECK_FALSE(hand_built.assembled());
