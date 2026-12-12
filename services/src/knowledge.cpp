@@ -116,7 +116,8 @@ std::expected<const core::Effect*, KnowledgeError> KnowledgeService::authorized(
     }
     // Authority is checked again now, not trusted from decision time; a failure is audited.
     if (!governor_->revalidate(auth)) {
-        return fail(Code::MissingCapability);
+        // Audit integrity outranks everything: say so when that, not authority, stopped it.
+        return fail(governor_->audit_exhausted() ? Code::AuditUnavailable : Code::MissingCapability);
     }
     if (!applied_.mark(auth, e)) {
         return fail(Code::AlreadyApplied);

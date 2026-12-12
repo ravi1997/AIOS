@@ -94,6 +94,7 @@ private:
     void check_tokens(std::span<const std::uint32_t> tokens) const;
 
     friend class ModelFileAccess;
+    friend class GgufModelAccess;
     [[nodiscard]] std::vector<Tensor*> mutable_parameters();
 
     TransformerConfig config_;

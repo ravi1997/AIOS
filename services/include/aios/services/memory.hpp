@@ -131,7 +131,8 @@ public:
     [[nodiscard]] std::expected<std::vector<RecordEntry>, MemoryError> list(const core::CapSet& caps,
                                                                             ObjectId space) const;
 
-    /// memory.forget: erases one record and writes its tombstone.
+    /// memory.forget: erases one record and writes its tombstone. Inferences that cite it (and
+    /// inferences citing those) are forgotten with it, so nothing derived outlives its evidence.
     std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id);
 
     /// memory.share / memory.unshare: one record, one principal.
@@ -168,6 +169,10 @@ private:
                                                           core::Rights need);
     /// Writes the tombstone, then erases. False (and nothing erased) if the audit write fails.
     bool erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step);
+    /// Erases `id` and then, transitively, every record in the same space that cites an erased
+    /// record as evidence (M2.26), each with its own tombstone. False on the first failed
+    /// tombstone; what was erased before it stays erased, the rest stays.
+    bool erase_with_dependents(ClaimId id, PrincipalId actor, core::StepId step);
 
     /// The effect authorising `contract` on `payload`, after rechecking authority now.
     std::expected<const core::Effect*, MemoryError> authorized(const core::Authorized<core::StepSpec>& auth,

@@ -6,6 +6,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -74,6 +75,15 @@ public:
     /// Makes `records` durable all-or-nothing. Returns false when none of them could be
     /// written (e.g. disk full); a sink must never keep part of a batch.
     [[nodiscard]] virtual bool write(std::span<const AuditRecord> records) noexcept = 0;
+
+    /// Copies records seq `first_seq`, `first_seq + 1`, ... into `out` and returns how many it
+    /// copied (fewer at the end of the chain). A sink that cannot read back returns 0, so a
+    /// windowed log over it cannot verify the records it no longer holds in memory.
+    [[nodiscard]] virtual std::size_t read(std::uint64_t first_seq, std::span<AuditRecord> out) const noexcept {
+        (void)first_seq;
+        (void)out;
+        return 0;
+    }
 };
 
 enum class AuditError : std::uint8_t {
@@ -95,6 +105,17 @@ public:
 
     AuditLog() = default;
     explicit AuditLog(AuditSink& sink) : sink_(&sink) {}
+    /// A log that keeps only a bounded window of recent records in memory: at least the newest
+    /// `window` (unless one batch is larger) and never more than `2 * window` outside such a
+    /// batch. Every record still reaches `sink`, which holds the whole chain; room for the window
+    /// is preallocated, so appends never allocate. Dropping records from memory is not a way to
+    /// truncate the log: seq, head() and verify() still cover the whole chain.
+    AuditLog(AuditSink& sink, std::size_t window) : sink_(&sink), window_(window) {
+        if (window == 0) {
+            throw std::invalid_argument("AuditLog window must hold at least one record");
+        }
+        entries_.reserve(2 * window);
+    }
     // One log, one chain: copying or moving would let a reset log replace an exhausted one, or
     // two chains write duplicate sequence numbers to the same sink.
     AuditLog(const AuditLog&) = delete;
@@ -123,13 +144,14 @@ public:
         // No append may interleave with this batch, from `make` or from the sink, so the batch
         // reaches the sink once, whole, and a rollback removes only its own records.
         const BusyScope scope{busy_};
+        make_room(n);
         const std::size_t first = entries_.size();
         try {
             for (std::size_t i = 0; i < n; ++i) {
                 seal(make(i));
             }
         } catch (...) {
-            entries_.resize(first);
+            rollback(first);
             exhausted_ = true;
             return std::unexpected(AuditError::Exhausted);
         }
@@ -138,17 +160,22 @@ public:
 
     /// Preallocates room for `records` in total, so appends up to that many never allocate.
     /// Reserving only adds room; nothing already logged changes.
-    /// TODO(roadmap M1.5d): a bounded in-memory window over a sink that keeps the whole chain.
     void reserve(std::size_t records) { entries_.reserve(records); }
 
     void set_clock(Clock clock) { clock_ = std::move(clock); }
 
     [[nodiscard]] bool exhausted() const noexcept { return exhausted_; }
+    /// The records held in memory, oldest first: all of them, or a windowed log's recent window
+    /// (index i is not seq i + 1 there; use each record's seq).
     [[nodiscard]] const std::vector<AuditRecord>& entries() const noexcept { return entries_; }
+    /// How many records the whole chain holds; also the seq of the newest.
+    [[nodiscard]] std::uint64_t count() const noexcept { return count_; }
     /// `self` of the newest record; all zeros for an empty log.
-    [[nodiscard]] Digest head() const noexcept { return entries_.empty() ? Digest{} : entries_.back().self; }
+    [[nodiscard]] Digest head() const noexcept { return head_; }
 
-    [[nodiscard]] bool verify() const { return verify(entries_); }
+    /// Verifies the whole chain up to head(): in memory when nothing has left it, otherwise read
+    /// back from the sink. Fails when the sink cannot read back or its chain does not end at head().
+    [[nodiscard]] bool verify() const;
     /// Verify any sequence of records, e.g. a copy read back from storage.
     [[nodiscard]] static bool verify(std::span<const AuditRecord> records);
 
@@ -166,6 +193,10 @@ private:
         bool* flag_;
     };
 
+    /// In a windowed log, drops the oldest durable records so `n` more fit in the preallocated room.
+    void make_room(std::size_t n);
+    /// Removes the records from `first` on, which never became durable, and restores the head.
+    void rollback(std::size_t first) noexcept;
     /// Fills in seq, at, prev and self, and appends `draft` to the in-memory chain.
     void seal(AuditRecord draft);
     /// Writes entries from `first` on to the sink; on failure drops them and fails closed.
@@ -173,7 +204,10 @@ private:
 
     AuditSink* sink_{nullptr};
     Clock clock_;
+    std::size_t window_{0};  ///< 0: keep every record in memory.
     std::vector<AuditRecord> entries_;
+    std::uint64_t count_{0};
+    Digest head_{};
     bool exhausted_{false};
     bool busy_{false};
 };

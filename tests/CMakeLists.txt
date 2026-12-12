@@ -25,6 +25,7 @@ aios_add_test(unit_tests
   unit/capability_test.cpp
   unit/label_test.cpp
   unit/audit_test.cpp
+  unit/audit_window_test.cpp
   unit/content_store_test.cpp
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
@@ -73,7 +74,9 @@ aios_add_test(nn_tests
   unit/model_file_test.cpp
   unit/governed_tunable_test.cpp
   unit/shadow_test.cpp
-  unit/gguf_test.cpp)
+  unit/gguf_test.cpp
+  unit/gguf_transformer_test.cpp
+  unit/q8_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
@@ -116,6 +119,7 @@ aios_add_test(services_tests
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
   unit/knowledge_schema_test.cpp
+  unit/knowledge_audit_test.cpp
   unit/knowledge_path_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp

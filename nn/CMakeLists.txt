@@ -12,7 +12,9 @@ add_library(aios_nn
   src/transformer.cpp
   src/graph.cpp
   src/model_file.cpp
-  src/gguf.cpp)
+  src/gguf.cpp
+  src/gguf_transformer.cpp
+  src/q8.cpp)
 add_library(aios::nn ALIAS aios_nn)
 target_include_directories(aios_nn PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
