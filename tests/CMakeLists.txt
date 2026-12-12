@@ -59,7 +59,8 @@ target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 aios_add_test(kernel_unit_tests
   ../kernel/tests/frame_allocator_test.cpp
   ../kernel/tests/page_mapper_test.cpp
-  ../kernel/tests/cap_table_test.cpp)
+  ../kernel/tests/cap_table_test.cpp
+  ../kernel/tests/ipc_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
