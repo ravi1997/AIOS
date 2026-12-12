@@ -27,6 +27,8 @@ extern "C" const std::byte aios_client_image_start[];
 extern "C" const std::byte aios_client_image_end[];
 extern "C" const std::byte aios_spinner_image_start[];
 extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_waiter_image_start[];
+extern "C" const std::byte aios_waiter_image_end[];
 extern "C" const std::byte aios_talker_image_start[];
 extern "C" const std::byte aios_talker_image_end[];
 
@@ -151,6 +153,67 @@ bool run_preemption_domains() noexcept {
     (void)t.remove(cap::kBootRootSpace, *console);
     const auto talked = aios::kernel::exit_of(5);
     return !talked.faulted && talked.status == 0;
+}
+
+// Domain 6 spins on a budget as long as its period, so it never runs out and only the timer can
+// enforce the deadline; domain 7 is blocked receiving on an endpoint nobody sends to. Both must be
+// stopped at the deadline, leaving no blocked thread behind.
+bool run_deadline_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kSpinnerSpace = 6;
+    constexpr cap::SpaceId kWaiterSpace = 7;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 1};
+    auto& t = cap::tables();
+    auto ep = t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Receive | cap::KRights::Delegate);
+    auto waiter_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kWaiterSpace, cap::KRights::Receive) : ep;
+    auto spinner = aios::kernel::create_domain(6, kSpinnerSpace, aios_spinner_image_start,
+                                               image_size(aios_spinner_image_start, aios_spinner_image_end));
+    auto waiter = aios::kernel::create_domain(7, kWaiterSpace, aios_waiter_image_start,
+                                              image_size(aios_waiter_image_start, aios_waiter_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!waiter_ep || !spinner || !waiter || !sc || !aios::kernel::spawn(*waiter, *waiter_ep, 0, *sc) ||
+        !aios::kernel::spawn(*spinner, 0, 0, *sc)) {
+        return false;
+    }
+    constexpr std::uint64_t kRunTicks = 50;
+    const std::uint32_t blocked = aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    if (blocked != 0 || !aios::kernel::exit_of(6).faulted || !aios::kernel::exit_of(7).faulted) {
+        serial::write("AIOS kernel: the deadline did not stop every domain\n");
+        return false;
+    }
+    serial::write("AIOS kernel: the deadline stopped a spinning and a blocked domain\n");
+    return true;
+}
+
+// A failed SchedContext creation (here: the boot root's capability space is full) must not use up
+// one of the kernel's scheduling-context slots.
+bool check_sched_context_slots() noexcept {
+    namespace cap = aios::kernel::cap;
+    auto& t = cap::tables();
+    constexpr cap::KObject kFiller{.type = cap::KObjectType::IoPort, .id = 0xFFFF};
+    cap::CapHandle fillers[cap::kHandlesPerSpace] = {};
+    std::size_t filled = 0;
+    for (auto h = t.create(cap::kBootRootSpace, kFiller, cap::KRights::Read); h;
+         h = t.create(cap::kBootRootSpace, kFiller, cap::KRights::Read)) {
+        fillers[filled++] = *h;
+    }
+    bool all_failed = true;
+    for (int i = 0; i < 16; ++i) {
+        all_failed = all_failed && !aios::kernel::create_sched_context(1, 10, 10);
+    }
+    for (std::size_t i = 0; i < filled; ++i) {
+        (void)t.remove(cap::kBootRootSpace, fillers[i]);
+    }
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!all_failed || !sc) {
+        aios::kernel::serial::write("AIOS kernel: failed SchedContext creations used up slots\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *sc);
+    aios::kernel::serial::write("AIOS kernel: SchedContext slots survive failed creations\n");
+    return true;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -327,7 +390,8 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
 
-    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains()) {
+    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
+        !check_sched_context_slots()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

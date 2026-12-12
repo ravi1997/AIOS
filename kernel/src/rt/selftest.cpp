@@ -1,8 +1,14 @@
 // Boot-time check that the freestanding C++ runtime works: throw, catch by base, rethrow, RTTI.
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <typeinfo>
 
 #include "aios/kernel/rt.hpp"
+
+// rt/heap.cpp; the freestanding <cstdlib> does not declare them.
+extern "C" void* malloc(std::size_t size);
+extern "C" void* calloc(std::size_t count, std::size_t size);
 
 namespace aios::kernel::rt {
 namespace {
@@ -36,6 +42,10 @@ struct NestedError final : KernelError {
 }  // namespace
 
 bool cxx_selftest() noexcept {
+    // Requests the heap can never satisfy fail cleanly instead of wrapping during rounding.
+    if (malloc(SIZE_MAX) != nullptr || calloc(1, SIZE_MAX) != nullptr) {
+        return false;
+    }
     try {
         rethrower(42);
     } catch (const std::exception& e) {

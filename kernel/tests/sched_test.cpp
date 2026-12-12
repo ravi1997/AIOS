@@ -87,6 +87,19 @@ TEST_CASE("should_preempt when the runner is depleted or a higher priority threa
     CHECK(s.should_preempt(1, 2));
 }
 
+TEST_CASE("should_preempt hands the CPU to an equal-priority thread that pick() now prefers") {
+    Sched s;
+    s.configure(1, 3, Budget{.budget = 2, .period = 2});
+    s.configure(2, 3, Budget{.budget = 2, .period = 2});
+    s.make_ready(1);
+    s.make_ready(2);
+    REQUIRE(s.pick(0) == 1);
+    s.charge(1, 2, 2);  // used up its budget, then got a fresh one as the next period began
+    REQUIRE(s.pick(2) == 2);
+    CHECK(s.should_preempt(1, 2));
+    CHECK_FALSE(s.should_preempt(2, 2));
+}
+
 TEST_CASE("an unconfigured thread never runs") {
     Sched s;
     s.make_ready(4);

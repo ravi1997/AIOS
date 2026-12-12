@@ -89,8 +89,9 @@ public:
         }
     }
 
-    /// True when `current` should stop now: it is out of budget, or a higher-priority thread with
-    /// budget is ready.
+    /// True when `current` should stop now: it is out of budget, or pick() prefers another thread of
+    /// higher or equal priority (an equal one is ahead of `current` because `current` went to the back
+    /// of the line when its budget ran out).
     bool should_preempt(ThreadId current, Tick now) noexcept {
         if (current >= MaxThreads) {
             return pick(now) != kIdle;
@@ -100,7 +101,7 @@ public:
             return true;
         }
         const ThreadId best = pick(now);
-        return best != kIdle && best != current && entries_[best].priority > entries_[current].priority;
+        return best != kIdle && best != current && entries_[best].priority >= entries_[current].priority;
     }
 
     [[nodiscard]] Tick remaining(ThreadId t) const noexcept { return t < MaxThreads ? entries_[t].remaining : 0; }
