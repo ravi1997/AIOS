@@ -65,7 +65,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
 - [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
-- [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
+- [x] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 - [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
 - [x] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
 - [ ] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -73,6 +74,30 @@ public:
                                                  const ContextQuery& query);
 
     [[nodiscard]] const core::ContextView* view(ViewId id) const;
+
+    /// Runs `judge` over a live view. The Context service, not the Judge, sets the Proposal's
+    /// label: it is at least as tainted as the whole view, whatever the Judge claims. A Proposal
+    /// that cites a Claim outside the view is refused.
+    template <core::Judge J>
+    std::expected<core::Proposal<typename J::output_type>, core::JudgeError> run(ViewId id, J& judge,
+                                                                                 core::Budget budget) const {
+        const core::ContextView* v = view(id);
+        if (v == nullptr) {
+            return std::unexpected(core::JudgeError{core::JudgeErrorCode::Internal, "no such context view"});
+        }
+        auto proposal = judge.judge(*v, budget);
+        if (!proposal) {
+            return proposal;
+        }
+        for (const ClaimId cited : proposal->justification) {
+            if (!std::ranges::any_of(v->claims(), [&](const Claim& c) { return c.id == cited; })) {
+                return std::unexpected(
+                    core::JudgeError{core::JudgeErrorCode::Internal, "justification cites a claim outside the view"});
+            }
+        }
+        proposal->label = proposal->label.join(v->label());
+        return proposal;
+    }
 
     /// context.release. False if the view does not exist (already released).
     bool release(ViewId id);

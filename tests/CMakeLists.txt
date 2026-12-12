@@ -50,5 +50,10 @@ aios_add_test(services_tests
   unit/semantic_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
+aios_add_test(services_experiments
+  experiments/e5_context_test.cpp)
+target_link_libraries(services_experiments PRIVATE aios::services)
+set_tests_properties(services_experiments PROPERTIES LABELS "experiment")
+
 add_test(NAME aios_sim_demo COMMAND aios-sim)
 set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")
