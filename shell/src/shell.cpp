@@ -178,9 +178,6 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
         return "internal error: intent not recorded\n";
     }
     const core::Claim& intent = *recorded_intent;
-    if (!remember(intent)) {
-        return "internal error: intent not remembered\n";
-    }
     if (pending_) {
         // Kept in history, but not run: the goal waiting for approval comes first.
         return "goal #" + std::to_string(pending_->goal.id().v) +
@@ -191,6 +188,10 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
     pending_.reset();
     explain_from_ = log_.entries().size();
     core::Goal goal{goal_id, kUser};
+    // Only an intent that runs goes into Memory, and its recording counts among its goal's decisions.
+    if (!remember(intent)) {
+        return "internal error: intent not remembered\n";
+    }
 
     planning::RulePlanner planner{core::JudgeId{1}, goal_id, rules_};
     planning::AskUserJudge asker{core::JudgeId{2}};

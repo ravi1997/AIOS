@@ -51,7 +51,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
         std::ranges::move(*got, std::back_inserter(pool));
     }
     for (const ObjectId space : query.memory_spaces) {
-        auto got = memory_->recall(caps, space, query.pattern, query.now);
+        auto got = memory_->recall(caps, space, query.pattern, query.now, query.only);
         if (!got) {
             return std::unexpected(got.error().code == MemoryError::Code::UnknownSpace
                                        ? ContextError::UnknownSource
@@ -60,7 +60,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
         std::ranges::move(*got, std::back_inserter(pool));
     }
 
-    if (!query.only.empty()) {
+    if (!query.only.empty()) {  // Memory already filtered before copying; this narrows Knowledge
         std::erase_if(pool, [&](const Claim& c) { return !std::ranges::contains(query.only, c.id); });
     }
 
