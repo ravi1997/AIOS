@@ -64,7 +64,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
-- [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
+- [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
+- [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
 - [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 
 ## M3. Objects, transactions and events (System Services)
@@ -115,8 +116,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.3 GDT, IDT, exception handlers with serial diagnostics
 - [x] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
 - [x] M6.5 Physical frame allocator and kernel paging
-- [ ] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
-- [ ] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
+- [x] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
+- [x] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
 - [ ] M6.8 Protection domains in user mode; syscall entry
 - [ ] M6.9 Synchronous typed IPC with message copy
 - [ ] M6.10 Scheduling contexts (CPU budget as a capability, seL4 MCS style)
