@@ -1,6 +1,8 @@
 #include "aios/services/knowledge.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <utility>
 
 #include "aios/services/authorization.hpp"
@@ -134,7 +136,30 @@ std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authori
     if (claim.supersedes) {
         return fail(Code::NotAuthorized);  // superseding needs knowledge.retract (Write), not Create
     }
+    if (const auto conflict = contradiction(claim, e->target)) {
+        return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
+    }
     return append(std::move(claim), e->target);
+}
+
+std::optional<ClaimId> KnowledgeService::contradiction(const Claim& claim, ObjectId scope) const {
+    if (!single_valued_.contains(claim.predicate)) {
+        return std::nullopt;
+    }
+    constexpr Instant kOpen = UINT64_MAX;
+    const Instant from = claim.valid_from;
+    const Instant to = claim.valid_to.value_or(kOpen);
+    for (const Claim& old : log_.history(claim.subject)) {
+        if (old.predicate != claim.predicate || old.object == claim.object || scope_of_.at(old.id) != scope ||
+            !log_.believed(old.id, kOpen)) {
+            continue;
+        }
+        const Instant old_to = old.valid_to.value_or(kOpen);
+        if (old.valid_from < to && from < old_to) {  // half-open intervals overlap
+            return old.id;
+        }
+    }
+    return std::nullopt;
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<StepSpec>& auth, ClaimId target,
@@ -179,6 +204,9 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
     p.provenance = core::Provenance{auth.value().id, {source.id}, {}};
     p.label = tainted ? core::kUntrusted : source.label;
     p.supersedes.reset();
+    if (const auto conflict = contradiction(p, e->target)) {
+        return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
+    }
     return append(std::move(p), e->target);
 }
 

@@ -292,3 +292,85 @@ TEST_CASE("a Claim committed while the index failed is still found by meaning la
     REQUIRE(hits->size() == 1);
     CHECK(hits->front().id == ClaimId{1});
 }
+
+namespace {
+Claim colour(std::uint64_t id, std::string value, Instant from = 0, std::optional<Instant> to = std::nullopt) {
+    Claim c = claim(id);
+    c.object = std::move(value);
+    c.valid_from = from;
+    c.valid_to = to;
+    return c;
+}
+std::expected<void, KnowledgeError> try_assert(Harness& h, const Claim& c) {
+    auto auth = h.authorize("knowledge.assert", Operation::Create, c.id, c.label, caps(Rights::Create));
+    REQUIRE(auth.has_value());
+    return h.knowledge.assert_claim(*auth, c);
+}
+}  // namespace
+
+TEST_CASE("a single-valued predicate refuses a contradicting assert and names the conflict") {
+    Harness h;
+    h.knowledge.declare_single_valued("colour");
+    h.assert_ok(colour(1, "red"));
+
+    auto r = try_assert(h, colour(2, "blue"));
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().code == KnowledgeError::Code::Contradiction);
+    CHECK(r.error().conflict == ClaimId{1});
+    CHECK(h.knowledge.size() == 1);
+
+    // Agreement is not a contradiction; another subject is not either.
+    CHECK(try_assert(h, colour(3, "red")).has_value());
+    Claim other = colour(4, "blue");
+    other.subject = ObjectId{101};
+    CHECK(try_assert(h, other).has_value());
+}
+
+TEST_CASE("values that hold at different valid times do not contradict") {
+    Harness h;
+    h.knowledge.declare_single_valued("colour");
+    h.assert_ok(colour(1, "red", 0, Instant{50}));
+    CHECK(try_assert(h, colour(2, "blue", 50)).has_value());
+    auto overlapping = try_assert(h, colour(3, "green", 40, Instant{60}));
+    REQUIRE_FALSE(overlapping.has_value());
+    CHECK(overlapping.error().conflict == ClaimId{1});
+}
+
+TEST_CASE("after a retraction the corrected value can be asserted; as-of history keeps the old one") {
+    Harness h;
+    h.knowledge.declare_single_valued("colour");
+    h.assert_ok(colour(1, "red"));
+    auto auth = h.authorize("knowledge.retract", Operation::Write, ClaimId{1}, kTrusted, caps(Rights::Write));
+    REQUIRE(auth.has_value());
+    REQUIRE(h.knowledge.retract(*auth, ClaimId{1}, ClaimId{2}, 20).has_value());
+
+    Claim fixed = colour(3, "blue");
+    fixed.recorded_at = 20;
+    CHECK(try_assert(h, fixed).has_value());
+    auto before = h.knowledge.query(caps(Rights::Read), kScope, {}, AsOf{.valid_at = 10, .known_at = 10});
+    REQUIRE(before.has_value());
+    REQUIRE(before->size() == 1);
+    CHECK(before->front().object == "red");
+}
+
+TEST_CASE("predicates are multi-valued unless declared single-valued") {
+    Harness h;
+    h.assert_ok(colour(1, "red"));
+    CHECK(try_assert(h, colour(2, "blue")).has_value());
+}
+
+TEST_CASE("a promoted inference cannot contradict what Knowledge already holds") {
+    Harness h;
+    h.knowledge.declare_single_valued("colour");
+    h.assert_ok(colour(1, "red"));
+    Claim inferred = colour(5, "blue");
+    inferred.status = EpistemicStatus::ModelInferred;
+    inferred.label = kUntrusted;
+    auto auth = h.authorize("knowledge.promote", Operation::Create, inferred.id, kUntrusted, caps(Rights::Create),
+                            UserApproval{StepId{1}, kUser}, ClaimId{6});
+    REQUIRE(auth.has_value());
+    auto r = h.knowledge.promote(*auth, inferred, ClaimId{6}, 20);
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().code == KnowledgeError::Code::Contradiction);
+    CHECK(r.error().conflict == ClaimId{1});
+}

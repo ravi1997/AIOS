@@ -40,6 +40,14 @@ ContextCost ContextService::cost(const Claim& claim) {
     return ContextCost{kClaimOverheadBytes + text, 1 + ((text + kBytesPerToken - 1) / kBytesPerToken)};
 }
 
+ContextCost ContextService::charge(const Claim& claim) const {
+    ContextCost c = cost(claim);
+    if (tokenizer_ != nullptr) {
+        c.tokens = 1 + tokenizer_->encode(claim_text(claim)).size();
+    }
+    return c;
+}
+
 std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
                                                              const ContextQuery& query) {
     std::vector<Claim> pool;
@@ -90,7 +98,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     ContextCost used;
     for (Ranked& r : ranked) {
         Claim& c = r.claim;
-        const ContextCost k = cost(c);
+        const ContextCost k = charge(c);
         const bool fits =
             used.bytes + k.bytes <= query.budget.memory_bytes && used.tokens + k.tokens <= query.budget.tokens;
         reasons.push_back(ContextReason{c.id, reasons.size(), r.relevant, r.similarity, c.recorded_at, k, fits});
