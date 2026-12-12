@@ -130,7 +130,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)
 
-- [ ] M8.1 Agent as a protection domain holding a Goal, a Judge and attenuated capabilities; created per Goal, destroyed after
+- [x] M8.1a Agent as a protection domain: own principal, capabilities attenuated from its user's, created per Goal, all revoked on retire
+- [ ] M8.1b The agent holds its Goal's Judge and runs the Goal through the Governor with only its own capabilities
 - [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 
