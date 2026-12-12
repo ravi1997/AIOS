@@ -4,10 +4,10 @@
 // path, which saves the general registers as an InterruptFrame and calls aios_isr_dispatch. The
 // dispatcher returns the frame to resume (the same one, or a copy on the interrupted thread's kernel
 // stack when it is being preempted); aios_interrupt_exit then runs on that stack and may switch away.
-// The common path runs SWAPGS when it comes from or returns to ring 3 (see cpu_block.hpp), clears RFLAGS.AC (interrupt
-// gates keep it, and ring 3 can set it to lift SMAP), loads the kernel's FS base (ring 3 can change FS), and gives ring
-// 3 a zero FS base on the way out. Stack at the call: 5 CPU words + error + vector + 15 registers = 22 words, so RSP
-// stays 16-aligned.
+// The common path runs SWAPGS when it comes from or returns to ring 3 (see cpu_block.hpp; an LFENCE after it stops a
+// mispredicted branch from using the wrong GS, CVE-2019-1125), clears RFLAGS.AC (interrupt gates keep it, and ring 3
+// can set it to lift SMAP), loads the kernel's FS base (ring 3 can change FS), and gives ring 3 a zero FS base on the
+// way out. Stack at the call: 5 CPU words + error + vector + 15 registers = 22 words, so RSP stays 16-aligned.
 
 // clang-format off
 asm(R"(
@@ -78,6 +78,7 @@ aios_isr_common:
     jz 2f
     swapgs
 2:
+    lfence
     pushq %rax
     pushq %rbx
     pushq %rcx
