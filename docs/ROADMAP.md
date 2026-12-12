@@ -180,8 +180,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
   - [x] M6.16d Run-queues per CPU: every thread has a home CPU and only that CPU picks it; a thread moves only while not ready (hosted-tested)
   - [x] M6.16e Per-CPU kernel state: each CPU keeps its own current thread, scheduler context and preemption flag; the kernel schedules through the per-CPU run queues (all domains still on the boot CPU)
-  - [ ] M6.16f Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state, per-CPU kernel stacks in the TSS
-  - [ ] M6.16g IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
+  - [x] M6.16f Per-CPU block behind GS (SWAPGS on every ring 3 entry and exit): per-CPU SYSCALL stack and a CPU index ring 3 cannot touch
+  - [ ] M6.16g Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state, per-CPU ring-0 stacks in each TSS, per-CPU kernel TLS (FS base)
+  - [ ] M6.16h IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
 
 ## M7. System services on the kernel (System Services, HAL)
 
