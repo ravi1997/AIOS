@@ -31,7 +31,7 @@ constexpr std::uint64_t kUserData = 0x00cff2000000ffff;
 constexpr std::uint64_t kUserCode = 0x00affa000000ffff;
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-alignas(16) std::uint8_t g_ist_stacks[3][kIstStackSize];
+alignas(16) std::uint8_t g_ist_stacks[4][kIstStackSize];
 Tss g_tss{};
 alignas(8) std::uint64_t g_gdt[7] = {0, kKernelCode, kKernelData, kUserData, kUserCode, 0, 0};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -48,7 +48,7 @@ void set_tss_descriptor() noexcept {
 }  // namespace
 
 void load_gdt() noexcept {
-    for (std::size_t i = 0; i < 3; ++i) {
+    for (std::size_t i = 0; i < 4; ++i) {
         g_tss.ist[i] = reinterpret_cast<std::uint64_t>(&g_ist_stacks[i][kIstStackSize]);
     }
     g_tss.iomap_base = sizeof(Tss);  // no I/O permission bitmap

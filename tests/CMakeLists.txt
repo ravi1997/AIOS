@@ -59,7 +59,8 @@ target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
 aios_add_test(kernel_unit_tests
   ../kernel/tests/frame_allocator_test.cpp
-  ../kernel/tests/page_mapper_test.cpp)
+  ../kernel/tests/page_mapper_test.cpp
+  ../kernel/tests/cap_table_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
@@ -79,7 +80,8 @@ aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
   unit/memory_test.cpp
-  unit/promotion_test.cpp)
+  unit/promotion_test.cpp
+  unit/context_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)

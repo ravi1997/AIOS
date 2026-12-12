@@ -81,3 +81,44 @@ TEST_CASE("AVX2 keeps NaN and infinity behaviour of the reference") {
     v[20] = -std::numeric_limits<float>::infinity();
     CHECK(bits(avx2::sum(v)) == bits(ref::sum(v)));
 }
+
+TEST_CASE("every NaN a reduction produces is the canonical quiet NaN, in both backends") {
+    const auto nan_with = [](std::uint32_t payload) { return std::bit_cast<float>(payload); };
+    const std::uint32_t canonical = std::bit_cast<std::uint32_t>(kCanonicalNaN);
+    CHECK(canonical == 0x7fc00000U);
+    const std::vector<float> a{nan_with(0x7fc00001U)};
+    const std::vector<float> b{nan_with(0x7fc00002U)};
+    CHECK(bits(ref::dot(a, b)) == canonical);
+    CHECK(bits(avx2::dot(a, b)) == canonical);
+    std::vector<float> v(40, 1.0F);
+    v[3] = nan_with(0xffc00005U);  // negative NaN with a payload
+    v[21] = nan_with(0x7fc00009U);
+    CHECK(bits(ref::sum(v)) == canonical);
+    CHECK(bits(avx2::sum(v)) == canonical);
+    v[3] = std::numeric_limits<float>::infinity();
+    v[21] = -std::numeric_limits<float>::infinity();  // inf - inf
+    CHECK(bits(ref::sum(v)) == canonical);
+    CHECK(bits(avx2::sum(v)) == canonical);
+
+    Tensor x(Shape{2, 3});
+    Tensor y(Shape{3, 9});  // 9 columns: one 8-wide AVX2 block and one scalar tail column
+    x.at(0, 1) = nan_with(0x7fc00001U);
+    y.at(1, 0) = nan_with(0x7fc00002U);
+    y.at(1, 8) = nan_with(0xffc00003U);
+    const Tensor r = *ref::matmul(x, y);
+    const Tensor s = *avx2::matmul(x, y);
+    CHECK(bit_equal(r, s));
+    CHECK(bits(r.at(0, 0)) == canonical);
+    CHECK(bits(s.at(0, 8)) == canonical);
+}
+
+TEST_CASE("AVX2 matmul with an empty inner dimension gives zeros") {
+    const Tensor a(Shape{3, 0});
+    const Tensor b(Shape{0, 10});
+    const auto c = avx2::matmul(a, b);
+    REQUIRE(c.has_value());
+    CHECK(c->shape() == Shape{3, 10});
+    for (const float v : c->data()) {
+        CHECK(bits(v) == 0U);
+    }
+}
