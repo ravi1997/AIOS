@@ -8,6 +8,10 @@ kernel="$1"
 out="$2"
 limit="${3:-60}"
 mkdir -p "${out}"
+# A 1 MiB disk whose sector 0 the virtio-blk driver domain prints.
+export AIOS_DISK="${out}/disk.img"
+printf 'AIOS disk: sector 0 read by an unprivileged driver\n' >"${AIOS_DISK}"
+truncate -s 1M "${AIOS_DISK}"
 
 run() {
   run_image "${kernel}" "$@"
@@ -32,6 +36,8 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: ACPI MADT: 2 CPUs, 1 I/O APICs, first at 0x00000000fec00000, local APIC at 0x00000000fee00000" \
   "AIOS kernel: PCI 0000:00:00.0 8086:29c0 class 06.00.00" "AIOS kernel: PCI 0000:00:1f.2 8086:2922 class 01.06.01" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" "AIOS kernel: SMP: 2 of 2 CPUs online" \
+  "AIOS kernel: SMP: ticket lock exact across 2 CPUs (40000 increments)" \
+  "AIOS kernel: SMP: LAPIC timer ticking on 2 CPUs, the clock counts the boot CPU only" \
   "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" \
   "AIOS kernel: domain 1 syscall denied: invalid capability" "AIOS user: hello from domain 1" \
   "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \
@@ -41,7 +47,9 @@ run boot "qemu-exit" 33 \
   "AIOS user: domain 5 ran while domain 4 was spinning" \
   "AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id" \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
-  "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
+  "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
+  "AIOS user: virtio-blk sector 0: AIOS disk: sector 0 read by an unprivileged driver" \
+  "AIOS kernel: domain 10 exited with code 0" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \

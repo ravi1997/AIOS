@@ -72,6 +72,15 @@ ContractRegistry ContractRegistry::builtin() {
                           Rights::Write,
                           small,
                           ContractId{"object.write"}});
+    // A Tunable's value (roadmap M5.8b). Setting the previous value undoes a change.
+    r.add(ServiceContract{"tunable.set",
+                          v1,
+                          {{"value", false, kUntrusted}},
+                          EffectClass::WriteLocal,
+                          Reversibility::Reversible,
+                          Rights::Write,
+                          small,
+                          ContractId{"tunable.set"}});
     r.add(ServiceContract{"object.delete",
                           v1,
                           {},

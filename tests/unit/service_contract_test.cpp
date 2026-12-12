@@ -175,3 +175,14 @@ TEST_CASE("the registry finds contracts by ContractId and by text") {
     CHECK(reg.find(id) == reg.find("object.write"));
     CHECK(reg.find(id) != nullptr);
 }
+
+TEST_CASE("tunable.set is a reversible local write that undoes itself") {
+    const auto reg = ContractRegistry::builtin();
+    const auto* set = reg.find("tunable.set");
+    REQUIRE(set != nullptr);
+    CHECK(set->effect == EffectClass::WriteLocal);
+    CHECK(set->floor == Reversibility::Reversible);
+    CHECK(set->required == Rights::Write);
+    REQUIRE(set->inverse.has_value());
+    CHECK(*set->inverse == ContractId{"tunable.set"});
+}

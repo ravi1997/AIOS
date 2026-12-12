@@ -310,6 +310,16 @@ std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::follow(co
     return std::vector<ObjectId>(frontier.begin(), frontier.end());
 }
 
+std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
+    std::vector<ScopeEntry> out;
+    for (const auto& [scope, parent] : parent_of_) {
+        if (grants_live(*caps_, caps, scope, Rights::Read)) {
+            out.push_back(ScopeEntry{scope, parent});
+        }
+    }
+    return out;
+}
+
 std::string KnowledgeService::scope_payload(ObjectId scope) {
     return "scope:" + std::to_string(scope.v);
 }

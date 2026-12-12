@@ -5,6 +5,7 @@
 
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/domain.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/serial.hpp"
@@ -47,7 +48,8 @@ extern "C" InterruptFrame* aios_isr_dispatch(InterruptFrame* frame) noexcept {
     if (f.vector >= 32) {
         if (auto handler = aios::kernel::arch::interrupt_handler(f.vector); handler != nullptr) {
             handler(*frame);
-            return aios::kernel::frame_to_resume(frame);
+            // Only the boot CPU runs domains, so only its frames can belong to a preempted thread.
+            return aios::kernel::arch::smp::on_boot_cpu() ? aios::kernel::frame_to_resume(frame) : frame;
         }
         if (f.vector == kSpuriousVector) {
             return frame;  // spurious LAPIC interrupts need no EOI

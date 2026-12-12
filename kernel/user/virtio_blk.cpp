@@ -1,0 +1,163 @@
+// virtio-blk driver domain (roadmap M7.3c). It holds only capabilities, by handle:
+//   0 console (Write), 1 the device's PCI configuration page (Read), 2 one DMA page (Read, Write),
+//   3.. the pages of the BAR that holds the virtio structures (Read, Write), `bar_pages` of them.
+// It finds the virtio structures, sets the device up with one 8-entry queue, reads sector 0 and
+// prints its first line. Polls instead of taking interrupts. Exits 0, or the step that failed.
+
+#include <cstdint>
+
+#include "aios/kernel/virtio/pci_caps.hpp"
+#include "aios/kernel/virtio/split_queue.hpp"
+#include "aios/user/sys.hpp"
+
+namespace {
+
+namespace user = aios::user;
+namespace virtio = aios::kernel::virtio;
+
+constexpr std::uint64_t kConsole = 0;
+constexpr std::uint64_t kConfigCap = 1;
+constexpr std::uint64_t kDmaCap = 2;
+constexpr std::uint64_t kFirstBarCap = 3;
+
+constexpr std::uint64_t kDma = 0x10000000;
+constexpr std::uint64_t kBar = 0x20000000;
+constexpr std::uint64_t kConfig = 0x30000000;
+
+// Layout of the DMA page.
+constexpr std::uint64_t kDescOff = 0;
+constexpr std::uint64_t kAvailOff = 512;
+constexpr std::uint64_t kUsedOff = 1024;
+constexpr std::uint64_t kHeaderOff = 2048;
+constexpr std::uint64_t kStatusOff = 2064;
+constexpr std::uint64_t kDataOff = 3072;  // 512 bytes
+constexpr std::uint16_t kQueueSize = 8;
+
+// Common configuration registers (virtio 1.x, 4.1.4.3).
+constexpr std::uint64_t kDeviceFeatureSelect = 0x00;
+constexpr std::uint64_t kDeviceFeature = 0x04;
+constexpr std::uint64_t kDriverFeatureSelect = 0x08;
+constexpr std::uint64_t kDriverFeature = 0x0C;
+constexpr std::uint64_t kDeviceStatus = 0x14;
+constexpr std::uint64_t kQueueSelect = 0x16;
+constexpr std::uint64_t kQueueSizeReg = 0x18;
+constexpr std::uint64_t kQueueEnable = 0x1C;
+constexpr std::uint64_t kQueueNotifyOff = 0x1E;
+constexpr std::uint64_t kQueueDesc = 0x20;
+constexpr std::uint64_t kQueueDriver = 0x28;
+constexpr std::uint64_t kQueueDevice = 0x30;
+
+constexpr std::uint8_t kAcknowledge = 1;
+constexpr std::uint8_t kDriver = 2;
+constexpr std::uint8_t kDriverOk = 4;
+constexpr std::uint8_t kFeaturesOk = 8;
+
+template <class T>
+T mmio_read(std::uint64_t addr) noexcept {
+    return *reinterpret_cast<const volatile T*>(addr);
+}
+
+template <class T>
+void mmio_write(std::uint64_t addr, T value) noexcept {
+    *reinterpret_cast<volatile T*>(addr) = value;
+}
+
+struct BlkRequest {
+    std::uint32_t type = 0;  // 0 = read
+    std::uint32_t reserved = 0;
+    std::uint64_t sector = 0;
+};
+
+}  // namespace
+
+extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_index) noexcept {
+    if (user::map_frame(kConfigCap, kConfig) != user::SysError::Ok ||
+        user::map_frame(kDmaCap, kDma) != user::SysError::Ok) {
+        return 10;
+    }
+    for (std::uint64_t i = 0; i < bar_pages; ++i) {
+        if (user::map_frame(kFirstBarCap + i, kBar + i * 4096) != user::SysError::Ok) {
+            return 11;
+        }
+    }
+    std::uint64_t dma_phys = 0;
+    if (user::frame_address(kDmaCap, dma_phys) != user::SysError::Ok) {
+        return 12;
+    }
+    auto caps = virtio::read_caps([](std::size_t at) { return mmio_read<std::uint8_t>(kConfig + at); });
+    if (!caps) {
+        return 13;
+    }
+    for (const virtio::Region& r : {caps->common, caps->notify, caps->device}) {
+        if (r.bar != bar_index || r.offset + r.length > bar_pages * 4096) {
+            return 14;  // the kernel only gave us one BAR
+        }
+    }
+    const std::uint64_t common = kBar + caps->common.offset;
+
+    mmio_write<std::uint8_t>(common + kDeviceStatus, 0);  // reset
+    while (mmio_read<std::uint8_t>(common + kDeviceStatus) != 0) {
+    }
+    mmio_write<std::uint8_t>(common + kDeviceStatus, kAcknowledge | kDriver);
+    mmio_write<std::uint32_t>(common + kDeviceFeatureSelect, 1);
+    if ((mmio_read<std::uint32_t>(common + kDeviceFeature) & 1U) == 0) {
+        return 15;  // not a virtio 1.x device
+    }
+    mmio_write<std::uint32_t>(common + kDriverFeatureSelect, 0);
+    mmio_write<std::uint32_t>(common + kDriverFeature, 0);
+    mmio_write<std::uint32_t>(common + kDriverFeatureSelect, 1);
+    mmio_write<std::uint32_t>(common + kDriverFeature, 1);  // VIRTIO_F_VERSION_1 only
+    mmio_write<std::uint8_t>(common + kDeviceStatus, kAcknowledge | kDriver | kFeaturesOk);
+    if ((mmio_read<std::uint8_t>(common + kDeviceStatus) & kFeaturesOk) == 0) {
+        return 16;
+    }
+
+    mmio_write<std::uint16_t>(common + kQueueSelect, 0);
+    if (mmio_read<std::uint16_t>(common + kQueueSizeReg) < kQueueSize) {
+        return 17;
+    }
+    mmio_write<std::uint16_t>(common + kQueueSizeReg, kQueueSize);
+    mmio_write<std::uint64_t>(common + kQueueDesc, dma_phys + kDescOff);
+    mmio_write<std::uint64_t>(common + kQueueDriver, dma_phys + kAvailOff);
+    mmio_write<std::uint64_t>(common + kQueueDevice, dma_phys + kUsedOff);
+    const std::uint16_t notify_off = mmio_read<std::uint16_t>(common + kQueueNotifyOff);
+    mmio_write<std::uint16_t>(common + kQueueEnable, 1);
+    mmio_write<std::uint8_t>(common + kDeviceStatus, kAcknowledge | kDriver | kFeaturesOk | kDriverOk);
+
+    virtio::SplitQueue<kQueueSize> queue(reinterpret_cast<virtio::Descriptor*>(kDma + kDescOff),
+                                         reinterpret_cast<virtio::AvailRing<kQueueSize>*>(kDma + kAvailOff),
+                                         reinterpret_cast<virtio::UsedRing<kQueueSize>*>(kDma + kUsedOff));
+    *reinterpret_cast<BlkRequest*>(kDma + kHeaderOff) = BlkRequest{};
+    mmio_write<std::uint8_t>(kDma + kStatusOff, 0xFF);
+    const virtio::Buffer chain[] = {
+        {.addr = dma_phys + kHeaderOff, .len = sizeof(BlkRequest), .device_writes = false},
+        {.addr = dma_phys + kDataOff, .len = 512, .device_writes = true},
+        {.addr = dma_phys + kStatusOff, .len = 1, .device_writes = true},
+    };
+    if (!queue.submit(chain)) {
+        return 18;
+    }
+    mmio_write<std::uint16_t>(kBar + caps->notify.offset + std::uint64_t{notify_off} * caps->notify_multiplier, 0);
+
+    for (std::uint64_t spins = 0;; ++spins) {
+        if (auto done = queue.poll(); done) {
+            break;
+        } else if (done.error() != virtio::QueueError::NothingUsed || spins == 100000000) {
+            return 19;
+        }
+        asm volatile("pause");
+    }
+    if (mmio_read<std::uint8_t>(kDma + kStatusOff) != 0) {
+        return 20;
+    }
+    const auto* data = reinterpret_cast<const char*>(kDma + kDataOff);
+    std::size_t len = 0;
+    while (len < 128 && data[len] != '\n' && data[len] != '\0') {
+        ++len;
+    }
+    constexpr char kPrefix[] = "AIOS user: virtio-blk sector 0: ";
+    (void)user::print(kConsole, kPrefix);
+    (void)user::debug_write(kConsole, data, len);
+    (void)user::print(kConsole, "\n");
+    return 0;
+}

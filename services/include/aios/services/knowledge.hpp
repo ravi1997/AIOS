@@ -45,6 +45,12 @@ struct KnowledgeError {
 /// The object a Claim object names, if it is exactly an object_ref.
 [[nodiscard]] std::optional<ObjectId> parse_object_ref(std::string_view object);
 
+/// One scope as knowledge.list_scopes shows it.
+struct ScopeEntry {
+    ObjectId scope;
+    ObjectId parent;  ///< The object it was created under.
+};
+
 /// The Knowledge service: what the system holds true about objects and the world.
 ///
 /// Claims live in scopes (an ObjectId each). Reading needs a capability with Read on the scope,
@@ -144,6 +150,10 @@ public:
     /// (promote_payload), so it creates exactly one Claim.
     std::expected<void, KnowledgeError> promote(const core::Authorized<core::StepSpec>& auth, const Claim& source,
                                                 ClaimId new_id, Instant now);
+
+    /// knowledge.list_scopes: the created scopes some live capability in `caps` can read, with
+    /// the parent each was created under, in scope order. Reveals nothing about other scopes.
+    [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
 
     /// knowledge.create_scope: creates `scope` under the parent object the authorization targets
     /// and mints, in `table` (which must be the table this service checks), a root capability on

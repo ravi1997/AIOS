@@ -29,7 +29,7 @@ struct DomainExit {
     std::uint64_t status = 0;  // exit status, or the fault vector
 };
 
-/// Creates domain `id` with capability space `space`, copies `code` (at most one page) to the
+/// Creates domain `id` with capability space `space`, copies `code` (at most eight pages) to the
 /// user code address and gives it one stack page.
 std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId space, const void* code,
                                                  std::uint64_t code_size) noexcept;
