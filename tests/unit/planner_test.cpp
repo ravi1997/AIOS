@@ -111,3 +111,12 @@ TEST_CASE("judges refuse when the budget cannot cover them") {
     REQUIRE_FALSE(p.has_value());
     CHECK(p.error().code == core::JudgeErrorCode::OverBudget);
 }
+
+TEST_CASE("the question names every intent and cites them as evidence") {
+    planning::AskUserJudge ask{core::JudgeId{8}};
+    auto q = ask.judge(core::ContextView({intent(1, 42, "fly"), intent(2, 43, "archive")}, {}), kBudget);
+    REQUIRE(q.has_value());
+    CHECK(q->value.text.find("fly") != std::string::npos);
+    CHECK(q->value.text.find("archive") != std::string::npos);
+    CHECK(q->justification == std::vector<core::ClaimId>{core::ClaimId{1}, core::ClaimId{2}});
+}

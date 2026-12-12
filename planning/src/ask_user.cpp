@@ -10,14 +10,20 @@ std::expected<core::Proposal<Question>, core::JudgeError> AskUserJudge::judge(co
         return std::unexpected(core::JudgeError{core::JudgeErrorCode::OverBudget, "asking needs 1ns"});
     }
     Question q{"What would you like me to do?", {}};
+    std::string intents;
     for (const auto& claim : view.claims()) {
         if (claim.predicate == "intent" && claim.status == core::EpistemicStatus::UserAsserted) {
             q.about.push_back(claim.id);
-            q.text = "I have no plan for '" + claim.object + "' on object#" + std::to_string(claim.subject.v) +
-                     ". How should I do it?";
+            intents +=
+                (intents.empty() ? "'" : ", '") + claim.object + "' on object#" + std::to_string(claim.subject.v);
         }
     }
-    return core::Proposal<Question>{std::move(q), std::nullopt, {}, view.label(), kCost, id_};
+    if (!intents.empty()) {
+        // Every intent is named, so one the planner could not handle is never hidden.
+        q.text = "I could not plan all of: " + intents + ". How should I proceed?";
+    }
+    auto justification = q.about;
+    return core::Proposal<Question>{std::move(q), std::nullopt, std::move(justification), view.label(), kCost, id_};
 }
 
 }  // namespace aios::planning
