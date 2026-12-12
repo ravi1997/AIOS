@@ -130,7 +130,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.9a Synchronous typed IPC engine (send, receive, call, reply; FIFO, message copy, peer death), hosted-tested
 - [x] M6.9b Kernel threads with context switching; IPC system calls between two user domains in QEMU
 - [x] M6.10a Scheduling contexts: budget, period and priority with deterministic selection, hosted-tested
-- [ ] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
+- [x] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
 - [ ] M6.11 Run the core Governor test suite inside the kernel image
 
 ## M7. System services on the kernel (System Services, HAL)
