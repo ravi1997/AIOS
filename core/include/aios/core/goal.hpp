@@ -1,7 +1,10 @@
 #pragma once
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <vector>
 
 #include "aios/core/governor.hpp"
 #include "aios/core/id.hpp"
@@ -98,6 +101,12 @@ public:
                 return false;
             }
             state_ = resume_state(*paused_from_);
+            if (*paused_from_ == GoalState::Executing && !unacknowledged_.empty()) {
+                // An External effect may or may not have happened. It is never retried
+                // automatically: the user sees the uncertainty and a fresh authorisation follows.
+                state_ = GoalState::AwaitingApproval;
+                authorization_.reset();
+            }
             paused_from_.reset();
             return true;
         }
@@ -110,6 +119,7 @@ public:
         }
         if (*to == GoalState::Replanning || is_terminal(*to)) {
             authorization_.reset();  // approval of an old plan never carries over
+            committed_.clear();      // the checkpoint belongs to the old plan
         }
         state_ = *to;
         return true;
@@ -132,6 +142,37 @@ public:
         return true;
     }
 
+    /// Checkpoints a Step whose transaction committed. Only while Executing.
+    bool record_commit(StepId step) {
+        if (state_ != GoalState::Executing || committed(step)) {
+            return false;
+        }
+        committed_.push_back(step);
+        return true;
+    }
+    [[nodiscard]] bool committed(StepId step) const noexcept {
+        return std::ranges::find(committed_, step) != committed_.end();
+    }
+
+    /// Notes that a Step's External effect left the machine and is not yet acknowledged.
+    bool record_external_sent(StepId step) {
+        if (state_ != GoalState::Executing || std::ranges::find(unacknowledged_, step) != unacknowledged_.end()) {
+            return false;
+        }
+        unacknowledged_.push_back(step);
+        return true;
+    }
+    /// The far side (or the user) confirmed the External effect of `step`.
+    bool acknowledge(StepId step) {
+        const auto it = std::ranges::find(unacknowledged_, step);
+        if (it == unacknowledged_.end()) {
+            return false;
+        }
+        unacknowledged_.erase(it);
+        return true;
+    }
+    [[nodiscard]] const std::vector<StepId>& unacknowledged() const noexcept { return unacknowledged_; }
+
 private:
     GoalId id_;
     PrincipalId owner_;
@@ -139,6 +180,22 @@ private:
     std::optional<GoalState> paused_from_;
     std::optional<AuditId> authorization_;
     std::optional<AuditId> last_accepted_;  ///< Survives replanning, so old tokens stay spent.
+    std::vector<StepId> committed_;         ///< Checkpoint: Steps of the current plan that committed.
+    std::vector<StepId> unacknowledged_;    ///< External effects sent but not confirmed.
 };
+
+/// The Plan's Steps still to run, in execution order, skipping those the Goal checkpointed.
+/// Empty when the Plan is malformed.
+[[nodiscard]] inline std::vector<std::size_t> remaining_steps(const Plan& plan, const Goal& goal) {
+    std::vector<std::size_t> out;
+    if (const auto order = topological_order(plan)) {
+        for (const std::size_t i : *order) {
+            if (!goal.committed(plan.steps[i].id)) {
+                out.push_back(i);
+            }
+        }
+    }
+    return out;
+}
 
 }  // namespace aios::core
