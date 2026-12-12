@@ -16,7 +16,11 @@ run() {
 run_image() {
   local image="$1" name="$2" cmdline="$3"
   shift 3
-  "${here}/make-iso.sh" "${image}" "${out}/${name}.iso" "${cmdline}" >/dev/null 2>&1
+  if ! "${here}/make-iso.sh" "${image}" "${out}/${name}.iso" "${cmdline}" >"${out}/${name}.iso.log" 2>&1; then
+    echo "kernel-tests: building ${name}.iso failed:" >&2
+    cat "${out}/${name}.iso.log" >&2
+    exit 1
+  fi
   echo "== kernel test: ${name} (${cmdline})"
   "${here}/qemu-run.sh" "${out}/${name}.iso" "${limit}" "$@"
 }

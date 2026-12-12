@@ -259,7 +259,7 @@ extern "C" [[noreturn]] void kmain() {
 
     namespace lapic = aios::kernel::arch::lapic;
     constexpr std::uint32_t kTickHz = 1000;
-    if (!lapic::start_timer(kTickHz)) {
+    if (lapic::start_timer(0) || !lapic::start_timer(kTickHz)) {  // a zero rate must be refused
         serial::write("AIOS kernel: LAPIC timer setup failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();

@@ -48,5 +48,6 @@ add_library(aios-kernel-governor-suite OBJECT ${aios_core_sources}
 target_include_directories(aios-kernel-governor-suite BEFORE PRIVATE testing/include)
 target_include_directories(aios-kernel-governor-suite PRIVATE include ${aios_core_dir}/include)
 target_compile_options(aios-kernel-governor-suite PRIVATE
-  -fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns -mno-red-zone -mcmodel=kernel)
+  -fno-stack-protector -fno-pic $<$<CXX_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns> -mno-red-zone
+  -mcmodel=kernel)
 aios_kernel_image(aios-kernel-governor-tests $<TARGET_OBJECTS:aios-kernel-governor-suite>)
