@@ -14,14 +14,16 @@ using namespace aios;
 
 namespace {
 
-std::uint64_t run_scenario(std::uint64_t seed) {
+core::Digest run_scenario(std::uint64_t seed) {
     std::mt19937_64 rng{seed};
     sim::EventQueue events;
     core::AuditLog log;
+    log.set_clock([&events] { return events.now(); });
     const auto contracts = core::ContractRegistry::builtin();
-    core::Governor governor{core::Policy{}, contracts, log};
+    core::CapTable table;
+    core::Governor governor{core::Policy{}, contracts, table, log};
     core::CapSet caps;
-    caps.add(core::Cap{core::CapId{1}, core::ObjectId{1}, core::Rights::Write, core::PrincipalId{1}});
+    caps.add(*table.mint_root(core::PrincipalId{1}, core::ObjectId{1}, core::Rights::Write));
 
     for (std::uint64_t i = 0; i < 200; ++i) {
         events.schedule_at(rng() % 1000, [&, i] {
@@ -30,7 +32,8 @@ std::uint64_t run_scenario(std::uint64_t seed) {
                                 {core::Effect{core::Operation::Write, core::ObjectId{1 + i % 2}, "",
                                               core::Reversibility::Reversible, core::kTrusted, "object.write"}},
                                 {}};
-            (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps, core::Budget{});
+            (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps,
+                                     core::Budget{1'000'000, 0, 0});
         });
     }
     events.run();
@@ -42,4 +45,17 @@ std::uint64_t run_scenario(std::uint64_t seed) {
 TEST_CASE("E3: same seed, same audit hash") {
     CHECK(run_scenario(42) == run_scenario(42));
     CHECK(run_scenario(42) != run_scenario(43));
+}
+
+TEST_CASE("E3: records carry the virtual time of the decision") {
+    sim::EventQueue events;
+    core::AuditLog log;
+    log.set_clock([&events] { return events.now(); });
+    events.schedule_at(42, [&] {
+        core::AuditRecord r;
+        (void)log.append(r);
+    });
+    events.run();
+    REQUIRE(log.entries().size() == 1);
+    CHECK(log.entries()[0].at == 42);
 }
