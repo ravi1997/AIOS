@@ -132,6 +132,40 @@ TEST_CASE("replanning drops the old authorisation") {
     CHECK_FALSE(g.apply(E::Start));  // must be authorised again from scratch
 }
 
+TEST_CASE("a token from before a replan cannot authorise the new plan") {
+    Harness h;
+    Goal g{GoalId{1}, PrincipalId{1}};
+    REQUIRE(g.apply(E::Plan));
+    const auto old = h.authorized();
+    REQUIRE(g.authorize(old));
+    REQUIRE(g.apply(E::Start));
+    REQUIRE(g.apply(E::Replan));
+    REQUIRE(g.apply(E::Plan));
+    CHECK_FALSE(g.authorize(old));  // spent
+    CHECK(g.state() == S::Planned);
+    CHECK(g.authorize(h.authorized()));  // a fresh Governor decision works
+}
+
+TEST_CASE("an unaudited token cannot authorise a Goal") {
+    struct FailingSink final : AuditSink {
+        bool write(std::span<const AuditRecord> /*records*/) noexcept override { return false; }
+    } sink;
+    AuditLog log{sink};
+    const auto contracts = ContractRegistry::builtin();
+    CapTable table;
+    Governor gov{Policy{}, contracts, table, log};
+    CapSet held;
+    held.add(*table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read));
+    const Effect read{Operation::Read, ObjectId{1}, "", Reversibility::Pure, kTrusted, "object.read"};
+    const Proposal<StepSpec> p{StepSpec{StepId{1}, "r", {read}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{1}};
+    const auto unaudited = gov.authorize(p, held, Budget{1'000'000, 0, 0});  // reads pass, unaudited
+    REQUIRE(unaudited.has_value());
+    REQUIRE(unaudited->audit().v == 0);
+
+    Goal g{GoalId{1}, PrincipalId{1}};
+    REQUIRE(g.apply(E::Plan));
+    CHECK_FALSE(g.authorize(*unaudited));
+}
 TEST_CASE("pause resumes where it left off, except Executing resumes in Authorized") {
     Harness h;
     Goal g{GoalId{1}, PrincipalId{1}};

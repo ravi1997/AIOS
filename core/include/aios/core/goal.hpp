@@ -117,14 +117,19 @@ public:
     }
 
     /// Moves Planned or AwaitingApproval to Authorized, bound to the Governor's decision.
+    /// Each authorisation must be a fresh, audited decision: a token whose audit record is not
+    /// newer than the last one this Goal accepted (for example one kept from before a replan)
+    /// is refused, and so is an unaudited token (AuditId 0, from an exhausted log).
     template <class T>
     bool authorize(const Authorized<T>& token) noexcept {
         const auto to = next(state_, GoalEvent::Authorize);
-        if (!to) {
+        const AuditId audit = token.audit();
+        if (!to || audit.v == 0 || (last_accepted_ && audit <= *last_accepted_)) {
             return false;
         }
         state_ = *to;
-        authorization_ = token.audit();
+        authorization_ = audit;
+        last_accepted_ = audit;
         return true;
     }
 
@@ -134,6 +139,7 @@ private:
     GoalState state_{GoalState::Received};
     std::optional<GoalState> paused_from_;
     std::optional<AuditId> authorization_;
+    std::optional<AuditId> last_accepted_;  ///< Survives replanning, so old tokens stay spent.
 };
 
 }  // namespace aios::core
