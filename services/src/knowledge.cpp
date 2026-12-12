@@ -1,11 +1,14 @@
 #include "aios/services/knowledge.hpp"
 
 #include <algorithm>
+#include <charconv>
 #include <cstdint>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "aios/services/authorization.hpp"
@@ -46,6 +49,24 @@ std::unexpected<KnowledgeError> fail(Code code) {
 }
 
 }  // namespace
+
+std::string object_ref(ObjectId id) {
+    return "@" + std::to_string(id.v);
+}
+
+std::optional<ObjectId> parse_object_ref(std::string_view object) {
+    if (object.size() < 2 || object.front() != '@') {
+        return std::nullopt;
+    }
+    std::uint64_t v = 0;
+    const char* first = object.data() + 1;
+    const char* last = object.data() + object.size();
+    const auto [ptr, ec] = std::from_chars(first, last, v);
+    if (ec != std::errc{} || ptr != last) {
+        return std::nullopt;
+    }
+    return ObjectId{v};
+}
 
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
@@ -258,6 +279,35 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
         return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
     }
     return append(std::move(p), e->target);
+}
+
+std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::follow(const core::CapSet& caps, ObjectId scope,
+                                                                              ObjectId start,
+                                                                              std::span<const std::string> path,
+                                                                              AsOf t) const {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::set<ObjectId> frontier{start};
+    for (const std::string& predicate : path) {
+        std::set<ObjectId> next;
+        for (const ObjectId subject : frontier) {
+            auto got = query(caps, scope, Pattern{subject, predicate, std::nullopt}, t);
+            if (!got) {
+                return std::unexpected(got.error());
+            }
+            for (const Claim& c : *got) {
+                if (const auto target = parse_object_ref(c.object)) {
+                    next.insert(*target);
+                }
+            }
+        }
+        frontier = std::move(next);
+        if (frontier.empty()) {
+            break;
+        }
+    }
+    return std::vector<ObjectId>(frontier.begin(), frontier.end());
 }
 
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
