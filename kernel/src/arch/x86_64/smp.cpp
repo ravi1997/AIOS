@@ -6,6 +6,7 @@
 #include <span>
 
 #include "aios/kernel/arch/x86_64/cpu.hpp"
+#include "aios/kernel/arch/x86_64/cpu_block.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
@@ -81,9 +82,10 @@ ControlState read_control() noexcept {
     mm::activate_kernel();
     load_gdt(cpu);
     reload_idt();
+    install_cpu_block(cpu);
     const std::uint32_t mxcsr = 0x1F80;  // as on the boot CPU: exceptions masked, round to nearest
     asm volatile("fninit; ldmxcsr %0" : : "m"(mxcsr));
-    if (current_cpu() != cpu) {
+    if (current_cpu() != cpu || cpu_block_index() != cpu) {
         g_identity_ok.store(false, std::memory_order_relaxed);
     }
     g_online.fetch_add(1, std::memory_order_release);
@@ -165,7 +167,7 @@ bool on_boot_cpu() noexcept {
 }
 
 void start_lock_check() noexcept {
-    if (current_cpu() != 0) {
+    if (current_cpu() != 0 || cpu_block_index() != 0) {
         g_identity_ok.store(false, std::memory_order_relaxed);
     }
     g_lock_go.store(true, std::memory_order_release);

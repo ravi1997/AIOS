@@ -99,7 +99,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/spinlock_test.cpp
   ../kernel/tests/timer_math_test.cpp
   ../kernel/tests/cpu_sched_test.cpp
-  ../kernel/tests/per_cpu_test.cpp)
+  ../kernel/tests/per_cpu_test.cpp
+  ../kernel/tests/cpu_block_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
@@ -119,6 +120,7 @@ aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
+  unit/knowledge_audit_test.cpp
   unit/knowledge_path_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp

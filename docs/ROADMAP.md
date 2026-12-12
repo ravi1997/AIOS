@@ -98,11 +98,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.19b Memory consolidation: an L0 Judge proposes a preference from repeated episodes in an assembled view; it is recorded only through a Governor-checked memory.record that cites the episodes
 - [ ] M2.20 Durable services: Knowledge and Memory snapshot to the object store and reload bit-for-bit (with M3.6 encoding), forgotten content never written
 - [x] M2.21 Single-use writes: each effect of an `Authorized` Step commits at most once in Knowledge and Memory (per-effect ledger keyed by audit id, so a multi-effect Step still applies each effect), so a copied `Authorized` cannot commit twice
-- [ ] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
+- [x] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
 - [x] M2.23 Knowledge path queries: objects reachable through a chain of predicates (Claim objects that are `@<id>` references) in a scope, as of a time
 - [x] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
 - [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
-- [ ] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
+- [x] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
 - [ ] M2.27 Single-valued predicates are declared per scope under a capability on the scope (a schema Claim), not host-wide
 - [ ] M2.28 Context along a path: a ContextQuery can name a start object and predicate path; the view holds the Claims on that path (M2.23) within budget
 - [ ] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
@@ -196,8 +196,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
   - [x] M6.16d Run-queues per CPU: every thread has a home CPU and only that CPU picks it; a thread moves only while not ready (hosted-tested)
   - [x] M6.16e Per-CPU kernel state: each CPU keeps its own current thread, scheduler context and preemption flag; the kernel schedules through the per-CPU run queues (all domains still on the boot CPU)
-  - [ ] M6.16f Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state, per-CPU kernel stacks in the TSS
-  - [ ] M6.16g IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
+  - [x] M6.16f Per-CPU block behind GS (SWAPGS on every ring 3 entry and exit): per-CPU SYSCALL stack and a CPU index ring 3 cannot touch
+  - [ ] M6.16g Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state, per-CPU ring-0 stacks in each TSS, per-CPU kernel TLS (FS base)
+  - [ ] M6.16h IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
 
 ## M7. System services on the kernel (System Services, HAL)
 
