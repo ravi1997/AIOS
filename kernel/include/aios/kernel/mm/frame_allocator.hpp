@@ -1,6 +1,8 @@
 #pragma once
 
-// Physical frame allocator: one bit per 4 KiB frame, 1 = in use. Lowest free frame first, so the
+// Physical frame allocator: one bit per 4 KiB frame in each of three bitmaps (in use, reserved,
+// handed out by allocate()), so free() only takes back what allocate() gave and add_free() never
+// releases a reserved frame. Lowest free frame first, so the
 // allocation order depends only on the sequence of calls (replay needs that). Frame 0 is never handed
 // out, so a zero physical address always means "none". Header-only and hardware-free, so it is
 // unit-tested hosted (kernel/tests) and used unchanged in the kernel.
@@ -41,12 +43,18 @@ enum class MmError : std::uint8_t {
 
 class FrameAllocator {
 public:
-    static constexpr std::size_t words_for(std::uint64_t frames) noexcept { return (frames + 63) / 64; }
+    /// Words of storage the constructor needs for `frames` frames (three bitmaps).
+    static constexpr std::size_t words_for(std::uint64_t frames) noexcept { return 3 * ((frames + 63) / 64); }
 
     /// Every frame starts in use; add_free() releases what the firmware says is usable.
-    FrameAllocator(std::span<std::uint64_t> bitmap, std::uint64_t frame_count) noexcept
-        : bitmap_(bitmap), frames_(std::min<std::uint64_t>(frame_count, bitmap.size() * 64)) {
+    FrameAllocator(std::span<std::uint64_t> storage, std::uint64_t frame_count) noexcept
+        : bitmap_(storage.first(storage.size() / 3)),
+          reserved_(storage.subspan(storage.size() / 3, storage.size() / 3)),
+          allocated_(storage.subspan(2 * (storage.size() / 3), storage.size() / 3)),
+          frames_(std::min<std::uint64_t>(frame_count, (storage.size() / 3) * 64)) {
         std::ranges::fill(bitmap_, ~std::uint64_t{0});
+        std::ranges::fill(reserved_, std::uint64_t{0});
+        std::ranges::fill(allocated_, std::uint64_t{0});
     }
 
     /// Frees every whole frame inside `r`, except frame 0 and frames past the end of the bitmap.
@@ -54,7 +62,7 @@ public:
         const std::uint64_t first = std::max<std::uint64_t>(div_up(r.base), 1);
         const std::uint64_t last = std::min(end_of(r) / kPageSize, frames_);
         for (std::uint64_t f = first; f < last; ++f) {
-            if (used(f)) {
+            if (used(f) && !test(reserved_, f) && !test(allocated_, f)) {
                 set(f, false);
                 ++free_;
             }
@@ -67,6 +75,7 @@ public:
         const std::uint64_t first = r.base / kPageSize;
         const std::uint64_t last = std::min(div_up(end_of(r)), frames_);
         for (std::uint64_t f = first; f < last; ++f) {
+            put(reserved_, f, true);
             if (!used(f)) {
                 set(f, true);
                 --free_;
@@ -85,6 +94,7 @@ public:
                 break;
             }
             set(frame, true);
+            put(allocated_, frame, true);
             --free_;
             hint_ = w;
             return PhysAddr{frame * kPageSize};
@@ -100,8 +110,12 @@ public:
         if (frame == 0 || frame >= frames_) {
             return std::unexpected(MmError::OutOfRange);
         }
-        if (!used(frame)) {
+        if (!test(allocated_, frame)) {
             return std::unexpected(MmError::NotAllocated);
+        }
+        put(allocated_, frame, false);
+        if (test(reserved_, frame)) {
+            return {};  // reserved after it was handed out: it stays in use
         }
         set(frame, false);
         ++free_;
@@ -119,13 +133,19 @@ private:
     static constexpr std::uint64_t end_of(Region r) noexcept {
         return r.length > ~std::uint64_t{0} - r.base ? ~std::uint64_t{0} : r.base + r.length;
     }
-    [[nodiscard]] bool used(std::uint64_t f) const noexcept { return ((bitmap_[f / 64] >> (f % 64)) & 1U) != 0; }
-    void set(std::uint64_t f, bool in_use) noexcept {
-        const std::uint64_t mask = std::uint64_t{1} << (f % 64);
-        bitmap_[f / 64] = in_use ? (bitmap_[f / 64] | mask) : (bitmap_[f / 64] & ~mask);
+    static bool test(std::span<const std::uint64_t> map, std::uint64_t f) noexcept {
+        return ((map[f / 64] >> (f % 64)) & 1U) != 0;
     }
+    static void put(std::span<std::uint64_t> map, std::uint64_t f, bool on) noexcept {
+        const std::uint64_t mask = std::uint64_t{1} << (f % 64);
+        map[f / 64] = on ? (map[f / 64] | mask) : (map[f / 64] & ~mask);
+    }
+    [[nodiscard]] bool used(std::uint64_t f) const noexcept { return test(bitmap_, f); }
+    void set(std::uint64_t f, bool in_use) noexcept { put(bitmap_, f, in_use); }
 
-    std::span<std::uint64_t> bitmap_;
+    std::span<std::uint64_t> bitmap_;     // 1 = not available to allocate()
+    std::span<std::uint64_t> reserved_;   // 1 = reserve() covered it
+    std::span<std::uint64_t> allocated_;  // 1 = allocate() handed it out
     std::uint64_t frames_;
     std::uint64_t free_ = 0;
     std::size_t hint_ = 0;  // no free frame lives in a word below this one
