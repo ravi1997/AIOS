@@ -22,6 +22,7 @@ enum class PageFlags : std::uint64_t {
     WriteThrough = 1ULL << 3,
     CacheDisable = 1ULL << 4,  // device memory (MMIO)
     Global = 1ULL << 8,
+    Borrowed = 1ULL << 9,  // software bit: the frame belongs to a capability, not to this space
     NoExecute = 1ULL << 63,
 };
 
