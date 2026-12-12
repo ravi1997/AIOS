@@ -45,13 +45,14 @@ public:
 
 private:
     friend class TinyTransformer;
-    KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model);
+    KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model, std::uint64_t owner);
 
     std::vector<Tensor> k_;  ///< per layer, [capacity, d_model]
     std::vector<Tensor> v_;  ///< per layer, [capacity, d_model]
     std::size_t len_{0};
     std::size_t capacity_{0};
     std::size_t bytes_{0};
+    std::uint64_t owner_{0};  ///< weights_id_ of the model that made it
 };
 
 class TinyTransformer {
@@ -74,7 +75,8 @@ public:
     /// Decodes one token at position cache.size() and returns its logits [1, vocab], bit-identical to
     /// that row of forward() over the whole sequence. Throws std::length_error when the cache is full and
     /// std::invalid_argument for a token >= vocab or a cache shaped for another model; either way the
-    /// cache is unchanged.
+    /// cache is unchanged. A cache works only with the model that made it (or a copy of that model),
+    /// since cached keys and values depend on the weights, not just the shapes.
     [[nodiscard]] Tensor step(KvCache& cache, std::uint32_t token) const;
 
     /// generate() with a KV cache: same tokens, linear instead of quadratic work per step.
@@ -88,6 +90,8 @@ private:
     void check_tokens(std::span<const std::uint32_t> tokens) const;
 
     TransformerConfig config_;
+    /// Identifies these weights for KvCache binding: unique per constructed model, shared by copies.
+    std::uint64_t weights_id_{0};
     Tensor tok_emb_{Shape{}};  ///< [vocab, d_model]
     Tensor pos_emb_{Shape{}};  ///< [max_seq, d_model]
     std::vector<TransformerLayer> layers_;
