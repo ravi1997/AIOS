@@ -28,6 +28,7 @@ enum class GgufModelError : std::uint8_t {
     MissingTensor,      ///< a tensor the configuration needs is absent
     UnexpectedTensor,   ///< the file holds tensors the model does not use
     ShapeMismatch,      ///< a tensor's dims differ from what the configuration implies
+    WrongTensorType,    ///< load_gguf_q8_transformer: a weight matrix is not stored as Q8_0
 };
 
 /// How save_gguf stores the weight matrices (attention, MLP and output projections). Embeddings and
