@@ -89,7 +89,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.2 QEMU smoke test in CI: boot, read serial, assert banner, exit through isa-debug-exit
 - [x] M6.3 GDT, IDT, exception handlers with serial diagnostics
 - [x] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
-- [ ] M6.5 Physical frame allocator and kernel paging
+- [x] M6.5 Physical frame allocator and kernel paging
 - [ ] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
 - [ ] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
 - [ ] M6.8 Protection domains in user mode; syscall entry

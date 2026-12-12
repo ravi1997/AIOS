@@ -23,6 +23,9 @@ namespace aios::kernel::limine {
 [[gnu::used, gnu::section(".limine_requests")]] volatile ExecutableCmdlineRequest g_cmdline_request = {
     .id = {kCommonMagic0, kCommonMagic1, 0x4b161536e598651e, 0xb390ad4a2f1f303a}, .revision = 0, .response = nullptr};
 
+[[gnu::used, gnu::section(".limine_requests")]] volatile ExecutableAddressRequest g_address_request = {
+    .id = {kCommonMagic0, kCommonMagic1, 0x71ba76863cc55f63, 0xb2644a48c516a487}, .revision = 0, .response = nullptr};
+
 [[gnu::used, gnu::section(".limine_requests_end")]] volatile std::uint64_t g_requests_end[2] = {0xadc0e0531bb10d03,
                                                                                                 0x9572709f31764c62};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -43,6 +46,10 @@ BootInfo collect() noexcept {
     }
     if (ExecutableCmdlineResponse* cmdline = g_cmdline_request.response; cmdline != nullptr) {
         info.cmdline = cmdline->cmdline;
+    }
+    if (ExecutableAddressResponse* address = g_address_request.response; address != nullptr) {
+        info.kernel_phys_base = address->physical_base;
+        info.kernel_virt_base = address->virtual_base;
     }
     return info;
 }

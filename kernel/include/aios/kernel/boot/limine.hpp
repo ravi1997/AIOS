@@ -64,12 +64,26 @@ struct ExecutableCmdlineRequest {
     ExecutableCmdlineResponse* response;
 };
 
+struct ExecutableAddressResponse {
+    std::uint64_t revision;
+    std::uint64_t physical_base;
+    std::uint64_t virtual_base;
+};
+
+struct ExecutableAddressRequest {
+    std::uint64_t id[4];
+    std::uint64_t revision;
+    ExecutableAddressResponse* response;
+};
+
 /// What the kernel learned from the bootloader. Filled by `boot::collect()` before anything else runs.
 struct BootInfo {
     std::uint64_t hhdm_offset = 0;
     MemmapEntry** memmap = nullptr;
     std::uint64_t memmap_count = 0;
     const char* cmdline = nullptr;  // null when the bootloader passed none
+    std::uint64_t kernel_phys_base = 0;
+    std::uint64_t kernel_virt_base = 0;
 };
 
 }  // namespace aios::kernel::limine
