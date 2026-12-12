@@ -16,7 +16,7 @@ target_link_libraries(aios_test_main PUBLIC doctest::doctest)
 
 function(aios_add_test name)
   add_executable(${name} ${ARGN} $<TARGET_OBJECTS:aios_test_main>)
-  target_link_libraries(${name} PRIVATE aios::sim doctest::doctest)
+  target_link_libraries(${name} PRIVATE aios::sim aios::planning doctest::doctest)
   aios_set_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -33,7 +33,11 @@ aios_add_test(unit_tests
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
-  unit/executor_test.cpp)
+  unit/executor_test.cpp
+  unit/goal_test.cpp
+  unit/plan_test.cpp
+  unit/resume_test.cpp
+  unit/planner_test.cpp)
 
 aios_add_test(experiments
   experiments/e1_authority_test.cpp
