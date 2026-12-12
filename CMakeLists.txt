@@ -29,6 +29,7 @@ endif()
 
 add_subdirectory(core)
 add_subdirectory(sim)
+add_subdirectory(services)
 
 if(AIOS_BUILD_TESTS)
   enable_testing()

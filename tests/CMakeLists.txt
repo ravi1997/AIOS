@@ -37,5 +37,9 @@ aios_add_test(experiments
   experiments/e5_injection_test.cpp)
 set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
+aios_add_test(services_tests
+  unit/claim_log_test.cpp)
+target_link_libraries(services_tests PRIVATE aios::services)
+
 add_test(NAME aios_sim_demo COMMAND aios-sim)
 set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")
