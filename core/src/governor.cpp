@@ -1,6 +1,7 @@
 #include "aios/core/governor.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -8,8 +9,17 @@
 namespace aios::core {
 namespace {
 
-std::string describe(const StepSpec& step) {
-    return "step#" + std::to_string(step.id.v) + " '" + step.name + "'";
+Digest hash_effects(const EffectSet& effects) {
+    Sha256 h;
+    for (const auto& e : effects) {
+        const std::array<std::uint8_t, 4> small{static_cast<std::uint8_t>(e.op),
+                                                static_cast<std::uint8_t>(e.reversibility),
+                                                static_cast<std::uint8_t>(e.argument_label.integrity), 0};
+        h.update(small);
+        h.update(std::to_string(e.target.v) + ":" + e.contract + ":");
+        h.update(Sha256::hash(e.payload));
+    }
+    return h.finish();
 }
 
 }  // namespace
@@ -19,17 +29,68 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
                                                                 std::optional<UserApproval> approval) {
     const StepSpec& step = proposal.value;
 
-    auto deny = [&](DenialReason reason, std::string detail) -> std::expected<Authorized<StepSpec>, Denial> {
-        log_->append("deny " + describe(step) + ": " + detail);
-        return std::unexpected(Denial{reason, std::move(detail)});
-    };
-
-    // 0. Contracts: every effect names a known, non-privileged service whose declared effect
-    //    class matches the primitive it performs.
+    // Resolve every contract up front; unknown ones stay null and are denied below.
     std::vector<const ServiceContract*> contracts;
     contracts.reserve(step.effects.size());
     for (const auto& effect : step.effects) {
-        const ServiceContract* c = contracts_->find(effect.contract);
+        contracts.push_back(contracts_->find(effect.contract));
+    }
+    const bool reads_only = std::ranges::all_of(
+        contracts, [](const ServiceContract* c) { return c != nullptr && c->effect == EffectClass::ReadLocal; });
+
+    // Fail closed: with no audit log, only reads may proceed.
+    const bool audit_down = log_->exhausted();
+    if (audit_down && !reads_only) {
+        return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
+    }
+
+    // TODO(roadmap M4.2): the actor and goal come from the Goal that owns this Step.
+    const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().delegated_by;
+    const Digest effects_digest = hash_effects(step.effects);
+
+    // Writes one record per effect (one for an empty Step). False if the log could not take it.
+    auto record = [&](Verdict verdict, DenialReason reason, std::optional<PrincipalId> approver) -> bool {
+        if (audit_down) {
+            return true;  // reads only, by the check above
+        }
+        const std::size_t n = std::max<std::size_t>(step.effects.size(), 1);
+        for (std::size_t i = 0; i < n; ++i) {
+            AuditRecord r;
+            r.actor = actor;
+            r.step = step.id;
+            r.proposed_by = proposal.judge;
+            r.verdict = verdict;
+            r.reason = reason;
+            r.approved_by = approver;
+            r.effects = effects_digest;
+            r.effective = Reversibility::Pure;
+            if (i < step.effects.size()) {
+                const Effect& e = step.effects[i];
+                const ServiceContract* c = contracts[i];
+                r.contract = e.contract;
+                r.contract_version = c != nullptr ? c->version : SemVer{};
+                r.args = Sha256::hash(e.payload);
+                r.args_label = e.argument_label.join(proposal.label);
+                r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
+            }
+            if (!log_->append(std::move(r))) {
+                return false;
+            }
+        }
+        return true;
+    };
+
+    auto deny = [&](DenialReason reason, std::string detail) -> std::expected<Authorized<StepSpec>, Denial> {
+        // Every denial is logged; if even that fails the log is now exhausted, and the denial stands.
+        (void)record(Verdict::Denied, reason, std::nullopt);
+        return std::unexpected(Denial{reason, std::move(detail)});
+    };
+
+    // 5. Contracts: every effect names a known, non-privileged service whose declared effect
+    //    class matches the primitive it performs.
+    for (std::size_t i = 0; i < step.effects.size(); ++i) {
+        const Effect& effect = step.effects[i];
+        const ServiceContract* c = contracts[i];
         if (c == nullptr) {
             return deny(DenialReason::UnknownContract, "unknown contract '" + effect.contract + "'");
         }
@@ -39,7 +100,6 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         if (!consistent(c->effect, effect.op)) {
             return deny(DenialReason::ContractMismatch, "effect does not match contract '" + c->id + "'");
         }
-        contracts.push_back(c);
     }
 
     // 1. Authority: every effect must be covered by a delegated capability with the contract's rights.
@@ -51,11 +111,13 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     }
 
     // 6. Budget: the Step's own budget plus every contract's worst-case cost must fit.
-    Budget needed = step.budget;
+    //    Overflowing totals are refused rather than saturated, so a huge Step budget cannot
+    //    hide the contracts' costs.
+    std::optional<Budget> needed = step.budget;
     for (const auto* c : contracts) {
-        needed = needed + c->cost_bound;
+        needed = needed ? checked_add(*needed, c->cost_bound) : std::nullopt;
     }
-    if (!available.covers(needed)) {
+    if (!needed || !available.covers(*needed)) {
         return deny(DenialReason::OverBudget, "budget exceeded");
     }
 
@@ -77,7 +139,9 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         }
 
         // 4. External or beyond-policy effects, unless a standing grant covers this exact call.
-        const bool risky = c.effect == EffectClass::External || effective > policy_.auto_approve_up_to;
+        //    Irreversible always counts, whatever the policy threshold says.
+        const bool risky = c.effect == EffectClass::External || effective == Reversibility::Irreversible ||
+                           effective > policy_.auto_approve_up_to;
         const bool granted =
             std::ranges::any_of(policy_.standing_grants, [&](const StandingGrant& g) { return g.covers(effect); });
         if (risky && !granted) {
@@ -89,7 +153,12 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         return deny(DenialReason::NeedsApproval, "user approval required");
     }
 
-    const AuditId audit = log_->append("allow " + describe(step) + (approved ? " (user-approved)" : ""));
+    const bool user_approved = needs_approval && approved;
+    if (!record(user_approved ? Verdict::Approved : Verdict::Allowed, DenialReason::None,
+                user_approved ? std::optional<PrincipalId>{approval->user} : std::nullopt)) {
+        return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
+    }
+    const AuditId audit{log_->entries().empty() ? 0 : log_->entries().back().seq};
     return Authorized<StepSpec>{step, delegated, audit};
 }
 
