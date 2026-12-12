@@ -46,7 +46,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
 - [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
-- [ ] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
+- [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
 - [ ] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
 - [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "aios/services/authorization.hpp"
+
 namespace aios::services {
 
 using core::Authorized;
@@ -29,15 +31,6 @@ core::ServiceContract contract(const char* id, EffectClass effect, core::Reversi
     c.required = required;
     c.cost_bound = core::Budget{1, 0, 0};
     return c;
-}
-
-/// The effect in `auth` that invokes `contract` on `payload`, if any. Its target is the scope.
-const core::Effect* find_effect(const Authorized<StepSpec>& auth, std::string_view contract,
-                                const std::string& payload) {
-    const auto& effects = auth.value().effects;
-    const auto it = std::ranges::find_if(
-        effects, [&](const core::Effect& e) { return e.contract == contract && e.payload == payload; });
-    return it == effects.end() ? nullptr : &*it;
 }
 
 std::unexpected<KnowledgeError> fail(Code code) {

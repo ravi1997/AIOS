@@ -1,0 +1,189 @@
+#include "aios/services/memory.hpp"
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/core/governor.hpp"
+
+using namespace aios::core;
+using namespace aios::services;
+
+namespace {
+
+constexpr PrincipalId kAlice{1};
+constexpr PrincipalId kBob{2};
+constexpr ObjectId kAliceSpace{100};
+constexpr ObjectId kBobSpace{200};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+
+CapSet caps(ObjectId space, Rights r, PrincipalId by) {
+    CapSet set;
+    set.add(Cap{CapId{space.v}, space, r, by});
+    return set;
+}
+CapSet alice(Rights r) {
+    return caps(kAliceSpace, r, kAlice);
+}
+CapSet bob(Rights r) {
+    return caps(kBobSpace, r, kBob);
+}
+
+Claim episode(std::uint64_t id, std::string object, Instant at = 10) {
+    Claim c{};
+    c.id = ClaimId{id};
+    c.subject = ObjectId{1};
+    c.predicate = "said";
+    c.object = std::move(object);
+    c.valid_from = at;
+    c.recorded_at = at;
+    c.status = EpistemicStatus::UserAsserted;
+    return c;
+}
+
+struct Harness {
+    ContractRegistry contracts = [] {
+        ContractRegistry r = ContractRegistry::builtin();
+        REQUIRE(MemoryService::register_contracts(r));
+        return r;
+    }();
+    AuditLog audit;
+    Governor gov{Policy{}, contracts, audit};
+    MemoryService memory{audit};
+
+    Harness() {
+        REQUIRE(memory.open_space(kAliceSpace, kAlice));
+        REQUIRE(memory.open_space(kBobSpace, kBob));
+    }
+
+    std::expected<Authorized<StepSpec>, Denial> authorize(const ContractId& contract, Operation op, ObjectId space,
+                                                          std::vector<std::string> payloads, const CapSet& held,
+                                                          Reversibility rev = Reversibility::Reversible,
+                                                          std::optional<UserApproval> approval = std::nullopt) {
+        StepSpec spec{StepId{1}, contract, {}, Budget{1, 0, 0}};
+        for (auto& p : payloads) {
+            spec.effects.push_back(Effect{op, space, std::move(p), rev, kTrusted, contract});
+        }
+        return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty, approval);
+    }
+
+    void record(ObjectId space, const CapSet& held, const Claim& c, std::string kind = "episode") {
+        auto auth = authorize("memory.record", Operation::Create, space, {MemoryService::payload_for(c.id)}, held);
+        REQUIRE(auth.has_value());
+        REQUIRE(memory.record(*auth, c, std::move(kind)).has_value());
+    }
+
+    std::vector<Claim> recall(const CapSet& held, ObjectId space, Instant now = 10) {
+        auto r = memory.recall(held, space, {}, now);
+        REQUIRE(r.has_value());
+        return *r;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("memory registers its contracts; forget is irreversible") {
+    Harness h;
+    for (const char* id : {"memory.record", "memory.recall", "memory.forget", "memory.share", "memory.unshare"}) {
+        CHECK(h.contracts.find(id) != nullptr);
+    }
+    CHECK(h.contracts.find("memory.forget")->floor == Reversibility::Irreversible);
+    CHECK(h.contracts.find("memory.unshare")->inverse == std::nullopt);
+    CHECK(h.contracts.find("memory.share")->inverse == ContractId{"memory.unshare"});
+}
+
+TEST_CASE("a record is owned by the space's principal and not shared by default") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "hello"));
+    CHECK(h.memory.owner_of(ClaimId{1}) == kAlice);
+    CHECK(h.recall(alice(Rights::Read), kAliceSpace).size() == 1);
+    CHECK(h.recall(bob(Rights::Read), kBobSpace).empty());
+    // Bob cannot read Alice's space without a capability to it.
+    CHECK(h.memory.recall(bob(Rights::Read), kAliceSpace, {}, 10).error().code == MemoryError::Code::MissingCapability);
+}
+
+TEST_CASE("recording into someone else's space needs a capability to it") {
+    Harness h;
+    auto auth = h.authorize("memory.record", Operation::Create, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
+                            bob(Rights::Create));
+    CHECK_FALSE(auth.has_value());  // the Governor refuses first
+}
+
+TEST_CASE("sharing is explicit, per record, and revocable") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "shared"));
+    h.record(kAliceSpace, alice(Rights::Create), episode(2, "private"));
+
+    auto share = h.authorize("memory.share", Operation::Write, kAliceSpace,
+                             {MemoryService::share_payload(ClaimId{1}, kBob)}, alice(Rights::Delegate));
+    REQUIRE(share.has_value());
+    REQUIRE(h.memory.share(*share, ClaimId{1}, kBob).has_value());
+
+    auto seen = h.recall(bob(Rights::Read), kBobSpace);
+    REQUIRE(seen.size() == 1);
+    CHECK(seen[0].id == ClaimId{1});
+
+    auto unshare = h.authorize("memory.unshare", Operation::Write, kAliceSpace,
+                               {MemoryService::share_payload(ClaimId{1}, kBob)}, alice(Rights::Delegate));
+    REQUIRE(unshare.has_value());
+    REQUIRE(h.memory.unshare(*unshare, ClaimId{1}, kBob).has_value());
+    CHECK(h.recall(bob(Rights::Read), kBobSpace).empty());
+}
+
+TEST_CASE("forget erases content and leaves an audit tombstone with the hash, never the content") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "my secret diary entry"));
+    const std::uint64_t hash = MemoryService::content_hash(episode(1, "my secret diary entry"));
+
+    SUBCASE("forget is irreversible, so the Governor asks the user") {
+        auto auth = h.authorize("memory.forget", Operation::Delete, kAliceSpace,
+                                {MemoryService::payload_for(ClaimId{1})}, alice(Rights::Delete));
+        REQUIRE_FALSE(auth.has_value());
+        CHECK(auth.error().reason == DenialReason::NeedsApproval);
+    }
+    SUBCASE("with approval the record is gone and the tombstone remains") {
+        auto auth =
+            h.authorize("memory.forget", Operation::Delete, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
+                        alice(Rights::Delete), Reversibility::Irreversible, UserApproval{StepId{1}, kAlice});
+        REQUIRE(auth.has_value());
+        REQUIRE(h.memory.forget(*auth, ClaimId{1}, 50).has_value());
+
+        CHECK(h.recall(alice(Rights::Read), kAliceSpace).empty());
+        CHECK(h.memory.size() == 0);
+
+        const std::string& tombstone = h.audit.entries().back().event;
+        CHECK(tombstone.find("memory.forget") != std::string::npos);
+        CHECK(tombstone.find(std::to_string(hash)) != std::string::npos);
+        CHECK(tombstone.find("diary") == std::string::npos);
+        for (const auto& e : h.audit.entries()) {
+            CHECK(e.event.find("secret") == std::string::npos);
+        }
+        CHECK(h.audit.verify());
+    }
+}
+
+TEST_CASE("retention expires records by kind and tombstones each one") {
+    Harness h;
+    h.memory.set_retention("conversation", 100);
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "chat", 10), "conversation");
+    h.record(kAliceSpace, alice(Rights::Create), episode(2, "likes tea", 10), "preference");
+    const std::size_t before = h.audit.entries().size();
+
+    CHECK(h.memory.expire(109) == 0);
+    CHECK(h.memory.expire(110) == 1);
+    CHECK(h.memory.size() == 1);
+    CHECK(h.memory.owner_of(ClaimId{2}) == kAlice);
+    REQUIRE(h.audit.entries().size() == before + 1);
+    CHECK(h.audit.entries().back().event.find("retention") != std::string::npos);
+}
+
+TEST_CASE("an authorization names one record; it cannot be reused for another") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "a"));
+    auto auth = h.authorize("memory.record", Operation::Create, kAliceSpace, {MemoryService::payload_for(ClaimId{2})},
+                            alice(Rights::Create));
+    REQUIRE(auth.has_value());
+    CHECK(h.memory.record(*auth, episode(3, "b"), "episode").error().code == MemoryError::Code::NotAuthorized);
+}
