@@ -4,6 +4,7 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,11 +26,13 @@ struct KnowledgeError {
         ModelInferredRejected,  ///< knowledge.assert never accepts a model inference.
         LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
         UnknownClaim,
-        LogRejected,  ///< The Claim log refused the append; see `log`.
-        NoEmbedder,   ///< Semantic query on a service built without an Embedder.
+        LogRejected,    ///< The Claim log refused the append; see `log`.
+        NoEmbedder,     ///< Semantic query on a service built without an Embedder.
+        Contradiction,  ///< A current Claim in the scope gives a single-valued predicate another value.
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
+    std::optional<ClaimId> conflict = std::nullopt;  ///< The contradicted Claim, for Contradiction.
 };
 
 /// The Knowledge service: what the system holds true about objects and the world.
@@ -67,6 +70,12 @@ public:
     /// is reported exactly like one that does not exist.
     [[nodiscard]] std::expected<Claim, KnowledgeError> find(const core::CapSet& caps, ClaimId id) const;
 
+    /// Marks `predicate` single-valued: a subject has at most one value for it at any valid time
+    /// within a scope. An assert that contradicts a currently believed Claim is refused with the
+    /// conflict's id; the caller retracts the old Claim first. Other predicates stay multi-valued.
+    /// TODO(roadmap M2.2): declared by a schema under a scope capability, not by the host.
+    void declare_single_valued(std::string predicate) { single_valued_.insert(std::move(predicate)); }
+
     /// How many Claims the log holds (every version, retractions included).
     [[nodiscard]] std::size_t size() const noexcept { return log_.size(); }
 
@@ -98,6 +107,8 @@ public:
 
 private:
     std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
+    /// A believed Claim in `scope` that `claim` contradicts (see declare_single_valued).
+    [[nodiscard]] std::optional<ClaimId> contradiction(const Claim& claim, ObjectId scope) const;
 
     /// The effect authorising `contract` on `payload`, after rechecking authority now.
     std::expected<const core::Effect*, KnowledgeError> authorized(const core::Authorized<core::StepSpec>& auth,
@@ -107,6 +118,7 @@ private:
     const core::CapTable* caps_;
     ClaimLog log_;
     std::map<ClaimId, ObjectId> scope_of_;
+    std::set<std::string, std::less<>> single_valued_;
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
     mutable std::optional<VectorIndex> index_;
     mutable bool index_stale_{false};
