@@ -125,8 +125,14 @@ std::expected<void*, MmError> map_mmio(PhysAddr phys) noexcept {
         return std::unexpected(MmError::Misaligned);
     }
     const std::uint64_t virt = g_hhdm + phys.value;
-    if (auto existing = g_space->translate(virt); existing && *existing == phys) {
-        return reinterpret_cast<void*>(virt);
+    if (auto entry = g_space->leaf_entry(virt); entry) {
+        // Reuse an existing mapping only if it is this frame and already uncached: device registers
+        // behind a write-back alias would see stale or combined accesses.
+        const bool uncached = (*entry & std::to_underlying(PageFlags::CacheDisable)) != 0;
+        if (uncached && *g_space->translate(virt) == phys) {
+            return reinterpret_cast<void*>(virt);
+        }
+        return std::unexpected(MmError::AlreadyMapped);
     }
     auto mapped = g_space->map(virt, phys, PageFlags::Writable | PageFlags::CacheDisable | g_nx);
     if (!mapped) {
