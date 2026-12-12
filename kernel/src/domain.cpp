@@ -30,6 +30,7 @@ struct Thread {
     DomainExit exit;
     bool used = false;
     bool reported = false;
+    bool torn_down = false;  // address space and capabilities released
 };
 
 constexpr std::size_t kMaxSchedContexts = 16;
@@ -447,6 +448,13 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             serial::write("\n");
         }
         th.reported = true;
+        if (!th.torn_down) {
+            // Nothing runs on this space any more (the kernel's tables are loaded): give back its
+            // frames, and drop its capabilities and everything it delegated.
+            mm::destroy_user_space(th.domain.memory);
+            (void)cap::tables().clear_space(th.domain.space);
+            th.torn_down = true;
+        }
     }
     return blocked;
 }
