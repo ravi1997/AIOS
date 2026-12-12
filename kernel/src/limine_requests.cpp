@@ -26,6 +26,9 @@ namespace aios::kernel::limine {
 [[gnu::used, gnu::section(".limine_requests")]] volatile ExecutableAddressRequest g_address_request = {
     .id = {kCommonMagic0, kCommonMagic1, 0x71ba76863cc55f63, 0xb2644a48c516a487}, .revision = 0, .response = nullptr};
 
+[[gnu::used, gnu::section(".limine_requests")]] volatile RsdpRequest g_rsdp_request = {
+    .id = {kCommonMagic0, kCommonMagic1, 0xc5e77b6b397e7b43, 0x27637845accdcf3c}, .revision = 0, .response = nullptr};
+
 [[gnu::used, gnu::section(".limine_requests_end")]] volatile std::uint64_t g_requests_end[2] = {0xadc0e0531bb10d03,
                                                                                                 0x9572709f31764c62};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -50,6 +53,9 @@ BootInfo collect() noexcept {
     if (ExecutableAddressResponse* address = g_address_request.response; address != nullptr) {
         info.kernel_phys_base = address->physical_base;
         info.kernel_virt_base = address->virtual_base;
+    }
+    if (RsdpResponse* rsdp = g_rsdp_request.response; rsdp != nullptr && rsdp->address >= info.hhdm_offset) {
+        info.rsdp_phys = rsdp->address - info.hhdm_offset;
     }
     return info;
 }
