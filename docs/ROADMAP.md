@@ -62,14 +62,15 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
 - [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
-- [ ] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
+- [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
 - [ ] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
 - [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 
 ## M3. Objects, transactions and events (System Services)
 
-- [ ] M3.1 Content-addressed immutable object store; object names become Claims
+- [x] M3.1a Content-addressed immutable object store: SHA-256 versions, dedup, old versions readable by digest
+- [ ] M3.1b Object names become Claims
 - [ ] M3.2 Transactions over service contracts: reversible undo log, compensable inverses, outbound effects only after commit
 - [ ] M3.3 Event system: typed events from Steps become Observations, then Claims
 - [ ] M3.4 Run recorder and replayer (E3 at service level: seed, judge versions, model hashes, inputs)
@@ -112,7 +113,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.2 QEMU smoke test in CI: boot, read serial, assert banner, exit through isa-debug-exit
 - [x] M6.3 GDT, IDT, exception handlers with serial diagnostics
 - [x] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
-- [ ] M6.5 Physical frame allocator and kernel paging
+- [x] M6.5 Physical frame allocator and kernel paging
 - [ ] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
 - [ ] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
 - [ ] M6.8 Protection domains in user mode; syscall entry
@@ -135,7 +136,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M9. Human interaction
 
-- [ ] M9.1 (v0.1) Text shell on the serial console: state an intent, see the plan, approve, `explain` a decision
+- [x] M9.1a (v0.1) Text shell over the simulator (`aios-shell`): state an intent, see the plan, approve, `explain` a decision
+- [ ] M9.1b (v0.1) The same shell on the kernel's serial console
 - [ ] M9.2 `explain()` over Proposals: which Claims and judges led to a decision
 - [ ] M9.3 Tunables UI: list, explain, reset, freeze every adapted value
 - [ ] M9.4 Generated, task-specific interfaces (research)
