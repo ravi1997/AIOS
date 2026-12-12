@@ -11,7 +11,6 @@ extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a
 
 extern "C" {
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-std::uint64_t aios_kernel_fs_base = 0;  // the kernel's TLS pointer; set by rt::init
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t aios_enter_user(aios::kernel::arch::KernelContext* ctx, std::uint64_t entry, std::uint64_t stack,
                               std::uint64_t arg0, std::uint64_t arg1);
@@ -45,8 +44,8 @@ aios_syscall_entry:
     pushq %r10
     movq %rax, %r9
     movl $0xC0000100, %ecx
-    movl aios_kernel_fs_base(%rip), %eax
-    movl aios_kernel_fs_base+4(%rip), %edx
+    movl %gs:24, %eax
+    movl %gs:28, %edx
     wrmsr
     movq %r9, %rax
     movq 24(%rsp), %rdx
@@ -229,7 +228,7 @@ void switch_context(KernelContext& save, const KernelContext& load) noexcept {
 }
 
 void set_kernel_fs_base(std::uint64_t base) noexcept {
-    aios_kernel_fs_base = base;
+    g_cpu_blocks[cpu_block_index()].kernel_fs_base = base;
 }
 
 bool kernel_entry_state_ok() noexcept {
@@ -237,7 +236,7 @@ bool kernel_entry_state_ok() noexcept {
     constexpr std::uint64_t kAc = 1ULL << 18;
     std::uint64_t rflags = 0;
     asm volatile("pushfq; popq %0" : "=r"(rflags));
-    return read_msr(kFsBase) == aios_kernel_fs_base && (rflags & kAc) == 0;
+    return read_msr(kFsBase) == g_cpu_blocks[cpu_block_index()].kernel_fs_base && (rflags & kAc) == 0;
 }
 
 void install_cpu_block(std::uint32_t cpu) noexcept {

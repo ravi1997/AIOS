@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/cpu_block.hpp"
+
 namespace aios::kernel::arch {
 namespace {
 
@@ -48,7 +50,7 @@ void set_tss_descriptor(std::uint64_t (&gdt)[7], const Tss& tss) noexcept {
 }  // namespace
 
 void set_ring0_stack(std::uint64_t top) noexcept {
-    g_tss[0].rsp[0] = top;
+    g_tss[cpu_block_index()].rsp[0] = top;
 }
 
 void load_gdt(std::uint32_t cpu) noexcept {
