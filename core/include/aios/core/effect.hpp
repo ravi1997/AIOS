@@ -13,11 +13,12 @@
 
 namespace aios::core {
 
-enum class Operation : std::uint8_t { Create, Write, Delete, Send, Export };
+enum class Operation : std::uint8_t { Read, Create, Write, Delete, Send, Export };
 
 /// Whether a simulator primitive matches what its contract declares.
 constexpr bool consistent(EffectClass effect, Operation op) noexcept {
     switch (op) {
+        case Operation::Read: return effect == EffectClass::ReadLocal;
         case Operation::Create:
         case Operation::Write:
         case Operation::Delete: return effect == EffectClass::WriteLocal;

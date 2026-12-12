@@ -35,6 +35,8 @@ ContractRegistry ContractRegistry::builtin() {
     ContractRegistry r;
     const SemVer v1{1, 0, 0};
     const Budget small{1'000, 0, 0};
+    r.add(ServiceContract{
+        "object.read", v1, {}, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read, small, std::nullopt});
     r.add(ServiceContract{"object.create",
                           v1,
                           {{"content", false, kUntrusted}},

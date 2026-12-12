@@ -14,7 +14,7 @@ using namespace aios;
 
 namespace {
 
-std::uint64_t run_scenario(std::uint64_t seed) {
+core::Digest run_scenario(std::uint64_t seed) {
     std::mt19937_64 rng{seed};
     sim::EventQueue events;
     core::AuditLog log;
@@ -30,7 +30,8 @@ std::uint64_t run_scenario(std::uint64_t seed) {
                                 {core::Effect{core::Operation::Write, core::ObjectId{1 + i % 2}, "",
                                               core::Reversibility::Reversible, core::kTrusted, "object.write"}},
                                 {}};
-            (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps, core::Budget{});
+            (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps,
+                                     core::Budget{1'000'000, 0, 0});
         });
     }
     events.run();

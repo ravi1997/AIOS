@@ -17,6 +17,21 @@ Hardware Abstraction Layer   -> M6, M7
 CPU | GPU | NPU | RAM | ...  -> M6 (CPU, RAM), M10 (GPU, NPU)
 ```
 
+## Workstreams
+
+Several agents work in parallel. Each takes items only from its own milestones, so nobody
+duplicates work. The scheduled run takes items only from the **core** workstream.
+
+| Workstream | Milestones |
+| --- | --- |
+| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7, M8, M9, M10 |
+| knowledge, memory and context services | M2 |
+| native tensor and inference engine | M5 |
+| x86-64 microkernel | M6 |
+
+A workstream that needs a change to a shared core type (`core/include/aios/core/`) opens a
+small PR for it alone, so other workstreams can rebase onto it quickly.
+
 The design source of truth is the Phase Zero doc (see [docs/phase-zero.md](phase-zero.md)).
 Decisions recorded there on 2026-12-12 are binding for this roadmap:
 exceptions and RTTI stay on everywhere; Knowledge, Memory and Context are three services sharing
@@ -35,9 +50,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 ## M1. Governance core (Policy & Validation layer)
 
 - [x] M1.1 `ServiceContract`: EffectClass, `ArgSpec` (sink flag, max_taint label), reversibility floor, required rights, cost_bound, optional inverse. Replace `contract_floor(Operation)`. MCP-style external tools default to External, Irreversible, all-sink
-- [ ] M1.2 Governor rules 1 to 6 from the design doc's interface specs, each with its own failing test first
-- [ ] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
-- [ ] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
+- [x] M1.2 Governor rules 1 to 6 from the design doc's interface specs, each with its own failing test first
+- [x] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
+- [x] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
 - [ ] M1.5 Fixed-capacity `CapSet` and capability table; the Governor performs no heap allocation (test with a counting allocator)
 - [ ] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
