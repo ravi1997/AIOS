@@ -83,6 +83,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline) without content of records shared to them, so the user can review and forget
 - [ ] M2.14 Context explanation: each assembled view keeps why every Claim is in it (tag, similarity, recency rank) and what was cut for budget; the shell's explain shows it
 - [ ] M2.15 Learned embedder hookup (with M5): an `Embedder` backed by the native inference engine, bit-exact against its scalar reference; the vector index rebuilds when the embedder's model id changes
+- [x] M2.16 Context charges real token counts: with the reading model's BPE tokenizer, `assemble` counts each Claim's tokens instead of estimating
+- [ ] M2.17 Conjunctive Knowledge queries: subjects that match every one of several patterns in a scope, as of a time (first step towards graph patterns)
+- [ ] M2.18 Knowledge scopes as objects: creating a scope mints its root capability for the creator; delegation uses the "scope" right
+- [ ] M2.19 Memory consolidation: a Judge proposes a preference from repeated episodes; it is recorded only through a Governor-checked memory.record that cites the episodes
+- [ ] M2.20 Durable services: Knowledge and Memory snapshot to the object store and reload bit-for-bit (with M3.6 encoding), forgotten content never written
 
 ## M3. Objects, transactions and events (System Services)
 
