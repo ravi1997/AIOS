@@ -70,9 +70,10 @@ function(aios_user_image name)
 endfunction()
 
 aios_user_image(aios-user-hello user/hello.cpp)
+aios_user_image(aios-user-virtio-blk user/virtio_blk.cpp)
 set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
-  OBJECT_DEPENDS ${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin
+  OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-virtio-blk.bin"
   COMPILE_DEFINITIONS "AIOS_USER_IMAGE_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
 foreach(image aios-kernel aios-kernel-governor-tests)
-  add_dependencies(${image} aios-user-hello-bin)
+  add_dependencies(${image} aios-user-hello-bin aios-user-virtio-blk-bin)
 endforeach()
