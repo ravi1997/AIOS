@@ -150,6 +150,12 @@ std::expected<AddressSpace, MmError> new_user_space() noexcept {
     return AddressSpace{created->root()};
 }
 
+void destroy_user_space(AddressSpace space) noexcept {
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    mapper.release_lower_half([](PhysAddr p) { (void)g_frames->free(p); });
+    (void)g_frames->free(space.root);
+}
+
 std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t virt, PageFlags flags,
                                            const void* contents, std::uint64_t size) noexcept {
     if (virt % kPageSize != 0 || virt >= kUserTop || size > kPageSize) {

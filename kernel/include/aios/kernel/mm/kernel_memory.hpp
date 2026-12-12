@@ -56,6 +56,10 @@ std::expected<void, MmError> check_user_range(AddressSpace space, std::uint64_t 
 std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
                                           std::uint64_t size) noexcept;
 
+/// Frees every frame of `space`: its user pages, its page tables and its root. The kernel half
+/// is shared and stays. `space` must not be loaded in CR3.
+void destroy_user_space(AddressSpace space) noexcept;
+
 /// Loads `space`'s tables into CR3.
 void activate(AddressSpace space) noexcept;
 
