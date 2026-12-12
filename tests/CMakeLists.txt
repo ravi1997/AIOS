@@ -77,7 +77,9 @@ aios_add_test(nn_tests
   unit/gguf_test.cpp
   unit/gguf_transformer_test.cpp
   unit/q8_test.cpp
-  unit/q8_transformer_test.cpp)
+  unit/q8_transformer_test.cpp
+  unit/attention_grad_test.cpp
+  unit/transformer_grad_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
@@ -120,6 +122,7 @@ aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
+  unit/knowledge_schema_test.cpp
   unit/knowledge_audit_test.cpp
   unit/knowledge_path_test.cpp
   unit/context_path_test.cpp
