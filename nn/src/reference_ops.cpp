@@ -60,6 +60,9 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
         return std::unexpected(TensorError::ShapeMismatch);
     }
     Tensor c(Shape{m, n});
+    if (c.numel() == 0 || k == 0) {
+        return c;  // empty, or every dot is the empty sum +0
+    }
     const auto x = a.data();
     const auto y = b.data();
     const auto z = c.data();
@@ -91,6 +94,9 @@ std::expected<Tensor, TensorError> transpose(const Tensor& a) {
     const std::size_t m = a.shape()[0];
     const std::size_t n = a.shape()[1];
     Tensor t(Shape{n, m});
+    if (t.numel() == 0) {
+        return t;
+    }
     const auto x = a.data();
     const auto z = t.data();
     for (std::size_t i = 0; i < m; ++i) {

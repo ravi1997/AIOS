@@ -4,7 +4,10 @@
 #include <cstddef>
 #include <expected>
 #include <initializer_list>
+#include <limits>
 #include <span>
+#include <stdexcept>
+#include <utility>
 #include <vector>
 
 namespace aios::nn {
@@ -21,27 +24,33 @@ public:
     static constexpr std::size_t kMaxRank = 4;
 
     constexpr Shape() = default;
+    /// Throws std::length_error for more than kMaxRank dimensions or an element count that overflows
+    /// size_t: both are caller bugs, never silently truncated or wrapped.
     constexpr Shape(std::initializer_list<std::size_t> dims) {
-        // TODO(roadmap M5.2): report rank overflow instead of truncating once Shape is built from untrusted input.
+        if (dims.size() > kMaxRank) {
+            throw std::length_error("aios::nn::Shape: rank above kMaxRank");
+        }
+        std::size_t n = 1;
         for (const std::size_t d : dims) {
-            if (rank_ == kMaxRank) break;
+            if (d != 0 && n > std::numeric_limits<std::size_t>::max() / d) {
+                throw std::length_error("aios::nn::Shape: element count overflows");
+            }
+            n *= d;
             dims_.at(rank_++) = d;
         }
+        numel_ = n;
     }
 
     [[nodiscard]] constexpr std::size_t rank() const noexcept { return rank_; }
     [[nodiscard]] constexpr std::size_t operator[](std::size_t axis) const { return dims_.at(axis); }
-    [[nodiscard]] constexpr std::size_t numel() const noexcept {
-        std::size_t n = 1;
-        for (std::size_t i = 0; i < rank_; ++i) n *= dims_.at(i);
-        return n;
-    }
+    [[nodiscard]] constexpr std::size_t numel() const noexcept { return numel_; }
 
     constexpr bool operator==(const Shape&) const = default;
 
 private:
     std::array<std::size_t, kMaxRank> dims_{};
     std::size_t rank_{0};
+    std::size_t numel_{1};
 };
 
 /// Dense, row-major, owning float32 tensor. The scalar reference backend defines its numerics;
@@ -50,6 +59,29 @@ private:
 class Tensor {
 public:
     explicit Tensor(Shape shape) : shape_(shape), data_(shape.numel(), 0.0F) {}
+
+    // Shape and storage always agree: a moved-from tensor becomes empty ([0]), and copy assignment
+    // builds the copy before touching either member.
+    Tensor(const Tensor&) = default;
+    Tensor(Tensor&& other) noexcept : shape_(std::exchange(other.shape_, Shape{0})), data_(std::move(other.data_)) {
+        other.data_.clear();
+    }
+    Tensor& operator=(const Tensor& other) {
+        if (this != &other) {
+            Tensor copy(other);
+            *this = std::move(copy);
+        }
+        return *this;
+    }
+    Tensor& operator=(Tensor&& other) noexcept {
+        if (this != &other) {
+            shape_ = std::exchange(other.shape_, Shape{0});
+            data_ = std::move(other.data_);
+            other.data_.clear();
+        }
+        return *this;
+    }
+    ~Tensor() = default;
 
     /// Builds a tensor from values in row-major order; refuses a count that does not match the shape.
     [[nodiscard]] static std::expected<Tensor, TensorError> from(Shape shape, std::initializer_list<float> values) {
@@ -67,11 +99,19 @@ public:
     [[nodiscard]] std::span<float> data() noexcept { return data_; }
     [[nodiscard]] std::span<const float> data() const noexcept { return data_; }
 
-    /// Element (row, col) of a rank-2 tensor.
-    [[nodiscard]] float& at(std::size_t row, std::size_t col) { return data_.at((row * shape_[1]) + col); }
-    [[nodiscard]] float at(std::size_t row, std::size_t col) const { return data_.at((row * shape_[1]) + col); }
+    /// Element (row, col) of a rank-2 tensor. Throws std::out_of_range unless the tensor is rank 2 and
+    /// both coordinates are inside it.
+    [[nodiscard]] float& at(std::size_t row, std::size_t col) { return data_[offset(row, col)]; }
+    [[nodiscard]] float at(std::size_t row, std::size_t col) const { return data_[offset(row, col)]; }
 
 private:
+    [[nodiscard]] std::size_t offset(std::size_t row, std::size_t col) const {
+        if (shape_.rank() != 2 || row >= shape_[0] || col >= shape_[1]) {
+            throw std::out_of_range("aios::nn::Tensor::at: coordinate outside the tensor");
+        }
+        return (row * shape_[1]) + col;
+    }
+
     Shape shape_;
     std::vector<float> data_;
 };

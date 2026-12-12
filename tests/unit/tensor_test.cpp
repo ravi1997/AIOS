@@ -3,6 +3,8 @@
 #include <bit>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
+#include <utility>
 
 #include <doctest/doctest.h>
 
@@ -18,6 +20,40 @@ TEST_CASE("shape reports rank and element count") {
     CHECK(Shape{}.numel() == 1);  // a scalar
     CHECK(Shape{2, 3} == Shape{2, 3});
     CHECK(Shape{2, 3} != Shape{3, 2});
+    CHECK(Shape{4, 0, 7}.numel() == 0);
+    CHECK_THROWS_AS(Shape({1, 2, 3, 4, 5}), std::length_error);
+    const std::size_t big = std::size_t{1} << 40U;
+    CHECK_THROWS_AS(Shape({big, big}), std::length_error);
+}
+
+TEST_CASE("at checks each coordinate, not just the flat offset") {
+    Tensor t(Shape{2, 3});
+    CHECK_THROWS_AS((void)t.at(0, 3), std::out_of_range);
+    CHECK_THROWS_AS((void)t.at(2, 0), std::out_of_range);
+    Tensor v(Shape{6});
+    CHECK_THROWS_AS((void)v.at(0, 0), std::out_of_range);
+}
+
+TEST_CASE("a moved-from tensor is empty and consistent") {
+    Tensor a = *Tensor::from(Shape{2}, {1, 2});
+    Tensor b = std::move(a);
+    CHECK(b.numel() == 2);
+    CHECK(a.shape() == Shape{0});  // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+    CHECK(a.numel() == 0);         // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+    Tensor c(Shape{3});
+    c = std::move(b);
+    CHECK(c.shape() == Shape{2});
+    CHECK(b.numel() == b.shape().numel());  // NOLINT(bugprone-use-after-move,clang-analyzer-cplusplus.Move)
+    Tensor d(Shape{1});
+    d = c;
+    CHECK(bit_equal(d, c));
+}
+
+TEST_CASE("empty operands give correctly shaped results") {
+    CHECK(ref::matmul(Tensor(Shape{3, 0}), Tensor(Shape{0, 2}))->shape() == Shape{3, 2});
+    CHECK(ref::sum(*ref::matmul(Tensor(Shape{3, 0}), Tensor(Shape{0, 2}))) == 0.0F);
+    CHECK(ref::matmul(Tensor(Shape{3, 4}), Tensor(Shape{4, 0}))->numel() == 0);
+    CHECK(ref::transpose(Tensor(Shape{5, 0}))->shape() == Shape{0, 5});
 }
 
 TEST_CASE("a new tensor is zero filled and row major") {
@@ -83,6 +119,9 @@ TEST_CASE("matmul accumulates in ascending k with separate multiply and add roun
     auto a = *Tensor::from(Shape{1, 3}, {1e8F, 1.0F, -1e8F});
     auto b = *Tensor::from(Shape{3, 1}, {1, 1, 1});
     CHECK(ref::matmul(a, b)->data()[0] == 0.0F);
+    // Small term last: ascending k gives (1e8 - 1e8) + 1 = 1; descending would give 0.
+    auto a2 = *Tensor::from(Shape{1, 3}, {1e8F, -1e8F, 1.0F});
+    CHECK(ref::matmul(a2, b)->data()[0] == 1.0F);
 
     // No FMA contraction: acc = -p, then acc + x*x must round x*x first, giving exactly 0.
     // A fused multiply-add would keep the low bits of x*x and give 2^-24.
@@ -96,6 +135,7 @@ TEST_CASE("matmul accumulates in ascending k with separate multiply and add roun
 TEST_CASE("sum reduces left to right") {
     auto a = *Tensor::from(Shape{3}, {1e8F, 1.0F, -1e8F});
     CHECK(ref::sum(a) == 0.0F);
+    CHECK(ref::sum(*Tensor::from(Shape{3}, {1e8F, -1e8F, 1.0F})) == 1.0F);  // left to right, not reversed
     auto b = *Tensor::from(Shape{2, 2}, {1, 2, 3, 4});
     CHECK(ref::sum(b) == 10.0F);
 }
