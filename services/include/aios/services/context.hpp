@@ -33,6 +33,9 @@ struct ContextQuery {
     std::vector<std::string> relevant_predicates;
     /// When set (and the service has an Embedder), rank by similarity to this text next.
     std::optional<std::string> semantic_text;
+    /// When non-empty, only these Claims (still read under the requester's capabilities), for a
+    /// Step that must judge exactly the records it names, such as the intent a user just typed.
+    std::vector<ClaimId> only;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -80,21 +83,28 @@ public:
     template <core::Judge J>
     std::expected<core::Proposal<typename J::output_type>, core::JudgeError> run(ViewId id, J& judge,
                                                                                  core::Budget budget) const {
-        const core::ContextView* v = view(id);
-        if (v == nullptr) {
+        const core::ContextView* live = view(id);
+        if (live == nullptr) {
             return std::unexpected(core::JudgeError{core::JudgeErrorCode::Internal, "no such context view"});
         }
-        auto proposal = judge.judge(*v, budget);
+        // The Judge sees an owned snapshot: it may hold this service and release the view
+        // mid-judgment, and nothing here may then read the freed view.
+        const core::ContextView snapshot = *live;
+        auto proposal = judge.judge(snapshot, budget);
         if (!proposal) {
             return proposal;
         }
+        if (view(id) == nullptr) {
+            return std::unexpected(
+                core::JudgeError{core::JudgeErrorCode::Internal, "context view released during judgment"});
+        }
         for (const ClaimId cited : proposal->justification) {
-            if (!std::ranges::any_of(v->claims(), [&](const Claim& c) { return c.id == cited; })) {
+            if (!std::ranges::any_of(snapshot.claims(), [&](const Claim& c) { return c.id == cited; })) {
                 return std::unexpected(
                     core::JudgeError{core::JudgeErrorCode::Internal, "justification cites a claim outside the view"});
             }
         }
-        proposal->label = proposal->label.join(v->label());
+        proposal->label = proposal->label.join(snapshot.label());
         return proposal;
     }
 

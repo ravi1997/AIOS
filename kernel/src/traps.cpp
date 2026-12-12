@@ -59,8 +59,11 @@ extern "C" InterruptFrame* aios_isr_dispatch(InterruptFrame* frame) noexcept {
         aios::kernel::arch::halt_forever();
     }
 
-    if ((f.cs & 3U) == 3U) {
-        aios::kernel::kill_current_domain(f.vector);  // a user fault ends the domain, not the kernel
+    // A user fault ends the domain, not the kernel. NMI (2), #DF (8) and #MC (18) report the machine
+    // or the kernel, not the code that happened to run, so they stay fatal even from ring 3.
+    const bool machine_event = f.vector == 2 || f.vector == 8 || f.vector == 18;
+    if ((f.cs & 3U) == 3U && !machine_event) {
+        aios::kernel::kill_current_domain(f.vector);
     }
 
     announce("fatal", f);

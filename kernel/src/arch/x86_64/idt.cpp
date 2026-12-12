@@ -34,7 +34,7 @@ InterruptHandler g_handlers[256] = {};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 constexpr const char* kMnemonics[32] = {"#DE", "#DB", "NMI", "#BP", "#OF", "#BR", "#UD", "#NM", "#DF", "#CSO", "#TS",
-                                        "#SS", "#NP", "#GP", "#PF", "#15", "#MF", "#AC", "#MC", "#XM", "#VE",  "#CP",
+                                        "#NP", "#SS", "#GP", "#PF", "#15", "#MF", "#AC", "#MC", "#XM", "#VE",  "#CP",
                                         "#22", "#23", "#24", "#25", "#26", "#27", "#HV", "#VC", "#SX", "#31"};
 
 std::uint8_t ist_for(std::size_t vector) noexcept {

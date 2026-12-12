@@ -16,7 +16,11 @@ run() {
 run_image() {
   local image="$1" name="$2" cmdline="$3"
   shift 3
-  "${here}/make-iso.sh" "${image}" "${out}/${name}.iso" "${cmdline}" >/dev/null 2>&1
+  if ! "${here}/make-iso.sh" "${image}" "${out}/${name}.iso" "${cmdline}" >"${out}/${name}.iso.log" 2>&1; then
+    echo "kernel-tests: building ${name}.iso failed:" >&2
+    cat "${out}/${name}.iso.log" >&2
+    exit 1
+  fi
   echo "== kernel test: ${name} (${cmdline})"
   "${here}/qemu-run.sh" "${out}/${name}.iso" "${limit}" "$@"
 }
@@ -33,7 +37,9 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \
   "AIOS user: client got 40 + 2 = 42 over IPC" "AIOS kernel: domain 3 syscall denied: missing Receive right" \
   "AIOS kernel: domain 2 exited with code 0" "AIOS kernel: domain 3 exited with code 0" \
-  "AIOS user: domain 5 ran while domain 4 was spinning" "AIOS kernel: domain 5 exited with code 0" \
+  "AIOS user: domain 5 ran while domain 4 was spinning" \
+  "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
+  "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
