@@ -172,6 +172,11 @@ std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t vir
     for (std::uint64_t i = 0; i < kPageSize; ++i) {
         dst[i] = i < size ? src[i] : 0;
     }
+    // Without EFER.NXE bit 63 is reserved, so NoExecute is only honoured where the CPU has it.
+    const auto nx_bit = static_cast<std::uint64_t>(PageFlags::NoExecute);
+    if (g_nx == PageFlags::None) {
+        flags = static_cast<PageFlags>(static_cast<std::uint64_t>(flags) & ~nx_bit);
+    }
     auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
     auto mapped = mapper.map(virt, *frame, flags | PageFlags::User);
     if (!mapped) {
@@ -202,17 +207,26 @@ std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t vi
     return {};
 }
 
-std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
-                                          std::uint64_t size) noexcept {
+std::expected<void, MmError> check_user_range(AddressSpace space, std::uint64_t virt, std::uint64_t size,
+                                              bool write) noexcept {
     if (size > kUserTop || virt > kUserTop - size) {
         return std::unexpected(MmError::OutOfRange);
     }
     auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
     for (std::uint64_t at = virt & ~(kPageSize - 1); at < virt + size; at += kPageSize) {
-        if (!mapper.user_accessible(at, true)) {
-            return std::unexpected(MmError::NotMapped);  // checked whole range before writing a byte
+        if (!mapper.user_accessible(at, write)) {
+            return std::unexpected(MmError::NotMapped);
         }
     }
+    return {};
+}
+
+std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
+                                          std::uint64_t size) noexcept {
+    if (auto ok = check_user_range(space, virt, size, true); !ok) {
+        return ok;  // checked the whole range before writing a byte
+    }
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
     const auto* src = static_cast<const std::uint8_t*>(in);
     for (std::uint64_t done = 0; done < size;) {
         const std::uint64_t at = virt + done;
