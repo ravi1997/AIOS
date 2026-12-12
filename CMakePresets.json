@@ -67,6 +67,12 @@
       "inherits": ["ci", "asan"]
     },
     {
+      "name": "ci-gcc-v3",
+      "displayName": "GCC 14 Release for x86-64-v3: FMA is available, so the no-contraction tests bite",
+      "inherits": ["ci", "gcc-release"],
+      "cacheVariables": { "CMAKE_CXX_FLAGS": "-march=x86-64-v3" }
+    },
+    {
       "name": "kernel",
       "displayName": "Freestanding x86-64 kernel stub (GCC 14)",
       "inherits": ["base"],
@@ -83,6 +89,7 @@
     { "name": "ci-gcc", "configurePreset": "ci-gcc" },
     { "name": "ci-clang", "configurePreset": "ci-clang" },
     { "name": "ci-asan", "configurePreset": "ci-asan" },
+    { "name": "ci-gcc-v3", "configurePreset": "ci-gcc-v3" },
     { "name": "kernel", "configurePreset": "kernel" }
   ],
   "testPresets": [
@@ -99,9 +106,18 @@
     { "name": "asan", "inherits": "base", "configurePreset": "asan" },
     { "name": "ci-gcc", "inherits": "base", "configurePreset": "ci-gcc" },
     { "name": "ci-clang", "inherits": "base", "configurePreset": "ci-clang" },
-    { "name": "ci-asan", "inherits": "base", "configurePreset": "ci-asan" }
+    { "name": "ci-asan", "inherits": "base", "configurePreset": "ci-asan" },
+    { "name": "ci-gcc-v3", "inherits": "base", "configurePreset": "ci-gcc-v3" }
   ],
   "workflowPresets": [
+    {
+      "name": "ci-gcc-v3",
+      "steps": [
+        { "type": "configure", "name": "ci-gcc-v3" },
+        { "type": "build", "name": "ci-gcc-v3" },
+        { "type": "test", "name": "ci-gcc-v3" }
+      ]
+    },
     {
       "name": "dev",
       "steps": [
