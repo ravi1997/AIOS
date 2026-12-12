@@ -24,10 +24,10 @@ duplicates work. The scheduled run takes items only from the **core** workstream
 
 | Workstream | Milestones |
 | --- | --- |
-| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7, M8, M9, M10 |
+| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7 (except M7.2, M7.3), M8, M9, M10 |
 | knowledge, memory and context services | M2 |
 | native tensor and inference engine | M5 |
-| x86-64 microkernel | M6 |
+| x86-64 microkernel | M6, M7.2, M7.3 |
 
 A workstream that needs a change to a shared core type (`core/include/aios/core/`) opens a
 small PR for it alone, so other workstreams can rebase onto it quickly.
@@ -78,6 +78,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.10a Knowledge review fixes: reads only through capability-checked `find` (no public log), assert cannot supersede, a retraction keeps its target's taint, a promotion authorization binds the new Claim id, a failed index add is rebuilt on the next semantic query
 - [x] M2.10b Memory review fixes: non-copyable service, retired Claim ids never reused, no write after the audit log is exhausted, tombstone actor matches the Governor's, zero TTL never expires future records, retention tombstones keep claim id and owner
 - [ ] M2.10c Context and vector review fixes: `ContextService::run` judges an owned snapshot (a Judge that releases its view cannot cause a use-after-free); `cosine` safe at extreme magnitudes
+- [x] M2.12 Knowledge contradictions: a predicate declared single-valued refuses an assert or promote that gives a subject another value over an overlapping valid interval in the same scope, naming the conflicting Claim; the caller retracts first, and as-of history is unchanged
 
 ## M3. Objects, transactions and events (System Services)
 
@@ -105,7 +106,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [x] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
 - [x] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
-- [ ] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
+- [x] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [x] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
@@ -147,6 +148,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [ ] M7.1 Object store, Governor and audit log as user-mode servers over IPC
 - [ ] M7.2 Device discovery (PCI enumeration, ACPI tables)
+  - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
+  - [ ] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
+  - [ ] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
 - [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
 - [ ] M7.4 Persistent audit log and object store on disk
 

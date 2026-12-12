@@ -63,6 +63,7 @@ aios_add_test(nn_tests
   unit/transformer_test.cpp
   unit/kv_cache_test.cpp
   unit/graph_test.cpp
+  unit/judge_router_test.cpp
   unit/model_registry_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
@@ -72,7 +73,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/page_mapper_test.cpp
   ../kernel/tests/cap_table_test.cpp
   ../kernel/tests/ipc_test.cpp
-  ../kernel/tests/sched_test.cpp)
+  ../kernel/tests/sched_test.cpp
+  ../kernel/tests/acpi_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
