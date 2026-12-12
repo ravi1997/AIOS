@@ -1,10 +1,12 @@
 #include "aios/nn/transformer.hpp"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 #include "aios/nn/attention.hpp"
 #include "aios/nn/math.hpp"
+#include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
 #include "aios/nn/rng.hpp"
 
@@ -88,7 +90,110 @@ Tensor mlp_block(const Tensor& x, const TransformerLayer& layer) {
     return mm(a, layer.w2);
 }
 
+/// Arg-max over a logits row, lowest index on ties.
+std::uint32_t argmax_row(const Tensor& logits, std::size_t row) {
+    std::uint32_t best = 0;
+    for (std::uint32_t c = 1; c < logits.shape()[1]; ++c) {
+        if (logits.at(row, c) > logits.at(row, best)) {
+            best = c;
+        }
+    }
+    return best;
+}
+
+/// One query row against cached keys/values 0..n-1 of one head. Uses the same dot, scale, softmax and
+/// matmul as ref::causal_attention, whose masked entries only add exact zeros, so the bits match.
+Tensor attend_one(std::span<const float> q, const Tensor& k, const Tensor& v, std::size_t first, std::size_t dh,
+                  std::size_t n) {
+    const float scale = 1.0F / std::sqrt(static_cast<float>(dh));
+    Tensor scores(Shape{1, n});
+    Tensor vh(Shape{n, dh});
+    for (std::size_t j = 0; j < n; ++j) {
+        scores.at(0, j) = ref::dot(q, k.data().subspan((j * k.shape()[1]) + first, dh)) * scale;
+        for (std::size_t c = 0; c < dh; ++c) {
+            vh.at(j, c) = v.at(j, first + c);
+        }
+    }
+    return mm(ref::softmax_rows(scores), vh);
+}
+
 }  // namespace
+
+KvCache::KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model)
+    : capacity_(capacity), bytes_(2 * layers * capacity * d_model * sizeof(float)) {
+    for (std::size_t l = 0; l < layers; ++l) {
+        k_.emplace_back(Shape{capacity, d_model});
+        v_.emplace_back(Shape{capacity, d_model});
+    }
+}
+
+KvCache TinyTransformer::make_cache() const {
+    return {config_.n_layers, config_.max_seq, config_.d_model};
+}
+
+Tensor TinyTransformer::step(KvCache& cache, std::uint32_t token) const {
+    const std::size_t d = config_.d_model;
+    if (cache.k_.size() != config_.n_layers || cache.capacity_ != config_.max_seq ||
+        cache.k_.front().shape() != Shape{config_.max_seq, d}) {
+        throw std::invalid_argument("aios::nn::TinyTransformer: cache belongs to another model shape");
+    }
+    if (token >= config_.vocab) {
+        throw std::invalid_argument("aios::nn::TinyTransformer: token id out of range");
+    }
+    const std::size_t pos = cache.len_;
+    if (pos >= cache.capacity_) {
+        throw std::length_error("aios::nn::TinyTransformer: KV cache is full");
+    }
+    Tensor x(Shape{1, d});
+    for (std::size_t c = 0; c < d; ++c) {
+        x.at(0, c) = tok_emb_.at(token, c) + pos_emb_.at(pos, c);
+    }
+    const std::size_t dh = d / config_.n_heads;
+    for (std::size_t l = 0; l < layers_.size(); ++l) {
+        const TransformerLayer& layer = layers_[l];
+        const Tensor h = ref::rms_norm_rows(x, layer.attn_gain, kNormEps);
+        const Tensor q = mm(h, layer.wq);
+        const Tensor k = mm(h, layer.wk);
+        const Tensor v = mm(h, layer.wv);
+        for (std::size_t c = 0; c < d; ++c) {
+            cache.k_[l].at(pos, c) = k.at(0, c);
+            cache.v_[l].at(pos, c) = v.at(0, c);
+        }
+        Tensor heads(Shape{1, d});
+        for (std::size_t head = 0; head < config_.n_heads; ++head) {
+            const std::size_t first = head * dh;
+            const Tensor o = attend_one(q.data().subspan(first, dh), cache.k_[l], cache.v_[l], first, dh, pos + 1);
+            for (std::size_t c = 0; c < dh; ++c) {
+                heads.at(0, first + c) = o.at(0, c);
+            }
+        }
+        add_in_place(x, mm(heads, layer.wo));
+        add_in_place(x, mlp_block(x, layer));
+    }
+    cache.len_ = pos + 1;
+    return mm(ref::rms_norm_rows(x, final_gain_, kNormEps), w_out_);
+}
+
+std::vector<std::uint32_t> TinyTransformer::generate_cached(std::span<const std::uint32_t> prompt,
+                                                            std::size_t n) const {
+    if (prompt.empty() || prompt.size() > config_.max_seq) {
+        throw std::invalid_argument("aios::nn::TinyTransformer: sequence length must be in [1, max_seq]");
+    }
+    std::vector<std::uint32_t> seq(prompt.begin(), prompt.end());
+    KvCache cache = make_cache();
+    Tensor logits(Shape{1, config_.vocab});
+    for (const std::uint32_t t : prompt) {
+        logits = step(cache, t);
+    }
+    for (std::size_t i = 0; i < n && seq.size() < config_.max_seq; ++i) {
+        const std::uint32_t next = argmax_row(logits, 0);
+        seq.push_back(next);
+        if (seq.size() < config_.max_seq) {
+            logits = step(cache, next);
+        }
+    }
+    return seq;
+}
 
 TinyTransformer::TinyTransformer(const TransformerConfig& config, std::uint64_t seed) : config_(config) {
     const auto& c = config;
@@ -144,14 +249,7 @@ std::vector<std::uint32_t> TinyTransformer::generate(std::span<const std::uint32
     std::vector<std::uint32_t> seq(prompt.begin(), prompt.end());
     for (std::size_t step = 0; step < n && seq.size() < config_.max_seq; ++step) {
         const Tensor logits = forward(seq);
-        const std::size_t last = seq.size() - 1;
-        std::uint32_t best = 0;
-        for (std::uint32_t c = 1; c < config_.vocab; ++c) {
-            if (logits.at(last, c) > logits.at(last, best)) {
-                best = c;
-            }
-        }
-        seq.push_back(best);
+        seq.push_back(argmax_row(logits, seq.size() - 1));
     }
     return seq;
 }
