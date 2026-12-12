@@ -140,7 +140,7 @@ TEST_CASE("a record forgotten between approval and execution is not promoted") {
                                  caps({Cap{CapId{5}, kAliceSpace, Rights::Delete, kAlice}}), kPlenty,
                                  UserApproval{StepId{3}, kAlice});
     REQUIRE(fauth.has_value());
-    REQUIRE(h.memory.forget(*fauth, ClaimId{1}, 15).has_value());
+    REQUIRE(h.memory.forget(*fauth, ClaimId{1}).has_value());
 
     CHECK(execute_promotion(*auth, kAliceCaps, req, h.memory, h.knowledge, 20).error() == PromotionError::NoSuchRecord);
     CHECK(h.knowledge.log().size() == 0);

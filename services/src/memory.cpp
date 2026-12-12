@@ -4,6 +4,7 @@
 #include <string_view>
 #include <utility>
 
+#include "aios/core/sha256.hpp"
 #include "aios/services/authorization.hpp"
 
 namespace aios::services {
@@ -33,14 +34,6 @@ core::ServiceContract contract(const char* id, EffectClass effect, Reversibility
     c.required = required;
     c.cost_bound = core::Budget{1, 0, 0};
     return c;
-}
-
-std::uint64_t fnv1a(std::uint64_t h, std::string_view bytes) {
-    for (const char ch : bytes) {
-        h ^= static_cast<std::uint8_t>(ch);
-        h *= 1099511628211ULL;
-    }
-    return h ^ 0xFFU;  // field separator
 }
 
 bool valid_at(const Claim& c, Instant t) {
@@ -77,12 +70,19 @@ std::string MemoryService::share_payload(ClaimId id, PrincipalId with) {
     return claim_payload(id) + ";with:" + std::to_string(with.v);
 }
 
-std::uint64_t MemoryService::content_hash(const Claim& claim) {
-    std::uint64_t h = 14695981039346656037ULL;
-    h = fnv1a(h, std::to_string(claim.id.v));
-    h = fnv1a(h, std::to_string(claim.subject.v));
-    h = fnv1a(h, claim.predicate);
-    return fnv1a(h, claim.object);
+core::Digest MemoryService::content_hash(const Claim& claim) {
+    // Length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
+    core::Sha256 h;
+    auto field = [&h](std::string_view text) {
+        h.update(std::to_string(text.size()));
+        h.update(":");
+        h.update(text);
+    };
+    field(std::to_string(claim.id.v));
+    field(std::to_string(claim.subject.v));
+    field(claim.predicate);
+    field(claim.object);
+    return h.finish();
 }
 
 bool MemoryService::open_space(ObjectId space, PrincipalId owner) {
@@ -182,12 +182,15 @@ std::expected<MemoryService::Record*, MemoryError> MemoryService::authorized_rec
     return &it->second;
 }
 
-std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec>& auth, ClaimId id, Instant now) {
+std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec>& auth, ClaimId id) {
     auto r = authorized_record(auth, kForget, id, payload_for(id), Rights::Delete);
     if (!r) {
         return std::unexpected(r.error());
     }
-    erase(records_.find(id), "step:" + std::to_string(auth.value().id.v), now);
+    const auto it = records_.find(id);
+    if (!erase(it, it->second.claim.owner, auth.value().id)) {
+        return fail(Code::AuditUnavailable);
+    }
     return {};
 }
 
@@ -216,7 +219,9 @@ std::size_t MemoryService::expire(Instant now) {
         const auto ttl = retention_.find(it->second.kind);
         const auto next = std::next(it);
         if (ttl != retention_.end() && now - std::min(now, it->second.claim.recorded_at) >= ttl->second) {
-            erase(it, "retention:" + it->second.kind, now);
+            if (!erase(it, kRetentionActor, core::StepId{0})) {
+                return n;  // fail closed: keep everything we could not tombstone
+            }
             ++n;
         }
         it = next;
@@ -224,11 +229,23 @@ std::size_t MemoryService::expire(Instant now) {
     return n;
 }
 
-void MemoryService::erase(std::map<ClaimId, Record>::iterator it, const std::string& reason, Instant now) {
+bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step) {
     const Record& r = it->second;
-    audit_->append("memory.forget claim=" + std::to_string(r.claim.id.v) + " owner=" + std::to_string(r.claim.owner.v) +
-                   " hash=" + std::to_string(content_hash(r.claim)) + " at=" + std::to_string(now) + " by=" + reason);
+    core::AuditRecord tombstone;
+    tombstone.actor = actor;
+    tombstone.step = step;
+    tombstone.contract = kForget;
+    tombstone.contract_version = core::SemVer{0, 1, 0};
+    tombstone.args = content_hash(r.claim);
+    tombstone.args_label = r.claim.label;
+    tombstone.verdict = core::Verdict::Committed;
+    tombstone.effective = Reversibility::Irreversible;
+    tombstone.effects = core::Sha256::hash("erase " + claim_payload(r.claim.id));
+    if (!audit_->append(tombstone)) {
+        return false;
+    }
     records_.erase(it);
+    return true;
 }
 
 std::optional<PrincipalId> MemoryService::owner_of(ClaimId id) const {
