@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <set>
+#include <span>
+#include <string>
 #include <utility>
 
 #include "aios/services/authorization.hpp"
@@ -21,6 +24,9 @@ constexpr const char* kQuery = "knowledge.query";
 constexpr const char* kAssert = "knowledge.assert";
 constexpr const char* kRetract = "knowledge.retract";
 constexpr const char* kPromote = "knowledge.promote";
+constexpr const char* kCreateScope = "knowledge.create_scope";
+constexpr Rights kAllRights =
+    Rights::Read | Rights::Write | Rights::Create | Rights::Delete | Rights::Send | Rights::Export | Rights::Delegate;
 
 core::ServiceContract contract(const char* id, EffectClass effect, core::Reversibility floor, Rights required) {
     core::ServiceContract c;
@@ -43,7 +49,7 @@ std::unexpected<KnowledgeError> fail(Code code) {
 
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
-    for (const char* id : {kQuery, kAssert, kRetract, kPromote}) {
+    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -52,6 +58,10 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     registry.add(contract(kAssert, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create));
     registry.add(contract(kRetract, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Write));
     registry.add(contract(kPromote, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create));
+    core::ServiceContract create =
+        contract(kCreateScope, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create);
+    create.args = {core::ArgSpec{"scope", false, core::kTrusted}};
+    registry.add(std::move(create));
     return true;
 }
 
@@ -93,6 +103,46 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const 
     std::vector<Claim> out = log_.query(pattern, t);
     std::erase_if(out, [&](const Claim& c) { return scope_of_.at(c.id) != scope; });
     return out;
+}
+
+std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::subjects_matching(
+    const core::CapSet& caps, ObjectId scope, std::span<const Pattern> patterns, AsOf t) const {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::set<ObjectId> result;
+    bool first = true;
+    for (const Pattern& p : patterns) {
+        auto got = query(caps, scope, p, t);
+        if (!got) {
+            return std::unexpected(got.error());
+        }
+        std::set<ObjectId> these;
+        for (const Claim& c : *got) {
+            if (first || result.contains(c.subject)) {
+                these.insert(c.subject);
+            }
+        }
+        result = std::move(these);
+        first = false;
+        if (result.empty()) {
+            break;
+        }
+    }
+    return std::vector<ObjectId>(result.begin(), result.end());
+}
+
+bool KnowledgeService::use_embedder(const Embedder& embedder) {
+    if (index_ && index_->embedder().model_hash() == embedder.model_hash()) {
+        return false;
+    }
+    index_.emplace(embedder);
+    index_stale_ = true;  // rebuilt from the log on the next semantic query
+    return true;
+}
+
+std::optional<core::Digest> KnowledgeService::embedder_model() const {
+    return index_ ? std::optional{index_->embedder().model_hash()} : std::nullopt;
 }
 
 std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::semantic_query(const core::CapSet& caps,
@@ -208,6 +258,54 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
         return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
     }
     return append(std::move(p), e->target);
+}
+
+std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
+    std::vector<ScopeEntry> out;
+    for (const auto& [scope, parent] : parent_of_) {
+        if (grants_live(*caps_, caps, scope, Rights::Read)) {
+            out.push_back(ScopeEntry{scope, parent});
+        }
+    }
+    return out;
+}
+
+std::string KnowledgeService::scope_payload(ObjectId scope) {
+    return "scope:" + std::to_string(scope.v);
+}
+
+std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Authorized<StepSpec>& auth,
+                                                                        core::CapTable& table, ObjectId scope) {
+    if (&table != caps_) {
+        return fail(Code::NotAuthorized);
+    }
+    auto found = authorized(auth, kCreateScope, scope_payload(scope));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    const core::Effect* e = *found;
+    if (scope == e->target || parent_of_.contains(scope) ||
+        std::ranges::any_of(scope_of_, [&](const auto& entry) { return entry.second == scope; })) {
+        return fail(Code::ScopeExists);
+    }
+    // The creator is the principal the authorising capability is rooted in, so a user's agent
+    // creates scopes the user owns and can revoke.
+    std::optional<core::PrincipalId> creator;
+    for (const core::Cap& c : auth.caps().caps()) {
+        if (c.target == e->target && core::includes(c.rights, Rights::Create) && table.live(c)) {
+            creator = table.root_of(c);
+            break;
+        }
+    }
+    if (!creator) {
+        return fail(Code::MissingCapability);
+    }
+    const auto root = table.mint_root(*creator, scope, kAllRights);
+    if (!root) {
+        return fail(Code::CapTableFull);
+    }
+    parent_of_.emplace(scope, e->target);
+    return *root;
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::append(Claim claim, ObjectId scope) {

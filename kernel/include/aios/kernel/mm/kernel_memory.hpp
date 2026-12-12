@@ -56,9 +56,18 @@ std::expected<void, MmError> check_user_range(AddressSpace space, std::uint64_t 
 std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
                                           std::uint64_t size) noexcept;
 
+/// Frees every frame of `space`: its user pages, its page tables and its root. The kernel half
+/// is shared and stays. `space` must not be loaded in CR3.
+void destroy_user_space(AddressSpace space) noexcept;
+
 /// The HHDM bytes of firmware memory [phys, phys + size), or null unless the whole range lies in one
 /// memory map entry that the HHDM covers. For reading ACPI tables, which Limine keeps there.
 const std::byte* firmware_bytes(std::uint64_t phys, std::uint64_t size) noexcept;
+
+/// Maps the existing frame `phys` at user address `virt` with `flags` (plus User and Borrowed: the
+/// space does not own it, so tearing the space down leaves it alone).
+std::expected<void, MmError> map_user_frame(AddressSpace space, std::uint64_t virt, PhysAddr phys,
+                                            PageFlags flags) noexcept;
 
 /// Loads `space`'s tables into CR3.
 void activate(AddressSpace space) noexcept;

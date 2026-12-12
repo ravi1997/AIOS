@@ -29,10 +29,17 @@ struct DomainExit {
     std::uint64_t status = 0;  // exit status, or the fault vector
 };
 
-/// Creates domain `id` with capability space `space`, copies `code` (at most one page) to the
+/// Creates domain `id` with capability space `space`, copies `code` (at most eight pages) to the
 /// user code address and gives it one stack page.
 std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId space, const void* code,
                                                  std::uint64_t code_size) noexcept;
+
+/// A zeroed page of RAM for DMA, and a root Frame capability for it (Read, Write, Delegate) in the
+/// boot root's space. The creator frees the page after removing the capability.
+std::expected<cap::CapHandle, mm::MmError> create_dma_frame() noexcept;
+
+/// A root DeviceFrame capability (Read, Write, Delegate) for the MMIO page at `phys`.
+std::expected<cap::CapHandle, cap::CapError> create_device_frame(mm::PhysAddr phys) noexcept;
 
 /// Creates a scheduling context (priority, budget ticks per period) and returns a root capability
 /// for it in the boot root's space.

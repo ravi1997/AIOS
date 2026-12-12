@@ -9,11 +9,17 @@ limit="$2"
 expected_status="$3"
 shift 3
 log="${iso%.iso}.serial.log"
+# AIOS_DISK names a raw disk image to attach as a modern (virtio 1.x) virtio-blk device.
+extra=()
+if [ -n "${AIOS_DISK:-}" ]; then
+  extra=(-drive "file=${AIOS_DISK},if=none,id=disk0,format=raw,readonly=on"
+         -device virtio-blk-pci,drive=disk0,disable-legacy=on)
+fi
 
 set +e
 timeout "${limit}" qemu-system-x86_64 -M q35 -m 256M -cpu max -smp 2 \
   -cdrom "${iso}" -boot d -display none -no-reboot -serial "file:${log}" -monitor none \
-  -device isa-debug-exit,iobase=0xf4,iosize=0x04
+  -device isa-debug-exit,iobase=0xf4,iosize=0x04 "${extra[@]}"
 status=$?
 set -e
 

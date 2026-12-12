@@ -18,6 +18,7 @@ namespace aios::kernel {
 namespace {
 
 constexpr std::uint64_t kUserCode = 0x400000;
+constexpr std::uint64_t kMaxCodePages = 8;  // matches kernel/user/link.ld
 constexpr std::uint64_t kUserStackPage = 0x7fffffffe000;
 constexpr std::size_t kMaxThreads = 16;
 constexpr std::size_t kMaxEndpoints = 16;
@@ -31,6 +32,7 @@ struct Thread {
     DomainExit exit;
     bool used = false;
     bool reported = false;
+    bool torn_down = false;  // address space and capabilities released
 };
 
 constexpr std::size_t kMaxSchedContexts = 16;
@@ -130,6 +132,66 @@ std::expected<cap::CapView, sys::SysError> capability(std::uint64_t handle, cap:
         return std::unexpected(sys::SysError::InvalidCapability);
     }
     return *found;
+}
+
+/// A Frame or DeviceFrame capability with at least Read.
+std::expected<cap::CapView, sys::SysError> frame_capability(std::uint64_t handle) noexcept {
+    if (handle > UINT32_MAX) {
+        deny("invalid capability");
+        return std::unexpected(sys::SysError::InvalidCapability);
+    }
+    auto found = cap::tables().lookup(current().domain.space, static_cast<cap::CapHandle>(handle), cap::KRights::Read);
+    if (!found) {
+        const bool rights = found.error() == cap::CapError::InsufficientRights;
+        deny(rights ? "missing Read right" : "invalid capability");
+        return std::unexpected(rights ? sys::SysError::InsufficientRights : sys::SysError::InvalidCapability);
+    }
+    if (found->object.type != cap::KObjectType::Frame && found->object.type != cap::KObjectType::DeviceFrame) {
+        deny("wrong object type");
+        return std::unexpected(sys::SysError::InvalidCapability);
+    }
+    return *found;
+}
+
+sys::SysError map_frame(std::uint64_t handle, std::uint64_t virt) noexcept {
+    auto frame = frame_capability(handle);
+    if (!frame) {
+        return frame.error();
+    }
+    if (virt % mm::kPageSize != 0 || virt == 0 || virt >= mm::kUserTop) {
+        deny("bad user pointer");
+        return sys::SysError::BadUserPointer;
+    }
+    auto flags = mm::PageFlags::NoExecute;
+    if (cap::includes(frame->rights, cap::KRights::Write)) {
+        flags = flags | mm::PageFlags::Writable;
+    }
+    if (frame->object.type == cap::KObjectType::DeviceFrame) {
+        flags = flags | mm::PageFlags::CacheDisable;
+    }
+    auto mapped = mm::map_user_frame(current().domain.memory, virt, mm::PhysAddr{frame->object.id}, flags);
+    if (!mapped) {
+        deny("could not map the frame");
+        return mapped.error() == mm::MmError::AlreadyMapped ? sys::SysError::AlreadyMapped : sys::SysError::OutOfMemory;
+    }
+    return sys::SysError::Ok;
+}
+
+sys::SysError frame_address(std::uint64_t handle, std::uint64_t out) noexcept {
+    auto frame = frame_capability(handle);
+    if (!frame) {
+        return frame.error();
+    }
+    if (frame->object.type != cap::KObjectType::Frame) {
+        deny("wrong object type");  // device registers are not DMA targets
+        return sys::SysError::InvalidCapability;
+    }
+    const std::uint64_t phys = frame->object.id;
+    if (!mm::copy_to_user(current().domain.memory, out, &phys, sizeof phys)) {
+        deny("bad user pointer");
+        return sys::SysError::BadUserPointer;
+    }
+    return sys::SysError::Ok;
 }
 
 sys::SysError debug_write(std::uint64_t handle, std::uint64_t ptr, std::uint64_t len) noexcept {
@@ -234,7 +296,7 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
 
 std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId space, const void* code,
                                                  std::uint64_t code_size) noexcept {
-    if (code_size > mm::kPageSize) {
+    if (code_size == 0 || code_size > kMaxCodePages * mm::kPageSize) {
         return std::unexpected(mm::MmError::OutOfRange);  // before anything is allocated
     }
     // TODO(roadmap M6.13): free the address space when a later step fails, once spaces can be torn down.
@@ -242,8 +304,12 @@ std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId 
     if (!memory) {
         return std::unexpected(memory.error());
     }
-    if (auto r = mm::map_user_page(*memory, kUserCode, mm::PageFlags::None, code, code_size); !r) {
-        return std::unexpected(r.error());
+    const auto* bytes = static_cast<const std::uint8_t*>(code);
+    for (std::uint64_t off = 0; off < code_size; off += mm::kPageSize) {
+        const std::uint64_t chunk = code_size - off < mm::kPageSize ? code_size - off : mm::kPageSize;
+        if (auto r = mm::map_user_page(*memory, kUserCode + off, mm::PageFlags::None, bytes + off, chunk); !r) {
+            return std::unexpected(r.error());
+        }
     }
     if (auto r =
             mm::map_user_page(*memory, kUserStackPage, mm::PageFlags::Writable | mm::PageFlags::NoExecute, nullptr, 0);
@@ -252,6 +318,32 @@ std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId 
     }
     return Domain{
         .id = id, .space = space, .memory = *memory, .entry = kUserCode, .stack_top = kUserStackPage + mm::kPageSize};
+}
+
+std::expected<cap::CapHandle, mm::MmError> create_dma_frame() noexcept {
+    auto frame = mm::frames().allocate();
+    if (!frame) {
+        return std::unexpected(frame.error());
+    }
+    auto* bytes = static_cast<std::uint8_t*>(mm::phys_to_virt(*frame));
+    for (std::uint64_t i = 0; i < mm::kPageSize; ++i) {
+        bytes[i] = 0;
+    }
+    auto handle =
+        cap::tables().create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Frame, .id = frame->value},
+                             cap::KRights::Read | cap::KRights::Write | cap::KRights::Delegate);
+    if (!handle) {
+        (void)mm::frames().free(*frame);
+        return std::unexpected(mm::MmError::OutOfMemory);
+    }
+    return *handle;
+}
+
+std::expected<cap::CapHandle, cap::CapError> create_device_frame(mm::PhysAddr phys) noexcept {
+    return cap::tables().create(
+        cap::kBootRootSpace,
+        cap::KObject{.type = cap::KObjectType::DeviceFrame, .id = phys.value & ~(mm::kPageSize - 1)},
+        cap::KRights::Read | cap::KRights::Write | cap::KRights::Delegate);
 }
 
 std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t priority, std::uint64_t budget,
@@ -362,6 +454,13 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             serial::write("\n");
         }
         th.reported = true;
+        if (!th.torn_down) {
+            // Nothing runs on this space any more (the kernel's tables are loaded): give back its
+            // frames, and drop its capabilities and everything it delegated.
+            mm::destroy_user_space(th.domain.memory);
+            (void)cap::tables().clear_space(th.domain.space);
+            th.torn_down = true;
+        }
     }
     return blocked;
 }
@@ -418,6 +517,8 @@ extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a
         case Number::Call:
         case Number::Reply:
             return static_cast<std::uint64_t>(aios::kernel::ipc_call(static_cast<Number>(nr), a0, a1, a2));
+        case Number::MapFrame: return static_cast<std::uint64_t>(aios::kernel::map_frame(a0, a1));
+        case Number::FrameAddress: return static_cast<std::uint64_t>(aios::kernel::frame_address(a0, a1));
     }
     return static_cast<std::uint64_t>(SysError::UnknownCall);
 }

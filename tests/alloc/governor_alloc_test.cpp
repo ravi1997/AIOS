@@ -53,7 +53,6 @@ constexpr PrincipalId kUser{1};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
 // Built before counting starts: the Step and its Proposal are the caller's, not the Governor's.
-// Contract ids stay within the small-string buffer. TODO(roadmap M1.5c): fixed-size ContractId.
 Proposal<StepSpec> propose(Operation op, const char* contract) {
     StepSpec spec{StepId{1},
                   "step",
@@ -128,5 +127,17 @@ TEST_CASE("an aborted revalidation allocates nothing and is audited") {
     CHECK_FALSE(ok);
     CHECK(f.log.entries().size() == 2);
     CHECK(f.log.entries().back().verdict == Verdict::Aborted);
+    CHECK(after == before);
+}
+
+TEST_CASE("an audit record carries a long contract id without allocating") {
+    // Longer than any small-string buffer: a std::string id would allocate on every copy.
+    const ContractId id{"tool.a_contract_name_well_past_small_string_size"};
+    AuditRecord r;
+    const auto before = g_allocations.load();
+    r.contract = id;
+    const AuditRecord copy = r;
+    const auto after = g_allocations.load();
+    CHECK(copy.contract == id);
     CHECK(after == before);
 }
