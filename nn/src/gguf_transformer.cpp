@@ -1,0 +1,217 @@
+#include "aios/nn/gguf_transformer.hpp"
+
+#include <array>
+#include <bit>
+#include <cstddef>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <variant>
+
+#include "aios/nn/gguf.hpp"
+#include "aios/nn/reference_ops.hpp"
+
+namespace aios::nn {
+
+class GgufModelAccess {
+public:
+    static std::vector<Tensor*> parameters(TinyTransformer& m) { return m.mutable_parameters(); }
+};
+
+namespace {
+
+constexpr std::uint64_t kAlignment = 32;
+constexpr std::uint32_t kTypeString = 8;
+constexpr std::uint32_t kTypeU64 = 10;
+constexpr std::array<std::string_view, 6> kConfigKeys{".vocab_size",          ".embedding_length", ".head_count",
+                                                      ".feed_forward_length", ".block_count",      ".context_length"};
+
+/// One parameter as GGUF sees it, in TinyTransformer::parameters() order.
+struct Slot {
+    std::string name;
+    bool transposed;  ///< stored one output per row: TinyTransformer's [in, out] written as [out, in]
+};
+
+std::vector<Slot> slots(std::size_t n_layers) {
+    std::vector<Slot> s{{"token_embd.weight", false}, {"position_embd.weight", false}};
+    constexpr std::array<std::pair<std::string_view, bool>, 8> kLayer{{{"attn_norm", false},
+                                                                       {"attn_q", true},
+                                                                       {"attn_k", true},
+                                                                       {"attn_v", true},
+                                                                       {"attn_output", true},
+                                                                       {"ffn_norm", false},
+                                                                       {"ffn_up", true},
+                                                                       {"ffn_down", true}}};
+    for (std::size_t l = 0; l < n_layers; ++l) {
+        for (const auto& [name, t] : kLayer) {
+            s.push_back({"blk." + std::to_string(l) + "." + std::string(name) + ".weight", t});
+        }
+    }
+    s.push_back({"output_norm.weight", false});
+    s.push_back({"output.weight", true});
+    return s;
+}
+
+/// The ggml dims (fastest first) of a TinyTransformer tensor of shape `shape`.
+std::vector<std::uint64_t> ggml_dims(const Shape& shape, bool transposed) {
+    if (shape.rank() == 1) {
+        return {shape[0]};
+    }
+    return transposed ? std::vector<std::uint64_t>{shape[0], shape[1]} : std::vector<std::uint64_t>{shape[1], shape[0]};
+}
+
+/// Expected TinyTransformer shapes, computed from the configuration without allocating weights.
+std::vector<Shape> shapes(const TransformerConfig& c) {
+    std::vector<Shape> s{Shape{c.vocab, c.d_model}, Shape{c.max_seq, c.d_model}};
+    for (std::size_t l = 0; l < c.n_layers; ++l) {
+        s.insert(s.end(), {Shape{c.d_model}, Shape{c.d_model, c.d_model}, Shape{c.d_model, c.d_model},
+                           Shape{c.d_model, c.d_model}, Shape{c.d_model, c.d_model}, Shape{c.d_model},
+                           Shape{c.d_model, c.d_ff}, Shape{c.d_ff, c.d_model}});
+    }
+    s.insert(s.end(), {Shape{c.d_model}, Shape{c.d_model, c.vocab}});
+    return s;
+}
+
+class Writer {
+public:
+    template <class T>
+    void num(T v) {
+        for (std::size_t i = 0; i < sizeof(T); ++i) {
+            out_.push_back(static_cast<std::uint8_t>(static_cast<std::uint64_t>(v) >> (8U * i)));
+        }
+    }
+    void str(std::string_view s) {
+        num<std::uint64_t>(s.size());
+        out_.insert(out_.end(), s.begin(), s.end());
+    }
+    void pad() {
+        while (out_.size() % kAlignment != 0) {
+            out_.push_back(0);
+        }
+    }
+    void floats(std::span<const float> v) {
+        for (const float f : v) {
+            num(std::bit_cast<std::uint32_t>(f));
+        }
+    }
+    [[nodiscard]] std::vector<std::uint8_t> take() && { return std::move(out_); }
+
+private:
+    std::vector<std::uint8_t> out_;
+};
+
+std::uint64_t padded(std::uint64_t n) {
+    return (n + kAlignment - 1) / kAlignment * kAlignment;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> save_gguf(const TinyTransformer& model) {
+    const TransformerConfig& c = model.config();
+    const std::vector<const Tensor*> params = model.parameters();
+    const std::vector<Slot> names = slots(c.n_layers);
+
+    Writer w;
+    w.num<std::uint32_t>(0x46554747U);  // "GGUF"
+    w.num<std::uint32_t>(3);
+    w.num<std::uint64_t>(params.size());
+    w.num<std::uint64_t>(1 + kConfigKeys.size());
+    w.str("general.architecture");
+    w.num(kTypeString);
+    w.str(kGgufTinyArchitecture);
+    const std::array<std::size_t, 6> values{c.vocab, c.d_model, c.n_heads, c.d_ff, c.n_layers, c.max_seq};
+    for (std::size_t i = 0; i < kConfigKeys.size(); ++i) {
+        w.str(std::string(kGgufTinyArchitecture) + std::string(kConfigKeys.at(i)));
+        w.num(kTypeU64);
+        w.num<std::uint64_t>(values.at(i));
+    }
+    std::uint64_t offset = 0;
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        const std::vector<std::uint64_t> dims = ggml_dims(params[i]->shape(), names[i].transposed);
+        w.str(names[i].name);
+        w.num<std::uint32_t>(static_cast<std::uint32_t>(dims.size()));
+        for (const std::uint64_t d : dims) {
+            w.num(d);
+        }
+        w.num<std::uint32_t>(0);  // F32
+        w.num(offset);
+        offset += padded(4 * params[i]->data().size());
+    }
+    w.pad();
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        if (names[i].transposed) {
+            w.floats(ref::transpose(*params[i]).value().data());
+        } else {
+            w.floats(params[i]->data());
+        }
+        w.pad();
+    }
+    return std::move(w).take();
+}
+
+std::expected<TinyTransformer, GgufModelError> load_gguf_transformer(std::span<const std::uint8_t> bytes) {
+    const auto file = parse_gguf(bytes);
+    if (!file) {
+        return std::unexpected(GgufModelError::Malformed);
+    }
+    const GgufValue* arch = file->find("general.architecture");
+    if (arch == nullptr || !std::holds_alternative<std::string>(*arch) ||
+        std::get<std::string>(*arch) != kGgufTinyArchitecture) {
+        return std::unexpected(GgufModelError::WrongArchitecture);
+    }
+    std::array<std::uint64_t, 6> cfg{};
+    for (std::size_t i = 0; i < kConfigKeys.size(); ++i) {
+        const GgufValue* v = file->find(std::string(kGgufTinyArchitecture) + std::string(kConfigKeys.at(i)));
+        if (v == nullptr || !std::holds_alternative<std::uint64_t>(*v)) {
+            return std::unexpected(GgufModelError::BadConfig);
+        }
+        cfg.at(i) = std::get<std::uint64_t>(*v);
+    }
+    const TransformerConfig config{
+        .vocab = cfg[0], .d_model = cfg[1], .n_heads = cfg[2], .d_ff = cfg[3], .n_layers = cfg[4], .max_seq = cfg[5]};
+    // Each layer needs 8 tensors that the parser already bounded, so this also bounds the loops below.
+    if (config.n_layers > file->tensors.size() / 8) {
+        return std::unexpected(GgufModelError::MissingTensor);
+    }
+    const std::vector<Slot> names = slots(config.n_layers);
+    std::vector<Shape> want;
+    try {
+        want = shapes(config);
+    } catch (const std::length_error&) {  // a product of claimed sizes overflows
+        return std::unexpected(GgufModelError::ShapeMismatch);
+    }
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        const GgufTensorInfo* t = file->tensor(names[i].name);
+        if (t == nullptr) {
+            return std::unexpected(GgufModelError::MissingTensor);
+        }
+        if (t->dims != ggml_dims(want[i], names[i].transposed)) {
+            return std::unexpected(GgufModelError::ShapeMismatch);
+        }
+    }
+    if (file->tensors.size() != names.size()) {
+        return std::unexpected(GgufModelError::UnexpectedTensor);
+    }
+    // Every weight now lies inside the buffer, so constructing the model cannot over-allocate.
+    auto model = [&config]() -> std::expected<TinyTransformer, GgufModelError> {
+        try {
+            return TinyTransformer(config, 0);
+        } catch (const std::invalid_argument&) {
+            return std::unexpected(GgufModelError::BadConfig);
+        }
+    }();
+    if (!model) {
+        return std::unexpected(model.error());
+    }
+    const std::vector<Tensor*> params = GgufModelAccess::parameters(*model);
+    for (std::size_t i = 0; i < names.size(); ++i) {
+        auto t = read_f32_tensor(*file, bytes, names[i].name);
+        if (!t) {
+            return std::unexpected(GgufModelError::Malformed);
+        }
+        *params[i] = names[i].transposed ? ref::transpose(*t).value() : std::move(*t);
+    }
+    return model;
+}
+
+}  // namespace aios::nn

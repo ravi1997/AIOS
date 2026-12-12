@@ -133,7 +133,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [x] M5.11a GGUF v3 reader: header, metadata and tensor table, bounds-checked; F32 tensors import as `Tensor` (weights only, never foundational)
 - [x] M5.11b Import F16 and the common quantised ggml types (Q8_0, Q4_0), dequantised exactly to F32
-- [ ] M5.11c Map a GGUF model's tensors onto `TinyTransformer` by name and check it runs bit-exactly against the native file
+- [x] M5.11c Map a GGUF model's tensors onto `TinyTransformer` by name and check it runs bit-exactly against the native file
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
 - [x] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
 - [x] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
@@ -143,6 +143,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [x] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
 - [x] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
+- [ ] M5.19 Keep weights quantised: a Q8_0 matmul kernel (integer dot products per block, fixed order) that matches dequantise-then-matmul bit for bit
+- [ ] M5.20 Train TinyTransformer in-repo: backprop through attention, RMSNorm and the MLP; deterministic from a seed, gradients checked against finite differences
+- [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
+- [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
+- [ ] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
+- [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
 
 ## M6. Deterministic microkernel and HAL
 
