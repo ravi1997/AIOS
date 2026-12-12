@@ -32,12 +32,18 @@ enum class GgufError : std::uint8_t {
     TensorOutOfRange,       ///< a tensor's bytes do not lie inside the data section
     DuplicateTensor,        ///< the same tensor name twice
     NoSuchTensor,           ///< read_f32_tensor: no tensor by that name
-    UnsupportedTensorType,  ///< read_f32_tensor: the tensor is not F32
+    UnsupportedTensorType,  ///< a ggml type this reader cannot decode
+    BadTensorShape,         ///< a block type whose fastest dimension is not a whole number of blocks
     UnsupportedRank,        ///< read_f32_tensor: only rank 1 and 2 map onto Tensor
 };
 
-/// The ggml element types this reader can size; others are refused at parse time.
-enum class GgmlType : std::uint32_t { F32 = 0, F16 = 1 };
+/// The ggml types this reader decodes; others are refused at parse time. Q4_0 and Q8_0 store blocks of
+/// 32 elements, each with one F16 scale d: Q8_0 holds 32 int8 q (x = d*q); Q4_0 holds 16 bytes whose
+/// low nibbles are elements 0..15 and high nibbles 16..31 (x = d*(nibble - 8)).
+enum class GgmlType : std::uint32_t { F32 = 0, F16 = 1, Q4_0 = 2, Q8_0 = 8 };
+
+/// IEEE-754 binary16 to binary32, exactly: every half value, subnormals, infinities and NaN payloads.
+[[nodiscard]] float f16_to_f32(std::uint16_t h) noexcept;
 
 /// Scalars widen: unsigned to u64, signed to i64, floats to double.
 using GgufScalar = std::variant<std::uint64_t, std::int64_t, double, bool, std::string>;
@@ -68,8 +74,9 @@ inline constexpr std::uint64_t kGgufMaxDims = 4;
 
 [[nodiscard]] std::expected<GgufFile, GgufError> parse_gguf(std::span<const std::uint8_t> bytes);
 
-/// Copies an F32 tensor out of `bytes` (the same buffer `file` was parsed from) as a row-major
-/// Tensor: GGUF dims {n} become {n}, dims {cols, rows} become {rows, cols}.
+/// Decodes a tensor out of `bytes` (the same buffer `file` was parsed from) into a row-major float
+/// Tensor: GGUF dims {n} become {n}, dims {cols, rows} become {rows, cols}. Every supported type
+/// converts exactly (an F16 scale times an int8 or a nibble fits in a float), so imports are bit-exact.
 [[nodiscard]] std::expected<Tensor, GgufError> read_f32_tensor(const GgufFile& file,
                                                                std::span<const std::uint8_t> bytes,
                                                                std::string_view name);

@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <type_traits>
 
 namespace aios::nn {
@@ -157,11 +158,53 @@ std::expected<GgufValue, GgufError> value(Reader& r) {
     return GgufValue{std::move(out)};
 }
 
-std::uint64_t element_size(GgmlType t) noexcept {
-    return t == GgmlType::F32 ? 4 : 2;
+constexpr std::uint64_t kBlock = 32;  // elements per Q4_0 / Q8_0 block
+
+/// Bytes for `numel` elements of `t`, or nullopt for an unknown type.
+std::optional<std::uint64_t> storage_bytes(std::uint32_t t, std::uint64_t numel) noexcept {
+    switch (static_cast<GgmlType>(t)) {
+        case GgmlType::F32: return numel * 4;
+        case GgmlType::F16: return numel * 2;
+        case GgmlType::Q8_0: return numel / kBlock * (2 + kBlock);
+        case GgmlType::Q4_0: return numel / kBlock * (2 + (kBlock / 2));
+    }
+    return std::nullopt;
+}
+
+bool is_block_type(GgmlType t) noexcept {
+    return t == GgmlType::Q8_0 || t == GgmlType::Q4_0;
+}
+
+std::uint16_t load_u16(const std::uint8_t* p) noexcept {
+    std::uint16_t v = 0;
+    std::memcpy(&v, p, sizeof v);
+    return v;
 }
 
 }  // namespace
+
+float f16_to_f32(std::uint16_t h) noexcept {
+    const std::uint32_t sign = (std::uint32_t{h} & 0x8000U) << 16U;
+    const std::uint32_t exp = (h >> 10U) & 0x1FU;
+    std::uint32_t mant = h & 0x3FFU;
+    std::uint32_t bits = 0;
+    if (exp == 0x1FU) {
+        bits = sign | 0x7F800000U | (mant << 13U);  // infinity or NaN, payload kept
+    } else if (exp != 0) {
+        bits = sign | ((exp + 112U) << 23U) | (mant << 13U);  // rebias 15 -> 127
+    } else if (mant == 0) {
+        bits = sign;  // signed zero
+    } else {
+        // Subnormal half: normalise. Value = mant * 2^-24.
+        std::uint32_t e = 113;  // exponent of 2^-14 in float bias, before shifting
+        while ((mant & 0x400U) == 0) {
+            mant <<= 1U;
+            --e;
+        }
+        bits = sign | (e << 23U) | ((mant & 0x3FFU) << 13U);
+    }
+    return std::bit_cast<float>(bits);
+}
 
 const GgufValue* GgufFile::find(std::string_view key) const noexcept {
     const auto it = std::ranges::find_if(metadata, [&](const auto& kv) { return kv.first == key; });
@@ -252,12 +295,16 @@ std::expected<GgufFile, GgufError> parse_gguf(std::span<const std::uint8_t> byte
         if (!offset) {
             return std::unexpected(offset.error());
         }
-        if (*type != static_cast<std::uint32_t>(GgmlType::F32) && *type != static_cast<std::uint32_t>(GgmlType::F16)) {
-            return std::unexpected(GgufError::BadValueType);  // TODO(roadmap M5.11b): quantised ggml types
+        const auto size = storage_bytes(*type, numel);
+        if (!size) {
+            return std::unexpected(GgufError::UnsupportedTensorType);  // TODO(roadmap M5.11): K-quants
         }
         t.type = static_cast<GgmlType>(*type);
+        if (is_block_type(t.type) && t.dims.front() % kBlock != 0) {
+            return std::unexpected(GgufError::BadTensorShape);
+        }
         t.offset = *offset;
-        t.bytes = numel * element_size(t.type);
+        t.bytes = *size;
         if (f.tensor(t.name) != nullptr) {
             return std::unexpected(GgufError::DuplicateTensor);
         }
@@ -292,9 +339,6 @@ std::expected<Tensor, GgufError> read_f32_tensor(const GgufFile& file, std::span
     if (t == nullptr) {
         return std::unexpected(GgufError::NoSuchTensor);
     }
-    if (t->type != GgmlType::F32) {
-        return std::unexpected(GgufError::UnsupportedTensorType);
-    }
     if (t->dims.size() > 2) {
         return std::unexpected(GgufError::UnsupportedRank);
     }
@@ -307,7 +351,38 @@ std::expected<Tensor, GgufError> read_f32_tensor(const GgufFile& file, std::span
                             ? Shape{static_cast<std::size_t>(t->dims[0])}
                             : Shape{static_cast<std::size_t>(t->dims[1]), static_cast<std::size_t>(t->dims[0])};
     Tensor out(shape);
-    std::memcpy(out.data().data(), bytes.data() + file.data_offset + t->offset, static_cast<std::size_t>(t->bytes));
+    const std::uint8_t* src = bytes.data() + file.data_offset + t->offset;
+    auto dst = out.data();
+    switch (t->type) {
+        case GgmlType::F32: std::memcpy(dst.data(), src, static_cast<std::size_t>(t->bytes)); break;
+        case GgmlType::F16:
+            for (std::size_t i = 0; i < dst.size(); ++i) {
+                dst[i] = f16_to_f32(load_u16(src + (2 * i)));
+            }
+            break;
+        case GgmlType::Q8_0:
+            for (std::size_t b = 0; b < dst.size() / kBlock; ++b) {
+                const std::uint8_t* blk = src + (b * (2 + kBlock));
+                const float d = f16_to_f32(load_u16(blk));
+                for (std::size_t j = 0; j < kBlock; ++j) {
+                    const auto q = static_cast<std::int8_t>(blk[2 + j]);
+                    dst[(b * kBlock) + j] = d * static_cast<float>(q);  // exact: 11-bit d times 8-bit q
+                }
+            }
+            break;
+        case GgmlType::Q4_0:
+            for (std::size_t b = 0; b < dst.size() / kBlock; ++b) {
+                const std::uint8_t* blk = src + (b * (2 + (kBlock / 2)));
+                const float d = f16_to_f32(load_u16(blk));
+                for (std::size_t j = 0; j < kBlock / 2; ++j) {
+                    const auto lo = static_cast<int>(blk[2 + j] & 0x0FU) - 8;
+                    const int hi = (blk[2 + j] >> 4U) - 8;
+                    dst[(b * kBlock) + j] = d * static_cast<float>(lo);
+                    dst[(b * kBlock) + j + (kBlock / 2)] = d * static_cast<float>(hi);
+                }
+            }
+            break;
+    }
     return out;
 }
 
