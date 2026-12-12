@@ -31,6 +31,9 @@ Tensor softmax_rows(const Tensor& x) {
         for (const float v : in) {
             m = v > m ? v : m;
         }
+        if (m == -std::numeric_limits<float>::infinity()) {
+            continue;  // fully masked row: all weights stay +0 (exp(-inf - -inf) would be NaN)
+        }
         for (std::size_t c = 0; c < cols; ++c) {
             out[c] = math::exp(in[c] - m);
         }
@@ -68,6 +71,7 @@ Tensor causal_attention(const Tensor& q, const Tensor& k, const Tensor& v) {
             "aios::nn::ref::causal_attention: v must be [t, dv]");
     const std::size_t t = q.shape()[0];
     const std::size_t d = q.shape()[1];
+    require(d > 0, "aios::nn::ref::causal_attention: head width must be positive");
     const float scale = 1.0F / std::sqrt(static_cast<float>(d));
     Tensor scores(Shape{t, t});
     for (std::size_t i = 0; i < t; ++i) {
@@ -76,9 +80,17 @@ Tensor causal_attention(const Tensor& q, const Tensor& k, const Tensor& v) {
                                     : dot(q.data().subspan(i * d, d), k.data().subspan(j * d, d)) * scale;
         }
     }
-    auto out = matmul(softmax_rows(scores), v);
-    require(out.has_value(), "aios::nn::ref::causal_attention: shape");
-    return *std::move(out);
+    // Row i reduces over the visible prefix j <= i only, so a NaN or inf in a later value can never
+    // reach it through 0 * NaN. For finite values this equals matmul(p, v): masked terms are exact zeros.
+    const Tensor p = softmax_rows(scores);
+    const std::size_t dv = v.shape()[1];
+    Tensor out(Shape{t, dv});
+    for (std::size_t i = 0; i < t; ++i) {
+        for (std::size_t c = 0; c < dv; ++c) {
+            out.at(i, c) = dot_strided(p.data().subspan(i * t).data(), 1, v.data().subspan(c).data(), dv, i + 1);
+        }
+    }
+    return out;
 }
 
 }  // namespace aios::nn::ref
