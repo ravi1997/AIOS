@@ -19,7 +19,7 @@ namespace aios::nn {
 
 enum class GraphError : std::uint8_t {
     UnknownNode,    ///< a node id that this graph did not hand out
-    ShapeMismatch,  ///< operand shapes do not fit the op
+    ShapeMismatch,  ///< operand shapes do not fit the op, or the result's element count overflows
     RankMismatch,   ///< the op needs a different number of axes
     BadInputs,      ///< execute() got the wrong number of inputs, or one has the wrong shape or size
     OutOfMemory,    ///< the arena cannot hold the activations (see arena_bytes())
@@ -52,8 +52,10 @@ public:
     /// Arena bytes one execute() needs, alignment included: an arena with this much free always runs.
     [[nodiscard]] std::size_t arena_bytes() const noexcept;
 
-    /// Runs the whole graph and returns `output`'s value, which lives in `arena` until the caller
-    /// releases it. On any error the arena is rolled back to where it was.
+    /// Runs nodes in creation order up to and including `output` (later nodes are skipped; every input
+    /// is still checked) and returns `output`'s value. A computed value lives in `arena` until the
+    /// caller releases it. If `output` is an input node, the result aliases that caller-supplied input
+    /// and lives only as long as it. On any error the arena is rolled back to where it was.
     [[nodiscard]] std::expected<ConstTensorView, GraphError> execute(Arena& arena,
                                                                      std::span<const ConstTensorView> inputs,
                                                                      NodeId output) const;

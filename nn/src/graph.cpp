@@ -87,8 +87,9 @@ std::expected<NodeId, GraphError> Graph::matmul(NodeId a, NodeId b) {
     if (x.rank() != 2 || y.rank() != 2) {
         return std::unexpected(GraphError::RankMismatch);
     }
-    if (x[1] != y[0]) {
-        return std::unexpected(GraphError::ShapeMismatch);
+    std::size_t count = 0;
+    if (x[1] != y[0] || __builtin_mul_overflow(x[0], y[1], &count)) {
+        return std::unexpected(GraphError::ShapeMismatch);  // checked before Shape{} could throw
     }
     return push(Node{.op = OpKind::MatMul, .a = a.index, .b = b.index, .scalar = 0.0F, .shape = Shape{x[0], y[1]}});
 }

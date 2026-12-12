@@ -4,6 +4,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
@@ -105,7 +106,11 @@ TEST_CASE("building rejects unknown nodes and shapes that do not fit") {
     CHECK(g.add(a, NodeId{99}).error() == GraphError::UnknownNode);
     CHECK(g.shape(NodeId{99}).error() == GraphError::UnknownNode);
     CHECK(g.kind(NodeId{99}).error() == GraphError::UnknownNode);
-    CHECK(g.size() == 3);  // failed builds add nothing
+    // Operands that each fit can still give an output whose element count overflows.
+    const NodeId tall = g.input(Shape{std::numeric_limits<std::size_t>::max(), 0});
+    const NodeId flat = g.input(Shape{0, 2});
+    CHECK(g.matmul(tall, flat).error() == GraphError::ShapeMismatch);
+    CHECK(g.size() == 5);  // failed builds add nothing
 }
 
 TEST_CASE("execute rejects bad inputs and a full arena, and rolls the arena back") {
