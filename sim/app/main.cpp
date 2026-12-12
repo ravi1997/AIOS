@@ -28,15 +28,19 @@ int main() {
     sim::ObjectStore store;
     sim::Outbox outbox;
     core::AuditLog audit;
+    audit.set_clock([&events] { return events.now(); });
     const auto contracts = core::ContractRegistry::builtin();
-    core::Governor governor{core::Policy{}, contracts, audit};
-    sim::Executor executor{store, outbox};
+    core::CapTable cap_table;
+    core::Governor governor{core::Policy{}, contracts, cap_table, audit};
+    sim::Executor executor{store, outbox, governor};
 
     const core::ObjectId report{100};
     store.put(report, "Q3 report draft");
 
     core::CapSet delegated;
-    delegated.add(core::Cap{core::CapId{1}, report, core::Rights::Read | core::Rights::Write, kUser});
+    if (const auto cap = cap_table.mint_root(kUser, report, core::Rights::Read | core::Rights::Write)) {
+        delegated.add(*cap);
+    }
 
     int failures = 0;
 
