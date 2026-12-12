@@ -29,6 +29,8 @@ extern "C" const std::byte aios_client_image_start[];
 extern "C" const std::byte aios_client_image_end[];
 extern "C" const std::byte aios_spinner_image_start[];
 extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_dma_image_start[];
+extern "C" const std::byte aios_dma_image_end[];
 extern "C" const std::byte aios_waiter_image_start[];
 extern "C" const std::byte aios_waiter_image_end[];
 extern "C" const std::byte aios_talker_image_start[];
@@ -99,6 +101,8 @@ bool run_ipc_domains() noexcept {
     constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 0};
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     auto& t = cap::tables();
+    const std::uint64_t free_before = aios::kernel::mm::frames().free_frames();
+    const std::size_t caps_before = t.used_slots();
     const auto all = cap::KRights::Send | cap::KRights::Receive | cap::KRights::Write | cap::KRights::Delegate;
     auto ep = t.create(cap::kBootRootSpace, kEndpoint, all);
     auto console = t.create(cap::kBootRootSpace, kConsole, all);
@@ -123,8 +127,16 @@ bool run_ipc_domains() noexcept {
         serial::write("AIOS kernel: IPC domains deadlocked\n");
         return false;
     }
+    // Checked before the roots go, since removing them would also remove what the domains held:
+    // only the two roots and the SchedContext may be left.
+    const bool clean = aios::kernel::mm::frames().free_frames() == free_before && t.used_slots() == caps_before + 3;
     (void)t.remove(cap::kBootRootSpace, *ep);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!clean) {
+        serial::write("AIOS kernel: finished domains kept frames or capabilities\n");
+        return false;
+    }
+    serial::write("AIOS kernel: finished domains returned every frame and capability\n");
     const auto s = aios::kernel::exit_of(2);
     const auto c = aios::kernel::exit_of(3);
     return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
@@ -223,9 +235,54 @@ bool check_sched_context_slots() noexcept {
     return true;
 }
 
+// Physical address of PCI 0000:00:00.0's configuration page, once ECAM was found (0 before).
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::uint64_t g_host_bridge_config = 0;
+
+// Domain 8 gets a DMA page (Read, Write) and the host bridge's configuration page (Read only) as
+// capabilities and nothing else: it must map both, report the DMA page's physical address through
+// it, and exit with the vendor id it reads from configuration space.
+bool run_device_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
+    namespace serial = aios::kernel::serial;
+    if (g_host_bridge_config == 0) {
+        serial::write("AIOS kernel: no PCI configuration page for the device domain\n");
+        return false;
+    }
+    constexpr cap::SpaceId kDriverSpace = 8;
+    auto& t = cap::tables();
+    auto dma = aios::kernel::create_dma_frame();
+    auto config = aios::kernel::create_device_frame(mm::PhysAddr{g_host_bridge_config});
+    auto driver_dma =
+        dma ? t.delegate(cap::kBootRootSpace, *dma, kDriverSpace, cap::KRights::Read | cap::KRights::Write)
+            : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle));
+    auto driver_config = config ? t.delegate(cap::kBootRootSpace, *config, kDriverSpace, cap::KRights::Read) : config;
+    auto domain = aios::kernel::create_domain(8, kDriverSpace, aios_dma_image_start,
+                                              image_size(aios_dma_image_start, aios_dma_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!driver_dma || !driver_config || !domain || !sc ||
+        !aios::kernel::spawn(*domain, *driver_dma, *driver_config, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const std::uint64_t dma_phys = t.lookup(cap::kBootRootSpace, *dma, cap::KRights::Read)->object.id;
+    const std::uint64_t written = *static_cast<const std::uint64_t*>(mm::phys_to_virt(mm::PhysAddr{dma_phys}));
+    (void)t.remove(cap::kBootRootSpace, *dma);
+    (void)t.remove(cap::kBootRootSpace, *config);
+    (void)mm::frames().free(mm::PhysAddr{dma_phys});
+    const auto exit = aios::kernel::exit_of(8);
+    if (exit.faulted || exit.status != 0x8086 || written != dma_phys) {
+        serial::write("AIOS kernel: the device domain did not see its DMA page and PCI configuration\n");
+        return false;
+    }
+    serial::write("AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id\n");
+    return true;
+}
+
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
-void run_selftests(const char* cmdline) noexcept {
+void run_selftests(const aios::kernel::limine::BootInfo& info) noexcept {
     using aios::kernel::cmdline::has_flag;
+    const char* cmdline = info.cmdline;
     if (has_flag(cmdline, "selftest-int3")) {
         asm volatile("int3");
         aios::kernel::serial::write("AIOS kernel: selftest resumed after #BP\n");
@@ -239,6 +296,17 @@ void run_selftests(const char* cmdline) noexcept {
     if (has_flag(cmdline, "selftest-write-rodata")) {
         static const std::uint64_t kReadOnly = 0;  // in .rodata, which is mapped read-only
         asm volatile("movq $1, (%0)" : : "r"(&kReadOnly) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-write-hhdm-rodata")) {
+        static const std::uint64_t kReadOnly = 0;  // its HHDM alias must be read-only as well
+        const std::uint64_t phys =
+            reinterpret_cast<std::uint64_t>(&kReadOnly) - info.kernel_virt_base + info.kernel_phys_base;
+        asm volatile("movq $1, (%0)" : : "r"(info.hhdm_offset + phys) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-double-fault")) {
+        // #BP cannot push its frame on an unmapped stack, nor can the #PF that follows: the CPU
+        // raises #DF, which runs on its own IST stack and must still report.
+        asm volatile("movq $0x1000, %%rsp; int3" : : : "memory");
     }
     if (has_flag(cmdline, "selftest-exec-data")) {
         static std::uint8_t ret_instruction = 0xC3;  // in .data, which is mapped no-execute
@@ -291,6 +359,9 @@ bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
     }
     EcamEnv env;
     const pci::DeviceList list = pci::enumerate(env, *mcfg);
+    if (mcfg->count > 0 && mcfg->regions[0].start_bus == 0) {
+        g_host_bridge_config = pci::config_address(mcfg->regions[0], 0, 0, 0);
+    }
     for (std::size_t i = 0; i < list.count; ++i) {
         const pci::Device& d = list.devices[i];
         serial::write("AIOS kernel: PCI ");
@@ -542,11 +613,11 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots()) {
+        !check_sched_context_slots() || !run_device_domain()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
-    run_selftests(info.cmdline);
+    run_selftests(info);
 
     serial::write("AIOS kernel: ready\n");
     aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);

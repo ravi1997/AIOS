@@ -71,7 +71,7 @@ struct Harness {
                                                           std::vector<std::string> payloads, const CapSet& held,
                                                           Reversibility rev = Reversibility::Reversible,
                                                           std::optional<UserApproval> approval = std::nullopt) {
-        StepSpec spec{StepId{1}, contract, {}, Budget{1, 0, 0}};
+        StepSpec spec{StepId{1}, contract.str(), {}, Budget{1, 0, 0}};
         for (auto& p : payloads) {
             spec.effects.push_back(Effect{op, space, std::move(p), rev, kTrusted, contract});
         }

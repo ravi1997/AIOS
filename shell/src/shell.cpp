@@ -147,7 +147,7 @@ std::string Shell::help() {
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
            "  history                list the intents you have stated\n"
-           "  explain                show the Governor's decisions for the last goal\n"
+           "  explain                show the last goal's decisions and context\n"
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
            "  quit                   leave\n";
@@ -187,6 +187,7 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
     const core::GoalId goal_id{next_goal_++};
     pending_.reset();
     explain_from_ = log_.entries().size();
+    last_context_.clear();
     core::Goal goal{goal_id, kUser};
     // Only an intent that runs goes into Memory, and its recording counts among its goal's decisions.
     if (!remember(intent)) {
@@ -275,6 +276,9 @@ std::optional<core::ContextView> Shell::view_of(core::ClaimId intent, core::Goal
     if (const core::ContextView* v = context_.view(*id); v != nullptr && !v->claims().empty()) {
         out = *v;
     }
+    if (const auto* why = context_.explain(*id); why != nullptr) {
+        last_context_ = *why;
+    }
     (void)context_.release(*id);
     return out;
 }
@@ -320,6 +324,14 @@ std::string Shell::explain() const {
             out += " approved by principal " + std::to_string(r.approved_by->v);
         }
         out += "\n";
+    }
+    if (!last_context_.empty()) {
+        out += "context:\n";
+        for (const auto& c : last_context_) {
+            out += "  claim #" + std::to_string(c.id.v) + " rank " + std::to_string(c.rank) +
+                   (c.included ? " kept" : " cut (budget)") + (c.relevant ? " relevant" : "") + " recorded at " +
+                   std::to_string(c.recorded_at) + "\n";
+        }
     }
     return out;
 }

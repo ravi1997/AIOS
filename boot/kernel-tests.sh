@@ -39,7 +39,9 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \
   "AIOS user: client got 40 + 2 = 42 over IPC" "AIOS kernel: domain 3 syscall denied: missing Receive right" \
   "AIOS kernel: domain 2 exited with code 0" "AIOS kernel: domain 3 exited with code 0" \
+  "AIOS kernel: finished domains returned every frame and capability" \
   "AIOS user: domain 5 ran while domain 4 was spinning" \
+  "AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id" \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
@@ -59,6 +61,12 @@ run uncaught-exception "qemu-exit selftest-uncaught" 35 \
 # Kernel page tables enforce W^X: rodata is read-only and data is not executable.
 run write-rodata "qemu-exit selftest-write-rodata" 35 \
   "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000003"
+
+run write-hhdm-rodata "qemu-exit selftest-write-hhdm-rodata" 35 \
+  "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000003"
+
+run double-fault "qemu-exit selftest-double-fault" 35 \
+  "AIOS kernel: fatal #DF (vector 8)"
 
 run exec-data "qemu-exit selftest-exec-data" 35 \
   "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000011"

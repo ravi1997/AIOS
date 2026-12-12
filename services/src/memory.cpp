@@ -147,6 +147,21 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     if (records_.contains(claim.id) || retired_.contains(claim.id)) {
         return fail(Code::DuplicateId);
     }
+    if (claim.status == core::EpistemicStatus::ModelInferred) {
+        const auto& cited = claim.provenance.evidence_claims;
+        if (cited.empty()) {
+            return fail(Code::UncitedInference);
+        }
+        core::Label label = claim.label.join(core::kUntrusted);
+        for (const ClaimId id : cited) {
+            const auto ev = records_.find(id);
+            if (ev == records_.end() || ev->second.space != e->target) {
+                return fail(Code::UnknownEvidence);
+            }
+            label = label.join(ev->second.claim.label);
+        }
+        claim.label = label;
+    }
     claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
     const ClaimId id = claim.id;
     records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt()});
