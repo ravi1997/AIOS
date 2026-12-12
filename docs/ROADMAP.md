@@ -125,7 +125,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
 - [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [x] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
-- [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
+- [x] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
 
 ## M6. Deterministic microkernel and HAL
 
@@ -145,12 +145,13 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.12a Hardening from review: frame allocator tracks reserved and allocated frames, page mapper refuses out-of-range physical addresses, linear capability revoke, heap rejects huge sizes, #NP/#SS names
 - [x] M6.12b Hardening from review: equal-priority round robin in should_preempt, deadline enforced from the timer, SchedContext slots taken only with a capability, deadline stops blocked threads
 - [x] M6.12c Hardening from review: per-thread x87/SSE state, kernel FS base on entry, SFMASK clears AC and NT, NMI/#DF/#MC fatal from ring 3
-- [ ] M6.12d Hardening from review: Recv/Call vet the out buffer first, TooLarge for oversized messages, length-aware DebugWrite, NX only with EFER.NXE, image size checked first
+- [x] M6.12d Hardening from review: Recv/Call vet the out buffer first, TooLarge for oversized messages, length-aware DebugWrite, NX only with EFER.NXE, image size checked first
 - [ ] M6.12e Hardening from review: LAPIC calibration (PIT gate, zero rate), MMIO cache attributes, read-only HHDM alias of kernel text, GCC-only flags, ISO build log in kernel-tests, #DF selftest
 - [ ] M6.13 Tear down a domain: free its address space, capabilities and scheduling context
 - [ ] M6.15 Device interrupts reach driver domains through endpoints
   - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
-  - [ ] M6.15b MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
+  - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
+  - [ ] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
 
 ## M7. System services on the kernel (System Services, HAL)
 
