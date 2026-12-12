@@ -102,7 +102,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 ## M6. Deterministic microkernel and HAL
 
 - [x] M6.1 Boot via Limine (or Multiboot2) into long mode; kmain prints to COM1
-- [ ] M6.2 QEMU smoke test in CI: boot, read serial, assert banner, exit through isa-debug-exit
+- [x] M6.2 QEMU smoke test in CI: boot, read serial, assert banner, exit through isa-debug-exit
 - [ ] M6.3 GDT, IDT, exception handlers with serial diagnostics
 - [ ] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
 - [ ] M6.5 Physical frame allocator and kernel paging

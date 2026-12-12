@@ -20,6 +20,9 @@ namespace aios::kernel::limine {
 [[gnu::used, gnu::section(".limine_requests")]] volatile MemmapRequest g_memmap_request = {
     .id = {kCommonMagic0, kCommonMagic1, 0x67cf3d9d378a806f, 0xe304acdfc50c3c62}, .revision = 0, .response = nullptr};
 
+[[gnu::used, gnu::section(".limine_requests")]] volatile ExecutableCmdlineRequest g_cmdline_request = {
+    .id = {kCommonMagic0, kCommonMagic1, 0x4b161536e598651e, 0xb390ad4a2f1f303a}, .revision = 0, .response = nullptr};
+
 [[gnu::used, gnu::section(".limine_requests_end")]] volatile std::uint64_t g_requests_end[2] = {0xadc0e0531bb10d03,
                                                                                                 0x9572709f31764c62};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
@@ -37,6 +40,9 @@ BootInfo collect() noexcept {
     if (MemmapResponse* memmap = g_memmap_request.response; memmap != nullptr) {
         info.memmap = memmap->entries;
         info.memmap_count = memmap->entry_count;
+    }
+    if (ExecutableCmdlineResponse* cmdline = g_cmdline_request.response; cmdline != nullptr) {
+        info.cmdline = cmdline->cmdline;
     }
     return info;
 }

@@ -1,6 +1,8 @@
 #include <cstdint>
 
 #include "aios/kernel/boot/limine.hpp"
+#include "aios/kernel/cmdline.hpp"
+#include "aios/kernel/qemu.hpp"
 #include "aios/kernel/serial.hpp"
 
 namespace {
@@ -35,8 +37,12 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     const limine::BootInfo info = limine::collect();
+    if (aios::kernel::cmdline::has_flag(info.cmdline, "qemu-exit")) {
+        aios::kernel::qemu::enable_exit();
+    }
     if (info.hhdm_offset == 0 || info.memmap == nullptr) {
         serial::write("AIOS kernel: missing HHDM or memory map response\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
 
@@ -49,5 +55,6 @@ extern "C" [[noreturn]] void kmain() {
     serial::write_dec(info.memmap_count);
     serial::write(" memory map entries\n");
     serial::write("AIOS kernel: ready\n");
+    aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);
     halt();
 }

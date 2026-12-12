@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run everything CI runs, locally (or inside the Docker image).
-#   scripts/check.sh          # format check, GCC + Clang + ASan builds and tests, clang-tidy, kernel stub
+#   scripts/check.sh          # format check, GCC + Clang + ASan builds and tests, clang-tidy, kernel boot in QEMU
 #   scripts/check.sh --fix    # apply clang-format instead of checking
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -24,8 +24,10 @@ done
 echo "== clang-tidy"
 run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'core/src|sim/src|sim/app|services/src|planning/src'
 
-echo "== kernel stub"
+echo "== kernel"
 cmake --preset kernel >/dev/null
 cmake --build --preset kernel
+boot/make-iso.sh build/kernel/kernel/aios-kernel.elf build/kernel/aios.iso qemu-exit
+boot/qemu-smoke.sh build/kernel/aios.iso 60
 
 echo "All checks passed."

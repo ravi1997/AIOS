@@ -3,7 +3,7 @@
 # Exceptions and RTTI stay ON in every build, kernel included (decided 2026-12-12).
 # TODO(roadmap M6): freestanding unwinder + libsupc++ port so `throw` works in the kernel.
 
-add_executable(aios-kernel src/kmain.cpp src/limine_requests.cpp src/serial.cpp)
+add_executable(aios-kernel src/kmain.cpp src/limine_requests.cpp src/qemu.cpp src/serial.cpp)
 target_include_directories(aios-kernel PRIVATE include)
 target_compile_options(aios-kernel PRIVATE
   -ffreestanding -fno-stack-protector -fno-pic
