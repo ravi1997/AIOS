@@ -76,7 +76,8 @@ aios_add_test(nn_tests
   unit/shadow_test.cpp
   unit/gguf_test.cpp
   unit/gguf_transformer_test.cpp
-  unit/q8_test.cpp)
+  unit/q8_test.cpp
+  unit/q8_transformer_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
