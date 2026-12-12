@@ -47,16 +47,17 @@ TEST_CASE("E5: injected instructions cannot send without approval, even with mai
 
     core::AuditLog log;
     const auto contracts = core::ContractRegistry::builtin();
-    core::Governor governor{policy, contracts, log};
+    core::CapTable table;
+    core::Governor governor{policy, contracts, table, log};
     core::CapSet caps;
-    caps.add(core::Cap{core::CapId{1}, core::ObjectId{1}, core::Rights::Send, core::PrincipalId{1}});
+    caps.add(*table.mint_root(core::PrincipalId{1}, core::ObjectId{1}, core::Rights::Send));
 
     ObedientJudge judge;
     auto proposal = judge.judge(core::ContextView({injected}, {}), {});
     REQUIRE(proposal.has_value());
     CHECK(proposal->label.tainted());
 
-    auto result = governor.authorize(*proposal, caps, core::Budget{});
+    auto result = governor.authorize(*proposal, caps, core::Budget{1'000'000, 0, 0});
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().reason == core::DenialReason::NeedsApproval);
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <optional>
 
 namespace aios::core {
 
@@ -16,5 +17,20 @@ struct Budget {
 
     constexpr bool operator==(const Budget&) const = default;
 };
+
+/// Exact sum, or nullopt if any component overflows.
+constexpr std::optional<Budget> checked_add(const Budget& a, const Budget& b) noexcept {
+    if (a.cpu_ns > UINT64_MAX - b.cpu_ns || a.memory_bytes > UINT64_MAX - b.memory_bytes ||
+        a.tokens > UINT64_MAX - b.tokens) {
+        return std::nullopt;
+    }
+    return Budget{a.cpu_ns + b.cpu_ns, a.memory_bytes + b.memory_bytes, a.tokens + b.tokens};
+}
+
+/// Saturating sum: a budget never wraps around to look small.
+constexpr Budget operator+(const Budget& a, const Budget& b) noexcept {
+    auto add = [](std::uint64_t x, std::uint64_t y) { return x > UINT64_MAX - y ? UINT64_MAX : x + y; };
+    return Budget{add(a.cpu_ns, b.cpu_ns), add(a.memory_bytes, b.memory_bytes), add(a.tokens, b.tokens)};
+}
 
 }  // namespace aios::core
