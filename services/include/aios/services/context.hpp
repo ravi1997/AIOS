@@ -17,10 +17,8 @@
 
 namespace aios::services {
 
-struct GoalTag;
+using core::GoalId;
 struct ViewTag;
-/// TODO(roadmap M4.2): move GoalId into core with the Goal state machine.
-using GoalId = core::Id<GoalTag>;
 using ViewId = core::Id<ViewTag>;
 
 /// What a Judgment's working set should contain.
