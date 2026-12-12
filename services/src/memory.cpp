@@ -202,6 +202,38 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     return out;
 }
 
+std::expected<std::vector<Claim>, MemoryError> MemoryService::recall_by_meaning(const core::CapSet& caps,
+                                                                                ObjectId space,
+                                                                                const Embedder& embedder,
+                                                                                std::string_view text, std::size_t k,
+                                                                                Instant now) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const Embedding q = embedder.embed(text);
+    std::vector<std::pair<float, const Claim*>> scored;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
+            scored.emplace_back(cosine(q, embedder.embed(claim_text(r.claim))), &r.claim);
+        }
+    }
+    // Most similar first, then lowest id: a total, deterministic order.
+    std::ranges::sort(scored, [](const auto& a, const auto& b) {
+        return std::pair{b.first, a.second->id} < std::pair{a.first, b.second->id};
+    });
+    std::vector<Claim> out;
+    for (const auto& [score, claim] : scored) {
+        if (out.size() == k) {
+            break;
+        }
+        out.push_back(*claim);
+    }
+    return out;
+}
+
 std::expected<Claim, MemoryError> MemoryService::read_own(const core::CapSet& caps, ObjectId space, ClaimId id) const {
     if (!owner_of_space_.contains(space)) {
         return fail(Code::UnknownSpace);
