@@ -5,6 +5,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -91,6 +92,12 @@ public:
     /// knowledge.query: Claims in `scope` matching `pattern` as believed at `t`.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> query(const core::CapSet& caps, ObjectId scope,
                                                                           const Pattern& pattern, AsOf t) const;
+
+    /// knowledge.query, conjunctive: the subjects in `scope` that have, as believed at `t`, a Claim
+    /// matching each of `patterns` (a pattern's own subject, if set, still applies). Ascending ids.
+    /// No patterns match nothing. TODO(roadmap M2.2): variables joined across subject and object.
+    [[nodiscard]] std::expected<std::vector<ObjectId>, KnowledgeError> subjects_matching(
+        const core::CapSet& caps, ObjectId scope, std::span<const Pattern> patterns, AsOf t) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
