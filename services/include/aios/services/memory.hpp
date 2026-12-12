@@ -27,6 +27,7 @@ struct MemoryError {
         UnknownSpace,
         UnknownRecord,
         DuplicateId,
+        AuditUnavailable,  ///< The tombstone could not be written, so nothing was erased.
     };
     Code code{Code::NotAuthorized};
 };
@@ -42,8 +43,9 @@ struct MemoryError {
 /// to the audit log with the content hash, the owner and the time, never the content. That keeps
 /// both decisions of 12 Dec: the user controls what is remembered, and audit stays complete.
 ///
-/// TODO(roadmap M1.3): content_hash is FNV-1a until the in-house SHA-256 lands; a short
-/// content could then also be guessed from its hash, so tombstones need a per-record salt.
+/// Erasure fails closed: if the tombstone cannot be written, the record stays.
+/// TODO(roadmap M2.3): a short content can be guessed from its hash, so tombstones need a
+/// per-record salt that is itself erased with the content.
 class MemoryService {
 public:
     explicit MemoryService(core::AuditLog& audit) : audit_(&audit) {}
@@ -53,7 +55,11 @@ public:
 
     [[nodiscard]] static std::string payload_for(ClaimId id);
     [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with);
-    [[nodiscard]] static std::uint64_t content_hash(const Claim& claim);
+    /// SHA-256 over a fixed encoding of the record's content (what the tombstone keeps).
+    [[nodiscard]] static core::Digest content_hash(const Claim& claim);
+
+    /// Actor recorded on tombstones written by retention expiry rather than by a principal.
+    static constexpr PrincipalId kRetentionActor{0};
 
     /// Creates the memory space `space` owned by `owner`. False if either already has one.
     /// TODO(roadmap M1.6): spaces are created at principal creation, under the boot root.
@@ -72,7 +78,7 @@ public:
                                                                         const Pattern& pattern, Instant now) const;
 
     /// memory.forget: erases one record and writes its tombstone.
-    std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id, Instant now);
+    std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id);
 
     /// memory.share / memory.unshare: one record, one principal.
     std::expected<void, MemoryError> share(const core::Authorized<core::StepSpec>& auth, ClaimId id, PrincipalId with);
@@ -97,7 +103,8 @@ private:
     std::expected<Record*, MemoryError> authorized_record(const core::Authorized<core::StepSpec>& auth,
                                                           const char* contract, ClaimId id, const std::string& payload,
                                                           core::Rights need);
-    void erase(std::map<ClaimId, Record>::iterator it, const std::string& reason, Instant now);
+    /// Writes the tombstone, then erases. False (and nothing erased) if the audit write fails.
+    bool erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step);
 
     core::AuditLog* audit_;
     std::map<ObjectId, PrincipalId> owner_of_space_;
