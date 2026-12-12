@@ -13,6 +13,7 @@
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/pci/pci.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
@@ -256,9 +257,70 @@ struct FirmwareEnv {
     }
 };
 
+namespace acpi = aios::kernel::acpi;
+
+/// ECAM configuration space through uncached MMIO mappings.
+struct EcamEnv {
+    [[nodiscard]] const volatile std::uint32_t* config(std::uint64_t phys) const noexcept {
+        auto mapped = aios::kernel::mm::map_mmio(aios::kernel::mm::PhysAddr{phys});
+        return mapped ? static_cast<const volatile std::uint32_t*>(*mapped) : nullptr;
+    }
+};
+
+void write_hex_digits(std::uint64_t value, int digits) noexcept {
+    constexpr const char* kDigits = "0123456789abcdef";
+    char buf[17] = {};
+    for (int i = 0; i < digits; ++i) {
+        buf[i] = kDigits[(value >> (4 * (digits - 1 - i))) & 0xFU];
+    }
+    aios::kernel::serial::write(buf);
+}
+
+/// Lists the PCI functions that ECAM shows. False when ACPI has an unreadable MCFG.
+bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
+    namespace pci = aios::kernel::pci;
+    namespace serial = aios::kernel::serial;
+    auto mcfg = pci::read_mcfg(tables);
+    if (!mcfg) {
+        if (mcfg.error() == acpi::AcpiError::NotFound) {
+            serial::write("AIOS kernel: no PCI Express configuration space (no MCFG)\n");
+            return true;
+        }
+        serial::write("AIOS kernel: MCFG unreadable\n");
+        return false;
+    }
+    EcamEnv env;
+    const pci::DeviceList list = pci::enumerate(env, *mcfg);
+    for (std::size_t i = 0; i < list.count; ++i) {
+        const pci::Device& d = list.devices[i];
+        serial::write("AIOS kernel: PCI ");
+        write_hex_digits(d.segment, 4);
+        serial::write(":");
+        write_hex_digits(d.bus, 2);
+        serial::write(":");
+        write_hex_digits(d.device, 2);
+        serial::write(".");
+        write_hex_digits(d.function, 1);
+        serial::write(" ");
+        write_hex_digits(d.vendor, 4);
+        serial::write(":");
+        write_hex_digits(d.device_id, 4);
+        serial::write(" class ");
+        write_hex_digits(d.class_code, 2);
+        serial::write(".");
+        write_hex_digits(d.subclass, 2);
+        serial::write(".");
+        write_hex_digits(d.prog_if, 2);
+        serial::write("\n");
+    }
+    serial::write("AIOS kernel: PCI: ");
+    serial::write_dec(list.count + list.dropped);
+    serial::write(" functions\n");
+    return true;
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
-    namespace acpi = aios::kernel::acpi;
     namespace serial = aios::kernel::serial;
     if (info.rsdp_phys == 0) {
         serial::write("AIOS kernel: no ACPI tables\n");
@@ -284,7 +346,7 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write(", local APIC at ");
     serial::write_hex(madt->lapic_address);
     serial::write("\n");
-    return true;
+    return report_pci(*tables);
 }
 
 // Releases the application processors and waits up to a second (in timer ticks) for each to report.
@@ -416,7 +478,7 @@ extern "C" [[noreturn]] void kmain() {
 
     namespace lapic = aios::kernel::arch::lapic;
     constexpr std::uint32_t kTickHz = 1000;
-    if (!lapic::start_timer(kTickHz)) {
+    if (lapic::start_timer(0) || !lapic::start_timer(kTickHz)) {  // a zero rate must be refused
         serial::write("AIOS kernel: LAPIC timer setup failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
