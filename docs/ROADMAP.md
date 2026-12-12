@@ -59,7 +59,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M1.5c1 Fixed-size, inline `ContractId` (refused, never truncated, when too long), so audit records and Effects carry it without the heap
   - [ ] M1.5c2 Inline, fixed-capacity `StepSpec` (name, effects, payload digests), so authorising a Step or a Plan allocates nothing
     - [x] M1.5c2a Inline, fixed-size `StepName` (refused, never truncated, when too long; the rule planner refuses an over-long verb)
-    - [ ] M1.5c2b Inline, fixed-size effect payload (refused when too long), so an `Effect` is trivially copyable
+    - [ ] M1.5c2b Fixed-size effect payload: an Effect carries a `ContentRef` (SHA-256 and size), the content lives in a `ContentStore`, so an `Effect` is trivially copyable and object size is not capped (decision in docs/phase-zero.md)
+      - [x] M1.5c2b1 `ContentRef` and a content-addressed, deduplicated `ContentStore` (core)
+      - [ ] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
+      - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
     - [ ] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
 - [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
@@ -94,11 +97,16 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.19a Memory inferences cite their episodes: memory.record refuses a model-inferred Claim unless it cites live records of the space's own owner, and stores it with their joined label plus untrusted
 - [x] M2.19b Memory consolidation: an L0 Judge proposes a preference from repeated episodes in an assembled view; it is recorded only through a Governor-checked memory.record that cites the episodes
 - [ ] M2.20 Durable services: Knowledge and Memory snapshot to the object store and reload bit-for-bit (with M3.6 encoding), forgotten content never written
-- [ ] M2.21 Single-use writes: every Knowledge and Memory write calls `Governor::consume` after revalidating, so a copied `Authorized` cannot commit twice
+- [x] M2.21 Single-use writes: each effect of an `Authorized` Step commits at most once in Knowledge and Memory (per-effect ledger keyed by audit id, so a multi-effect Step still applies each effect), so a copied `Authorized` cannot commit twice
 - [ ] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
 - [x] M2.23 Knowledge path queries: objects reachable through a chain of predicates (Claim objects that are `@<id>` references) in a scope, as of a time
-- [ ] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
+- [x] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
 - [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
+- [ ] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
+- [ ] M2.27 Single-valued predicates are declared per scope under a capability on the scope (a schema Claim), not host-wide
+- [ ] M2.28 Context along a path: a ContextQuery can name a start object and predicate path; the view holds the Claims on that path (M2.23) within budget
+- [ ] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
+- [ ] M2.30 Consolidation sweeps every open memory space, each with the capabilities its own owner delegated
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -186,8 +194,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
   - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
   - [x] M6.16d Run-queues per CPU: every thread has a home CPU and only that CPU picks it; a thread moves only while not ready (hosted-tested)
-  - [ ] M6.16e Domains run on application processors: per-CPU current thread and scheduler context, a kernel lock around shared kernel state
-  - [ ] M6.16f IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
+  - [x] M6.16e Per-CPU kernel state: each CPU keeps its own current thread, scheduler context and preemption flag; the kernel schedules through the per-CPU run queues (all domains still on the boot CPU)
+  - [ ] M6.16f Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state, per-CPU kernel stacks in the TSS
+  - [ ] M6.16g IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
 
 ## M7. System services on the kernel (System Services, HAL)
 

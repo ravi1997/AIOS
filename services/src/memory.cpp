@@ -248,6 +248,9 @@ std::expected<const core::Effect*, MemoryError> MemoryService::authorized(const 
     if (!governor_->revalidate(auth)) {
         return fail(Code::MissingCapability);
     }
+    if (!applied_.mark(auth, e)) {
+        return fail(Code::AlreadyApplied);
+    }
     return e;
 }
 

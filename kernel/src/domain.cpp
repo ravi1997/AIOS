@@ -10,8 +10,9 @@
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
 #include "aios/kernel/ipc/ipc.hpp"
-#include "aios/kernel/sched/sched.hpp"
+#include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
+#include "aios/kernel/smp/per_cpu.hpp"
 #include "aios/kernel/syscall.hpp"
 
 namespace aios::kernel {
@@ -43,8 +44,16 @@ struct SchedContext {
     bool used = false;
 };
 
+/// What each processor is doing: the thread it runs and the context its scheduler loop waits in.
+struct CpuState {
+    arch::KernelContext scheduler;
+    ipc::ThreadId current = ipc::kNoThread;
+    bool preempting = false;  // set by the timer, acted on as the interrupt returns
+};
+
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
-sched::Scheduler<kMaxThreads> g_sched;
+sched::CpuSchedulers<kMaxThreads, arch::kMaxCpus> g_sched;
+smp::PerCpu<CpuState, arch::kMaxCpus> g_cpus;
 
 /// Routes the IPC engine's wake-ups and blocks into the scheduler.
 struct SchedulerReadyQueue {
@@ -58,26 +67,36 @@ Thread g_threads[kMaxThreads];
 alignas(16) std::uint8_t g_stacks[kMaxThreads][kKernelStack];
 ipc::Ipc<kMaxThreads, kMaxEndpoints, SchedulerReadyQueue> g_ipc;
 SchedContext g_sched_contexts[kMaxSchedContexts];
-arch::KernelContext g_scheduler;
-ipc::ThreadId g_current = ipc::kNoThread;
-bool g_preempting = false;
 std::uint64_t g_deadline = UINT64_MAX;  // run_until_idle's deadline, also enforced from the timer
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
+/// The calling processor's state. TODO(roadmap M6.16f): reach it without CPUID once domains run
+/// on application processors and this is on every kernel entry.
+CpuState& this_cpu() noexcept {
+    return g_cpus.at(arch::smp::current_cpu());
+}
+
+/// The calling processor's index for the run queues (0 before processors are numbered).
+sched::CpuId this_cpu_index() noexcept {
+    const std::uint32_t cpu = arch::smp::current_cpu();
+    return cpu == smp::kNotStarted ? 0 : cpu;
+}
+
 /// Timer tick: charge the running ring-3 thread and decide whether it must give up the CPU.
 void on_tick(arch::InterruptFrame& frame) noexcept {
-    if (g_current == ipc::kNoThread || (frame.cs & 3U) != 3U) {
+    CpuState& cpu = this_cpu();
+    if (cpu.current == ipc::kNoThread || (frame.cs & 3U) != 3U) {
         return;  // idle or in the kernel: kernel paths never get preempted
     }
     const std::uint64_t now = arch::lapic::ticks();
-    g_sched.charge(g_current, 1, now);
-    if (now >= g_deadline || g_sched.should_preempt(g_current, now)) {
-        g_preempting = true;
+    g_sched.charge(cpu.current, 1, now);
+    if (now >= g_deadline || g_sched.should_preempt(this_cpu_index(), cpu.current, now)) {
+        cpu.preempting = true;
     }
 }
 
 Thread& current() noexcept {
-    return g_threads[g_current];
+    return g_threads[this_cpu().current];
 }
 
 std::uint64_t stack_top(ipc::ThreadId t) noexcept {
@@ -86,15 +105,15 @@ std::uint64_t stack_top(ipc::ThreadId t) noexcept {
 
 /// Gives the CPU back to the scheduler. Returns when this thread is picked again.
 void yield_to_scheduler() noexcept {
-    arch::switch_context(current().context, g_scheduler);
+    arch::switch_context(current().context, this_cpu().scheduler);
 }
 
 /// Ends the current thread for good: it is never switched back to.
 [[noreturn]] void finish_current(DomainExit how) noexcept {
     current().exit = how;
-    g_ipc.exit(g_current);
+    g_ipc.exit(this_cpu().current);
     arch::KernelContext discarded;
-    arch::switch_context(discarded, g_scheduler);
+    arch::switch_context(discarded, this_cpu().scheduler);
     __builtin_unreachable();
 }
 
@@ -248,10 +267,11 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
     if (*outcome == ipc::Outcome::Blocked) {
         yield_to_scheduler();
     }
-    if (const auto r = g_ipc.result(g_current); r != ipc::IpcError::None) {
+    if (const auto r = g_ipc.result(this_cpu().current); r != ipc::IpcError::None) {
         return to_sys(r);
     }
-    if (out != 0 && !mm::copy_to_user(current().domain.memory, out, &g_ipc.inbox(g_current), sizeof(ipc::Message))) {
+    if (out != 0 &&
+        !mm::copy_to_user(current().domain.memory, out, &g_ipc.inbox(this_cpu().current), sizeof(ipc::Message))) {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
     }
@@ -262,7 +282,7 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
     using sys::Number;
     if (nr == Number::Reply) {
         auto m = message_from_user(a0);
-        return m ? to_sys(g_ipc.reply(g_current, *m).error_or(ipc::IpcError::None)) : m.error();
+        return m ? to_sys(g_ipc.reply(this_cpu().current, *m).error_or(ipc::IpcError::None)) : m.error();
     }
     const bool receive = nr == Number::Recv;
     auto ep = capability(a0, cap::KObjectType::Endpoint, receive ? cap::KRights::Receive : cap::KRights::Send,
@@ -280,16 +300,16 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
         return sys::SysError::BadUserPointer;
     }
     if (receive) {
-        return finish_ipc(g_ipc.recv(g_current, id), a1);
+        return finish_ipc(g_ipc.recv(this_cpu().current, id), a1);
     }
     auto m = message_from_user(a1);
     if (!m) {
         return m.error();
     }
     if (nr == Number::Send) {
-        return finish_ipc(g_ipc.send(g_current, id, *m), 0);
+        return finish_ipc(g_ipc.send(this_cpu().current, id, *m), 0);
     }
-    return finish_ipc(g_ipc.call(g_current, id, *m), a2);
+    return finish_ipc(g_ipc.call(this_cpu().current, id, *m), a2);
 }
 
 }  // namespace
@@ -378,8 +398,8 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
         return false;
     }
     const SchedContext& params = g_sched_contexts[sc->object.id];
-    g_sched.configure(t, params.priority, params.budget, arch::lapic::ticks());
-    if (!g_ipc.start(t)) {
+    // TODO(roadmap M6.16f): let the creator choose the CPU; every domain runs on the boot CPU for now.
+    if (!g_sched.configure(t, 0, params.priority, params.budget, arch::lapic::ticks()) || !g_ipc.start(t)) {
         return false;
     }
     g_threads[t] = Thread{
@@ -399,7 +419,7 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
     arch::lapic::set_tick_hook(on_tick);
     g_deadline = deadline;
     while (arch::lapic::ticks() < deadline) {
-        const ipc::ThreadId t = g_sched.pick(arch::lapic::ticks());
+        const ipc::ThreadId t = g_sched.pick(this_cpu_index(), arch::lapic::ticks());
         if (t == ipc::kNoThread) {
             bool waiting_for_budget = false;
             for (ipc::ThreadId i = 0; i < kMaxThreads; ++i) {
@@ -411,14 +431,14 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             asm volatile("sti; hlt; cli" ::: "memory");  // idle until a period starts again
             continue;
         }
-        g_current = t;
+        this_cpu().current = t;
         mm::activate(current().domain.memory);
         arch::set_syscall_stack(stack_top(t));
         arch::set_ring0_stack(stack_top(t));
-        arch::switch_context(g_scheduler, current().context);
+        arch::switch_context(this_cpu().scheduler, current().context);
         arch::disable_interrupts();
     }
-    g_current = ipc::kNoThread;
+    this_cpu().current = ipc::kNoThread;
     g_deadline = UINT64_MAX;
     mm::activate_kernel();
     // At the deadline every live thread stops, blocked ones too; otherwise only runnable ones are
@@ -475,12 +495,13 @@ DomainExit exit_of(std::uint32_t id) noexcept {
 }
 
 arch::InterruptFrame* frame_to_resume(arch::InterruptFrame* frame) noexcept {
-    if (!g_preempting) {
+    const CpuState& cpu = this_cpu();
+    if (!cpu.preempting) {
         return frame;
     }
     // Move the frame from the IST stack to the thread's own kernel stack, which is empty while the
     // thread is in ring 3, so the thread can be switched away from and resumed later.
-    auto* copy = reinterpret_cast<arch::InterruptFrame*>(stack_top(g_current) - sizeof(arch::InterruptFrame));
+    auto* copy = reinterpret_cast<arch::InterruptFrame*>(stack_top(cpu.current) - sizeof(arch::InterruptFrame));
     *copy = *frame;
     return copy;
 }
@@ -499,8 +520,9 @@ void kill_current_domain(std::uint64_t vector) noexcept {
 /// Runs on the stack of the frame about to be resumed. A preempted thread yields here and later
 /// returns through this function to its saved frame.
 extern "C" void aios_interrupt_exit() noexcept {
-    if (aios::kernel::g_preempting && aios::kernel::arch::smp::on_boot_cpu()) {
-        aios::kernel::g_preempting = false;
+    auto& cpu = aios::kernel::this_cpu();
+    if (cpu.preempting) {
+        cpu.preempting = false;
         aios::kernel::yield_to_scheduler();
     }
 }

@@ -16,6 +16,7 @@
 #include "aios/core/claim.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/service_contract.hpp"
+#include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
 
 namespace aios::services {
@@ -32,6 +33,7 @@ struct MemoryError {
         AuditUnavailable,  ///< The tombstone could not be written, so nothing was erased.
         UncitedInference,  ///< A model inference must cite the episodes it was drawn from.
         UnknownEvidence,   ///< A cited record is not a live record of this space's own owner.
+        AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
     };
     Code code{Code::NotAuthorized};
 };
@@ -178,6 +180,7 @@ private:
     std::uint64_t salts_issued_{0};
     std::map<ObjectId, PrincipalId> owner_of_space_;
     std::map<ClaimId, Record> records_;
+    AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
     std::map<std::string, Instant, std::less<>> retention_;
 };
