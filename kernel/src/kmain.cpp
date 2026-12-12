@@ -443,7 +443,30 @@ bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write(" of ");
     serial::write_dec(report.listed == 0 ? 1 : report.listed);
     serial::write(" CPUs online\n");
-    return online == expected;
+    if (online != expected) {
+        return false;
+    }
+
+    // Every processor adds to one plain counter under a shared ticket lock; a lost update shows.
+    smp::start_lock_check();
+    const std::uint64_t lock_deadline = lapic::ticks() + 1000;
+    aios::kernel::arch::enable_interrupts();
+    while (smp::lock_check_finished() < report.started && lapic::ticks() < lock_deadline) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    const std::uint64_t total = smp::lock_check_total();
+    if (smp::lock_check_finished() != report.started || total != std::uint64_t{online} * smp::kLockRounds ||
+        !smp::every_cpu_knew_its_index()) {
+        serial::write("AIOS kernel: SMP: ticket lock check failed\n");
+        return false;
+    }
+    serial::write("AIOS kernel: SMP: ticket lock exact across ");
+    serial::write_dec(online);
+    serial::write(" CPUs (");
+    serial::write_dec(total);
+    serial::write(" increments)\n");
+    return true;
 }
 
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
