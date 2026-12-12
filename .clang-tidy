@@ -28,5 +28,5 @@ Checks: >
   -cert-dcl58-cpp,
   -clang-analyzer-optin.core.EnumCastOutOfRange
 WarningsAsErrors: '*'
-HeaderFilterRegex: '(core|sim|kernel)/include/aios/.*'
+HeaderFilterRegex: '(core|sim|kernel|services)/include/aios/.*'
 FormatStyle: file
