@@ -36,13 +36,14 @@ public:
 
 private:
     friend class Governor;
-    Authorized(T value, const CapSet& caps, AuditId audit, PrincipalId actor)
-        : value_(std::move(value)), caps_(caps), audit_(audit), actor_(actor) {}
+    Authorized(T value, const CapSet& caps, AuditId audit, PrincipalId actor, std::uint64_t issuer)
+        : value_(std::move(value)), caps_(caps), audit_(audit), actor_(actor), issuer_(issuer) {}
 
     T value_;
     CapSet caps_;
     AuditId audit_;
     PrincipalId actor_;
+    std::uint64_t issuer_;  ///< the minting Governor's instance id; only it can consume this
 };
 
 /// A user's standing permission for one contract over an exact set of argument values,
@@ -99,7 +100,13 @@ struct Denial {
 class Governor {
 public:
     Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
-        : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log) {}
+        : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log), instance_(next_instance()) {}
+    // One Governor per audit log: a copy would carry its own record of consumed authorisations.
+    Governor(const Governor&) = delete;
+    Governor& operator=(const Governor&) = delete;
+    Governor(Governor&&) = delete;
+    Governor& operator=(Governor&&) = delete;
+    ~Governor() = default;
 
     /// The approved Step is copied into `Authorized`, never moved: a moved vector would keep
     /// the proposer's references to its effects alive, letting it swap a payload after approval.
@@ -120,7 +127,16 @@ public:
     /// Rechecks rule 1 just before an authorised Step commits: every effect must still be
     /// covered by a live capability, so revoking one after authorisation stops the commit.
     /// A failed recheck is a decision, audited as Aborted. Returns true when the Step may commit.
+    /// Once the audit log is exhausted only Steps made of reads may commit (fail closed).
     [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
+
+    /// Marks an authorised Step as used. Returns false if it was already consumed, or if another
+    /// Governor minted it (even one sharing this audit log), so one authorisation commits at most
+    /// once whichever component holds it. Call it after
+    /// revalidate() and before the first change; it may throw std::bad_alloc, changing nothing.
+    /// The seen-set grows by one AuditId per committed authorisation. It is not on the allocation-free
+    /// authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
+    [[nodiscard]] bool consume(const Authorized<StepSpec>& authorized);
 
 private:
     [[nodiscard]] PrincipalId actor_of(const CapSet& delegated) const;
@@ -137,6 +153,10 @@ private:
     const ContractRegistry* contracts_;
     const CapTable* caps_;
     AuditLog* log_;
+    [[nodiscard]] static std::uint64_t next_instance() noexcept;
+
+    std::uint64_t instance_;
+    std::vector<AuditId> consumed_;  ///< authorisations already committed, append-only
 };
 
 }  // namespace aios::core
