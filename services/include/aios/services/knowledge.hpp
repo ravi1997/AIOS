@@ -15,6 +15,7 @@
 #include "aios/core/effect.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/service_contract.hpp"
+#include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
 #include "aios/services/vector_index.hpp"
 
@@ -27,11 +28,12 @@ struct KnowledgeError {
         ModelInferredRejected,  ///< knowledge.assert never accepts a model inference.
         LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
         UnknownClaim,
-        LogRejected,    ///< The Claim log refused the append; see `log`.
-        NoEmbedder,     ///< Semantic query on a service built without an Embedder.
-        Contradiction,  ///< A current Claim in the scope gives a single-valued predicate another value.
-        ScopeExists,    ///< create_scope named a scope that was already created or already holds Claims.
-        CapTableFull,   ///< create_scope found no room to mint the scope's root capability.
+        LogRejected,     ///< The Claim log refused the append; see `log`.
+        NoEmbedder,      ///< Semantic query on a service built without an Embedder.
+        Contradiction,   ///< A current Claim in the scope gives a single-valued predicate another value.
+        ScopeExists,     ///< create_scope named a scope that was already created or already holds Claims.
+        CapTableFull,    ///< create_scope found no room to mint the scope's root capability.
+        AlreadyApplied,  ///< This effect of this authorisation was already applied (M2.21).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -161,7 +163,8 @@ private:
     ClaimLog log_;
     std::map<ClaimId, ObjectId> scope_of_;
     std::set<std::string, std::less<>> single_valued_;
-    std::map<ObjectId, ObjectId> parent_of_;  ///< Created scopes and the object each was created under.
+    std::map<ObjectId, ObjectId> parent_of_;
+    AppliedEffects applied_;  ///< Created scopes and the object each was created under.
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
     mutable std::optional<VectorIndex> index_;
     mutable bool index_stale_{false};
