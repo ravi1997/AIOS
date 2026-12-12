@@ -41,7 +41,8 @@ aios_add_test(unit_tests
   unit/shell_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
-  unit/agent_test.cpp)
+  unit/agent_test.cpp
+  unit/agent_run_test.cpp)
 
 # Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
 aios_add_test(nn_tests
