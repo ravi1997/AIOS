@@ -58,6 +58,17 @@ TEST_CASE("governor allows a covered, reversible, trusted step") {
     CHECK(log.entries().size() == 1);
 }
 
+TEST_CASE("an authorised Step is a private copy the proposer can no longer change") {
+    AuditLog log;
+    Governor gov{Policy{}, kContracts, test_table(), log};
+    auto proposal = propose(Operation::Write, Reversibility::Reversible);
+    Effect& kept = proposal.value.effects.front();  // a reference the proposer holds on to
+    auto result = gov.authorize(std::move(proposal), caps(Rights::Write), kPlenty);
+    REQUIRE(result.has_value());
+    kept.payload = "swapped after approval";  // NOLINT(bugprone-use-after-move): the attack under test
+    CHECK(result->value().effects.front().payload == "payload");
+}
+
 TEST_CASE("governor denies an effect without a capability") {
     AuditLog log;
     Governor gov{Policy{}, kContracts, test_table(), log};

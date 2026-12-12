@@ -5,6 +5,7 @@
 
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/mm/frame_allocator.hpp"
+#include "aios/kernel/mm/page_mapper.hpp"
 
 namespace aios::kernel::mm {
 
@@ -24,6 +25,32 @@ FrameAllocator& frames() noexcept;
 /// Maps one 4 KiB page of device registers at HHDM + `phys`, uncached, and returns its address.
 /// Mapping the same page again returns the existing mapping. Valid after init().
 std::expected<void*, MmError> map_mmio(PhysAddr phys) noexcept;
+
+/// A user address space: private lower half, kernel upper half shared with every other space.
+struct AddressSpace {
+    PhysAddr root;
+};
+
+/// The highest user address plus one (the lower canonical half).
+inline constexpr std::uint64_t kUserTop = 0x0000800000000000;
+
+std::expected<AddressSpace, MmError> new_user_space() noexcept;
+
+/// Allocates a zeroed frame, copies `contents` (at most one page) into it and maps it at the
+/// page-aligned user address `virt` with `flags` plus User.
+std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t virt, PageFlags flags,
+                                           const void* contents, std::uint64_t size) noexcept;
+
+/// Copies `size` bytes from user address `virt` into `out` after checking that every byte is
+/// mapped user-readable. Reads through the HHDM, so it works with SMAP on.
+std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t virt, void* out,
+                                            std::uint64_t size) noexcept;
+
+/// Loads `space`'s tables into CR3.
+void activate(AddressSpace space) noexcept;
+
+/// Loads the kernel's own tables into CR3.
+void activate_kernel() noexcept;
 
 /// Turns a physical address into a pointer through the HHDM. Valid after init().
 void* phys_to_virt(PhysAddr p) noexcept;
