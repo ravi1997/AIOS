@@ -4,6 +4,7 @@ add_library(aios_sim
   src/executor.cpp
   src/names.cpp
   src/agent.cpp
+  src/object_finder.cpp
   src/budget_broker.cpp
   src/retention_sweeper.cpp)
 add_library(aios::sim ALIAS aios_sim)
