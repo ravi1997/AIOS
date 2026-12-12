@@ -8,6 +8,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/core/capability.hpp"
+#include "aios/core/governor.hpp"
 
 namespace {
 std::atomic<std::size_t> g_allocations{0};
@@ -45,5 +46,82 @@ TEST_CASE("building and querying a CapSet never allocates") {
     CHECK(g_allocations.load() == before);
 }
 
-// TODO(roadmap M1.5b): extend to Governor::authorize once audit records and denials stop
-// using std::string and std::vector.
+namespace {
+
+constexpr ObjectId kDoc{1};
+constexpr PrincipalId kUser{1};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+
+// Built before counting starts: the Step and its Proposal are the caller's, not the Governor's.
+// Contract ids stay within the small-string buffer. TODO(roadmap M1.5c): fixed-size ContractId.
+Proposal<StepSpec> propose(Operation op, const char* contract) {
+    StepSpec spec{StepId{1},
+                  "step",
+                  {Effect{op, kDoc, "payload", Reversibility::Reversible, kTrusted, contract}},
+                  Budget{10, 0, 0}};
+    return Proposal<StepSpec>{std::move(spec), {}, {}, kTrusted, {}, JudgeId{1}};
+}
+
+struct Fixture {
+    ContractRegistry contracts = ContractRegistry::builtin();
+    CapTable table;
+    AuditLog log;
+    Governor gov{Policy{}, contracts, table, log};
+    CapSet caps;
+
+    explicit Fixture(Rights r) {
+        log.reserve(64);
+        caps.add(*table.mint_root(kUser, kDoc, r));
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a denial allocates nothing and is still audited") {
+    Fixture f{Rights::Read};
+    auto proposal = propose(Operation::Write, "object.write");
+    const auto before = g_allocations.load();
+    const auto result = f.gov.authorize(std::move(proposal), f.caps, kPlenty);
+    const auto after = g_allocations.load();
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().reason == DenialReason::MissingCapability);
+    CHECK(f.log.entries().size() == 1);
+    CHECK(after == before);
+}
+
+TEST_CASE("an unknown contract is denied without allocating") {
+    Fixture f{Rights::Write};
+    auto proposal = propose(Operation::Write, "no.such.op");
+    const auto before = g_allocations.load();
+    const auto result = f.gov.authorize(std::move(proposal), f.caps, kPlenty);
+    const auto after = g_allocations.load();
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().reason == DenialReason::UnknownContract);
+    CHECK(result.error().detail.view() == "unknown contract 'no.such.op'");
+    CHECK(after == before);
+}
+
+TEST_CASE("authorising a moved Proposal allocates nothing") {
+    Fixture f{Rights::Write};
+    auto proposal = propose(Operation::Write, "object.write");
+    const auto before = g_allocations.load();
+    const auto result = f.gov.authorize(std::move(proposal), f.caps, kPlenty);
+    const auto after = g_allocations.load();
+    REQUIRE(result.has_value());
+    CHECK(f.log.entries().size() == 1);
+    CHECK(after == before);
+}
+
+TEST_CASE("an aborted revalidation allocates nothing and is audited") {
+    Fixture f{Rights::Write};
+    auto token = f.gov.authorize(propose(Operation::Write, "object.write"), f.caps, kPlenty);
+    REQUIRE(token.has_value());
+    f.table.revoke(f.caps.caps().front().id);
+    const auto before = g_allocations.load();
+    const bool ok = f.gov.revalidate(*token);
+    const auto after = g_allocations.load();
+    CHECK_FALSE(ok);
+    CHECK(f.log.entries().size() == 2);
+    CHECK(f.log.entries().back().verdict == Verdict::Aborted);
+    CHECK(after == before);
+}

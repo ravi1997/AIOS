@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -105,6 +106,31 @@ public:
     /// Returns the id of the last record.
     std::expected<AuditId, AuditError> append_batch(std::vector<AuditRecord> drafts);
 
+    /// Seals and appends `n` records, the i-th made by `make(i)`, as one atomic batch. Records
+    /// are built in place, so with room reserved this touches no heap.
+    template <class Make>
+    std::expected<AuditId, AuditError> append_each(std::size_t n, const Make& make) {
+        if (exhausted_ || n == 0) {
+            return std::unexpected(AuditError::Exhausted);
+        }
+        const std::size_t first = entries_.size();
+        try {
+            for (std::size_t i = 0; i < n; ++i) {
+                seal(make(i));
+            }
+        } catch (...) {
+            entries_.resize(first);
+            exhausted_ = true;
+            return std::unexpected(AuditError::Exhausted);
+        }
+        return commit(first);
+    }
+
+    /// Preallocates room for `records` in total, so appends up to that many never allocate.
+    /// Reserving only adds room; nothing already logged changes.
+    /// TODO(roadmap M1.5d): a bounded in-memory window over a sink that keeps the whole chain.
+    void reserve(std::size_t records) { entries_.reserve(records); }
+
     void set_clock(Clock clock) { clock_ = std::move(clock); }
 
     [[nodiscard]] bool exhausted() const noexcept { return exhausted_; }
@@ -117,6 +143,11 @@ public:
     [[nodiscard]] static bool verify(std::span<const AuditRecord> records);
 
 private:
+    /// Fills in seq, at, prev and self, and appends `draft` to the in-memory chain.
+    void seal(AuditRecord draft);
+    /// Writes entries from `first` on to the sink; on failure drops them and fails closed.
+    std::expected<AuditId, AuditError> commit(std::size_t first);
+
     AuditSink* sink_{nullptr};
     Clock clock_;
     std::vector<AuditRecord> entries_;

@@ -13,6 +13,7 @@
 #include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/effect.hpp"
+#include "aios/core/fixed_text.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/core/proposal.hpp"
 #include "aios/core/service_contract.hpp"
@@ -69,9 +70,13 @@ struct UserApproval {
     std::optional<GoalId> goal{};  // NOLINT(readability-redundant-member-init): keeps {step, user} warning-free
 };
 
+/// Why a decision went against the request, for people. `reason` is the data; `detail` is a
+/// bounded explanation held inline, so denying never allocates.
+using DenialDetail = FixedText<96>;
+
 struct Denial {
     DenialReason reason{DenialReason::MissingCapability};
-    std::string detail;
+    DenialDetail detail;
 };
 
 /// The single gate between proposing and acting.
@@ -85,13 +90,17 @@ struct Denial {
 /// covers them (4). Every decision is audited, one AuditRecord per effect.
 /// If the audit log is exhausted, the Governor fails closed: it denies everything except
 /// Steps made only of ReadLocal effects.
+/// TODO(roadmap M1.5c): authorising a Plan still flattens it into a heap-allocated Step.
 class Governor {
 public:
     Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
         : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log) {}
 
+    /// Taken by value: a caller that moves its Proposal in gets it back inside `Authorized`
+    /// without a copy, so authorising a Step allocates nothing when the audit log has room
+    /// reserved (M1.5b).
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
-        const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
+        Proposal<StepSpec> proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
 
     /// Static check of a whole Plan before any Step runs: the same rules over every effect it
@@ -110,7 +119,7 @@ public:
 private:
     /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step). `owners[i]`, when
     /// given, is the Step that effect i belongs to. `approver` is the user whose approval matched this decision. A
-    /// `forced` denial skips the rules but is still audited.
+    /// `forced` denial skips the rules but is still audited. Allocates nothing when the log has room reserved.
     std::expected<AuditId, Denial> decide(GoalId goal, const StepSpec& step, std::span<const StepId> owners,
                                           const Label& evidence, JudgeId judge, const CapSet& delegated,
                                           const Budget& available, std::optional<PrincipalId> approver,
