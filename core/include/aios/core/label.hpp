@@ -22,6 +22,9 @@ struct Label {
         return Label{tainted() || other.tainted() ? Integrity::Untrusted : Integrity::Trusted};
     }
 
+    /// True when this label is more tainted than `limit` allows.
+    [[nodiscard]] constexpr bool exceeds(Label limit) const noexcept { return tainted() && !limit.tainted(); }
+
     constexpr bool operator==(const Label&) const = default;
 };
 
