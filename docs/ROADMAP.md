@@ -154,7 +154,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [x] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
 - [x] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
-- [ ] M5.19 Keep weights quantised: a Q8_0 matmul kernel (integer dot products per block, fixed order) that matches dequantise-then-matmul bit for bit
+- [x] M5.19a Keep weights quantised: `Q8Matrix` in ggml Q8_0 blocks, read from GGUF as is; `q8_matmul` dequantises one row at a time and matches dequantise-then-matmul bit for bit
+- [ ] M5.19b TinyTransformer runs on Q8_0 weights (a weight-storage variant loaded from GGUF), with logits identical to the dequantised model
 - [ ] M5.20 Train TinyTransformer in-repo: backprop through attention, RMSNorm and the MLP; deterministic from a seed, gradients checked against finite differences
 - [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
 - [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
