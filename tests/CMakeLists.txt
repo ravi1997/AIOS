@@ -100,6 +100,7 @@ endif()
 aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
+  unit/knowledge_scope_test.cpp
   unit/memory_test.cpp
   unit/promotion_test.cpp
   unit/context_test.cpp
