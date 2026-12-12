@@ -51,7 +51,8 @@ struct Message {
     /// The payload as `T`, only if the tag and the length both match.
     template <class T>
     [[nodiscard]] std::optional<T> as(std::uint64_t expected_tag) const noexcept {
-        static_assert(std::is_trivially_copyable_v<T> && std::is_default_constructible_v<T>);
+        static_assert(std::is_trivially_copyable_v<T> && std::is_default_constructible_v<T> &&
+                      sizeof(T) <= kMaxPayload);
         if (tag != expected_tag || length != sizeof(T)) {
             return std::nullopt;
         }

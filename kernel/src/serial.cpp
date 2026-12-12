@@ -32,6 +32,14 @@ void write(const char* s) noexcept {
     }
 }
 
+void write(const char* s, std::size_t len) noexcept {
+    for (std::size_t i = 0; i < len; ++i) {
+        while ((inb(kCom1 + 5) & 0x20U) == 0) {
+        }
+        outb(kCom1, static_cast<std::uint8_t>(s[i]));
+    }
+}
+
 void write_hex(std::uint64_t value) noexcept {
     constexpr const char* kDigits = "0123456789abcdef";
     char buf[19] = {'0', 'x'};
