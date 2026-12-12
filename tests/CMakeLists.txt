@@ -1,0 +1,41 @@
+# Test framework: doctest. Prefer a system package (the Docker image installs doctest-dev),
+# fall back to a pinned download.
+find_package(doctest 2.4 CONFIG QUIET)
+if(NOT doctest_FOUND)
+  include(FetchContent)
+  FetchContent_Declare(doctest
+    URL https://github.com/doctest/doctest/archive/refs/tags/v2.4.11.tar.gz
+    URL_HASH SHA256=bed0a592eb3a63e0454e66e8f0ae81a568cca800a893f61cc8161c26dd9e6219
+    DOWNLOAD_EXTRACT_TIMESTAMP ON)
+  set(DOCTEST_NO_INSTALL ON CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(doctest)
+endif()
+
+add_library(aios_test_main OBJECT test_main.cpp)
+target_link_libraries(aios_test_main PUBLIC doctest::doctest)
+
+function(aios_add_test name)
+  add_executable(${name} ${ARGN} $<TARGET_OBJECTS:aios_test_main>)
+  target_link_libraries(${name} PRIVATE aios::sim doctest::doctest)
+  aios_set_warnings(${name})
+  add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+aios_add_test(unit_tests
+  unit/capability_test.cpp
+  unit/label_test.cpp
+  unit/audit_test.cpp
+  unit/governor_test.cpp
+  unit/event_queue_test.cpp
+  unit/object_store_test.cpp
+  unit/judge_test.cpp)
+
+aios_add_test(experiments
+  experiments/e1_authority_test.cpp
+  experiments/e3_replay_test.cpp
+  experiments/e4_rollback_test.cpp
+  experiments/e5_injection_test.cpp)
+set_tests_properties(experiments PROPERTIES LABELS "experiment")
+
+add_test(NAME aios_sim_demo COMMAND aios-sim)
+set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")

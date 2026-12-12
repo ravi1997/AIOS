@@ -1,0 +1,38 @@
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <string>
+#include <vector>
+
+#include "aios/core/effect.hpp"
+#include "aios/core/governor.hpp"
+#include "aios/sim/object_store.hpp"
+
+namespace aios::sim {
+
+/// Effects that leave the machine (Send, Export). A fake mailbox / network for scenarios.
+struct Outbox {
+    std::vector<core::Effect> sent;
+};
+
+enum class ExecError : std::uint8_t { EffectFailed };
+
+/// Runs an Authorized Step: local effects commit atomically, outbound effects go to the Outbox
+/// only after the local transaction commits. Accepts only Authorized<StepSpec>; a Proposal
+/// does not convert.
+class Executor {
+public:
+    Executor(ObjectStore& store, Outbox& outbox) : store_(&store), outbox_(&outbox) {}
+
+    std::expected<void, ExecError> run(const core::Authorized<core::StepSpec>& step);
+
+    [[nodiscard]] std::uint64_t effects_committed() const noexcept { return committed_; }
+
+private:
+    ObjectStore* store_;
+    Outbox* outbox_;
+    std::uint64_t committed_{0};
+};
+
+}  // namespace aios::sim
