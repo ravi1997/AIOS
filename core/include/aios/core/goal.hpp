@@ -77,7 +77,6 @@ enum class GoalEvent : std::uint8_t {
 /// One Goal's lifecycle. The only way into Authorized is a token the Governor minted, so no
 /// event, Judge or agent can authorise a Goal by itself.
 /// TODO(roadmap M4.1): every state change also becomes a Claim in the owner's Memory.
-/// TODO(roadmap M4.3): authorise a whole Plan (Authorized<Plan>) instead of one Step.
 class Goal {
 public:
     Goal(GoalId id, PrincipalId owner) noexcept : id_(id), owner_(owner) {}
