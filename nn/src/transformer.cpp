@@ -176,9 +176,7 @@ Tensor TinyTransformer::step(KvCache& cache, std::uint32_t token) const {
 
 std::vector<std::uint32_t> TinyTransformer::generate_cached(std::span<const std::uint32_t> prompt,
                                                             std::size_t n) const {
-    if (prompt.empty() || prompt.size() > config_.max_seq) {
-        throw std::invalid_argument("aios::nn::TinyTransformer: sequence length must be in [1, max_seq]");
-    }
+    check_tokens(prompt);  // same up-front rules as generate()
     std::vector<std::uint32_t> seq(prompt.begin(), prompt.end());
     KvCache cache = make_cache();
     Tensor logits(Shape{1, config_.vocab});
