@@ -54,22 +54,31 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
 - [x] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
 - [x] M1.5a Fixed-capacity `CapSet` (no heap, constexpr), counting-allocator test harness
-- [ ] M1.5b The Governor performs no heap allocation: fixed-size contract ids and denial details, records written to a preallocated ring (extend the counting-allocator test to `authorize`)
+- [x] M1.5b Denying, auditing and revalidating allocate nothing: inline `FixedText` denial details, no scratch storage in the decision path, audit records built in place in reserved room (allowing allocates only the Step's private copy)
+- [ ] M1.5c Fixed-size `ContractId` and an inline, fixed-capacity `StepSpec`, so allowing a Step and authorising a Plan allocate nothing
+- [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
+- [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
-- [ ] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
-- [ ] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
-- [ ] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
-- [ ] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
-- [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
-- [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
+- [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
+- [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
+- [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
+- [x] M2.3b Per-record tombstone salt, erased with the content, so a forgotten short content cannot be confirmed by hashing guesses; deterministic from a service secret for replay
+- [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
+- [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
+- [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
+- [x] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
+- [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
+- [x] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
+- [ ] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
 
 ## M3. Objects, transactions and events (System Services)
 
-- [ ] M3.1 Content-addressed immutable object store; object names become Claims
+- [x] M3.1a Content-addressed immutable object store: SHA-256 versions, dedup, old versions readable by digest
+- [x] M3.1b Object names become Claims: bind, rename and unbind as bitemporal `name` Claims; one name per object, one object per name
 - [ ] M3.2 Transactions over service contracts: reversible undo log, compensable inverses, outbound effects only after commit
 - [ ] M3.3 Event system: typed events from Steps become Observations, then Claims
 - [ ] M3.4 Run recorder and replayer (E3 at service level: seed, judge versions, model hashes, inputs)
@@ -78,26 +87,34 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M4. Goals and planning (Intent System)
 
-- [ ] M4.1 Intent recorded as an immutable `UserAsserted` Claim
-- [ ] M4.2 Goal state machine: Received, Planned, AwaitingApproval, Authorized, Executing, Verifying, Completed, Replanning, Paused, Cancelled, Failed (exhaustive transition tests)
-- [ ] M4.3 Plan as a DAG of StepSpecs; Governor static check of a whole plan (capabilities, worst reversibility, budget)
-- [ ] M4.4 Interruption: resume re-enters Authorized, not Executing; unacknowledged External effects are never auto-retried
-- [ ] M4.5 L0 rule planner and an "ask the user" judge
-- [ ] M4.6 E2: every simulator scenario completes or asks the user with all judges replaced by L0 stubs
+- [x] M4.1 Intent recorded as an immutable `UserAsserted` Claim
+- [x] M4.2 Goal state machine: Received, Planned, AwaitingApproval, Authorized, Executing, Verifying, Completed, Replanning, Paused, Cancelled, Failed (exhaustive transition tests)
+- [x] M4.3 Plan as a DAG of StepSpecs; Governor static check of a whole plan (capabilities, worst reversibility, budget)
+- [x] M4.4 Interruption: resume re-enters Authorized, not Executing; unacknowledged External effects are never auto-retried
+- [x] M4.5 L0 rule planner and an "ask the user" judge
+- [x] M4.6 E2: every simulator scenario completes or asks the user with all judges replaced by L0 stubs
 
 ## M5. Native numerics and intelligence (Intelligence Services: Reasoning, Model Manager, Learning, Prediction)
 
-- [ ] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
-- [ ] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
-- [ ] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
-- [ ] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
-- [ ] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
+- [x] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
+- [x] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
+- [x] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
+- [x] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
+- [x] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
 - [ ] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [ ] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
-- [ ] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
+- [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
+- [ ] M5.12 Arena allocator for tensor storage: no heap in numeric kernels, ready to build freestanding
+- [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
+- [ ] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
+- [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
+- [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
+- [ ] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
+- [ ] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
+- [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
 
 ## M6. Deterministic microkernel and HAL
 
@@ -124,13 +141,18 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)
 
-- [ ] M8.1 Agent as a protection domain holding a Goal, a Judge and attenuated capabilities; created per Goal, destroyed after
+- [x] M8.1a Agent as a protection domain: own principal, capabilities attenuated from its user's, created per Goal, all revoked on retire
+- [x] M8.1b An agent runs its Goal through the Governor with only its own capabilities and is retired when the Goal completes
+- [x] M8.1c Audit records name the agent domain as actor (each capability records its holder; the Governor's actor is that holder)
+- [ ] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
 - [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 
 ## M9. Human interaction
 
-- [ ] M9.1 (v0.1) Text shell on the serial console: state an intent, see the plan, approve, `explain` a decision
+- [x] M9.1a (v0.1) Text shell over the simulator (`aios-shell`): state an intent, see the plan, approve, `explain` a decision
+- [x] M9.1c The shell records every intent in the `IntentLog` (M4.1) and lists them with `history`
+- [ ] M9.1b (v0.1) The same shell on the kernel's serial console
 - [ ] M9.2 `explain()` over Proposals: which Claims and judges led to a decision
 - [ ] M9.3 Tunables UI: list, explain, reset, freeze every adapted value
 - [ ] M9.4 Generated, task-specific interfaces (research)
