@@ -39,7 +39,8 @@ aios_add_test(experiments
 set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
 aios_add_test(services_tests
-  unit/claim_log_test.cpp)
+  unit/claim_log_test.cpp
+  unit/knowledge_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)

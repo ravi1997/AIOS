@@ -1,0 +1,79 @@
+#pragma once
+
+#include <cstdint>
+#include <expected>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "aios/core/capability.hpp"
+#include "aios/core/claim.hpp"
+#include "aios/core/effect.hpp"
+#include "aios/core/governor.hpp"
+#include "aios/core/service_contract.hpp"
+#include "aios/services/claim_log.hpp"
+
+namespace aios::services {
+
+struct KnowledgeError {
+    enum class Code : std::uint8_t {
+        MissingCapability,      ///< The caller holds no capability with the needed rights on the scope.
+        NotAuthorized,          ///< The Authorized Step names no matching effect for this call.
+        ModelInferredRejected,  ///< knowledge.assert never accepts a model inference.
+        LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
+        UnknownClaim,
+        LogRejected,  ///< The Claim log refused the append; see `log`.
+    };
+    Code code{Code::NotAuthorized};
+    std::optional<ClaimLog::Error> log;
+};
+
+/// The Knowledge service: what the system holds true about objects and the world.
+///
+/// Claims live in scopes (an ObjectId each). Reading needs a capability with Read on the scope,
+/// so Knowledge is shared by capability. Every write needs an `Authorized<StepSpec>` from the
+/// Governor whose effects name this exact operation, scope and Claim; the service re-checks the
+/// capability and the label on top of that, so a bypassed Governor still cannot write.
+///
+/// Status rules (design doc, interface specs v0.2): assert accepts observed, derived and
+/// user_asserted Claims; a model_inferred Claim enters only through `promote`, and the promote
+/// contract marks its argument as accepting only trusted data, so promoting a model inference
+/// (always tainted) needs user approval at the Governor.
+/// TODO(roadmap M2.4): promote should take a Memory claim id and fetch it through Memory.
+/// TODO(roadmap M2.2): the "scope" right (creating and delegating scopes) is not modelled yet.
+class KnowledgeService {
+public:
+    /// Adds knowledge.query, knowledge.assert, knowledge.retract and knowledge.promote.
+    /// Returns false if any of them is already registered.
+    static bool register_contracts(core::ContractRegistry& registry);
+
+    /// The effect payload that binds an authorization to one Claim.
+    [[nodiscard]] static std::string payload_for(ClaimId id);
+
+    /// knowledge.query: Claims in `scope` matching `pattern` as believed at `t`.
+    [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> query(const core::CapSet& caps, ObjectId scope,
+                                                                          const Pattern& pattern, AsOf t) const;
+
+    /// knowledge.assert: records `claim` in the scope the authorization targets.
+    std::expected<void, KnowledgeError> assert_claim(const core::Authorized<core::StepSpec>& auth, Claim claim);
+
+    /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval.
+    std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
+                                                ClaimId retraction_id, Instant now);
+
+    /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
+    /// keeping its status and label and citing it as evidence.
+    std::expected<void, KnowledgeError> promote(const core::Authorized<core::StepSpec>& auth, const Claim& source,
+                                                ClaimId new_id, Instant now);
+
+    [[nodiscard]] const ClaimLog& log() const noexcept { return log_; }
+
+private:
+    std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
+
+    ClaimLog log_;
+    std::map<ClaimId, ObjectId> scope_of_;
+};
+
+}  // namespace aios::services
