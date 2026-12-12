@@ -77,7 +77,6 @@ enum class GoalEvent : std::uint8_t {
 /// One Goal's lifecycle. The only way into Authorized is a token the Governor minted, so no
 /// event, Judge or agent can authorise a Goal by itself.
 /// TODO(roadmap M4.1): every state change also becomes a Claim in the owner's Memory.
-/// TODO(roadmap M4.3): authorise a whole Plan (Authorized<Plan>) instead of one Step.
 class Goal {
 public:
     Goal(GoalId id, PrincipalId owner) noexcept : id_(id), owner_(owner) {}
@@ -116,15 +115,15 @@ public:
         return true;
     }
 
-    /// Moves Planned or AwaitingApproval to Authorized, bound to the Governor's decision.
-    /// Each authorisation must be a fresh, audited decision: a token whose audit record is not
-    /// newer than the last one this Goal accepted (for example one kept from before a replan)
-    /// is refused, and so is an unaudited token (AuditId 0, from an exhausted log).
-    template <class T>
-    bool authorize(const Authorized<T>& token) noexcept {
+    /// Moves Planned or AwaitingApproval to Authorized, bound to the Governor's decision on
+    /// this Goal's own Plan. Each authorisation must be a fresh, audited decision: a token whose
+    /// audit record is not newer than the last one this Goal accepted (for example one kept from
+    /// before a replan) is refused, and so is an unaudited token (AuditId 0, from an exhausted
+    /// log) or another Goal's Plan. Step tokens do not fit: a Goal runs only on a whole Plan.
+    bool authorize(const Authorized<Plan>& token) noexcept {
         const auto to = next(state_, GoalEvent::Authorize);
         const AuditId audit = token.audit();
-        if (!to || audit.v == 0 || (last_accepted_ && audit <= *last_accepted_)) {
+        if (!to || audit.v == 0 || (last_accepted_ && audit <= *last_accepted_) || token.value().goal != id_) {
             return false;
         }
         state_ = *to;
