@@ -28,6 +28,21 @@ constexpr bool consistent(EffectClass effect, Operation op) noexcept {
     return false;
 }
 
+/// Rights the primitive itself needs, whatever contract it is filed under. The Governor
+/// requires these as well as the contract's, so a Delete labelled "object.write" cannot ride
+/// on a Write capability.
+constexpr Rights primitive_rights(Operation op) noexcept {
+    switch (op) {
+        case Operation::Read: return Rights::Read;
+        case Operation::Create: return Rights::Create;
+        case Operation::Write: return Rights::Write;
+        case Operation::Delete: return Rights::Delete;
+        case Operation::Send: return Rights::Send;
+        case Operation::Export: return Rights::Export;
+    }
+    return Rights::Delegate;  // unreachable; never granted implicitly
+}
+
 /// One effect a Step wants, described as data. Steps never perform effects directly.
 struct Effect {
     Operation op{Operation::Write};

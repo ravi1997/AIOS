@@ -21,9 +21,14 @@ Proposal<StepSpec> propose(std::vector<Effect> effects, Label evidence = kTruste
     return Proposal<StepSpec>{StepSpec{StepId{1}, "t", std::move(effects), Budget{}}, {}, {}, evidence, {}, JudgeId{1}};
 }
 
+CapTable& test_table() {
+    static CapTable table;
+    return table;
+}
+
 CapSet caps(Rights r) {
     CapSet set;
-    set.add(Cap{CapId{1}, kDoc, r, kUser});
+    set.add(*test_table().mint_root(kUser, kDoc, r));
     return set;
 }
 
@@ -34,7 +39,7 @@ struct Fixture {
 
     std::expected<Authorized<StepSpec>, Denial> run(const Proposal<StepSpec>& p, Rights r, Budget b = kPlenty,
                                                     std::optional<UserApproval> a = std::nullopt) {
-        Governor gov{policy, contracts, log};
+        Governor gov{policy, contracts, test_table(), log};
         return gov.authorize(p, caps(r), b, a);
     }
 };
@@ -152,4 +157,44 @@ TEST_CASE("rule 4: a permissive policy cannot waive approval for irreversible ef
     CHECK(f.run(propose({effect(Operation::Write, "object.write", kTrusted, "p", Reversibility::Irreversible)}),
                 Rights::Write)
               .has_value());
+}
+
+TEST_CASE("rule 1: only live capabilities count; forged and revoked ones are ignored") {
+    AuditLog log;
+    const auto contracts = ContractRegistry::builtin();
+    CapTable table;
+    Governor gov{Policy{}, contracts, table, log};
+    const auto p = propose({effect(Operation::Write, "object.write")});
+
+    CapSet forged;
+    forged.add(Cap{CapId{1}, kDoc, Rights::Write, kUser});  // looks right, never minted
+    auto r = gov.authorize(p, forged, kPlenty);
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().reason == DenialReason::MissingCapability);
+
+    const auto root = *table.mint_root(kUser, kDoc, Rights::Write | Rights::Delegate);
+    const auto child = *table.derive(root, Rights::Write);
+    CapSet held;
+    held.add(child);
+    CHECK(gov.authorize(p, held, kPlenty).has_value());
+
+    table.revoke(root.id);  // revoking the parent revokes the child
+    auto revoked = gov.authorize(p, held, kPlenty);
+    REQUIRE_FALSE(revoked.has_value());
+    CHECK(revoked.error().reason == DenialReason::MissingCapability);
+}
+
+TEST_CASE("rule 1: the primitive's own rights are required as well as the contract's") {
+    Fixture f;
+    // A Delete dressed up as object.write must not ride on a Write-only capability.
+    auto del = f.run(propose({effect(Operation::Delete, "object.write")}), Rights::Write);
+    REQUIRE_FALSE(del.has_value());
+    CHECK(del.error().reason == DenialReason::MissingCapability);
+    CHECK(f.run(propose({effect(Operation::Delete, "object.write")}), Rights::Write | Rights::Delete).has_value());
+
+    // An Export dressed up as mail.send needs Export rights, even with the user's approval.
+    const UserApproval yes{StepId{1}, kUser};
+    auto exp = f.run(propose({effect(Operation::Export, "mail.send")}), Rights::Send, kPlenty, yes);
+    REQUIRE_FALSE(exp.has_value());
+    CHECK(exp.error().reason == DenialReason::MissingCapability);
 }
