@@ -39,7 +39,8 @@ aios_add_test(unit_tests
   unit/resume_test.cpp
   unit/planner_test.cpp
   unit/shell_test.cpp
-  unit/intent_test.cpp)
+  unit/intent_test.cpp
+  unit/names_test.cpp)
 
 # Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
 aios_add_test(nn_tests
@@ -76,7 +77,8 @@ endif()
 aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
-  unit/memory_test.cpp)
+  unit/memory_test.cpp
+  unit/promotion_test.cpp)
 target_link_libraries(services_tests PRIVATE aios::services)
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)
