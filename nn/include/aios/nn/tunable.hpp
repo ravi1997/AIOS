@@ -11,6 +11,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -22,7 +23,7 @@
 /// metric that judges it. Its value changes only by applying a change Claim, and every applied Claim
 /// stays in history; undoing a change is a new Claim, never an erase. Learning code can only produce
 /// change Claims; the bounds are enforced here, on apply, whatever the Claim says.
-/// TODO(roadmap M5.8b): route change Claims through the Governor so every applied change is audited.
+/// GovernedTunable (governed_tunable.hpp) routes changes through the Governor so each one is audited.
 namespace aios::nn {
 
 enum class TunableError : std::uint8_t {
@@ -32,6 +33,9 @@ enum class TunableError : std::uint8_t {
     WrongTunable,     ///< the Claim is about another tunable
     StaleChange,      ///< the Claim does not supersede the current value's Claim
     NothingToRevert,  ///< still at the default
+    WrongEffect,      ///< the authorised Step is not exactly one tunable.set Write on this tunable (M5.8b)
+    Revoked,          ///< revalidation failed: capability revoked, or audit log exhausted (M5.8b)
+    Replayed,         ///< this authorisation was already committed (M5.8b)
 };
 
 /// Who and what a change Claim records. The caller supplies ids and time so Claims are deterministic.
@@ -99,10 +103,46 @@ public:
         if (c.supersedes != head()) {
             return std::unexpected(TunableError::StaleChange);
         }
+        // Reserve first so that a failed allocation leaves value and history untouched.
+        core::Claim copy = c;  // the copy may allocate: make it before anything changes
+        grow(previous_);
+        grow(claims_);
         previous_.push_back(value_);
-        claims_.push_back(c);
+        claims_.push_back(std::move(copy));  // room reserved and Claim moves without throwing
         value_ = *v;
         return {};
+    }
+
+    /// The value revert() would restore; nullopt while at the default.
+    [[nodiscard]] std::optional<T> revert_value() const {
+        return previous_.empty() ? std::nullopt : std::optional<T>(previous_.back());
+    }
+
+    /// Shortest text that parses back to the same bits, so replay of the Claim log is exact.
+    [[nodiscard]] static std::string format(T v) {
+        std::array<char, 64> buf{};
+        const auto r = std::to_chars(buf.data(), buf.data() + buf.size(), v);
+        return {buf.data(), r.ptr};
+    }
+
+    /// Exactly one value of type T, nothing before or after it.
+    [[nodiscard]] static std::optional<T> parse(std::string_view s) {
+        T v{};
+        const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+        if (s.empty() || r.ec != std::errc{} || r.ptr != s.data() + s.size()) {
+            return std::nullopt;
+        }
+        return v;
+    }
+
+    static_assert(std::is_nothrow_move_constructible_v<core::Claim>);
+
+    /// Makes room for one more element with geometric growth, so the next push_back cannot throw.
+    template <class V>
+    static void grow(V& v) {
+        if (v.size() == v.capacity()) {
+            v.reserve(v.empty() ? 4 : v.size() * 2);
+        }
     }
 
 private:
@@ -122,22 +162,6 @@ private:
             return std::unexpected(TunableError::OutOfBounds);
         }
         return {};
-    }
-
-    /// Shortest text that parses back to the same bits, so replay of the Claim log is exact.
-    [[nodiscard]] static std::string format(T v) {
-        std::array<char, 64> buf{};
-        const auto r = std::to_chars(buf.data(), buf.data() + buf.size(), v);
-        return {buf.data(), r.ptr};
-    }
-
-    [[nodiscard]] static std::optional<T> parse(std::string_view s) {
-        T v{};
-        const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
-        if (s.empty() || r.ec != std::errc{} || r.ptr != s.data() + s.size()) {
-            return std::nullopt;
-        }
-        return v;
     }
 
     [[nodiscard]] core::Claim make_claim(T v, const ChangeMeta& meta) const {

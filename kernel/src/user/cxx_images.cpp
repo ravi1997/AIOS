@@ -1,0 +1,16 @@
+// C++ user programs, built by kernel/CMakeLists.txt (aios_user_image) as flat images and embedded
+// here byte for byte.
+
+#define AIOS_USER_IMAGE(name, file)                           \
+    asm(".section .rodata.aios_user_images, \"a\"\n"          \
+        ".balign 16\n"                                        \
+        ".global " name                                       \
+        "_start\n"                                            \
+        ".global " name "_end\n" name                         \
+        "_start:\n"                                           \
+        ".incbin \"" AIOS_USER_IMAGE_DIR "/" file "\"\n" name \
+        "_end:\n"                                             \
+        ".text\n")
+
+AIOS_USER_IMAGE("aios_hello_image", "aios-user-hello.bin");
+AIOS_USER_IMAGE("aios_virtio_blk_image", "aios-user-virtio-blk.bin");
