@@ -55,7 +55,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
 - [x] M1.5a Fixed-capacity `CapSet` (no heap, constexpr), counting-allocator test harness
 - [ ] M1.5b The Governor performs no heap allocation: fixed-size contract ids and denial details, records written to a preallocated ring (extend the counting-allocator test to `authorize`)
-- [ ] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
+- [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
