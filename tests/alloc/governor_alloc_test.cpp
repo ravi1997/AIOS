@@ -37,7 +37,7 @@ TEST_CASE("building and querying a CapSet never allocates") {
     }
     bool any = false;
     for (std::uint64_t i = 0; i < 1000; ++i) {
-        any = any || set.grants(ObjectId{i % 8}, Rights::Write);
+        any = set.grants(ObjectId{i % 8}, Rights::Write) || any;  // query every time
     }
     const CapSet copy = set;
     CHECK(any);

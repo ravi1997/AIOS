@@ -3,6 +3,9 @@
 namespace aios::sim {
 
 std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSpec>& step) {
+    if (!governor_->revalidate(step)) {
+        return std::unexpected(ExecError::Revoked);
+    }
     auto txn = store_->begin();
     std::vector<core::Effect> outbound;
     for (const auto& effect : step.value().effects) {
