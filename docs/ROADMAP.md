@@ -91,7 +91,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [x] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
 - [x] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
-- [ ] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
+- [x] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [ ] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
 - [ ] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
 - [ ] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
@@ -138,6 +138,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 ## M9. Human interaction
 
 - [x] M9.1a (v0.1) Text shell over the simulator (`aios-shell`): state an intent, see the plan, approve, `explain` a decision
+- [x] M9.1c The shell records every intent in the `IntentLog` (M4.1) and lists them with `history`
 - [ ] M9.1b (v0.1) The same shell on the kernel's serial console
 - [ ] M9.2 `explain()` over Proposals: which Claims and judges led to a decision
 - [ ] M9.3 Tunables UI: list, explain, reset, freeze every adapted value
