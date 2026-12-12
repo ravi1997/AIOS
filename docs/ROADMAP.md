@@ -135,7 +135,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M9. Human interaction
 
-- [ ] M9.1 (v0.1) Text shell on the serial console: state an intent, see the plan, approve, `explain` a decision
+- [x] M9.1a (v0.1) Text shell over the simulator (`aios-shell`): state an intent, see the plan, approve, `explain` a decision
+- [ ] M9.1b (v0.1) The same shell on the kernel's serial console
 - [ ] M9.2 `explain()` over Proposals: which Claims and judges led to a decision
 - [ ] M9.3 Tunables UI: list, explain, reset, freeze every adapted value
 - [ ] M9.4 Generated, task-specific interfaces (research)
