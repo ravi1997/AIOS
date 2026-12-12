@@ -19,9 +19,14 @@ Proposal<StepSpec> propose(Effect effect) {
         StepSpec{StepId{1}, "t", {std::move(effect)}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{1}};
 }
 
+CapTable& test_table() {
+    static CapTable table;
+    return table;
+}
+
 CapSet caps(Rights r) {
     CapSet set;
-    set.add(Cap{CapId{1}, kDoc, r, kUser});
+    set.add(*test_table().mint_root(kUser, kDoc, r));
     return set;
 }
 
@@ -67,7 +72,7 @@ TEST_CASE("unreviewed external tools get the most conservative contract") {
 TEST_CASE("governor denies effects whose contract is unknown") {
     AuditLog log;
     const auto reg = ContractRegistry::builtin();
-    Governor gov{Policy{}, reg, log};
+    Governor gov{Policy{}, reg, test_table(), log};
     auto r = gov.authorize(propose(Effect{Operation::Write, kDoc, "x", Reversibility::Reversible, kTrusted, "nope"}),
                            caps(Rights::Write), kPlenty);
     REQUIRE_FALSE(r.has_value());
@@ -86,7 +91,7 @@ TEST_CASE("governor takes required rights from the contract") {
                             Rights::Write | Rights::Delete,
                             Budget{},
                             std::nullopt});
-    Governor gov{Policy{}, reg, log};
+    Governor gov{Policy{}, reg, test_table(), log};
     const Effect e{Operation::Write, kDoc, "x", Reversibility::Reversible, kTrusted, "object.replace"};
     CHECK_FALSE(gov.authorize(propose(e), caps(Rights::Write), kPlenty).has_value());
     CHECK(gov.authorize(propose(e), caps(Rights::Write | Rights::Delete), kPlenty).has_value());
@@ -95,7 +100,7 @@ TEST_CASE("governor takes required rights from the contract") {
 TEST_CASE("the contract floor overrides an understated reversibility class") {
     AuditLog log;
     const auto reg = ContractRegistry::builtin();
-    Governor gov{Policy{}, reg, log};
+    Governor gov{Policy{}, reg, test_table(), log};
     auto r = gov.authorize(propose(Effect{Operation::Send, kDoc, "x", Reversibility::Pure, kTrusted, "mail.send"}),
                            caps(Rights::Send), kPlenty);
     REQUIRE_FALSE(r.has_value());
@@ -105,7 +110,7 @@ TEST_CASE("the contract floor overrides an understated reversibility class") {
 TEST_CASE("a primitive that does not match its contract is denied") {
     AuditLog log;
     const auto reg = ContractRegistry::builtin();
-    Governor gov{Policy{}, reg, log};
+    Governor gov{Policy{}, reg, test_table(), log};
     // Claims to be a local write but actually exports.
     auto r = gov.authorize(
         propose(Effect{Operation::Export, kDoc, "x", Reversibility::Reversible, kTrusted, "object.write"}),
@@ -125,7 +130,7 @@ TEST_CASE("privileged contracts are never authorized for a proposal") {
                             Rights::Write,
                             Budget{},
                             std::nullopt});
-    Governor gov{Policy{}, reg, log};
+    Governor gov{Policy{}, reg, test_table(), log};
     auto r =
         gov.authorize(propose(Effect{Operation::Write, kDoc, "x", Reversibility::Reversible, kTrusted, "policy.set"}),
                       caps(Rights::Write), kPlenty, UserApproval{StepId{1}, kUser});

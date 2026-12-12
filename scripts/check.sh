@@ -22,7 +22,7 @@ for preset in ci-gcc ci-clang ci-asan ci-gcc-v3; do
 done
 
 echo "== clang-tidy"
-run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'core/src|sim/src|sim/app|nn/src'
+run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'core/src|sim/src|sim/app|planning/src|nn/src'
 
 echo "== kernel stub"
 cmake --preset kernel >/dev/null

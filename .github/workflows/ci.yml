@@ -40,7 +40,7 @@ jobs:
         run: cmake --workflow --preset ${{ matrix.preset }}
       - name: clang-tidy
         if: matrix.preset == 'ci-clang'
-        run: run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'core/src|sim/src|sim/app|nn/src'
+        run: run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'core/src|sim/src|sim/app|planning/src|nn/src'
       - name: Upload test log on failure
         if: failure()
         uses: actions/upload-artifact@v4
