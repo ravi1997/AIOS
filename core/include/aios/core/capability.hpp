@@ -1,9 +1,11 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <vector>
+#include <span>
 
 #include "aios/core/id.hpp"
 
@@ -32,46 +34,66 @@ constexpr bool includes(Rights have, Rights need) noexcept {
     return (have & need) == need;
 }
 
+class CapTable;
+
 /// Unforgeable, attenuable reference to an object, rooted in a delegating principal.
 ///
-/// In the simulator unforgeability is by convention (only CapTable mints). In the kernel it is
-/// enforced by the capability table living outside the holder's address space.
-/// TODO(phase-zero): revocation and the delegation chain are not modelled yet.
+/// Only a CapTable issues live capabilities: it stamps each one with its own identity, which
+/// no other code can set. A Cap built from its public fields alone is a counterfeit and is
+/// never live, even when every field matches a minted entry. Attenuation goes through
+/// CapTable::derive. In the kernel the table also lives outside the holder's address space.
 struct Cap {
+    // Plain fields on purpose: holders may read them, and altering one makes the Cap not live.
+    // NOLINTBEGIN(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes)
     CapId id;
     ObjectId target;
     Rights rights{Rights::None};
     PrincipalId delegated_by;
+    // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes)
 
-    /// A copy with fewer rights. Returns nullopt if `subset` would add rights.
-    [[nodiscard]] std::optional<Cap> attenuate(Rights subset, CapId new_id) const {
-        if (!includes(rights, subset)) {
-            return std::nullopt;
-        }
-        return Cap{new_id, target, subset, delegated_by};
-    }
+    constexpr Cap() = default;
+    constexpr Cap(CapId id_, ObjectId target_, Rights rights_, PrincipalId delegated_by_) noexcept
+        : id(id_), target(target_), rights(rights_), delegated_by(delegated_by_) {}
 
     bool operator==(const Cap&) const = default;
+
+private:
+    friend class CapTable;
+    const CapTable* issuer_{nullptr};  ///< Set only by the table that minted this capability.
 };
 
 /// The capabilities a principal delegated to one Goal or Step.
-/// TODO(roadmap M1): fixed-capacity storage so the Governor never allocates.
+///
+/// Fixed capacity, no heap: the Governor checks authority without allocating, and the same
+/// type works in the freestanding kernel.
 class CapSet {
 public:
-    CapSet() = default;
-    explicit CapSet(std::vector<Cap> caps) : caps_(std::move(caps)) {}
+    static constexpr std::size_t kCapacity = 32;
 
-    void add(Cap cap) { caps_.push_back(cap); }
+    constexpr CapSet() = default;
 
-    /// True when some capability in the set grants `need` over `target`.
-    [[nodiscard]] bool grants(ObjectId target, Rights need) const {
-        return std::ranges::any_of(caps_, [&](const Cap& c) { return c.target == target && includes(c.rights, need); });
+    /// Adds a capability. Returns false (and changes nothing) when the set is full.
+    constexpr bool add(const Cap& cap) noexcept {
+        if (size_ == kCapacity) {
+            return false;
+        }
+        caps_[size_++] = cap;
+        return true;
     }
 
-    [[nodiscard]] const std::vector<Cap>& caps() const noexcept { return caps_; }
+    /// True when some capability in the set grants `need` over `target`.
+    [[nodiscard]] constexpr bool grants(ObjectId target, Rights need) const noexcept {
+        return std::ranges::any_of(caps(),
+                                   [&](const Cap& c) { return c.target == target && includes(c.rights, need); });
+    }
+
+    [[nodiscard]] constexpr std::span<const Cap> caps() const noexcept { return {caps_.data(), size_}; }
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] constexpr bool full() const noexcept { return size_ == kCapacity; }
 
 private:
-    std::vector<Cap> caps_;
+    std::array<Cap, kCapacity> caps_{};
+    std::size_t size_{0};
 };
 
 }  // namespace aios::core

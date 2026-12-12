@@ -33,7 +33,8 @@ them, and approved Claude merging its own PRs once CI is green. A scheduled run 
 1. Fixes failing CI or answers review comments on open `roadmap/*` PRs first.
 2. Squash-merges its own `roadmap/*` PRs into main when every CI check on the head commit is
    green and there is no merge conflict and no unresolved review comment from a person.
-3. Branches the next item from main (stack on an open roadmap branch only if it is not yet
+3. Takes items only from the core workstream (see the Workstreams table in ROADMAP.md) and
+   branches the next item from main (stack on an open roadmap branch only if it is not yet
    mergeable), then keeps taking items while time remains.
 4. Extends docs/ROADMAP.md with concrete small items when fewer than 5 remain unchecked.
 Never force-push main, skip or disable tests, or weaken a non-negotiable rule to get CI green.
