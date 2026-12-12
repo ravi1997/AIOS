@@ -40,9 +40,9 @@ aios_kernel_image(aios-kernel)
 # uses the hosted standard library headers (vector, string, map), so these objects are built without
 # -ffreestanding but with the kernel's code model; libstdc++.a supplies what the headers don't.
 set(aios_core_dir ${PROJECT_SOURCE_DIR}/core)
-add_library(aios-kernel-governor-suite OBJECT
-  ${aios_core_dir}/src/audit.cpp ${aios_core_dir}/src/cap_table.cpp ${aios_core_dir}/src/governor.cpp
-  ${aios_core_dir}/src/service_contract.cpp ${aios_core_dir}/src/sha256.cpp
+# Every core source is compiled in, so new core files (e.g. plan.cpp) need no kernel change.
+file(GLOB aios_core_sources CONFIGURE_DEPENDS ${aios_core_dir}/src/*.cpp)
+add_library(aios-kernel-governor-suite OBJECT ${aios_core_sources}
   ${PROJECT_SOURCE_DIR}/tests/unit/governor_test.cpp
   testing/src/runner.cpp testing/src/suite.cpp)
 target_include_directories(aios-kernel-governor-suite BEFORE PRIVATE testing/include)
