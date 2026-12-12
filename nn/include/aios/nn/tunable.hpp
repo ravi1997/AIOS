@@ -22,7 +22,7 @@
 /// metric that judges it. Its value changes only by applying a change Claim, and every applied Claim
 /// stays in history; undoing a change is a new Claim, never an erase. Learning code can only produce
 /// change Claims; the bounds are enforced here, on apply, whatever the Claim says.
-/// TODO(roadmap M5.8b): route change Claims through the Governor so every applied change is audited.
+/// GovernedTunable (governed_tunable.hpp) routes changes through the Governor so each one is audited.
 namespace aios::nn {
 
 enum class TunableError : std::uint8_t {
@@ -32,6 +32,9 @@ enum class TunableError : std::uint8_t {
     WrongTunable,     ///< the Claim is about another tunable
     StaleChange,      ///< the Claim does not supersede the current value's Claim
     NothingToRevert,  ///< still at the default
+    WrongEffect,      ///< the authorised Step is not exactly one tunable.set Write on this tunable (M5.8b)
+    Revoked,          ///< the capability behind the authorisation was revoked before commit (M5.8b)
+    Replayed,         ///< this authorisation was already committed (M5.8b)
 };
 
 /// Who and what a change Claim records. The caller supplies ids and time so Claims are deterministic.
@@ -105,6 +108,28 @@ public:
         return {};
     }
 
+    /// The value revert() would restore; nullopt while at the default.
+    [[nodiscard]] std::optional<T> revert_value() const {
+        return previous_.empty() ? std::nullopt : std::optional<T>(previous_.back());
+    }
+
+    /// Shortest text that parses back to the same bits, so replay of the Claim log is exact.
+    [[nodiscard]] static std::string format(T v) {
+        std::array<char, 64> buf{};
+        const auto r = std::to_chars(buf.data(), buf.data() + buf.size(), v);
+        return {buf.data(), r.ptr};
+    }
+
+    /// Exactly one value of type T, nothing before or after it.
+    [[nodiscard]] static std::optional<T> parse(std::string_view s) {
+        T v{};
+        const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
+        if (s.empty() || r.ec != std::errc{} || r.ptr != s.data() + s.size()) {
+            return std::nullopt;
+        }
+        return v;
+    }
+
 private:
     [[nodiscard]] std::string predicate() const { return "tunable:" + name_; }
 
@@ -122,22 +147,6 @@ private:
             return std::unexpected(TunableError::OutOfBounds);
         }
         return {};
-    }
-
-    /// Shortest text that parses back to the same bits, so replay of the Claim log is exact.
-    [[nodiscard]] static std::string format(T v) {
-        std::array<char, 64> buf{};
-        const auto r = std::to_chars(buf.data(), buf.data() + buf.size(), v);
-        return {buf.data(), r.ptr};
-    }
-
-    [[nodiscard]] static std::optional<T> parse(std::string_view s) {
-        T v{};
-        const auto r = std::from_chars(s.data(), s.data() + s.size(), v);
-        if (s.empty() || r.ec != std::errc{} || r.ptr != s.data() + s.size()) {
-            return std::nullopt;
-        }
-        return v;
     }
 
     [[nodiscard]] core::Claim make_claim(T v, const ChangeMeta& meta) const {

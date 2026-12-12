@@ -137,3 +137,14 @@ TEST_CASE("privileged contracts are never authorized for a proposal") {
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().reason == DenialReason::Privileged);
 }
+
+TEST_CASE("tunable.set is a reversible local write that undoes itself") {
+    const auto reg = ContractRegistry::builtin();
+    const auto* set = reg.find("tunable.set");
+    REQUIRE(set != nullptr);
+    CHECK(set->effect == EffectClass::WriteLocal);
+    CHECK(set->floor == Reversibility::Reversible);
+    CHECK(set->required == Rights::Write);
+    REQUIRE(set->inverse.has_value());
+    CHECK(*set->inverse == ContractId{"tunable.set"});
+}

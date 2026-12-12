@@ -109,7 +109,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [ ] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [x] M5.8a `Tunable<T>` surfaces: type, bounds, default, metric; changes are reversible Claims, bounds enforced on apply
-- [ ] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
+- [x] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
