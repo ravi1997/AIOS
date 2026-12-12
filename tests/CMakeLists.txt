@@ -25,6 +25,7 @@ aios_add_test(unit_tests
   unit/capability_test.cpp
   unit/label_test.cpp
   unit/audit_test.cpp
+  unit/content_store_test.cpp
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
   unit/event_queue_test.cpp
@@ -92,7 +93,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/smp_test.cpp
   ../kernel/tests/spinlock_test.cpp
   ../kernel/tests/timer_math_test.cpp
-  ../kernel/tests/cpu_sched_test.cpp)
+  ../kernel/tests/cpu_sched_test.cpp
+  ../kernel/tests/per_cpu_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments

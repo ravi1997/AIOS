@@ -59,7 +59,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M1.5c1 Fixed-size, inline `ContractId` (refused, never truncated, when too long), so audit records and Effects carry it without the heap
   - [ ] M1.5c2 Inline, fixed-capacity `StepSpec` (name, effects, payload digests), so authorising a Step or a Plan allocates nothing
     - [x] M1.5c2a Inline, fixed-size `StepName` (refused, never truncated, when too long; the rule planner refuses an over-long verb)
-    - [ ] M1.5c2b Inline, fixed-size effect payload (refused when too long), so an `Effect` is trivially copyable
+    - [ ] M1.5c2b Fixed-size effect payload: an Effect carries a `ContentRef` (SHA-256 and size), the content lives in a `ContentStore`, so an `Effect` is trivially copyable and object size is not capped (decision in docs/phase-zero.md)
+      - [x] M1.5c2b1 `ContentRef` and a content-addressed, deduplicated `ContentStore` (core)
+      - [ ] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
+      - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
     - [ ] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
 - [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
@@ -135,7 +138,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [x] M5.11a GGUF v3 reader: header, metadata and tensor table, bounds-checked; F32 tensors import as `Tensor` (weights only, never foundational)
-- [ ] M5.11b Import F16 and the common quantised ggml types (Q8_0, Q4_0) into the M5.14 int8 format
+- [x] M5.11b Import F16 and the common quantised ggml types (Q8_0, Q4_0), dequantised exactly to F32
 - [ ] M5.11c Map a GGUF model's tensors onto `TinyTransformer` by name and check it runs bit-exactly against the native file
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
 - [x] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
@@ -179,8 +182,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
   - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
   - [x] M6.16d Run-queues per CPU: every thread has a home CPU and only that CPU picks it; a thread moves only while not ready (hosted-tested)
-  - [ ] M6.16e Domains run on application processors: per-CPU current thread and scheduler context, a kernel lock around shared kernel state
-  - [ ] M6.16f IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
+  - [x] M6.16e Per-CPU kernel state: each CPU keeps its own current thread, scheduler context and preemption flag; the kernel schedules through the per-CPU run queues (all domains still on the boot CPU)
+  - [ ] M6.16f Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state, per-CPU kernel stacks in the TSS
+  - [ ] M6.16g IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
 
 ## M7. System services on the kernel (System Services, HAL)
 

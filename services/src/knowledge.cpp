@@ -117,6 +117,9 @@ std::expected<const core::Effect*, KnowledgeError> KnowledgeService::authorized(
     if (!applied_.mark(auth, e)) {
         return fail(Code::AlreadyApplied);
     }
+    if (!applied_.mark(auth, e)) {
+        return fail(Code::AlreadyApplied);
+    }
     return e;
 }
 
