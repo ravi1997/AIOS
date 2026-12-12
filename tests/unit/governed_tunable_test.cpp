@@ -25,7 +25,9 @@ struct Rig {
 
     core::CapSet caps(core::ObjectId target = kKnob, core::Rights r = core::Rights::Write) {
         core::CapSet set;
-        set.add(*table.mint_root(kUser, target, r));
+        const auto cap = table.mint_root(kUser, target, r);
+        REQUIRE(cap.has_value());
+        set.add(*cap);  // NOLINT(bugprone-unchecked-optional-access): checked by REQUIRE above
         return set;
     }
 };
@@ -44,7 +46,7 @@ nn::ChangeMeta meta(std::uint64_t id) {
 }  // namespace
 
 TEST_CASE("a change is a one-effect tunable.set Step on the tunable's object") {
-    Rig rig;
+    const Rig rig;
     auto p = rig.knob.propose(0.5F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
     REQUIRE(p.has_value());
     REQUIRE(p->value.effects.size() == 1);
@@ -59,7 +61,7 @@ TEST_CASE("a change is a one-effect tunable.set Step on the tunable's object") {
 }
 
 TEST_CASE("out-of-bounds and NaN values are refused before they reach the Governor") {
-    Rig rig;
+    const Rig rig;
     CHECK(rig.knob.propose(3.0F, core::StepId{1}, core::JudgeId{1}, {}).error() == TunableError::OutOfBounds);
     CHECK(rig.knob.propose(std::numeric_limits<float>::quiet_NaN(), core::StepId{1}, core::JudgeId{1}, {}).error() ==
           TunableError::NotANumber);
