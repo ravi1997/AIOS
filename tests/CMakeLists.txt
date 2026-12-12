@@ -68,7 +68,8 @@ aios_add_test(nn_tests
   unit/judge_router_test.cpp
   unit/tunable_test.cpp
   unit/model_registry_test.cpp
-  unit/model_file_test.cpp)
+  unit/model_file_test.cpp
+  unit/governed_tunable_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
@@ -103,6 +104,7 @@ aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
+  unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_consolidation_test.cpp
   unit/promotion_test.cpp

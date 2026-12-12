@@ -17,6 +17,7 @@ namespace aios::kernel {
 namespace {
 
 constexpr std::uint64_t kUserCode = 0x400000;
+constexpr std::uint64_t kMaxCodePages = 8;  // matches kernel/user/link.ld
 constexpr std::uint64_t kUserStackPage = 0x7fffffffe000;
 constexpr std::size_t kMaxThreads = 16;
 constexpr std::size_t kMaxEndpoints = 16;
@@ -294,7 +295,7 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
 
 std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId space, const void* code,
                                                  std::uint64_t code_size) noexcept {
-    if (code_size > mm::kPageSize) {
+    if (code_size == 0 || code_size > kMaxCodePages * mm::kPageSize) {
         return std::unexpected(mm::MmError::OutOfRange);  // before anything is allocated
     }
     // TODO(roadmap M6.13): free the address space when a later step fails, once spaces can be torn down.
@@ -302,8 +303,12 @@ std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId 
     if (!memory) {
         return std::unexpected(memory.error());
     }
-    if (auto r = mm::map_user_page(*memory, kUserCode, mm::PageFlags::None, code, code_size); !r) {
-        return std::unexpected(r.error());
+    const auto* bytes = static_cast<const std::uint8_t*>(code);
+    for (std::uint64_t off = 0; off < code_size; off += mm::kPageSize) {
+        const std::uint64_t chunk = code_size - off < mm::kPageSize ? code_size - off : mm::kPageSize;
+        if (auto r = mm::map_user_page(*memory, kUserCode + off, mm::PageFlags::None, bytes + off, chunk); !r) {
+            return std::unexpected(r.error());
+        }
     }
     if (auto r =
             mm::map_user_page(*memory, kUserStackPage, mm::PageFlags::Writable | mm::PageFlags::NoExecute, nullptr, 0);

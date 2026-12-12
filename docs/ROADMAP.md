@@ -94,6 +94,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.19a Memory inferences cite their episodes: memory.record refuses a model-inferred Claim unless it cites live records of the space's own owner, and stores it with their joined label plus untrusted
 - [ ] M2.19b Memory consolidation: an L0 Judge proposes a preference from repeated episodes in an assembled view; it is recorded only through a Governor-checked memory.record that cites the episodes
 - [ ] M2.20 Durable services: Knowledge and Memory snapshot to the object store and reload bit-for-bit (with M3.6 encoding), forgotten content never written
+- [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -126,8 +127,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [x] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [x] M5.8a `Tunable<T>` surfaces: type, bounds, default, metric; changes are reversible Claims, bounds enforced on apply
-- [ ] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
-- [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
+- [x] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
@@ -163,6 +163,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.12e Hardening from review: LAPIC calibration (PIT gate, zero rate), MMIO cache attributes, GCC-only flags, ISO build log in kernel-tests, empty in-kernel test suite fails
 - [x] M6.12f Hardening from review: read-only HHDM alias of kernel text and rodata, #DF selftest that exercises the IST stack
 - [x] M6.13 Tear down a finished domain: free its address space and capabilities (scheduling contexts belong to their creator)
+- [x] M6.14 User programs in C++: freestanding flat images (up to 8 pages, no writable globals yet) built by CMake and embedded in the kernel
 - [ ] M6.15 Device interrupts reach driver domains through endpoints
   - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
   - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
