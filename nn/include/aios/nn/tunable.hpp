@@ -36,6 +36,7 @@ enum class TunableError : std::uint8_t {
     WrongEffect,      ///< the authorised Step is not exactly one tunable.set Write on this tunable (M5.8b)
     Revoked,          ///< revalidation failed: capability revoked, or audit log exhausted (M5.8b)
     Replayed,         ///< this authorisation was already committed (M5.8b)
+    NameTooLong,      ///< "tunable.set:" + the name does not fit a core::StepName (M1.5c2a)
 };
 
 /// Who and what a change Claim records. The caller supplies ids and time so Claims are deterministic.

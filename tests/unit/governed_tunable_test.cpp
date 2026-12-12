@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <limits>
 #include <span>
+#include <string>
 #include <type_traits>
 
 #include <doctest/doctest.h>
@@ -60,6 +61,16 @@ TEST_CASE("a change is a one-effect tunable.set Step on the tunable's object") {
     CHECK(p->value.id == core::StepId{7});
     CHECK(p->judge == core::JudgeId{3});
     CHECK(rig.knob.tunable().value() == 1.0F);  // proposing changes nothing
+}
+
+TEST_CASE("a tunable whose name cannot name a Step is refused before it reaches the Governor") {
+    // "tunable.set:" + name must fit a core::StepName; it is refused, never truncated.
+    const std::string name(core::StepName::kMaxSize, 'n');
+    const GovernedTunable<float> knob{nn::Tunable<float>{name, 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    const auto p = knob.propose(0.5F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
+    REQUIRE_FALSE(p.has_value());
+    CHECK(p.error() == TunableError::NameTooLong);
+    CHECK(knob.tunable().value() == 1.0F);
 }
 
 TEST_CASE("out-of-bounds and NaN values are refused before they reach the Governor") {

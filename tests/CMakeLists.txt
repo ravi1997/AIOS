@@ -32,6 +32,7 @@ aios_add_test(unit_tests
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
+  unit/step_name_test.cpp
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
@@ -112,6 +113,7 @@ aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
+  unit/knowledge_path_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_consolidation_test.cpp
