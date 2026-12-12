@@ -40,5 +40,10 @@ aios_add_test(experiments
   experiments/e5_injection_test.cpp)
 set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
+# Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
+if(NOT AIOS_ENABLE_SANITIZERS)
+  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp)
+endif()
+
 add_test(NAME aios_sim_demo COMMAND aios-sim)
 set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")
