@@ -47,6 +47,18 @@ struct ContextCost {
     constexpr bool operator==(const ContextCost&) const = default;
 };
 
+/// Why one candidate Claim is in a view, or was left out: the ranking keys `assemble` used and
+/// whether it fit the budget. Ids and ranking keys only, never content.
+struct ContextReason {
+    ClaimId id;
+    std::size_t rank{0};     ///< Position in the ranking, 0 first.
+    bool relevant{false};    ///< Its predicate is one of the query's relevance tags.
+    float similarity{0.0F};  ///< To the query text; 0 without an Embedder or text.
+    Instant recorded_at{0};  ///< The recency key.
+    ContextCost cost;
+    bool included{false};  ///< False when it was cut for budget.
+};
+
 enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
@@ -84,6 +96,9 @@ public:
                                                  const ContextQuery& query);
 
     [[nodiscard]] const core::ContextView* view(ViewId id) const;
+    /// Every candidate the requester could read, in rank order, with why it was kept or cut.
+    /// Nullptr once the view is released.
+    [[nodiscard]] const std::vector<ContextReason>* explain(ViewId id) const;
 
     /// Runs `judge` over a live view. The Context service, not the Judge, sets the Proposal's
     /// label: it is at least as tainted as the whole view, whatever the Judge claims. A Proposal
@@ -129,6 +144,7 @@ private:
     struct Entry {
         core::StepId step;
         core::ContextView view;
+        std::vector<ContextReason> reasons;
     };
 
     const KnowledgeService* knowledge_;

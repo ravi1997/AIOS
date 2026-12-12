@@ -273,6 +273,51 @@ TEST_CASE("assemble can be narrowed to named Claims, still under the requester's
     CHECK(ids(*h.context.view(*id)) == std::vector<std::uint64_t>{2, 1});
 }
 
+TEST_CASE("a view explains, in rank order, why each candidate is in it or was cut for budget") {
+    Harness h;
+    h.know(claim(1, "p", "aaaa", 10));
+    h.know(claim(2, "q", "bbbb", 20));
+    h.know(claim(3, "p", "cccc", 30));
+    const ContextCost one = ContextService::cost(claim(1, "p", "aaaa", 10));
+
+    ContextQuery q = query(Budget{0, one.bytes * 2, one.tokens * 2});
+    q.relevant_predicates = {"q"};
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, q);
+    REQUIRE(id.has_value());
+
+    const auto* why = h.context.explain(*id);
+    REQUIRE(why != nullptr);
+    REQUIRE(why->size() == 3);
+    CHECK((*why)[0].id == ClaimId{2});
+    CHECK((*why)[0].relevant);
+    CHECK((*why)[0].included);
+    CHECK((*why)[1].id == ClaimId{3});
+    CHECK_FALSE((*why)[1].relevant);
+    CHECK((*why)[1].included);
+    CHECK((*why)[1].recorded_at == 30);
+    CHECK((*why)[2].id == ClaimId{1});
+    CHECK_FALSE((*why)[2].included);  // cut: the budget held two
+    CHECK((*why)[2].cost == one);
+    for (std::size_t i = 0; i < why->size(); ++i) {
+        CHECK((*why)[i].rank == i);
+    }
+
+    REQUIRE(h.context.release(*id));
+    CHECK(h.context.explain(*id) == nullptr);  // the explanation lives and dies with its view
+}
+
+TEST_CASE("the explanation lists only what the requester could read") {
+    Harness h;
+    h.know(claim(1, "p", "visible", 10));
+    h.know(claim(2, "p", "hidden", 20), kOtherScope);
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    REQUIRE(id.has_value());
+    const auto* why = h.context.explain(*id);
+    REQUIRE(why != nullptr);
+    REQUIRE(why->size() == 1);
+    CHECK((*why)[0].id == ClaimId{1});
+}
+
 TEST_CASE("with the model's tokenizer, a view is cut by real token counts instead of the estimate") {
     Harness h;
     const std::array<std::string_view, 2> corpus{"aaaaaaaaaaaaaaaa aaaaaaaaaaaaaaaa", "p aaaaaaaaaaaaaaaa"};

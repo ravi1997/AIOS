@@ -87,6 +87,34 @@ struct RsdpRequest {
     RsdpResponse* response;
 };
 
+struct MpInfo;
+using GotoAddress = void (*)(MpInfo* info);
+
+/// One processor in the MP response. The bootloader parks each application processor until
+/// `goto_address` is written, then jumps there in long mode with `info` in RDI.
+struct MpInfo {
+    std::uint32_t processor_id;
+    std::uint32_t lapic_id;
+    std::uint64_t reserved;
+    GotoAddress goto_address;
+    std::uint64_t extra_argument;
+};
+
+struct MpResponse {
+    std::uint64_t revision;
+    std::uint32_t flags;
+    std::uint32_t bsp_lapic_id;
+    std::uint64_t cpu_count;
+    MpInfo** cpus;
+};
+
+struct MpRequest {
+    std::uint64_t id[4];
+    std::uint64_t revision;
+    MpResponse* response;
+    std::uint64_t flags;  // bit 0 asks for x2APIC; AIOS uses xAPIC
+};
+
 /// What the kernel learned from the bootloader. Filled by `boot::collect()` before anything else runs.
 struct BootInfo {
     std::uint64_t hhdm_offset = 0;
@@ -96,6 +124,7 @@ struct BootInfo {
     std::uint64_t kernel_phys_base = 0;
     std::uint64_t kernel_virt_base = 0;
     std::uint64_t rsdp_phys = 0;  // 0 when the machine has no ACPI
+    MpResponse* mp = nullptr;     // null when the bootloader did not start the MP feature
 };
 
 }  // namespace aios::kernel::limine

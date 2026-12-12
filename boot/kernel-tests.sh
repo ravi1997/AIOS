@@ -31,12 +31,13 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: paging on, kernel page tables at 0x" \
   "AIOS kernel: ACPI MADT: 2 CPUs, 1 I/O APICs, first at 0x00000000fec00000, local APIC at 0x00000000fee00000" \
   "AIOS kernel: PCI 0000:00:00.0 8086:29c0 class 06.00.00" "AIOS kernel: PCI 0000:00:1f.2 8086:2922 class 01.06.01" "AIOS kernel: frame allocator self-check ok" \
-  "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" \
+  "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" "AIOS kernel: SMP: 2 of 2 CPUs online" \
   "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" \
   "AIOS kernel: domain 1 syscall denied: invalid capability" "AIOS user: hello from domain 1" \
   "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \
   "AIOS user: client got 40 + 2 = 42 over IPC" "AIOS kernel: domain 3 syscall denied: missing Receive right" \
   "AIOS kernel: domain 2 exited with code 0" "AIOS kernel: domain 3 exited with code 0" \
+  "AIOS kernel: finished domains returned every frame and capability" \
   "AIOS user: domain 5 ran while domain 4 was spinning" \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
