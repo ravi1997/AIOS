@@ -14,6 +14,7 @@
 #include "aios/core/id.hpp"
 #include "aios/core/judge.hpp"
 #include "aios/core/service_contract.hpp"
+#include "aios/nn/tokenizer.hpp"
 #include "aios/services/knowledge.hpp"
 #include "aios/services/memory.hpp"
 
@@ -58,7 +59,7 @@ enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 ///
 /// Only this service holds a core::AssemblyKey, so only `assemble` makes views that
 /// sim::run_goal accepts: it is the only path from storage into a Judge whose output is acted on.
-/// TODO(roadmap M5.8): the ranker becomes a Tunable; the token estimate becomes the tokenizer's.
+/// TODO(roadmap M5.8): the ranker becomes a Tunable.
 class ContextService {
 public:
     ContextService(const KnowledgeService& knowledge, const MemoryService& memory)
@@ -69,7 +70,14 @@ public:
     /// Adds context.assemble and context.release.
     static bool register_contracts(core::ContractRegistry& registry);
 
+    /// The estimate: bytes of the Claim, and one token per four bytes of its text plus one.
     [[nodiscard]] static ContextCost cost(const Claim& claim);
+    /// What `assemble` charges for `claim`: `cost`, with tokens counted by the model's tokenizer
+    /// (plus one per Claim for its framing) once `use_tokenizer` gave one.
+    [[nodiscard]] ContextCost charge(const Claim& claim) const;
+    /// Counts tokens with the tokenizer of the model that will read the views. Must outlive the service.
+    /// TODO(roadmap M5.7): taken from the model manager with the Judge's model.
+    void use_tokenizer(const nn::BpeTokenizer& tokenizer) { tokenizer_ = &tokenizer; }
 
     /// context.assemble.
     std::expected<ViewId, ContextError> assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
@@ -126,6 +134,7 @@ private:
     const KnowledgeService* knowledge_;
     const MemoryService* memory_;
     const Embedder* embedder_{nullptr};
+    const nn::BpeTokenizer* tokenizer_{nullptr};
     std::uint64_t next_view_{1};
     std::map<ViewId, Entry> views_;
     std::map<GoalId, ContextCost> charged_;
