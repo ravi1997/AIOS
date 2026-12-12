@@ -152,7 +152,7 @@ std::expected<Claim, MemoryError> MemoryService::read_own(const core::CapSet& ca
     if (!owner_of_space_.contains(space)) {
         return fail(Code::UnknownSpace);
     }
-    if (!caps.grants(space, Rights::Read)) {
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
     const auto it = records_.find(id);
