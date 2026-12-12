@@ -46,6 +46,12 @@ aios_add_test(nn_tests
   unit/tensor_test.cpp
   unit/reduce_test.cpp)
 
+# Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
+aios_add_test(kernel_unit_tests
+  ../kernel/tests/frame_allocator_test.cpp
+  ../kernel/tests/page_mapper_test.cpp)
+target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
+
 aios_add_test(experiments
   experiments/e1_authority_test.cpp
   experiments/e3_replay_test.cpp
