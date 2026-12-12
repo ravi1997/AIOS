@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "aios/services/authorization.hpp"
+
 namespace aios::services {
 
 using core::Authorized;
@@ -31,15 +33,6 @@ core::ServiceContract contract(const char* id, EffectClass effect, core::Reversi
     return c;
 }
 
-/// The effect in `auth` that invokes `contract` on `payload`, if any. Its target is the scope.
-const core::Effect* find_effect(const Authorized<StepSpec>& auth, std::string_view contract,
-                                const std::string& payload) {
-    const auto& effects = auth.value().effects;
-    const auto it = std::ranges::find_if(
-        effects, [&](const core::Effect& e) { return e.contract == contract && e.payload == payload; });
-    return it == effects.end() ? nullptr : &*it;
-}
-
 std::unexpected<KnowledgeError> fail(Code code) {
     return std::unexpected(KnowledgeError{code, std::nullopt});
 }
@@ -61,12 +54,26 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
 }
 
 std::string KnowledgeService::payload_for(ClaimId id) {
-    return "claim:" + std::to_string(id.v);
+    return claim_payload(id);
+}
+
+std::expected<const core::Effect*, KnowledgeError> KnowledgeService::authorized(const Authorized<StepSpec>& auth,
+                                                                                const char* contract,
+                                                                                const std::string& payload) {
+    const core::Effect* e = find_effect(auth, contract, payload);
+    if (e == nullptr) {
+        return fail(Code::NotAuthorized);
+    }
+    // Authority is checked again now, not trusted from decision time; a failure is audited.
+    if (!governor_->revalidate(auth)) {
+        return fail(Code::MissingCapability);
+    }
+    return e;
 }
 
 std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const core::CapSet& caps, ObjectId scope,
                                                                           const Pattern& pattern, AsOf t) const {
-    if (!caps.grants(scope, Rights::Read)) {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
     std::vector<Claim> out = log_.query(pattern, t);
@@ -75,13 +82,11 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const 
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authorized<StepSpec>& auth, Claim claim) {
-    const core::Effect* e = find_effect(auth, kAssert, payload_for(claim.id));
-    if (e == nullptr) {
-        return fail(Code::NotAuthorized);
+    auto found = authorized(auth, kAssert, payload_for(claim.id));
+    if (!found) {
+        return std::unexpected(found.error());
     }
-    if (!auth.caps().grants(e->target, Rights::Create)) {
-        return fail(Code::MissingCapability);
-    }
+    const core::Effect* e = *found;
     if (claim.status == core::EpistemicStatus::ModelInferred) {
         return fail(Code::ModelInferredRejected);
     }
@@ -93,16 +98,14 @@ std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authori
 
 std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<StepSpec>& auth, ClaimId target,
                                                               ClaimId retraction_id, Instant now) {
-    const core::Effect* e = find_effect(auth, kRetract, payload_for(target));
-    if (e == nullptr) {
-        return fail(Code::NotAuthorized);
+    auto found = authorized(auth, kRetract, payload_for(target));
+    if (!found) {
+        return std::unexpected(found.error());
     }
+    const core::Effect* e = *found;
     const Claim* old = log_.find(target);
     if (old == nullptr || scope_of_.at(target) != e->target) {
         return fail(Code::UnknownClaim);
-    }
-    if (!auth.caps().grants(e->target, Rights::Write)) {
-        return fail(Code::MissingCapability);
     }
     Claim r = *old;
     r.id = retraction_id;
@@ -118,13 +121,11 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
 
 std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<StepSpec>& auth, const Claim& source,
                                                               ClaimId new_id, Instant now) {
-    const core::Effect* e = find_effect(auth, kPromote, payload_for(source.id));
-    if (e == nullptr) {
-        return fail(Code::NotAuthorized);
+    auto found = authorized(auth, kPromote, payload_for(source.id));
+    if (!found) {
+        return std::unexpected(found.error());
     }
-    if (!auth.caps().grants(e->target, Rights::Create)) {
-        return fail(Code::MissingCapability);
-    }
+    const core::Effect* e = *found;
     // A model inference is untrusted data however it is labelled, so the Governor must have seen
     // a tainted argument (and therefore required approval).
     const bool tainted = source.label.tainted() || source.status == core::EpistemicStatus::ModelInferred;
