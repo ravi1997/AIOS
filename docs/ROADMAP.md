@@ -60,7 +60,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
-- [ ] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
+- [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
 - [ ] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [ ] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
 - [ ] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
@@ -78,7 +78,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M4. Goals and planning (Intent System)
 
-- [ ] M4.1 Intent recorded as an immutable `UserAsserted` Claim
+- [x] M4.1 Intent recorded as an immutable `UserAsserted` Claim
 - [x] M4.2 Goal state machine: Received, Planned, AwaitingApproval, Authorized, Executing, Verifying, Completed, Replanning, Paused, Cancelled, Failed (exhaustive transition tests)
 - [x] M4.3 Plan as a DAG of StepSpecs; Governor static check of a whole plan (capabilities, worst reversibility, budget)
 - [x] M4.4 Interruption: resume re-enters Authorized, not Executing; unacknowledged External effects are never auto-retried
@@ -102,7 +102,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 ## M6. Deterministic microkernel and HAL
 
 - [x] M6.1 Boot via Limine (or Multiboot2) into long mode; kmain prints to COM1
-- [ ] M6.2 QEMU smoke test in CI: boot, read serial, assert banner, exit through isa-debug-exit
+- [x] M6.2 QEMU smoke test in CI: boot, read serial, assert banner, exit through isa-debug-exit
 - [ ] M6.3 GDT, IDT, exception handlers with serial diagnostics
 - [ ] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
 - [ ] M6.5 Physical frame allocator and kernel paging
