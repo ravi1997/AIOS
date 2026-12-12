@@ -21,6 +21,10 @@ std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept
 /// The kernel's frame allocator. Valid after init().
 FrameAllocator& frames() noexcept;
 
+/// Maps one 4 KiB page of device registers at HHDM + `phys`, uncached, and returns its address.
+/// Mapping the same page again returns the existing mapping. Valid after init().
+std::expected<void*, MmError> map_mmio(PhysAddr phys) noexcept;
+
 /// Turns a physical address into a pointer through the HHDM. Valid after init().
 void* phys_to_virt(PhysAddr p) noexcept;
 
