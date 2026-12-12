@@ -32,6 +32,7 @@ aios_add_test(unit_tests
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
+  unit/step_name_test.cpp
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
@@ -69,7 +70,8 @@ aios_add_test(nn_tests
   unit/model_registry_test.cpp
   unit/model_file_test.cpp
   unit/governed_tunable_test.cpp
-  unit/shadow_test.cpp)
+  unit/shadow_test.cpp
+  unit/gguf_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
@@ -89,7 +91,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
   ../kernel/tests/spinlock_test.cpp
-  ../kernel/tests/timer_math_test.cpp)
+  ../kernel/tests/timer_math_test.cpp
+  ../kernel/tests/cpu_sched_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
@@ -109,6 +112,7 @@ aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
+  unit/knowledge_path_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_consolidation_test.cpp

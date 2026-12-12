@@ -44,9 +44,13 @@ public:
         if (auto c = tunable_.change(v, ChangeMeta{}); !c) {
             return std::unexpected(c.error());
         }
+        const auto name = core::StepName::parse(std::string(kTunableSetContract) + ":" + tunable_.name());
+        if (!name) {
+            return std::unexpected(TunableError::NameTooLong);
+        }
         core::StepSpec spec{
             step,
-            std::string(kTunableSetContract) + ":" + tunable_.name(),
+            *name,
             {core::Effect{core::Operation::Write, object_, Tunable<T>::format(v), core::Reversibility::Reversible,
                           core::kTrusted, core::ContractId{kTunableSetContract}}},
             cost};
