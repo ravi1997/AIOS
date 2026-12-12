@@ -36,13 +36,27 @@ std::expected<void, ClaimLog::Error> ClaimLog::append(Claim claim) {
         }
     }
 
+    // Strong exception guarantee: if any index update throws (allocation failure), undo the
+    // earlier ones so no index ever points past the end of `claims_`.
     const std::size_t at = claims_.size();
-    index_.emplace(claim.id, at);
-    if (claim.supersedes) {
-        superseded_by_.emplace(*claim.supersedes, at);
-    }
-    by_subject_[claim.subject].push_back(at);
+    const ClaimId id = claim.id;
+    const ObjectId subject = claim.subject;
+    const std::optional<ClaimId> supersedes = claim.supersedes;
     claims_.push_back(std::move(claim));
+    try {
+        index_.emplace(id, at);
+        if (supersedes) {
+            superseded_by_.emplace(*supersedes, at);
+        }
+        by_subject_[subject].push_back(at);
+    } catch (...) {
+        index_.erase(id);
+        if (supersedes) {
+            superseded_by_.erase(*supersedes);
+        }
+        claims_.pop_back();
+        throw;
+    }
     return {};
 }
 
