@@ -3,20 +3,34 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
 namespace aios::core {
 namespace {
 
+void put_u64(Sha256& h, std::uint64_t v) {
+    std::array<std::uint8_t, 8> b{};
+    for (std::size_t i = 0; i < b.size(); ++i) {
+        b[i] = static_cast<std::uint8_t>(v >> (8U * i));
+    }
+    h.update(b);
+}
+
+/// Unambiguous encoding: a count, then per effect fixed-width fields and length-prefixed text,
+/// so no two different EffectSets hash the same input.
 Digest hash_effects(const EffectSet& effects) {
     Sha256 h;
+    put_u64(h, effects.size());
     for (const auto& e : effects) {
-        const std::array<std::uint8_t, 4> small{static_cast<std::uint8_t>(e.op),
+        const std::array<std::uint8_t, 3> small{static_cast<std::uint8_t>(e.op),
                                                 static_cast<std::uint8_t>(e.reversibility),
-                                                static_cast<std::uint8_t>(e.argument_label.integrity), 0};
+                                                static_cast<std::uint8_t>(e.argument_label.integrity)};
         h.update(small);
-        h.update(std::to_string(e.target.v) + ":" + e.contract + ":");
+        put_u64(h, e.target.v);
+        put_u64(h, e.contract.size());
+        h.update(e.contract);
         h.update(Sha256::hash(e.payload));
     }
     return h.finish();
@@ -48,12 +62,16 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().delegated_by;
     const Digest effects_digest = hash_effects(step.effects);
 
-    // Writes one record per effect (one for an empty Step). False if the log could not take it.
-    auto record = [&](Verdict verdict, DenialReason reason, std::optional<PrincipalId> approver) -> bool {
+    // Writes one record per effect (one for an empty Step) as a single atomic batch, so a
+    // decision is either fully recorded or not at all. Returns the last record's id.
+    auto record = [&](Verdict verdict, DenialReason reason,
+                      std::optional<PrincipalId> approver) -> std::expected<AuditId, AuditError> {
         if (audit_down) {
-            return true;  // reads only, by the check above
+            return std::unexpected(AuditError::Exhausted);
         }
         const std::size_t n = std::max<std::size_t>(step.effects.size(), 1);
+        std::vector<AuditRecord> batch;
+        batch.reserve(n);
         for (std::size_t i = 0; i < n; ++i) {
             AuditRecord r;
             r.actor = actor;
@@ -73,16 +91,14 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
                 r.args_label = e.argument_label.join(proposal.label);
                 r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
             }
-            if (!log_->append(std::move(r))) {
-                return false;
-            }
+            batch.push_back(std::move(r));
         }
-        return true;
+        return log_->append_batch(std::move(batch));
     };
 
     auto deny = [&](DenialReason reason, std::string detail) -> std::expected<Authorized<StepSpec>, Denial> {
         // Every denial is logged; if even that fails the log is now exhausted, and the denial stands.
-        (void)record(Verdict::Denied, reason, std::nullopt);
+        [[maybe_unused]] const auto logged = record(Verdict::Denied, reason, std::nullopt);
         return std::unexpected(Denial{reason, std::move(detail)});
     };
 
@@ -105,7 +121,11 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     // 1. Authority: every effect must be covered by a delegated capability with the contract's rights.
     for (std::size_t i = 0; i < step.effects.size(); ++i) {
         const auto& effect = step.effects[i];
-        if (!delegated.grants(effect.target, contracts[i]->required)) {
+        const Rights need = contracts[i]->required;
+        const bool held = std::ranges::any_of(delegated.caps(), [&](const Cap& c) {
+            return c.target == effect.target && includes(c.rights, need) && caps_->live(c);
+        });
+        if (!held) {
             return deny(DenialReason::MissingCapability, "no capability for object#" + std::to_string(effect.target.v));
         }
     }
@@ -154,12 +174,17 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     }
 
     const bool user_approved = needs_approval && approved;
-    if (!record(user_approved ? Verdict::Approved : Verdict::Allowed, DenialReason::None,
-                user_approved ? std::optional<PrincipalId>{approval->user} : std::nullopt)) {
-        return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
+    const auto recorded = record(user_approved ? Verdict::Approved : Verdict::Allowed, DenialReason::None,
+                                 user_approved ? std::optional<PrincipalId>{approval->user} : std::nullopt);
+    if (recorded) {
+        return Authorized<StepSpec>{step, delegated, *recorded};
     }
-    const AuditId audit{log_->entries().empty() ? 0 : log_->entries().back().seq};
-    return Authorized<StepSpec>{step, delegated, audit};
+    // The log is exhausted. Reads still pass every check above, so they proceed unaudited and
+    // carry the zero AuditId; anything else fails closed.
+    if (reads_only) {
+        return Authorized<StepSpec>{step, delegated, AuditId{0}};
+    }
+    return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
 }
 
 }  // namespace aios::core

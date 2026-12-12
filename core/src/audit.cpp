@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <utility>
 
 namespace aios::core {
 namespace {
@@ -56,20 +57,37 @@ Digest record_digest(const AuditRecord& r) {
 }
 
 std::expected<AuditId, AuditError> AuditLog::append(AuditRecord draft) {
-    if (exhausted_) {
+    std::vector<AuditRecord> one;
+    one.push_back(std::move(draft));
+    return append_batch(std::move(one));
+}
+
+std::expected<AuditId, AuditError> AuditLog::append_batch(std::vector<AuditRecord> drafts) {
+    if (exhausted_ || drafts.empty()) {
         return std::unexpected(AuditError::Exhausted);
     }
-    draft.seq = entries_.size() + 1;
-    draft.at = clock_ ? clock_() : Instant{0};
-    draft.prev = head();
-    draft.self = record_digest(draft);
-    if (sink_ != nullptr && !sink_->write(draft)) {
-        exhausted_ = true;  // fail closed: nothing more is appended, so nothing is silently lost
+    const std::size_t first = entries_.size();
+    try {
+        // Seal and insert first, so the in-memory chain never lags what the sink holds.
+        entries_.reserve(first + drafts.size());
+        for (auto& draft : drafts) {
+            draft.seq = entries_.size() + 1;
+            draft.at = clock_ ? clock_() : Instant{0};
+            draft.prev = head();
+            draft.self = record_digest(draft);
+            entries_.push_back(std::move(draft));
+        }
+    } catch (...) {
+        entries_.resize(first);
+        exhausted_ = true;
         return std::unexpected(AuditError::Exhausted);
     }
-    const AuditId id{draft.seq};
-    entries_.push_back(std::move(draft));
-    return id;
+    if (sink_ != nullptr && !sink_->write(std::span<const AuditRecord>(entries_).subspan(first))) {
+        entries_.resize(first);  // drop only the batch that never became durable
+        exhausted_ = true;       // fail closed: nothing more is appended
+        return std::unexpected(AuditError::Exhausted);
+    }
+    return AuditId{entries_.back().seq};
 }
 
 bool AuditLog::verify(std::span<const AuditRecord> records) {

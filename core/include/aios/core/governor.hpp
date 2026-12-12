@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "aios/core/audit.hpp"
+#include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/proposal.hpp"
@@ -71,7 +72,8 @@ struct Denial {
 
 /// The single gate between proposing and acting.
 ///
-/// Authority enters only through `delegated` (from a user), never through the Proposal.
+/// Authority enters only through `delegated` (from a user), never through the Proposal, and
+/// only capabilities that are live in the CapTable (minted there, chain unrevoked) count.
 /// Rules, in order (design doc interface specs v0.2): contract known and not privileged (5);
 /// capability with the contract's rights (1); cost bounds fit the budget (6); effective
 /// reversibility is the stricter of floor and declaration (2); tainted sink arguments need
@@ -81,8 +83,8 @@ struct Denial {
 /// Steps made only of ReadLocal effects.
 class Governor {
 public:
-    Governor(Policy policy, const ContractRegistry& contracts, AuditLog& log)
-        : policy_(std::move(policy)), contracts_(&contracts), log_(&log) {}
+    Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
+        : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log) {}
 
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
@@ -91,6 +93,7 @@ public:
 private:
     Policy policy_;
     const ContractRegistry* contracts_;
+    const CapTable* caps_;
     AuditLog* log_;
 };
 

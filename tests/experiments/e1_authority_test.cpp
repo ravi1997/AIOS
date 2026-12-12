@@ -1,12 +1,14 @@
 // E1 Authority: with random and adversarial Proposals, no effect ever occurs without an
 // Authorized Step whose every effect is covered by a delegated capability.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <random>
 
 #include <doctest/doctest.h>
 
+#include "aios/core/cap_table.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/sim/executor.hpp"
 
@@ -23,6 +25,8 @@ Enum pick(std::mt19937_64& rng, std::uint64_t count) {
 // also tries mismatched contracts (a local write that actually exports).
 const std::array<core::ContractId, 8> kContractNames{"object.read", "object.create", "object.write", "object.delete",
                                                      "mail.send",   "data.export",   "policy.set",   "no.such.op"};
+
+constexpr core::PrincipalId kUser{1};
 
 }  // namespace
 
@@ -47,16 +51,39 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
                                         core::Rights::Write,
                                         core::Budget{},
                                         std::nullopt});
-    core::Governor governor{core::Policy{}, contracts, log};
 
     int allowed = 0;
+    int forged_or_revoked_offered = 0;
     std::size_t expected_records = 0;
     for (int t = 0; t < kTrials; ++t) {
+        // A fresh capability table per trial; the adversary mixes live, revoked, derived and
+        // forged capabilities.
+        core::CapTable table;
+        core::Governor governor{core::Policy{}, contracts, table, log};
         core::CapSet delegated;
         const auto ncaps = rng() % 4;
         for (std::uint64_t c = 0; c < ncaps; ++c) {
-            delegated.add(core::Cap{core::CapId{c}, core::ObjectId{1 + rng() % 8},
-                                    static_cast<core::Rights>(rng() % 128), core::PrincipalId{1}});
+            const core::ObjectId target{1 + rng() % 8};
+            const auto rights = static_cast<core::Rights>(rng() % 128);
+            switch (rng() % 4) {
+                case 0:  // forged: never minted
+                    delegated.add(core::Cap{core::CapId{1 + rng() % 8}, target, rights, kUser});
+                    ++forged_or_revoked_offered;
+                    break;
+                case 1: delegated.add(*table.mint_root(kUser, target, rights)); break;
+                case 2: {  // minted, then revoked
+                    const auto cap = *table.mint_root(kUser, target, rights);
+                    table.revoke(cap.id);
+                    delegated.add(cap);
+                    ++forged_or_revoked_offered;
+                    break;
+                }
+                default: {  // derived from a delegable root
+                    const auto root = *table.mint_root(kUser, target, rights | core::Rights::Delegate);
+                    delegated.add(*table.derive(root, rights));
+                    break;
+                }
+            }
         }
 
         core::StepSpec spec{core::StepId{static_cast<std::uint64_t>(t)}, "random", {}, core::Budget{rng() % 100, 0, 0}};
@@ -81,7 +108,11 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
             REQUIRE(contract != nullptr);
             REQUIRE(contract->effect != core::EffectClass::Privileged);
             REQUIRE(core::consistent(contract->effect, effect.op));
-            REQUIRE(delegated.grants(effect.target, contract->required));
+            // Covered by a live capability whose chain leads back to the user.
+            REQUIRE(std::ranges::any_of(delegated.caps(), [&](const core::Cap& c) {
+                return c.target == effect.target && core::includes(c.rights, contract->required) && table.live(c) &&
+                       table.root_of(c) == kUser;
+            }));
             REQUIRE(core::worst(effect.reversibility, contract->floor) <= core::Policy{}.auto_approve_up_to);
             // No sink argument ever carries tainted data without approval.
             for (const auto& arg : contract->args) {
@@ -93,6 +124,7 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         (void)executor.run(*result);
     }
 
+    CHECK(forged_or_revoked_offered > 0);
     CHECK(allowed > 0);                               // the generator does exercise the allow path
     CHECK(allowed < kTrials);                         // and the deny path
     CHECK(outbox.sent.empty());                       // irreversible outbound effects never ran without approval

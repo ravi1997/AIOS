@@ -1,0 +1,75 @@
+#include "aios/core/cap_table.hpp"
+
+#include <doctest/doctest.h>
+
+using namespace aios::core;
+
+namespace {
+constexpr PrincipalId kAlice{1};
+constexpr ObjectId kDoc{10};
+}  // namespace
+
+TEST_CASE("minted roots are live and trace to their principal") {
+    CapTable t;
+    auto cap = t.mint_root(kAlice, kDoc, Rights::Read | Rights::Write);
+    REQUIRE(cap.has_value());
+    CHECK(cap->id.v != 0);
+    CHECK(t.live(*cap));
+    CHECK(t.root_of(*cap) == kAlice);
+}
+
+TEST_CASE("forged or altered capabilities are not live") {
+    CapTable t;
+    auto cap = *t.mint_root(kAlice, kDoc, Rights::Read);
+    Cap widened = cap;
+    widened.rights = Rights::Read | Rights::Write;
+    CHECK_FALSE(t.live(widened));
+
+    Cap retargeted = cap;
+    retargeted.target = ObjectId{11};
+    CHECK_FALSE(t.live(retargeted));
+
+    CHECK_FALSE(t.live(Cap{CapId{77}, kDoc, Rights::Read, kAlice}));  // never minted
+    CHECK_FALSE(t.live(Cap{CapId{0}, kDoc, Rights::Read, kAlice}));
+}
+
+TEST_CASE("derivation attenuates and needs the Delegate right") {
+    CapTable t;
+    auto no_delegate = *t.mint_root(kAlice, kDoc, Rights::Read | Rights::Write);
+    CHECK_FALSE(t.derive(no_delegate, Rights::Read).has_value());
+
+    auto parent = *t.mint_root(kAlice, kDoc, Rights::Read | Rights::Write | Rights::Delegate);
+    auto child = t.derive(parent, Rights::Read);
+    REQUIRE(child.has_value());
+    CHECK(child->rights == Rights::Read);
+    CHECK(child->target == kDoc);
+    CHECK(t.root_of(*child) == kAlice);
+    CHECK_FALSE(t.derive(parent, Rights::Read | Rights::Send).has_value());  // cannot amplify
+}
+
+TEST_CASE("revoking a capability revokes everything derived from it") {
+    CapTable t;
+    const Rights all = Rights::Read | Rights::Write | Rights::Delegate;
+    auto root = *t.mint_root(kAlice, kDoc, all);
+    auto mid = *t.derive(root, all);
+    auto leaf = *t.derive(mid, Rights::Read);
+    auto sibling = *t.derive(root, Rights::Read);
+
+    t.revoke(mid.id);
+    CHECK(t.live(root));
+    CHECK_FALSE(t.live(mid));
+    CHECK_FALSE(t.live(leaf));
+    CHECK(t.live(sibling));
+    CHECK_FALSE(t.derive(mid, Rights::Read).has_value());
+
+    t.revoke(root.id);
+    CHECK_FALSE(t.live(sibling));
+}
+
+TEST_CASE("the table has a fixed capacity") {
+    CapTable t;
+    for (std::size_t i = 0; i < CapTable::kCapacity; ++i) {
+        REQUIRE(t.mint_root(kAlice, kDoc, Rights::Read).has_value());
+    }
+    CHECK_FALSE(t.mint_root(kAlice, kDoc, Rights::Read).has_value());
+}
