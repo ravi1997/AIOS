@@ -4,6 +4,8 @@
 // path, which saves the general registers as an InterruptFrame and calls aios_isr_dispatch. The
 // dispatcher returns the frame to resume (the same one, or a copy on the interrupted thread's kernel
 // stack when it is being preempted); aios_interrupt_exit then runs on that stack and may switch away.
+// The common path clears RFLAGS.AC (interrupt gates keep it, and ring 3 can set it to lift SMAP),
+// loads the kernel's FS base (ring 3 can change FS), and gives ring 3 a zero FS base on the way out.
 // Stack at the call: 5 CPU words + error + vector + 15 registers = 22 words, so RSP stays 16-aligned.
 
 // clang-format off
@@ -86,11 +88,25 @@ aios_isr_common:
     pushq %r13
     pushq %r14
     pushq %r15
-    movq %rsp, %rdi
     cld
+    pushfq
+    andq $~0x40000, (%rsp)
+    popfq
+    movl $0xC0000100, %ecx
+    movl aios_kernel_fs_base(%rip), %eax
+    movl aios_kernel_fs_base+4(%rip), %edx
+    wrmsr
+    movq %rsp, %rdi
     call aios_isr_dispatch
     movq %rax, %rsp
     call aios_interrupt_exit
+    testb $3, 144(%rsp)
+    jz 1f
+    movl $0xC0000100, %ecx
+    xorl %eax, %eax
+    xorl %edx, %edx
+    wrmsr
+1:
     popq %r15
     popq %r14
     popq %r13

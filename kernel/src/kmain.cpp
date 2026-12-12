@@ -150,8 +150,13 @@ bool run_preemption_domains() noexcept {
     constexpr std::uint64_t kRunTicks = 50;
     (void)aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!aios::kernel::arch::kernel_entry_state_ok()) {
+        aios::kernel::serial::write("AIOS kernel: ring 3 changed the kernel's FS base or RFLAGS.AC\n");
+        return false;
+    }
     const auto talked = aios::kernel::exit_of(5);
-    return !talked.faulted && talked.status == 0;
+    const bool spinner_kept_its_state = aios::kernel::exit_of(4).faulted;  // stopped, not exited 1
+    return spinner_kept_its_state && !talked.faulted && talked.status == 0;
 }
 
 // Domain 6 spins on a budget as long as its period, so it never runs out and only the timer can
