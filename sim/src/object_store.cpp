@@ -59,13 +59,13 @@ std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::apply(const core:
             if (objs.contains(effect.target)) {
                 return std::unexpected(Error::AlreadyExists);
             }
-            objs[effect.target] = store_->intern(effect.payload);
+            objs[effect.target] = stage(effect.payload);
             return {};
         case core::Operation::Write:
             if (!objs.contains(effect.target)) {
                 return std::unexpected(Error::NoSuchObject);
             }
-            objs[effect.target] = store_->intern(effect.payload);
+            objs[effect.target] = stage(effect.payload);
             return {};
         case core::Operation::Delete:
             if (objs.erase(effect.target) == 0) {
@@ -80,8 +80,18 @@ std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::apply(const core:
     return std::unexpected(Error::NotLocal);
 }
 
+core::Digest ObjectStore::Txn::stage(std::string_view content) {
+    const core::Digest d = core::Sha256::hash(content);
+    if (!store_->blobs_.contains(d)) {
+        new_blobs_.try_emplace(d, content);
+    }
+    return d;
+}
+
 void ObjectStore::Txn::commit() {
     if (staged_) {
+        store_->blobs_.merge(new_blobs_);
+        new_blobs_.clear();
         store_->objects_ = std::move(*staged_);
         staged_.reset();
     }

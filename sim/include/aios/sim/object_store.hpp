@@ -45,7 +45,10 @@ public:
 
         std::expected<void, Error> apply(const core::Effect& effect);
         void commit();
-        void rollback() noexcept { staged_.reset(); }
+        void rollback() noexcept {
+            staged_.reset();
+            new_blobs_.clear();
+        }
         [[nodiscard]] bool open() const noexcept { return staged_.has_value(); }
 
     private:
@@ -53,7 +56,11 @@ public:
         explicit Txn(ObjectStore& store) : store_(&store), staged_(store.objects_) {}
 
         ObjectStore* store_;
+        /// Stages `content` (if the store lacks it) and returns its digest.
+        core::Digest stage(std::string_view content);
+
         std::optional<std::map<ObjectId, core::Digest>> staged_;
+        std::map<core::Digest, std::string> new_blobs_;  ///< Published only on commit.
     };
 
     [[nodiscard]] Txn begin() { return Txn{*this}; }

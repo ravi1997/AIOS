@@ -105,3 +105,24 @@ TEST_CASE("M3.1a: an unknown digest finds no blob") {
     const sim::ObjectStore store;
     CHECK_FALSE(store.blob(core::Sha256::hash("never stored")).has_value());
 }
+
+TEST_CASE("M3.1a: content written in a transaction is not stored until commit") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "v1");
+    const auto staged = core::Sha256::hash("staged");
+    {
+        auto txn = store.begin();
+        REQUIRE(txn.apply(write(1, "staged")).has_value());
+        CHECK_FALSE(store.blob(staged).has_value());  // private until commit
+        CHECK(store.blob_count() == 1);
+        txn.rollback();
+    }
+    CHECK_FALSE(store.blob(staged).has_value());  // discarded on rollback
+    CHECK(store.blob_count() == 1);
+
+    auto txn = store.begin();
+    REQUIRE(txn.apply(write(1, "staged")).has_value());
+    txn.commit();
+    CHECK(store.blob(staged) == "staged");
+    CHECK(store.blob_count() == 2);
+}
