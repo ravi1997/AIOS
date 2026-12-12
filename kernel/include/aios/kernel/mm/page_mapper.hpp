@@ -22,6 +22,7 @@ enum class PageFlags : std::uint64_t {
     WriteThrough = 1ULL << 3,
     CacheDisable = 1ULL << 4,  // device memory (MMIO)
     Global = 1ULL << 8,
+    Borrowed = 1ULL << 9,  // software bit: the frame belongs to a capability, not to this space
     NoExecute = 1ULL << 63,
 };
 
@@ -151,7 +152,9 @@ public:
     }
 
     /// Unmaps the whole lower half (user space) and hands every frame it used, mapped pages and
-    /// page tables alike, to `free`. The upper half, shared with the kernel, is left alone.
+    /// page tables alike, to `free`. Leaves marked Borrowed are unmapped but not freed: their frames
+    /// belong to a capability (a DMA page, a device page), not to the space. The upper half, shared with the kernel, is
+    /// left alone.
     template <class Free>
     void release_lower_half(Free&& free) {
         std::uint64_t* root = env_.table(root_);
@@ -176,6 +179,7 @@ private:
     static constexpr std::uint64_t kWritable = 1ULL << 1;
     static constexpr std::uint64_t kUser = 1ULL << 2;
     static constexpr std::uint64_t kLarge = 1ULL << 7;
+    static constexpr auto kBorrowed = static_cast<std::uint64_t>(PageFlags::Borrowed);
     static constexpr std::uint64_t kAddrMask = 0x000ffffffffff000ULL;
 
     PageMapper(Env env, PhysAddr root) : env_(std::move(env)), root_(root) {}
@@ -199,7 +203,9 @@ private:
             }
             const PhysAddr next{entry & kAddrMask};
             if (level == 1) {
-                free(next);
+                if ((entry & kBorrowed) == 0) {  // a borrowed frame belongs to its capability
+                    free(next);
+                }
             } else if (level == 2 && (entry & kLarge) != 0) {
                 for (std::uint64_t off = 0; off < kLargePageSize; off += kPageSize) {
                     free(PhysAddr{next.value + off});

@@ -177,7 +177,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
 - [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
   - [x] M7.3a virtio building blocks: split virtqueue (driver side) and virtio PCI capability parsing, hosted-tested
-  - [ ] M7.3b Device capabilities: map a PCI BAR page and allocate DMA pages into a domain through capabilities
+  - [x] M7.3b Device capabilities: map a PCI BAR page and allocate DMA pages into a domain through capabilities
   - [ ] M7.3c virtio-blk driver domain reads a sector from a QEMU disk and prints it
 - [ ] M7.4 Persistent audit log and object store on disk
 
