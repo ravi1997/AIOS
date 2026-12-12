@@ -6,7 +6,7 @@
 // (x86-64 TLS variant II: FS points just past the block, and [FS:0] holds FS itself).
 // The pthread calls are single-CPU stubs. TODO(roadmap M6.10): real locks and per-CPU TLS for SMP.
 // Interrupt handlers never throw, and GCC's libraries use the red zone, so hardware interrupts
-// must run on IST stacks. TODO(roadmap M6.6): give every IRQ vector an IST slot.
+// run on an IST stack (arch::ist::kInterrupt).
 
 #include <cstddef>
 #include <cstdint>

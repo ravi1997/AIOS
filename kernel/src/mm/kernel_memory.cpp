@@ -25,11 +25,13 @@ using limine::MemmapType;
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 std::optional<FrameAllocator> g_frames;
 std::uint64_t g_hhdm = 0;
+PageFlags g_nx = PageFlags::None;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 struct KernelEnv {
+    std::uint64_t hhdm;
     std::expected<PhysAddr, MmError> allocate_frame() noexcept { return g_frames->allocate(); }
-    std::uint64_t* table(PhysAddr p) noexcept { return static_cast<std::uint64_t*>(phys_to_virt(p)); }
+    std::uint64_t* table(PhysAddr p) const noexcept { return reinterpret_cast<std::uint64_t*>(hhdm + p.value); }
 };
 
 // Regions that hold RAM or firmware data the kernel may touch through the HHDM.
@@ -111,7 +113,26 @@ std::expected<void, MmError> map_range(PageMapper<KernelEnv>& space, std::uint64
     return {};
 }
 
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::optional<PageMapper<KernelEnv>> g_space;
+
 }  // namespace
+
+std::expected<void*, MmError> map_mmio(PhysAddr phys) noexcept {
+    if (phys.value % kPageSize != 0) {
+        return std::unexpected(MmError::Misaligned);
+    }
+    const std::uint64_t virt = g_hhdm + phys.value;
+    if (auto existing = g_space->translate(virt); existing && *existing == phys) {
+        return reinterpret_cast<void*>(virt);
+    }
+    auto mapped = g_space->map(virt, phys, PageFlags::Writable | PageFlags::CacheDisable | g_nx);
+    if (!mapped) {
+        return std::unexpected(mapped.error());
+    }
+    asm volatile("invlpg (%0)" : : "r"(virt) : "memory");
+    return reinterpret_cast<void*>(virt);
+}
 
 FrameAllocator& frames() noexcept {
     return *g_frames;
@@ -126,12 +147,15 @@ std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept
     if (auto built = build_frames(boot); !built) {
         return std::unexpected(built.error());
     }
-    auto space = PageMapper<KernelEnv>::create(KernelEnv{});
-    if (!space) {
-        return std::unexpected(space.error());
+    auto created = PageMapper<KernelEnv>::create(KernelEnv{.hhdm = g_hhdm});
+    if (!created) {
+        return std::unexpected(created.error());
     }
+    g_space.emplace(std::move(*created));
+    auto& space = g_space;
 
-    const PageFlags nx = nx_enabled() ? PageFlags::NoExecute : PageFlags::None;
+    g_nx = nx_enabled() ? PageFlags::NoExecute : PageFlags::None;
+    const PageFlags nx = g_nx;
     const std::uint64_t to_phys = boot.kernel_phys_base - boot.kernel_virt_base;
     struct Section {
         const std::byte* begin;

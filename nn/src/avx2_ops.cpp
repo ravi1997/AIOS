@@ -22,14 +22,14 @@ bool available() noexcept {
 }
 
 float sum(std::span<const float> x) noexcept {
-    return available() ? kernels::sum(x.data(), x.size(), kReduceBlock) : ref::sum(x);
+    return available() ? canonical_nan(kernels::sum(x.data(), x.size(), kReduceBlock)) : ref::sum(x);
 }
 
 float dot(std::span<const float> a, std::span<const float> b) {
     if (a.size() != b.size()) {
         throw std::invalid_argument("aios::nn::avx2::dot: length mismatch");
     }
-    return available() ? kernels::dot(a.data(), b.data(), a.size(), kReduceBlock) : ref::dot(a, b);
+    return available() ? canonical_nan(kernels::dot(a.data(), b.data(), a.size(), kReduceBlock)) : ref::dot(a, b);
 }
 
 std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
@@ -46,13 +46,20 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
         return std::unexpected(TensorError::ShapeMismatch);
     }
     Tensor c(Shape{m, n});
+    if (c.numel() == 0 || k == 0) {
+        return c;  // zeros, as ref::matmul; never form pointers into empty storage
+    }
     const float* x = a.data().data();
     const float* y = b.data().data();
     float* z = c.data().data();
     for (std::size_t i = 0; i < m; ++i) {
         std::size_t j = 0;
         for (; j + 8 <= n; j += 8) {
-            kernels::matmul_row8(x + (i * k), y, k, n, j, z + (i * n) + j, kReduceBlock);
+            float* out = z + (i * n) + j;
+            kernels::matmul_row8(x + (i * k), y, k, n, j, out, kReduceBlock);
+            for (std::size_t c8 = 0; c8 < 8; ++c8) {
+                out[c8] = canonical_nan(out[c8]);
+            }
         }
         for (; j < n; ++j) {
             z[(i * n) + j] = ref::dot_strided(x + (i * k), 1, y + j, n, k);

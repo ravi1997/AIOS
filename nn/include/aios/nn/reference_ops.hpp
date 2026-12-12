@@ -6,8 +6,9 @@
 
 /// Scalar reference backend. Its evaluation order is the specification: every multiply and add
 /// rounds separately (no FMA contraction) and reductions run in the order documented per function.
-/// TODO(roadmap M5.10): fix a NaN policy. Today a computed NaN carries whatever bits the hardware
-/// produces (x86 scalar and SSE/AVX agree), so bit-exact replay holds per architecture, not across them.
+/// NaN policy: reductions (sum, dot, matmul) return kCanonicalNaN for any NaN result (see reduce.hpp).
+/// TODO(roadmap M5.10): elementwise ops still pass the hardware's NaN bits through; canonicalize them
+/// too once an accelerated backend implements them.
 namespace aios::nn::ref {
 
 /// Elementwise a + b; shapes must be equal.
