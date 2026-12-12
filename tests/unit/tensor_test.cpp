@@ -1,0 +1,110 @@
+#include "aios/nn/tensor.hpp"
+
+#include <bit>
+#include <cstdint>
+#include <limits>
+
+#include <doctest/doctest.h>
+
+#include "aios/nn/reference_ops.hpp"
+
+using namespace aios::nn;
+
+TEST_CASE("shape reports rank and element count") {
+    const Shape s{2, 3, 4};
+    CHECK(s.rank() == 3);
+    CHECK(s.numel() == 24);
+    CHECK(s[1] == 3);
+    CHECK(Shape{}.numel() == 1);  // a scalar
+    CHECK(Shape{2, 3} == Shape{2, 3});
+    CHECK(Shape{2, 3} != Shape{3, 2});
+}
+
+TEST_CASE("a new tensor is zero filled and row major") {
+    Tensor t(Shape{2, 3});
+    CHECK(t.numel() == 6);
+    for (const float v : t.data()) CHECK(v == 0.0F);
+    t.at(1, 2) = 5.0F;
+    CHECK(t.data()[5] == 5.0F);
+    t.at(0, 1) = 7.0F;
+    CHECK(t.data()[1] == 7.0F);
+}
+
+TEST_CASE("tensor from values checks the element count") {
+    auto ok = Tensor::from(Shape{2, 2}, {1, 2, 3, 4});
+    REQUIRE(ok.has_value());
+    CHECK(ok->at(1, 0) == 3.0F);
+    auto bad = Tensor::from(Shape{2, 2}, {1, 2, 3});
+    REQUIRE_FALSE(bad.has_value());
+    CHECK(bad.error() == TensorError::ShapeMismatch);
+}
+
+TEST_CASE("bit_equal compares bit patterns, so NaN equals the same NaN and -0 differs from +0") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    auto a = *Tensor::from(Shape{2}, {nan, 0.0F});
+    auto b = *Tensor::from(Shape{2}, {nan, 0.0F});
+    auto c = *Tensor::from(Shape{2}, {nan, -0.0F});
+    CHECK(bit_equal(a, b));
+    CHECK_FALSE(bit_equal(a, c));
+    CHECK_FALSE(bit_equal(a, *Tensor::from(Shape{1, 2}, {nan, 0.0F})));
+}
+
+TEST_CASE("elementwise add and mul require equal shapes") {
+    auto a = *Tensor::from(Shape{3}, {1, 2, 3});
+    auto b = *Tensor::from(Shape{3}, {10, 20, 30});
+    auto sum = ref::add(a, b);
+    REQUIRE(sum.has_value());
+    CHECK(bit_equal(*sum, *Tensor::from(Shape{3}, {11, 22, 33})));
+    auto prod = ref::mul(a, b);
+    REQUIRE(prod.has_value());
+    CHECK(bit_equal(*prod, *Tensor::from(Shape{3}, {10, 40, 90})));
+    CHECK(ref::add(a, Tensor(Shape{4})).error() == TensorError::ShapeMismatch);
+}
+
+TEST_CASE("scale and relu") {
+    auto a = *Tensor::from(Shape{4}, {-2, -0.5F, 0, 3});
+    CHECK(bit_equal(ref::scale(a, 2.0F), *Tensor::from(Shape{4}, {-4, -1, 0, 6})));
+    CHECK(bit_equal(ref::relu(a), *Tensor::from(Shape{4}, {0, 0, 0, 3})));
+}
+
+TEST_CASE("matmul of 2x3 by 3x2") {
+    auto a = *Tensor::from(Shape{2, 3}, {1, 2, 3, 4, 5, 6});
+    auto b = *Tensor::from(Shape{3, 2}, {7, 8, 9, 10, 11, 12});
+    auto c = ref::matmul(a, b);
+    REQUIRE(c.has_value());
+    CHECK(c->shape() == Shape{2, 2});
+    CHECK(bit_equal(*c, *Tensor::from(Shape{2, 2}, {58, 64, 139, 154})));
+    CHECK(ref::matmul(a, a).error() == TensorError::ShapeMismatch);
+    CHECK(ref::matmul(Tensor(Shape{3}), b).error() == TensorError::RankMismatch);
+}
+
+TEST_CASE("matmul accumulates in ascending k with separate multiply and add rounding") {
+    // 1e8 + 1 - 1e8 in float: ascending-k order gives 0 (1e8+1 rounds to 1e8), a different order gives 1.
+    auto a = *Tensor::from(Shape{1, 3}, {1e8F, 1.0F, -1e8F});
+    auto b = *Tensor::from(Shape{3, 1}, {1, 1, 1});
+    CHECK(ref::matmul(a, b)->data()[0] == 0.0F);
+
+    // No FMA contraction: acc = -p, then acc + x*x must round x*x first, giving exactly 0.
+    // A fused multiply-add would keep the low bits of x*x and give 2^-24.
+    const float x = 1.0F + 0x1p-12F;
+    const float p = x * x;
+    auto u = *Tensor::from(Shape{1, 2}, {-p, x});
+    auto v = *Tensor::from(Shape{2, 1}, {1.0F, x});
+    CHECK(std::bit_cast<std::uint32_t>(ref::matmul(u, v)->data()[0]) == 0U);
+}
+
+TEST_CASE("sum reduces left to right") {
+    auto a = *Tensor::from(Shape{3}, {1e8F, 1.0F, -1e8F});
+    CHECK(ref::sum(a) == 0.0F);
+    auto b = *Tensor::from(Shape{2, 2}, {1, 2, 3, 4});
+    CHECK(ref::sum(b) == 10.0F);
+}
+
+TEST_CASE("transpose swaps the two axes of a matrix") {
+    auto a = *Tensor::from(Shape{2, 3}, {1, 2, 3, 4, 5, 6});
+    auto t = ref::transpose(a);
+    REQUIRE(t.has_value());
+    CHECK(t->shape() == Shape{3, 2});
+    CHECK(bit_equal(*t, *Tensor::from(Shape{3, 2}, {1, 4, 2, 5, 3, 6})));
+    CHECK(ref::transpose(Tensor(Shape{3})).error() == TensorError::RankMismatch);
+}
