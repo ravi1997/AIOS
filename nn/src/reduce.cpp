@@ -41,6 +41,10 @@ float sum(std::span<const float> x) noexcept {
     return canonical(x.size(), [x](std::size_t i) { return x[i]; });
 }
 
+float sum_strided(const float* x, std::size_t stride, std::size_t n) noexcept {
+    return canonical(n, [=](std::size_t i) { return x[i * stride]; });
+}
+
 float dot(std::span<const float> a, std::span<const float> b) {
     if (a.size() != b.size()) {
         throw std::invalid_argument("aios::nn::ref::dot: length mismatch");

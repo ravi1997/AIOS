@@ -46,7 +46,8 @@ aios_add_test(unit_tests
 aios_add_test(nn_tests
   unit/tensor_test.cpp
   unit/reduce_test.cpp
-  unit/math_test.cpp)
+  unit/math_test.cpp
+  unit/mlp_test.cpp)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
 aios_add_test(kernel_unit_tests
