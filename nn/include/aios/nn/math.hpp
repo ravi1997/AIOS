@@ -15,11 +15,13 @@ namespace detail {
 
 inline constexpr float kInf = std::numeric_limits<float>::infinity();
 inline constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
-inline constexpr float kLn2Hi = 0.693359375F;          // 0x3f318000: few mantissa bits, so k * kLn2Hi is exact
+inline constexpr float kLn2Hi = 0.693359375F;              // 0x3f318000: few mantissa bits, so k * kLn2Hi is exact
 inline constexpr float kLn2Lo = -2.12194440054690583e-4F;  // ln 2 - kLn2Hi
 inline constexpr float kLog2e = 1.44269504088896341F;
 
-[[nodiscard]] constexpr bool is_nan(float x) noexcept { return x != x; }
+[[nodiscard]] constexpr bool is_nan(float x) noexcept {
+    return x != x;
+}
 
 /// 2^k for k in [-126, 127], built from the exponent bits.
 [[nodiscard]] constexpr float pow2(int k) noexcept {

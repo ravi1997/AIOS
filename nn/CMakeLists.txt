@@ -3,7 +3,8 @@
 add_library(aios_nn
   src/tensor.cpp
   src/reference_ops.cpp
-  src/reduce.cpp)
+  src/reduce.cpp
+  src/mlp.cpp)
 add_library(aios::nn ALIAS aios_nn)
 target_include_directories(aios_nn PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

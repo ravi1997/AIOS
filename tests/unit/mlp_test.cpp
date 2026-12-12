@@ -1,0 +1,118 @@
+#include "aios/nn/mlp.hpp"
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/nn/rng.hpp"
+#include "aios/nn/tensor.hpp"
+
+using namespace aios::nn;
+
+namespace {
+
+const std::array<std::size_t, 3> kXorSizes{2, 8, 2};
+
+Tensor xor_inputs() {
+    return *Tensor::from(Shape{4, 2}, {0, 0, 0, 1, 1, 0, 1, 1});
+}
+const std::array<std::size_t, 4> kXorLabels{0, 1, 1, 0};
+
+std::size_t argmax_row(const Tensor& t, std::size_t row) {
+    std::size_t best = 0;
+    for (std::size_t j = 1; j < t.shape()[1]; ++j) {
+        if (t.at(row, j) > t.at(row, best)) best = j;
+    }
+    return best;
+}
+
+Mlp train_xor(std::uint64_t seed, Activation act, int steps) {
+    Mlp net(kXorSizes, act, seed);
+    const Tensor x = xor_inputs();
+    for (int i = 0; i < steps; ++i) (void)net.train_step(x, kXorLabels, 0.5F);
+    return net;
+}
+
+}  // namespace
+
+TEST_CASE("splitmix64 is a fixed sequence and uniform floats lie in [0, 1)") {
+    SplitMix64 a(1);
+    SplitMix64 b(1);
+    CHECK(a.next() == 0x910a2dec89025cc1ULL);  // reference value of SplitMix64 seeded with 1
+    CHECK(b.next() == 0x910a2dec89025cc1ULL);
+    for (int i = 0; i < 1000; ++i) {
+        const float u = a.uniform();
+        CHECK(u >= 0.0F);
+        CHECK(u < 1.0F);
+    }
+}
+
+TEST_CASE("initialisation is a pure function of the seed") {
+    const Mlp a(kXorSizes, Activation::Tanh, 7);
+    const Mlp b(kXorSizes, Activation::Tanh, 7);
+    const Mlp c(kXorSizes, Activation::Tanh, 8);
+    CHECK(a.param_hash() == b.param_hash());
+    CHECK(a.param_hash() != c.param_hash());
+    REQUIRE(a.layers().size() == 2);
+    CHECK(a.layers()[0].w.shape() == Shape{2, 8});
+    CHECK(a.layers()[0].b.shape() == Shape{8});
+    CHECK(a.layers()[1].w.shape() == Shape{8, 2});
+}
+
+TEST_CASE("forward maps a batch to one row of logits per input") {
+    const Mlp net(kXorSizes, Activation::Relu, 3);
+    const Tensor y = net.forward(xor_inputs());
+    CHECK(y.shape() == Shape{4, 2});
+    CHECK_THROWS_AS((void)net.forward(Tensor(Shape{4, 3})), std::invalid_argument);
+}
+
+TEST_CASE("backprop gradients match finite differences") {
+    for (const Activation act : {Activation::Tanh, Activation::Relu}) {
+        Mlp net(std::array<std::size_t, 3>{3, 4, 3}, act, 11);
+        const auto x = *Tensor::from(Shape{2, 3}, {0.3F, -0.7F, 0.2F, 0.9F, 0.1F, -0.4F});
+        const std::array<std::size_t, 2> labels{2, 0};
+        const auto grads = net.gradients(x, labels);
+        for (std::size_t l = 0; l < net.layers().size(); ++l) {
+            for (std::size_t i = 0; i < net.layers()[l].w.numel(); ++i) {
+                const float h = 1e-2F;
+                Mlp plus = net;
+                Mlp minus = net;
+                plus.mutable_layers()[l].w.data()[i] += h;
+                minus.mutable_layers()[l].w.data()[i] -= h;
+                const float numeric = (plus.loss(x, labels) - minus.loss(x, labels)) / (2.0F * h);
+                CAPTURE(l);
+                CAPTURE(i);
+                CHECK(static_cast<double>(grads[l].w.data()[i]) ==
+                      doctest::Approx(static_cast<double>(numeric)).epsilon(0.02).scale(1e-3));
+            }
+            for (std::size_t i = 0; i < net.layers()[l].b.numel(); ++i) {
+                const float h = 1e-2F;
+                Mlp plus = net;
+                Mlp minus = net;
+                plus.mutable_layers()[l].b.data()[i] += h;
+                minus.mutable_layers()[l].b.data()[i] -= h;
+                const float numeric = (plus.loss(x, labels) - minus.loss(x, labels)) / (2.0F * h);
+                CHECK(static_cast<double>(grads[l].b.data()[i]) ==
+                      doctest::Approx(static_cast<double>(numeric)).epsilon(0.02).scale(1e-3));
+            }
+        }
+    }
+}
+
+TEST_CASE("SGD learns XOR") {
+    const Mlp net = train_xor(5, Activation::Tanh, 2000);
+    const Tensor y = net.forward(xor_inputs());
+    for (std::size_t r = 0; r < 4; ++r) CHECK(argmax_row(y, r) == kXorLabels.at(r));
+    CHECK(net.loss(xor_inputs(), kXorLabels) < 0.05F);
+}
+
+TEST_CASE("training is bit-for-bit reproducible from the seed") {
+    const Mlp a = train_xor(5, Activation::Tanh, 300);
+    const Mlp b = train_xor(5, Activation::Tanh, 300);
+    CHECK(a.param_hash() == b.param_hash());
+    // Golden value: the same on every compiler, build type and machine. If this changes, replay broke.
+    CHECK(a.param_hash() == 0x155ed6db3e243752ULL);
+}
