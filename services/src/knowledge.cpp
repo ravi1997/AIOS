@@ -141,11 +141,24 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::append(Claim claim, ObjectId scope) {
+    // Record the scope first and undo it on any failure, so the log never holds a Claim
+    // without a scope (queries rely on every logged Claim having one).
     const ClaimId id = claim.id;
-    if (auto r = log_.append(std::move(claim)); !r) {
-        return std::unexpected(KnowledgeError{Code::LogRejected, r.error()});
+    if (scope_of_.contains(id)) {
+        return std::unexpected(KnowledgeError{Code::LogRejected, ClaimLog::Error::DuplicateId});
     }
     scope_of_.emplace(id, scope);
+    std::expected<void, ClaimLog::Error> r;
+    try {
+        r = log_.append(std::move(claim));
+    } catch (...) {
+        scope_of_.erase(id);
+        throw;
+    }
+    if (!r) {
+        scope_of_.erase(id);
+        return std::unexpected(KnowledgeError{Code::LogRejected, r.error()});
+    }
     return {};
 }
 
