@@ -16,7 +16,7 @@ target_link_libraries(aios_test_main PUBLIC doctest::doctest)
 
 function(aios_add_test name)
   add_executable(${name} ${ARGN} $<TARGET_OBJECTS:aios_test_main>)
-  target_link_libraries(${name} PRIVATE aios::sim aios::planning doctest::doctest)
+  target_link_libraries(${name} PRIVATE aios::sim aios::planning aios::nn doctest::doctest)
   aios_set_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -39,6 +39,10 @@ aios_add_test(unit_tests
   unit/resume_test.cpp
   unit/planner_test.cpp
   unit/intent_test.cpp)
+
+# Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
+aios_add_test(nn_tests
+  unit/tensor_test.cpp)
 
 aios_add_test(experiments
   experiments/e1_authority_test.cpp

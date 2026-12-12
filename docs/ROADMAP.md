@@ -87,7 +87,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M5. Native numerics and intelligence (Intelligence Services: Reasoning, Model Manager, Learning, Prediction)
 
-- [ ] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
+- [x] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
 - [ ] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
 - [ ] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
 - [ ] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
