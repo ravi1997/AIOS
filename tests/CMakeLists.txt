@@ -52,7 +52,8 @@ aios_add_test(nn_tests
   unit/mlp_test.cpp
   unit/intent_classifier_test.cpp
   unit/avx2_test.cpp
-  unit/tokenizer_test.cpp)
+  unit/tokenizer_test.cpp
+  unit/arena_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
