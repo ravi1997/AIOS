@@ -45,22 +45,32 @@ struct MemoryError {
 /// both decisions of 12 Dec: the user controls what is remembered, and audit stays complete.
 ///
 /// Erasure fails closed: if the tombstone cannot be written, the record stays.
-/// TODO(roadmap M2.3): a short content can be guessed from its hash, so tombstones need a
-/// per-record salt that is itself erased with the content.
+///
+/// The tombstone hash is salted per record, and the salt is erased with the content. Unsalted,
+/// a short content ("likes tea") could be confirmed later by hashing guesses; salted, only someone
+/// who kept the salt (the owner, through `salt_of`) can link the tombstone to a content. Salts
+/// derive from a service secret and a counter, so a replay with the same secret is bit-exact.
+/// TODO(roadmap M6): the secret comes from boot entropy (RDRAND or TPM), never from the image.
 class MemoryService {
 public:
     /// `audit` receives tombstones; `governor` rechecks each write's authority at execution
-    /// time; `caps` decides which read capabilities are live.
-    MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps)
-        : audit_(&audit), governor_(&governor), caps_(&caps) {}
+    /// time; `caps` decides which read capabilities are live; `secret` keys the tombstone salts.
+    /// `secret` must be private: anyone who knows it can regenerate every salt. An all-zero secret
+    /// is refused with std::invalid_argument.
+    MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps,
+                  const core::Digest& secret);
 
     /// Adds memory.record, memory.recall, memory.forget, memory.share and memory.unshare.
     static bool register_contracts(core::ContractRegistry& registry);
 
     [[nodiscard]] static std::string payload_for(ClaimId id);
     [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with);
-    /// SHA-256 over a fixed encoding of the record's content (what the tombstone keeps).
-    [[nodiscard]] static core::Digest content_hash(const Claim& claim);
+    /// SHA-256 over the salt and a fixed encoding of the record's content (what the tombstone keeps).
+    [[nodiscard]] static core::Digest content_hash(const Claim& claim, const core::Digest& salt);
+
+    /// The salt of a record in the caller's own space, while the record exists. The owner may keep
+    /// it to prove later which content a tombstone stood for.
+    [[nodiscard]] std::optional<core::Digest> salt_of(const core::CapSet& caps, ObjectId space, ClaimId id) const;
 
     /// Actor recorded on tombstones written by retention expiry rather than by a principal.
     static constexpr PrincipalId kRetentionActor{0};
@@ -105,7 +115,10 @@ private:
         ObjectId space;
         std::string kind;
         std::set<PrincipalId> shared_with;
+        core::Digest salt{};
     };
+
+    [[nodiscard]] core::Digest next_salt();
 
     /// The record named by an authorized effect of `contract`, checked against `need`.
     std::expected<Record*, MemoryError> authorized_record(const core::Authorized<core::StepSpec>& auth,
@@ -121,6 +134,8 @@ private:
     core::AuditLog* audit_;
     core::Governor* governor_;
     const core::CapTable* caps_;
+    core::Digest secret_;
+    std::uint64_t salts_issued_{0};
     std::map<ObjectId, PrincipalId> owner_of_space_;
     std::map<ClaimId, Record> records_;
     std::map<std::string, Instant, std::less<>> retention_;

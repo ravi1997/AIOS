@@ -54,7 +54,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
 - [x] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
 - [x] M1.5a Fixed-capacity `CapSet` (no heap, constexpr), counting-allocator test harness
-- [ ] M1.5b The Governor performs no heap allocation: fixed-size contract ids and denial details, records written to a preallocated ring (extend the counting-allocator test to `authorize`)
+- [x] M1.5b Denying, auditing and revalidating allocate nothing: inline `FixedText` denial details, no scratch storage in the decision path, audit records built in place in reserved room (allowing allocates only the Step's private copy)
+- [ ] M1.5c Fixed-size `ContractId` and an inline, fixed-capacity `StepSpec`, so allowing a Step and authorising a Plan allocate nothing
+- [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
 - [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
@@ -64,10 +66,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
 - [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
+- [x] M2.3b Per-record tombstone salt, erased with the content, so a forgotten short content cannot be confirmed by hashing guesses; deterministic from a service secret for replay
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
 - [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
-- [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
+- [x] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 - [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
 - [x] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
 - [ ] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
@@ -104,7 +107,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
-- [ ] M5.12 Arena allocator for tensor storage: no heap in numeric kernels, ready to build freestanding
+- [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
+- [ ] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [x] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
 - [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
@@ -122,9 +126,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.5 Physical frame allocator and kernel paging
 - [x] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
 - [x] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
-- [ ] M6.8 Protection domains in user mode; syscall entry
-- [ ] M6.9 Synchronous typed IPC with message copy
-- [ ] M6.10 Scheduling contexts (CPU budget as a capability, seL4 MCS style)
+- [x] M6.8 Protection domains in user mode; syscall entry
+- [x] M6.9a Synchronous typed IPC engine (send, receive, call, reply; FIFO, message copy, peer death), hosted-tested
+- [x] M6.9b Kernel threads with context switching; IPC system calls between two user domains in QEMU
+- [x] M6.10a Scheduling contexts: budget, period and priority with deterministic selection, hosted-tested
+- [ ] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
 - [ ] M6.11 Run the core Governor test suite inside the kernel image
 
 ## M7. System services on the kernel (System Services, HAL)
@@ -138,7 +144,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [x] M8.1a Agent as a protection domain: own principal, capabilities attenuated from its user's, created per Goal, all revoked on retire
 - [x] M8.1b An agent runs its Goal through the Governor with only its own capabilities and is retired when the Goal completes
-- [ ] M8.1c Audit records name the agent domain as actor (Governor takes the acting principal explicitly)
+- [x] M8.1c Audit records name the agent domain as actor (each capability records its holder; the Governor's actor is that holder)
+- [x] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
 - [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 

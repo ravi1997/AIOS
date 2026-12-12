@@ -22,7 +22,12 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
   "AIOS kernel: paging on, kernel page tables at 0x" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" \
-  "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" "AIOS kernel: ready"
+  "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" \
+  "AIOS kernel: domain 1 syscall denied: invalid capability" "AIOS user: hello from domain 1" \
+  "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \
+  "AIOS user: client got 40 + 2 = 42 over IPC" "AIOS kernel: domain 3 syscall denied: missing Receive right" \
+  "AIOS kernel: domain 2 exited with code 0" "AIOS kernel: domain 3 exited with code 0" \
+  "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
@@ -42,5 +47,9 @@ run write-rodata "qemu-exit selftest-write-rodata" 35 \
 
 run exec-data "qemu-exit selftest-exec-data" 35 \
   "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000011"
+
+# A user-mode fault kills only the domain; the kernel carries on.
+run user-fault "qemu-exit selftest-user-fault" 33 \
+  "AIOS kernel: domain 1 killed by #PF" "AIOS kernel: ready"
 
 echo "kernel-tests: all scenarios passed"

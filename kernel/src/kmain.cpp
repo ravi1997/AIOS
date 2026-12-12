@@ -1,16 +1,26 @@
+#include <cstddef>
 #include <cstdint>
 
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
 #include "aios/kernel/cmdline.hpp"
+#include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
+
+extern "C" const std::byte aios_init_image_start[];
+extern "C" const std::byte aios_init_image_end[];
+extern "C" const std::byte aios_server_image_start[];
+extern "C" const std::byte aios_server_image_end[];
+extern "C" const std::byte aios_client_image_start[];
+extern "C" const std::byte aios_client_image_end[];
 
 namespace {
 
@@ -36,6 +46,73 @@ bool frame_selftest() noexcept {
         }
     }
     return mm::frames().free(*frame).has_value() && mm::frames().free_frames() == before;
+}
+
+// Creates domain 1 with a Write-only console capability, runs the init image and reports how it ended.
+bool run_init_domain(const char* cmdline) noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kInitSpace = 1;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& tables = cap::tables();
+    auto root = tables.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto console = root ? tables.delegate(cap::kBootRootSpace, *root, kInitSpace, cap::KRights::Write) : root;
+    const auto size = static_cast<std::uint64_t>(aios_init_image_end - aios_init_image_start);
+    auto domain = aios::kernel::create_domain(1, kInitSpace, aios_init_image_start, size);
+    if (!console || !domain) {
+        serial::write("AIOS kernel: could not create domain 1\n");
+        return false;
+    }
+    const std::uint64_t mode = aios::kernel::cmdline::has_flag(cmdline, "selftest-user-fault") ? 1 : 0;
+    if (!aios::kernel::spawn(*domain, mode, *console) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)tables.remove(cap::kBootRootSpace, *root);
+    const auto exit = aios::kernel::exit_of(1);
+    return exit.faulted || exit.status == 0;  // a fault was reported by the trap handler; the kernel carries on
+}
+
+std::uint64_t image_size(const std::byte* begin, const std::byte* end) noexcept {
+    return static_cast<std::uint64_t>(end - begin);
+}
+
+// Domain 2 serves additions over endpoint 0 (Receive only); domain 3 is its client (Send only,
+// plus the console). Both must exit 0.
+bool run_ipc_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kServerSpace = 2;
+    constexpr cap::SpaceId kClientSpace = 3;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 0};
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    const auto all = cap::KRights::Send | cap::KRights::Receive | cap::KRights::Write | cap::KRights::Delegate;
+    auto ep = t.create(cap::kBootRootSpace, kEndpoint, all);
+    auto console = t.create(cap::kBootRootSpace, kConsole, all);
+    if (!ep || !console) {
+        return false;
+    }
+    auto server_ep = t.delegate(cap::kBootRootSpace, *ep, kServerSpace, cap::KRights::Receive);
+    auto client_ep = t.delegate(cap::kBootRootSpace, *ep, kClientSpace, cap::KRights::Send);
+    auto client_console = t.delegate(cap::kBootRootSpace, *console, kClientSpace, cap::KRights::Write);
+    auto server = aios::kernel::create_domain(2, kServerSpace, aios_server_image_start,
+                                              image_size(aios_server_image_start, aios_server_image_end));
+    auto client = aios::kernel::create_domain(3, kClientSpace, aios_client_image_start,
+                                              image_size(aios_client_image_start, aios_client_image_end));
+    if (!server_ep || !client_ep || !client_console || !server || !client ||
+        !aios::kernel::spawn(*server, *server_ep, 0) || !aios::kernel::spawn(*client, *client_ep, *client_console)) {
+        serial::write("AIOS kernel: could not create the IPC domains\n");
+        return false;
+    }
+    if (aios::kernel::run_until_idle() != 0) {
+        serial::write("AIOS kernel: IPC domains deadlocked\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto s = aios::kernel::exit_of(2);
+    const auto c = aios::kernel::exit_of(3);
+    return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -109,6 +186,7 @@ extern "C" [[noreturn]] void kmain() {
 
     aios::kernel::arch::load_gdt();
     aios::kernel::arch::load_idt();
+    aios::kernel::arch::init_usermode();
     serial::write("AIOS kernel: descriptor tables loaded\n");
 
     aios::kernel::rt::init();
@@ -163,6 +241,11 @@ extern "C" [[noreturn]] void kmain() {
     serial::write(" slots, ");
     serial::write_dec(aios::kernel::cap::kMaxSpaces);
     serial::write(" spaces)\n");
+
+    if (!run_init_domain(info.cmdline) || !run_ipc_domains()) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
     run_selftests(info.cmdline);
 
     serial::write("AIOS kernel: ready\n");
