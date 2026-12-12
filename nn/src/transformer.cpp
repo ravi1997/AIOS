@@ -118,17 +118,23 @@ TinyTransformer::TinyTransformer(const TransformerConfig& config, std::uint64_t 
     w_out_ = uniform(Shape{c.d_model, c.vocab}, glorot(c.d_model, c.vocab), rng);
 }
 
-Tensor TinyTransformer::forward(std::span<const std::uint32_t> tokens) const {
-    const std::size_t t = tokens.size();
-    if (t == 0 || t > config_.max_seq) {
+void TinyTransformer::check_tokens(std::span<const std::uint32_t> tokens) const {
+    if (tokens.empty() || tokens.size() > config_.max_seq) {
         throw std::invalid_argument("aios::nn::TinyTransformer: sequence length must be in [1, max_seq]");
     }
+    for (const std::uint32_t tok : tokens) {
+        if (tok >= config_.vocab) {
+            throw std::invalid_argument("aios::nn::TinyTransformer: token id out of range");
+        }
+    }
+}
+
+Tensor TinyTransformer::forward(std::span<const std::uint32_t> tokens) const {
+    check_tokens(tokens);
+    const std::size_t t = tokens.size();
     const std::size_t d = config_.d_model;
     Tensor x(Shape{t, d});
     for (std::size_t i = 0; i < t; ++i) {
-        if (tokens[i] >= config_.vocab) {
-            throw std::invalid_argument("aios::nn::TinyTransformer: token id out of range");
-        }
         for (std::size_t c = 0; c < d; ++c) {
             x.at(i, c) = tok_emb_.at(tokens[i], c) + pos_emb_.at(i, c);
         }
@@ -141,6 +147,7 @@ Tensor TinyTransformer::forward(std::span<const std::uint32_t> tokens) const {
 }
 
 std::vector<std::uint32_t> TinyTransformer::generate(std::span<const std::uint32_t> prompt, std::size_t n) const {
+    check_tokens(prompt);  // even when no step runs, so rejection never depends on n
     std::vector<std::uint32_t> seq(prompt.begin(), prompt.end());
     for (std::size_t step = 0; step < n && seq.size() < config_.max_seq; ++step) {
         const Tensor logits = forward(seq);
