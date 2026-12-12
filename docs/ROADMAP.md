@@ -150,7 +150,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M6.13 Tear down a domain: free its address space, capabilities and scheduling context
 - [ ] M6.15 Device interrupts reach driver domains through endpoints
   - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
-  - [ ] M6.15b MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
+  - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
+  - [ ] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
 
 ## M7. System services on the kernel (System Services, HAL)
 
