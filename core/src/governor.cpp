@@ -61,6 +61,14 @@ bool Governor::held(const Effect& effect, const ServiceContract& contract, const
 
 bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     const StepSpec& step = authorized.value();
+    // Fail closed at the commit boundary too: with the log exhausted, only Steps made of reads
+    // may still commit (the same rule authorize() applies). The abort cannot be audited.
+    if (log_->exhausted() && !std::ranges::all_of(step.effects, [&](const Effect& e) {
+            const ServiceContract* c = contracts_->find(e.contract);
+            return c != nullptr && c->effect == EffectClass::ReadLocal;
+        })) {
+        return false;
+    }
     const bool ok = std::ranges::all_of(step.effects, [&](const Effect& e) {
         const ServiceContract* c = contracts_->find(e.contract);
         return c != nullptr && held(e, *c, authorized.caps());

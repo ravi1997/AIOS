@@ -2,6 +2,8 @@
 
 #include <cstdint>
 #include <limits>
+#include <span>
+#include <type_traits>
 
 #include <doctest/doctest.h>
 
@@ -162,4 +164,58 @@ TEST_CASE("reverting is also a governed change back to the previous value") {
     CHECK(rig.knob.tunable().value() == 1.0F);
     CHECK(claim->supersedes == core::ClaimId{1});
     CHECK(rig.knob.tunable().history().size() == 2);
+}
+
+TEST_CASE("the change Claim is about the tunable's object, whatever the caller's meta says") {
+    Rig rig;
+    auto p = rig.knob.propose(0.25F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
+    REQUIRE(p.has_value());
+    auto auth = rig.gov.authorize(*p, rig.caps(), kPlenty);
+    REQUIRE(auth.has_value());
+    auto m = meta(1);
+    m.subject = kOther;
+    auto claim = rig.knob.commit(rig.gov, *auth, m);
+    REQUIRE(claim.has_value());
+    CHECK(claim->subject == kKnob);
+    CHECK(rig.knob.tunable().history().front().subject == kKnob);
+}
+
+// A copy or an assignment could bring back an empty replay record and let a consumed
+// authorisation commit twice, so the governed state can be neither copied nor replaced.
+static_assert(!std::is_copy_constructible_v<GovernedTunable<float>>);
+static_assert(!std::is_copy_assignable_v<GovernedTunable<float>>);
+static_assert(!std::is_move_assignable_v<GovernedTunable<float>>);
+
+namespace {
+class SwitchableSink final : public core::AuditSink {
+public:
+    bool fail = false;
+    [[nodiscard]] bool write(std::span<const core::AuditRecord> /*records*/) noexcept override { return !fail; }
+};
+}  // namespace
+
+TEST_CASE("an exhausted audit log stops a pending commit even though the capability is live") {
+    SwitchableSink sink;
+    const core::ContractRegistry contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::AuditLog log{sink};
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    GovernedTunable<float> knob{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    core::CapSet caps;
+    const auto cap = table.mint_root(kUser, kKnob, core::Rights::Write);
+    REQUIRE(cap.has_value());
+    caps.add(*cap);  // NOLINT(bugprone-unchecked-optional-access): checked by REQUIRE above
+
+    auto p = knob.propose(0.25F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
+    REQUIRE(p.has_value());
+    auto auth = gov.authorize(*p, caps, kPlenty);
+    REQUIRE(auth.has_value());
+
+    sink.fail = true;  // the next audit write fails and exhausts the log
+    CHECK_FALSE(gov.authorize(*p, caps, kPlenty).has_value());
+    REQUIRE(log.exhausted());
+
+    CHECK(knob.commit(gov, *auth, meta(1)).error() == TunableError::Revoked);
+    CHECK(knob.tunable().value() == 1.0F);
+    CHECK(knob.tunable().history().empty());
 }

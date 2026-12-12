@@ -120,6 +120,7 @@ public:
     /// Rechecks rule 1 just before an authorised Step commits: every effect must still be
     /// covered by a live capability, so revoking one after authorisation stops the commit.
     /// A failed recheck is a decision, audited as Aborted. Returns true when the Step may commit.
+    /// Once the audit log is exhausted only Steps made of reads may commit (fail closed).
     [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
 
 private:

@@ -24,6 +24,13 @@ template <class T>
 class GovernedTunable {
 public:
     GovernedTunable(Tunable<T> tunable, core::ObjectId object) : tunable_(std::move(tunable)), object_(object) {}
+    // A copy or an assignment would carry an older replay record, letting a consumed
+    // authorisation commit again; moving into a new object is fine, replacing one is not.
+    GovernedTunable(const GovernedTunable&) = delete;
+    GovernedTunable& operator=(const GovernedTunable&) = delete;
+    GovernedTunable(GovernedTunable&&) noexcept = default;
+    GovernedTunable& operator=(GovernedTunable&&) = delete;
+    ~GovernedTunable() = default;
 
     /// Read-only: the value changes only through commit().
     [[nodiscard]] const Tunable<T>& tunable() const noexcept { return tunable_; }
@@ -80,6 +87,7 @@ public:
             return std::unexpected(TunableError::Malformed);
         }
         meta.step = step.id;
+        meta.subject = object_;  // the Claim is about the object the authorisation covers
         auto claim = tunable_.change(*v, meta);
         if (!claim) {
             return std::unexpected(claim.error());
@@ -87,6 +95,7 @@ public:
         if (!gov.revalidate(auth)) {
             return std::unexpected(TunableError::Revoked);
         }
+        Tunable<T>::grow(committed_);  // so recording the commit below cannot throw
         if (auto ok = tunable_.apply(*claim); !ok) {
             return std::unexpected(ok.error());
         }

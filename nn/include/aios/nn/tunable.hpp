@@ -33,7 +33,7 @@ enum class TunableError : std::uint8_t {
     StaleChange,      ///< the Claim does not supersede the current value's Claim
     NothingToRevert,  ///< still at the default
     WrongEffect,      ///< the authorised Step is not exactly one tunable.set Write on this tunable (M5.8b)
-    Revoked,          ///< the capability behind the authorisation was revoked before commit (M5.8b)
+    Revoked,          ///< revalidation failed: capability revoked, or audit log exhausted (M5.8b)
     Replayed,         ///< this authorisation was already committed (M5.8b)
 };
 
@@ -102,6 +102,9 @@ public:
         if (c.supersedes != head()) {
             return std::unexpected(TunableError::StaleChange);
         }
+        // Reserve first so that a failed allocation leaves value and history untouched.
+        grow(previous_);
+        grow(claims_);
         previous_.push_back(value_);
         claims_.push_back(c);
         value_ = *v;
@@ -128,6 +131,14 @@ public:
             return std::nullopt;
         }
         return v;
+    }
+
+    /// Makes room for one more element with geometric growth, so the next push_back cannot throw.
+    template <class V>
+    static void grow(V& v) {
+        if (v.size() == v.capacity()) {
+            v.reserve(v.empty() ? 4 : v.size() * 2);
+        }
     }
 
 private:
