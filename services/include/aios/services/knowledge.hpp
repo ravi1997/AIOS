@@ -77,6 +77,15 @@ public:
     /// TODO(roadmap M2.2): declared by a schema under a scope capability, not by the host.
     void declare_single_valued(std::string predicate) { single_valued_.insert(std::move(predicate)); }
 
+    /// Gives Knowledge the embedding model for `semantic_query`. A model with a different hash
+    /// than the current one replaces the index, which is rebuilt from the Claim log on the next
+    /// semantic query: embeddings are derived data, so no Claim is lost. Returns true when the index
+    /// is rebuilt, false when the model is the one already in use. `embedder` must outlive the service.
+    /// TODO(roadmap M5.7): the model manager swaps models and audits each swap.
+    bool use_embedder(const Embedder& embedder);
+    /// The model hash of the embedder in use, if any.
+    [[nodiscard]] std::optional<core::Digest> embedder_model() const;
+
     /// How many Claims the log holds (every version, retractions included).
     [[nodiscard]] std::size_t size() const noexcept { return log_.size(); }
 
