@@ -100,8 +100,13 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.21 Single-use writes: each effect of an `Authorized` Step commits at most once in Knowledge and Memory (per-effect ledger keyed by audit id, so a multi-effect Step still applies each effect), so a copied `Authorized` cannot commit twice
 - [ ] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
 - [x] M2.23 Knowledge path queries: objects reachable through a chain of predicates (Claim objects that are `@<id>` references) in a scope, as of a time
-- [ ] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
+- [x] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
 - [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
+- [ ] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
+- [ ] M2.27 Single-valued predicates are declared per scope under a capability on the scope (a schema Claim), not host-wide
+- [ ] M2.28 Context along a path: a ContextQuery can name a start object and predicate path; the view holds the Claims on that path (M2.23) within budget
+- [ ] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
+- [ ] M2.30 Consolidation sweeps every open memory space, each with the capabilities its own owner delegated
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

@@ -6,6 +6,7 @@ add_library(aios_sim
   src/agent.cpp
   src/object_finder.cpp
   src/budget_broker.cpp
+  src/consolidation_sweep.cpp
   src/retention_sweeper.cpp)
 add_library(aios::sim ALIAS aios_sim)
 target_include_directories(aios_sim PUBLIC
