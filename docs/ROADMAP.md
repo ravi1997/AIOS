@@ -157,7 +157,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M6.16 Symmetric multiprocessing
   - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
-  - [ ] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
+  - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
   - [ ] M6.16d Run-queues per CPU: domains run on application processors; IPC across CPUs
 
 ## M7. System services on the kernel (System Services, HAL)

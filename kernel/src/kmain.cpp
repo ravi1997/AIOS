@@ -349,6 +349,36 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     return report_pci(*tables);
 }
 
+// Each application processor starts its own LAPIC timer after the lock check. Wait until every one
+// has taken 10 interrupts, then check that the kernel's clock counted the boot CPU's ticks only.
+bool check_cpu_timers(std::uint32_t online) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace lapic = aios::kernel::arch::lapic;
+    constexpr std::uint64_t kWanted = 10;
+    const auto all_ticking = [online] {
+        for (std::uint32_t cpu = 1; cpu < online; ++cpu) {
+            if (lapic::cpu_ticks(cpu) < kWanted) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const std::uint64_t deadline = lapic::ticks() + 1000;
+    aios::kernel::arch::enable_interrupts();
+    while (!all_ticking() && lapic::ticks() < deadline) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    if (!all_ticking() || lapic::ticks() != lapic::cpu_ticks(0)) {
+        serial::write("AIOS kernel: SMP: per-CPU timer check failed\n");
+        return false;
+    }
+    serial::write("AIOS kernel: SMP: LAPIC timer ticking on ");
+    serial::write_dec(online);
+    serial::write(" CPUs, the clock counts the boot CPU only\n");
+    return true;
+}
+
 // Releases the application processors and waits up to a second (in timer ticks) for each to report.
 bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -395,7 +425,7 @@ bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write(" CPUs (");
     serial::write_dec(total);
     serial::write(" increments)\n");
-    return true;
+    return check_cpu_timers(online);
 }
 
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
