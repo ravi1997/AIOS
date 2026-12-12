@@ -2,6 +2,10 @@
 
 #include "aios/sim/names.hpp"
 
+#include <cstdint>
+#include <string>
+#include <string_view>
+
 #include <doctest/doctest.h>
 
 using namespace aios;
@@ -80,4 +84,18 @@ TEST_CASE("time never runs backwards") {
     REQUIRE(names.bind(ObjectId{1}, "a", kUser, 5).has_value());
     CHECK(names.bind(ObjectId{2}, "b", kUser, 4).error() == NameIndex::Error::OutOfOrder);
     CHECK_FALSE(names.resolve("b", now(5)).has_value());
+}
+
+TEST_CASE("a short name given as a view into the log stays valid across the rename") {
+    NameIndex names;
+    REQUIRE(names.bind(ObjectId{1}, "abcdef", kUser, 1).has_value());
+    for (int i = 0; i < 7;
+         ++i) {  // 8 Claims fill a capacity of 8: the next append reallocates and moves inline strings
+        REQUIRE(
+            names.bind(ObjectId{static_cast<std::uint64_t>(10 + i)}, "n" + std::to_string(i), kUser, 1).has_value());
+    }
+    const std::string_view prefix = std::string_view(names.log().claims()[0].object).substr(0, 3);
+    REQUIRE(names.bind(ObjectId{1}, prefix, kUser, 2).has_value());
+    CHECK(names.resolve("abc", now(2)) == ObjectId{1});
+    CHECK(names.name_of(ObjectId{1}, now(2)) == "abc");
 }

@@ -33,18 +33,29 @@ std::expected<core::ClaimId, NameIndex::Error> NameIndex::bind(core::ObjectId ob
         }
         return std::unexpected(Error::NameTaken);
     }
+    // Copy `name` and allocate every index node before touching the log: `name` may view a
+    // Claim inside the log, and nothing below may fail between the append and the index update.
+    core::Claim c = name_claim(object, name, by, at);
+    c.id = core::ClaimId{next_id_ + (current_.contains(object) ? 1 : 0)};
+    std::map<std::string, core::ObjectId, std::less<>> staged_name;
+    staged_name.emplace(c.object, object);
+    std::map<core::ObjectId, core::ClaimId> staged_current;
+    staged_current.emplace(object, c.id);
+    auto name_node = staged_name.extract(staged_name.begin());
+    auto current_node = staged_current.extract(staged_current.begin());
+
     if (current_.contains(object)) {
         if (auto closed = close(object, by, at); !closed) {
             return std::unexpected(closed.error());
         }
     }
-    core::Claim c = name_claim(object, name, by, at);
-    c.id = core::ClaimId{next_id_++};
     if (!log_.append(c)) {
         return std::unexpected(Error::OutOfOrder);
     }
-    current_[object] = c.id;
-    taken_.emplace(std::string(name), object);
+    ++next_id_;
+    // Node insertion does not allocate.
+    current_.insert(std::move(current_node));
+    taken_.insert(std::move(name_node));
     return c.id;
 }
 
