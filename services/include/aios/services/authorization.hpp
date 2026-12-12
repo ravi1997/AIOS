@@ -1,8 +1,12 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "aios/core/cap_table.hpp"
 #include "aios/core/effect.hpp"
@@ -36,5 +40,25 @@ namespace aios::services {
         return c.target == target && core::includes(c.rights, need) && table.live(c);
     });
 }
+
+/// The effects of authorisations a service has already applied (roadmap M2.21).
+///
+/// An `Authorized` is a value that can be copied; without this a copy could commit the same
+/// effect twice (for example a second retraction under a new id). Each effect is identified by
+/// its authorisation's audit id and its position in the Step, so a multi-effect Step can still
+/// apply each of its effects once. Services mark an effect after revalidating and before any
+/// change, so a call that then fails has spent it (fail closed: ask the Governor again).
+/// TODO(roadmap M1.5c): bound the set, e.g. by an epoch, like Governor::consume.
+class AppliedEffects {
+public:
+    /// Records `e` (an effect of `auth`) as applied. False if it already was.
+    bool mark(const core::Authorized<core::StepSpec>& auth, const core::Effect* e) {
+        const auto index = static_cast<std::size_t>(e - auth.value().effects.data());
+        return seen_.emplace(auth.audit().v, index).second;
+    }
+
+private:
+    std::set<std::pair<std::uint64_t, std::size_t>> seen_;
+};
 
 }  // namespace aios::services

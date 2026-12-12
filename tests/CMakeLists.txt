@@ -25,10 +25,12 @@ aios_add_test(unit_tests
   unit/capability_test.cpp
   unit/label_test.cpp
   unit/audit_test.cpp
+  unit/content_store_test.cpp
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
   unit/event_queue_test.cpp
   unit/retention_sweeper_test.cpp
+  unit/consolidation_sweep_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
@@ -92,7 +94,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/smp_test.cpp
   ../kernel/tests/spinlock_test.cpp
   ../kernel/tests/timer_math_test.cpp
-  ../kernel/tests/cpu_sched_test.cpp)
+  ../kernel/tests/cpu_sched_test.cpp
+  ../kernel/tests/per_cpu_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
@@ -118,6 +121,7 @@ aios_add_test(services_tests
   unit/memory_consolidation_test.cpp
   unit/consolidation_test.cpp
   unit/promotion_test.cpp
+  unit/single_use_test.cpp
   unit/context_test.cpp
   unit/vector_index_test.cpp
   unit/semantic_test.cpp

@@ -113,6 +113,9 @@ std::expected<const core::Effect*, KnowledgeError> KnowledgeService::authorized(
     if (!governor_->revalidate(auth)) {
         return fail(Code::MissingCapability);
     }
+    if (!applied_.mark(auth, e)) {
+        return fail(Code::AlreadyApplied);
+    }
     return e;
 }
 
