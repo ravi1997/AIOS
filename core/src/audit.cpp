@@ -63,24 +63,19 @@ std::expected<AuditId, AuditError> AuditLog::append(AuditRecord draft) {
 }
 
 std::expected<AuditId, AuditError> AuditLog::append_batch(std::vector<AuditRecord> drafts) {
-    if (exhausted_ || drafts.empty()) {
-        return std::unexpected(AuditError::Exhausted);
-    }
-    const std::size_t first = entries_.size();
-    try {
-        // Seal and insert first, so the in-memory chain never lags what the sink holds.
-        for (auto& draft : drafts) {
-            draft.seq = entries_.size() + 1;
-            draft.at = clock_ ? clock_() : Instant{0};
-            draft.prev = head();
-            draft.self = record_digest(draft);
-            entries_.push_back(std::move(draft));
-        }
-    } catch (...) {
-        entries_.resize(first);
-        exhausted_ = true;
-        return std::unexpected(AuditError::Exhausted);
-    }
+    return append_each(drafts.size(), [&](std::size_t i) { return std::move(drafts[i]); });
+}
+
+void AuditLog::seal(AuditRecord draft) {
+    // Sealed and inserted before the sink write, so the in-memory chain never lags the sink.
+    draft.seq = entries_.size() + 1;
+    draft.at = clock_ ? clock_() : Instant{0};
+    draft.prev = head();
+    draft.self = record_digest(draft);
+    entries_.push_back(std::move(draft));
+}
+
+std::expected<AuditId, AuditError> AuditLog::commit(std::size_t first) {
     if (sink_ != nullptr && !sink_->write(std::span<const AuditRecord>(entries_).subspan(first))) {
         entries_.resize(first);  // drop only the batch that never became durable
         exhausted_ = true;       // fail closed: nothing more is appended
