@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 #include "aios/core/governor.hpp"
 #include "aios/core/id.hpp"
@@ -125,6 +126,11 @@ public:
         const AuditId audit = token.audit();
         if (!to || audit.v == 0 || (last_accepted_ && audit <= *last_accepted_)) {
             return false;
+        }
+        if constexpr (std::is_same_v<T, Plan>) {
+            if (token.value().goal != id_) {
+                return false;  // another Goal's plan
+            }
         }
         state_ = *to;
         authorization_ = audit;

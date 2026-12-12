@@ -124,3 +124,14 @@ TEST_CASE("the worst Step decides approval, and a plan approval names the Goal")
     CHECK(h.log.entries().back().verdict == Verdict::Approved);
     CHECK(h.log.entries().back().approved_by == kUser);
 }
+
+TEST_CASE("a Goal accepts only its own plan's authorisation") {
+    Harness h;
+    const Plan other{GoalId{8}, {step(1, Operation::Read, "object.read")}, {}};
+    auto a = h.gov.authorize(propose(other), h.caps(Rights::Read), kPlenty);
+    REQUIRE(a.has_value());
+    Goal g{kGoal, kUser};
+    REQUIRE(g.apply(GoalEvent::Plan));
+    CHECK_FALSE(g.authorize(*a));
+    CHECK(g.state() == GoalState::Planned);
+}
