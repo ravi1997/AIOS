@@ -5,7 +5,8 @@ add_library(aios_nn
   src/reference_ops.cpp
   src/reduce.cpp
   src/mlp.cpp
-  src/avx2_ops.cpp)
+  src/avx2_ops.cpp
+  src/tokenizer.cpp)
 add_library(aios::nn ALIAS aios_nn)
 target_include_directories(aios_nn PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
