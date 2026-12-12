@@ -46,8 +46,11 @@ RunResult run_goal(core::Goal& goal, Planner& planner, Asker& asker, const core:
         return RunResult{Outcome::AskedUser, std::move(q->value), 0};
     }
     auto& plan = std::get<core::Proposal<core::Plan>>(proposed);
+    // A goal that was planned before (and denied, or left waiting for approval) goes straight
+    // back to the Governor, so a user's fix (a new capability, an approval) lets it recover.
     const bool awaiting = goal.state() == core::GoalState::AwaitingApproval;
-    if (!awaiting && !goal.apply(core::GoalEvent::Plan)) {
+    const bool planned = awaiting || goal.state() == core::GoalState::Planned;
+    if (!planned && !goal.apply(core::GoalEvent::Plan)) {
         return detail::ask("This goal cannot be planned in its current state.", 0);
     }
 

@@ -152,3 +152,55 @@ TEST_CASE("E2: an approval request resumes and completes once the user approves"
     CHECK(outbox.sent.size() == 1);
     CHECK(log.entries().back().verdict == core::Verdict::Approved);
 }
+
+TEST_CASE("E2: a goal denied for missing authority recovers once the user grants it") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "content");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet caps;
+    caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Read));
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::AskUserJudge ask{core::JudgeId{2}};
+    core::Goal goal{core::GoalId{1}, kUser};
+    const core::ContextView view({intent(1, 1, "archive")}, {});
+    const core::Budget budget{1'000'000, 0, 0};
+
+    REQUIRE(sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget).outcome == sim::Outcome::AskedUser);
+    REQUIRE(goal.state() == core::GoalState::Planned);
+    caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Read | core::Rights::Write));
+    CHECK(sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget).outcome == sim::Outcome::Completed);
+}
+
+TEST_CASE("E2: a committed send is recorded, so a failed later Step cannot resend it") {
+    sim::ObjectStore store;  // object 1 exists, object 2 does not: the second Step fails
+    store.put(core::ObjectId{1}, "report");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet caps;
+    caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Send));
+    caps.add(*table.mint_root(kUser, core::ObjectId{2}, core::Rights::Delete));
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::AskUserJudge ask{core::JudgeId{2}};
+    core::Goal goal{core::GoalId{1}, kUser};
+    const core::ContextView view({intent(1, 1, "mail"), intent(2, 2, "delete")}, {});
+    const core::Budget budget{1'000'000, 0, 0};
+
+    const auto r = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget, kUser);
+    REQUIRE(r.outcome == sim::Outcome::AskedUser);
+    CHECK(outbox.sent.size() == 1);
+    CHECK(goal.unacknowledged().size() == 1);
+    // A retry cannot authorise the goal again until the send is resolved.
+    REQUIRE(goal.apply(core::GoalEvent::Plan));
+    CHECK(sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget, kUser).outcome ==
+          sim::Outcome::AskedUser);
+    CHECK(outbox.sent.size() == 1);
+}
