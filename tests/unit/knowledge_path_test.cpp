@@ -98,3 +98,25 @@ TEST_CASE("a path query is as of a time") {
     CHECK(h.knowledge.follow(h.held(Rights::Read), kScope, ObjectId{1}, path, AsOf{.valid_at = 20, .known_at = 20})
               ->size() == 1);
 }
+
+TEST_CASE("path_claims returns the reference Claims walked, in hop order") {
+    Harness h;
+    const ClaimId a = h.fact(ObjectId{1}, "member_of", object_ref(ObjectId{10}));
+    h.fact(ObjectId{1}, "member_of", "not a reference");  // not an edge
+    const ClaimId b = h.fact(ObjectId{10}, "located_in", object_ref(ObjectId{100}));
+    h.fact(ObjectId{2}, "member_of", object_ref(ObjectId{12}));       // another start
+    h.fact(ObjectId{100}, "located_in", object_ref(ObjectId{1000}));  // past the path's end
+    const AsOf now{.valid_at = 10, .known_at = 10};
+    const std::vector<std::string> path{"member_of", "located_in"};
+
+    auto got = h.knowledge.path_claims(h.held(Rights::Read), kScope, ObjectId{1}, path, now);
+    REQUIRE(got.has_value());
+    std::vector<ClaimId> walked;
+    for (const Claim& c : *got) {
+        walked.push_back(c.id);
+    }
+    CHECK(walked == std::vector<ClaimId>{a, b});
+    CHECK(h.knowledge.path_claims(h.held(Rights::Read), kScope, ObjectId{1}, {}, now)->empty());
+    CHECK(h.knowledge.path_claims(h.held(Rights::Write), kScope, ObjectId{1}, path, now).error().code ==
+          KnowledgeError::Code::MissingCapability);
+}
