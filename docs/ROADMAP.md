@@ -24,10 +24,10 @@ duplicates work. The scheduled run takes items only from the **core** workstream
 
 | Workstream | Milestones |
 | --- | --- |
-| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7, M8, M9, M10 |
+| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7 (except M7.2, M7.3), M8, M9, M10 |
 | knowledge, memory and context services | M2 |
 | native tensor and inference engine | M5 |
-| x86-64 microkernel | M6 |
+| x86-64 microkernel | M6, M7.2, M7.3 |
 
 A workstream that needs a change to a shared core type (`core/include/aios/core/`) opens a
 small PR for it alone, so other workstreams can rebase onto it quickly.
@@ -147,6 +147,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 - [ ] M7.1 Object store, Governor and audit log as user-mode servers over IPC
 - [ ] M7.2 Device discovery (PCI enumeration, ACPI tables)
+  - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
+  - [ ] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
+  - [ ] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
 - [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
 - [ ] M7.4 Persistent audit log and object store on disk
 
