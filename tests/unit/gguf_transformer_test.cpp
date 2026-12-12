@@ -13,6 +13,8 @@
 
 #include "aios/nn/gguf.hpp"
 #include "aios/nn/model_file.hpp"
+#include "aios/nn/q8.hpp"
+#include "aios/nn/reference_ops.hpp"
 #include "aios/nn/tensor.hpp"
 #include "aios/nn/transformer.hpp"
 
@@ -123,4 +125,26 @@ TEST_CASE("the configuration must agree with every tensor before anything is all
     std::vector<std::uint8_t> fewer = aios::nn::save_gguf(TinyTransformer(kConfig, 3));  // claims 1 layer of 2
     set_config(fewer, ".block_count", 2, 1);
     CHECK(aios::nn::load_gguf_transformer(fewer).error() == GgufModelError::UnexpectedTensor);
+}
+
+TEST_CASE("a Q8_0 export quantises the matrices only, and loads as its dequantised weights") {
+    const TinyTransformer model(
+        TransformerConfig{.vocab = 32, .d_model = 32, .n_heads = 4, .d_ff = 64, .n_layers = 1, .max_seq = 8}, 11);
+    const std::vector<std::uint8_t> gguf = aios::nn::save_gguf(model, aios::nn::GgufWeights::Q8_0);
+    const auto file = aios::nn::parse_gguf(gguf);
+    REQUIRE(file.has_value());
+    for (const auto& t : file->tensors) {  // NOLINT(bugprone-unchecked-optional-access)
+        const bool matrix = t.name.find("_embd") == std::string::npos && t.dims.size() == 2;
+        CHECK(t.type == (matrix ? aios::nn::GgmlType::Q8_0 : aios::nn::GgmlType::F32));
+    }
+    CHECK(gguf.size() < aios::nn::save_gguf(model).size() / 2);
+
+    const auto loaded = aios::nn::load_gguf_transformer(gguf);
+    REQUIRE(loaded.has_value());
+    // The loaded attn_q is exactly the dequantised Q8_0 tensor, transposed back to [in, out].
+    const auto q8 = aios::nn::quantize_q8_0(aios::nn::ref::transpose(*model.parameters()[3]).value());
+    const auto expect = aios::nn::ref::transpose(aios::nn::dequantize(q8)).value();
+    CHECK(aios::nn::bit_equal(*loaded->parameters()[3], expect));  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(aios::nn::bit_equal(*loaded->parameters()[0], *model.parameters()[0]));  // NOLINT
+    CHECK(aios::nn::save_gguf(*loaded, aios::nn::GgufWeights::Q8_0) == gguf);      // NOLINT: re-quantising is stable
 }

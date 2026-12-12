@@ -319,6 +319,42 @@ std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::follow(co
     return std::vector<ObjectId>(frontier.begin(), frontier.end());
 }
 
+std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(const core::CapSet& caps,
+                                                                                ObjectId scope, ObjectId start,
+                                                                                std::span<const std::string> path,
+                                                                                AsOf t) const {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<Claim> walked;
+    std::set<ClaimId> seen;
+    std::set<ObjectId> frontier{start};
+    for (const std::string& predicate : path) {
+        std::set<ObjectId> next;
+        for (const ObjectId subject : frontier) {
+            auto got = query(caps, scope, Pattern{subject, predicate, std::nullopt}, t);
+            if (!got) {
+                return std::unexpected(got.error());
+            }
+            for (Claim& c : *got) {
+                const auto target = parse_object_ref(c.object);
+                if (!target) {
+                    continue;
+                }
+                next.insert(*target);
+                if (seen.insert(c.id).second) {
+                    walked.push_back(std::move(c));
+                }
+            }
+        }
+        frontier = std::move(next);
+        if (frontier.empty()) {
+            break;
+        }
+    }
+    return walked;
+}
+
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
     std::vector<ScopeEntry> out;
     for (const auto& [scope, parent] : parent_of_) {

@@ -10,12 +10,11 @@
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
 #include "aios/nn/rng.hpp"
+#include "transformer_blocks.hpp"
 
 namespace aios::nn {
 
 namespace {
-
-constexpr float kNormEps = 1e-5F;
 
 Tensor uniform(Shape shape, float limit, SplitMix64& rng) {
     Tensor t(shape);
@@ -38,69 +37,11 @@ Tensor ones(std::size_t n) {
     return t;
 }
 
-Tensor mm(const Tensor& a, const Tensor& b) {
-    auto r = ref::matmul(a, b);
-    if (!r) {
-        throw std::logic_error("aios::nn::TinyTransformer: internal shape mismatch");
-    }
-    return *std::move(r);
-}
-
-void add_in_place(Tensor& x, const Tensor& y) {
-    for (std::size_t i = 0; i < x.numel(); ++i) {
-        x.data()[i] = x.data()[i] + y.data()[i];
-    }
-}
-
-/// Columns [first, first + n) of a rank-2 tensor.
-Tensor columns(const Tensor& x, std::size_t first, std::size_t n) {
-    Tensor out(Shape{x.shape()[0], n});
-    for (std::size_t r = 0; r < x.shape()[0]; ++r) {
-        for (std::size_t c = 0; c < n; ++c) {
-            out.at(r, c) = x.at(r, first + c);
-        }
-    }
-    return out;
-}
-
-Tensor attention_block(const Tensor& x, const TransformerLayer& layer, std::size_t n_heads) {
-    const Tensor h = ref::rms_norm_rows(x, layer.attn_gain, kNormEps);
-    const Tensor q = mm(h, layer.wq);
-    const Tensor k = mm(h, layer.wk);
-    const Tensor v = mm(h, layer.wv);
-    const std::size_t d = x.shape()[1];
-    const std::size_t dh = d / n_heads;
-    Tensor heads(x.shape());
-    for (std::size_t head = 0; head < n_heads; ++head) {
-        const std::size_t first = head * dh;
-        const Tensor o = ref::causal_attention(columns(q, first, dh), columns(k, first, dh), columns(v, first, dh));
-        for (std::size_t r = 0; r < o.shape()[0]; ++r) {
-            for (std::size_t c = 0; c < dh; ++c) {
-                heads.at(r, first + c) = o.at(r, c);
-            }
-        }
-    }
-    return mm(heads, layer.wo);
-}
-
-Tensor mlp_block(const Tensor& x, const TransformerLayer& layer) {
-    Tensor a = mm(ref::rms_norm_rows(x, layer.mlp_gain, kNormEps), layer.w1);
-    for (float& v : a.data()) {
-        v = v * math::sigmoid(v);  // SiLU
-    }
-    return mm(a, layer.w2);
-}
-
-/// Arg-max over a logits row, lowest index on ties.
-std::uint32_t argmax_row(const Tensor& logits, std::size_t row) {
-    std::uint32_t best = 0;
-    for (std::uint32_t c = 1; c < logits.shape()[1]; ++c) {
-        if (logits.at(row, c) > logits.at(row, best)) {
-            best = c;
-        }
-    }
-    return best;
-}
+using detail::add_in_place;
+using detail::argmax_row;
+using detail::kNormEps;
+using detail::mlp_block;
+using detail::mm;
 
 /// One query row against cached keys/values 0..n-1 of one head. Uses the same dot, scale, softmax and
 /// matmul as ref::causal_attention, whose masked entries only add exact zeros, so the bits match.
@@ -270,19 +211,8 @@ void TinyTransformer::check_tokens(std::span<const std::uint32_t> tokens) const 
 
 Tensor TinyTransformer::forward(std::span<const std::uint32_t> tokens) const {
     check_tokens(tokens);
-    const std::size_t t = tokens.size();
-    const std::size_t d = config_.d_model;
-    Tensor x(Shape{t, d});
-    for (std::size_t i = 0; i < t; ++i) {
-        for (std::size_t c = 0; c < d; ++c) {
-            x.at(i, c) = tok_emb_.at(tokens[i], c) + pos_emb_.at(i, c);
-        }
-    }
-    for (const TransformerLayer& layer : layers_) {
-        add_in_place(x, attention_block(x, layer, config_.n_heads));
-        add_in_place(x, mlp_block(x, layer));
-    }
-    return mm(ref::rms_norm_rows(x, final_gain_, kNormEps), w_out_);
+    return detail::forward_pass(tokens, tok_emb_, pos_emb_, std::span<const TransformerLayer>(layers_), final_gain_,
+                                w_out_, config_.n_heads);
 }
 
 std::vector<std::uint32_t> TinyTransformer::generate(std::span<const std::uint32_t> prompt, std::size_t n) const {

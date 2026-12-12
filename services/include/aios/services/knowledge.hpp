@@ -142,6 +142,13 @@ public:
                                                                               std::span<const std::string> path,
                                                                               AsOf t) const;
 
+    /// knowledge.query along a path, as Claims: each Claim `follow` walks (one whose object is an
+    /// object_ref), hop by hop in path order, each hop in query order. An empty path walks none.
+    [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> path_claims(const core::CapSet& caps,
+                                                                                ObjectId scope, ObjectId start,
+                                                                                std::span<const std::string> path,
+                                                                                AsOf t) const;
+
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> semantic_query(const core::CapSet& caps,

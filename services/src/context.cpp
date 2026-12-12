@@ -52,11 +52,17 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
                                                              const ContextQuery& query) {
     std::vector<Claim> pool;
     for (const ObjectId scope : query.knowledge_scopes) {
-        auto got = knowledge_->query(caps, scope, query.pattern, AsOf{.valid_at = query.now, .known_at = query.now});
+        const AsOf now{.valid_at = query.now, .known_at = query.now};
+        auto got = query.path ? knowledge_->path_claims(caps, scope, query.path->start, query.path->predicates, now)
+                              : knowledge_->query(caps, scope, query.pattern, now);
         if (!got) {
             return std::unexpected(ContextError::MissingCapability);
         }
-        std::ranges::move(*got, std::back_inserter(pool));
+        for (Claim& c : *got) {
+            if (!query.path || query.pattern.matches(c)) {  // query() already applied the pattern
+                pool.push_back(std::move(c));
+            }
+        }
     }
     for (const ObjectId space : query.memory_spaces) {
         auto got = memory_->recall(caps, space, query.pattern, query.now, query.only);

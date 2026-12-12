@@ -206,6 +206,39 @@ float f16_to_f32(std::uint16_t h) noexcept {
     return std::bit_cast<float>(bits);
 }
 
+std::uint16_t f32_to_f16(float f) noexcept {
+    const auto x = std::bit_cast<std::uint32_t>(f);
+    const std::uint32_t sign = (x >> 16U) & 0x8000U;
+    const std::uint32_t ax = x & 0x7FFF'FFFFU;
+    if (ax > 0x7F80'0000U) {
+        return static_cast<std::uint16_t>(sign | 0x7E00U | ((ax >> 13U) & 0x3FFU));
+    }
+    if (ax >= 0x477F'F000U) {  // 65520 and above (and infinity) round to infinity
+        return static_cast<std::uint16_t>(sign | 0x7C00U);
+    }
+    std::uint32_t mant = 0;
+    std::uint32_t shift = 0;
+    std::uint32_t h = 0;
+    if (ax >= 0x3880'0000U) {  // a normal half: 2^-14 and above
+        mant = ax & 0x7F'FFFFU;
+        shift = 13;
+        h = ((((ax >> 23U) - 127U) + 15U) << 10U) | (mant >> shift);
+    } else {
+        if (ax <= 0x3300'0000U) {  // 2^-25 or less: rounds to zero (2^-25 is a tie, zero is even)
+            return static_cast<std::uint16_t>(sign);
+        }
+        mant = (ax & 0x7F'FFFFU) | 0x80'0000U;
+        shift = 126U - (ax >> 23U);  // 14..24: units of 2^-24
+        h = mant >> shift;
+    }
+    const std::uint32_t rem = mant & ((1U << shift) - 1U);
+    const std::uint32_t half = 1U << (shift - 1U);
+    if (rem > half || (rem == half && (h & 1U) != 0)) {
+        ++h;  // a carry into the exponent is the correct next value
+    }
+    return static_cast<std::uint16_t>(sign | h);
+}
+
 const GgufValue* GgufFile::find(std::string_view key) const noexcept {
     const auto it = std::ranges::find_if(metadata, [&](const auto& kv) { return kv.first == key; });
     return it == metadata.end() ? nullptr : &it->second;
