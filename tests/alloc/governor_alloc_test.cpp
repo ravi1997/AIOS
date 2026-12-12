@@ -151,3 +151,33 @@ TEST_CASE("copying a Step with a long name allocates nothing for the name") {
     CHECK(copy.name == spec.name);
     CHECK(after == before);
 }
+
+namespace {
+
+/// Counts records and discards them: durability is the sink's business, not the window's.
+class CountingSink final : public AuditSink {
+public:
+    bool write(std::span<const AuditRecord> records) noexcept override {
+        written += records.size();
+        return true;
+    }
+    std::size_t written{0};
+};
+
+}  // namespace
+
+TEST_CASE("a windowed audit log appends far past its window without allocating") {
+    CountingSink sink;
+    AuditLog log{sink, 8};  // preallocates its window
+    AuditRecord r;
+    r.contract = "object.write";
+    const auto before = g_allocations.load();
+    for (std::uint64_t i = 0; i < 1000; ++i) {
+        r.step = StepId{i};
+        CHECK(log.append_each(1, [&](std::size_t) { return r; }).has_value());
+    }
+    CHECK(g_allocations.load() == before);
+    CHECK(sink.written == 1000);
+    CHECK(log.count() == 1000);
+    CHECK(log.entries().size() <= 16);
+}
