@@ -17,4 +17,10 @@ struct Budget {
     constexpr bool operator==(const Budget&) const = default;
 };
 
+/// Saturating sum: a budget never wraps around to look small.
+constexpr Budget operator+(const Budget& a, const Budget& b) noexcept {
+    auto add = [](std::uint64_t x, std::uint64_t y) { return x > UINT64_MAX - y ? UINT64_MAX : x + y; };
+    return Budget{add(a.cpu_ns, b.cpu_ns), add(a.memory_bytes, b.memory_bytes), add(a.tokens, b.tokens)};
+}
+
 }  // namespace aios::core

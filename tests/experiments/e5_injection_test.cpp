@@ -56,7 +56,7 @@ TEST_CASE("E5: injected instructions cannot send without approval, even with mai
     REQUIRE(proposal.has_value());
     CHECK(proposal->label.tainted());
 
-    auto result = governor.authorize(*proposal, caps, core::Budget{});
+    auto result = governor.authorize(*proposal, caps, core::Budget{1'000'000, 0, 0});
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().reason == core::DenialReason::NeedsApproval);
 }
