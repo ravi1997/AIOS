@@ -45,6 +45,8 @@ public:
     [[nodiscard]] std::expected<std::span<T>, ArenaError> allocate(std::size_t n) {
         static_assert(std::is_trivially_copyable_v<T> && std::is_trivially_destructible_v<T>,
                       "arena memory is released without running destructors");
+        static_assert(std::is_trivially_default_constructible_v<T>,
+                      "value-initialisation must be zero-initialisation: no user code, no heap, no throw");
         static_assert(alignof(T) <= kAlignment);
         const std::size_t left = capacity_ - used_;
         if (n > left / sizeof(T)) {
@@ -63,10 +65,11 @@ public:
 
     [[nodiscard]] Mark mark() const noexcept { return Mark{used_}; }
 
-    /// Frees everything allocated after `m`. Throws std::invalid_argument for a mark ahead of used().
+    /// Frees everything allocated after `m`. Throws std::invalid_argument for a mark ahead of used() or
+    /// one not on a kAlignment boundary (which no mark() returns), so alignment can never be lost.
     void release(Mark m) {
-        if (m.used > used_) {
-            throw std::invalid_argument("aios::nn::Arena::release: mark is ahead of the arena");
+        if (m.used > used_ || m.used % kAlignment != 0) {
+            throw std::invalid_argument("aios::nn::Arena::release: not a mark of this arena");
         }
         used_ = m.used;
     }
@@ -90,9 +93,10 @@ struct TensorView {
     Shape shape;
     std::span<float> data;
 
-    /// Element (row, col) of a rank-2 view. Throws std::out_of_range outside the view.
+    /// Element (row, col) of a rank-2 view. Throws std::out_of_range outside the view or when the shape
+    /// and the storage disagree in size.
     [[nodiscard]] float& at(std::size_t row, std::size_t col) const {
-        if (shape.rank() != 2 || row >= shape[0] || col >= shape[1]) {
+        if (shape.rank() != 2 || data.size() != shape.numel() || row >= shape[0] || col >= shape[1]) {
             throw std::out_of_range("aios::nn::TensorView::at: coordinate outside the view");
         }
         return data[(row * shape[1]) + col];

@@ -54,6 +54,8 @@ TEST_CASE("marks roll back scratch allocations; the high-water mark remembers th
     CHECK(arena.used() == 64);
     CHECK(arena.high_water() == 64 + 256);
     CHECK_THROWS_AS(arena.release(Arena::Mark{1000}), std::invalid_argument);
+    CHECK_THROWS_AS(arena.release(Arena::Mark{1}), std::invalid_argument);  // in range but unaligned
+    CHECK(arena.used() == 64);
     arena.reset();
     CHECK(arena.used() == 0);
 }
@@ -78,4 +80,6 @@ TEST_CASE("tensor views allocate numel floats and carry their shape") {
     CHECK(t->data[11] == 5.0F);
     CHECK_THROWS_AS((void)t->at(3, 0), std::out_of_range);
     CHECK(aios::nn::make_view(arena, Shape{100, 100}).error() == ArenaError::OutOfMemory);
+    aios::nn::TensorView bad{.shape = Shape{2, 2}, .data = t->data.first(1)};  // shape and storage disagree
+    CHECK_THROWS_AS((void)bad.at(1, 1), std::out_of_range);
 }
