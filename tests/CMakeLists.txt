@@ -28,6 +28,7 @@ aios_add_test(unit_tests
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
   unit/event_queue_test.cpp
+  unit/retention_sweeper_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
@@ -63,7 +64,8 @@ aios_add_test(nn_tests
   unit/transformer_test.cpp
   unit/kv_cache_test.cpp
   unit/graph_test.cpp
-  unit/judge_router_test.cpp)
+  unit/judge_router_test.cpp
+  unit/tunable_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
@@ -73,6 +75,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/cap_table_test.cpp
   ../kernel/tests/ipc_test.cpp
   ../kernel/tests/sched_test.cpp
+  ../kernel/tests/msix_test.cpp
   ../kernel/tests/acpi_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 

@@ -11,7 +11,7 @@ shift 3
 log="${iso%.iso}.serial.log"
 
 set +e
-timeout "${limit}" qemu-system-x86_64 -M q35 -m 256M -cpu max -smp 1 \
+timeout "${limit}" qemu-system-x86_64 -M q35 -m 256M -cpu max -smp 2 \
   -cdrom "${iso}" -boot d -display none -no-reboot -serial "file:${log}" -monitor none \
   -device isa-debug-exit,iobase=0xf4,iosize=0x04
 status=$?
