@@ -2,7 +2,8 @@
 
 // Application processor bring-up through Limine's MP feature. Each started processor loads the
 // kernel's page tables, its own GDT and TSS, the shared IDT and the boot CPU's control registers,
-// reports itself online and parks with interrupts off. Scheduling on them is later work.
+// reports itself online, joins the lock check, then starts its local APIC timer and sleeps between
+// ticks. Scheduling on them is later work (M6.16d).
 
 #include <cstdint>
 
@@ -26,6 +27,10 @@ std::uint32_t cpus_online() noexcept;
 /// Index of the calling processor (0 is the boot CPU), from its initial local APIC id (CPUID leaf 1).
 /// Before start_application_processors, or on a processor the kernel did not start, returns 0xFFFFFFFF.
 std::uint32_t current_cpu() noexcept;
+
+/// True on the boot CPU, and on every path before application processors start. Interrupt paths use
+/// it to keep scheduler state (preemption, the current thread) to the boot CPU until M6.16d.
+bool on_boot_cpu() noexcept;
 
 /// Increments each processor adds to the shared counter in the lock check.
 inline constexpr std::uint32_t kLockRounds = 20000;

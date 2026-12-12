@@ -17,6 +17,7 @@
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
+#include "aios/kernel/virtio/pci_caps.hpp"
 
 // Defined only in kernel images built with a test suite (kernel/CMakeLists.txt).
 extern "C" [[gnu::weak]] bool aios_kernel_test_suite() noexcept;
@@ -29,6 +30,8 @@ extern "C" const std::byte aios_client_image_start[];
 extern "C" const std::byte aios_client_image_end[];
 extern "C" const std::byte aios_spinner_image_start[];
 extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_virtio_blk_image_start[];
+extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
@@ -303,6 +306,99 @@ bool run_cxx_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
+// Physical address of the first modern virtio-blk function's configuration page (0 if none).
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::uint64_t g_virtio_blk_config = 0;
+
+// Domain 10 is the virtio-blk driver (kernel/user/virtio_blk.cpp). The kernel turns on memory
+// decoding and bus mastering, finds the BAR that holds the virtio structures, and gives the domain
+// only: the console, the function's configuration page (Read), one DMA page, and that BAR's pages.
+bool run_virtio_blk_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
+    namespace serial = aios::kernel::serial;
+    if (g_virtio_blk_config == 0) {
+        serial::write("AIOS kernel: no virtio-blk device\n");
+        return true;
+    }
+    auto mapped = mm::map_mmio(mm::PhysAddr{g_virtio_blk_config});
+    if (!mapped) {
+        return false;
+    }
+    auto* config = static_cast<volatile std::uint8_t*>(*mapped);
+    auto* command = reinterpret_cast<volatile std::uint16_t*>(config + 4);
+    *command = static_cast<std::uint16_t>(*command | 0x6U);  // memory space, bus master
+    auto caps = aios::kernel::virtio::read_caps([&](std::size_t at) { return config[at]; });
+    if (!caps) {
+        serial::write("AIOS kernel: virtio-blk capability list unreadable\n");
+        return false;
+    }
+    const std::uint8_t bar = caps->common.bar;
+    if (bar > 5) {
+        return false;
+    }
+    auto* bars = reinterpret_cast<volatile std::uint32_t*>(config + 0x10);
+    const std::uint32_t low = bars[bar];
+    if ((low & 1U) != 0) {
+        return false;  // an I/O BAR, not memory
+    }
+    std::uint64_t base = low & ~0xFULL;
+    if (((low >> 1) & 3U) == 2U && bar < 5) {
+        base |= static_cast<std::uint64_t>(bars[bar + 1]) << 32;
+    }
+    std::uint64_t end = 0;
+    for (const auto& r : {caps->common, caps->notify, caps->isr, caps->device}) {
+        if (r.bar == bar && r.offset + std::uint64_t{r.length} > end) {
+            end = r.offset + std::uint64_t{r.length};
+        }
+    }
+    const std::uint64_t pages = (end + mm::kPageSize - 1) / mm::kPageSize;
+    constexpr std::uint64_t kMaxBarPages = 16;
+    if (pages == 0 || pages > kMaxBarPages) {
+        return false;
+    }
+
+    constexpr cap::SpaceId kSpace = 10;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    const auto rw = cap::KRights::Read | cap::KRights::Write;
+    auto& t = cap::tables();
+    // Delegated in this order, so the driver finds them at handles 0, 1, 2, 3...
+    cap::CapHandle roots[3 + kMaxBarPages] = {};
+    std::size_t root_count = 0;
+    bool ok = true;
+    auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
+        if (!root) {
+            ok = false;
+            return;
+        }
+        roots[root_count++] = *root;
+        ok = ok && t.delegate(cap::kBootRootSpace, *root, kSpace, rights).has_value();
+    };
+    give(t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate), cap::KRights::Write);
+    give(aios::kernel::create_device_frame(mm::PhysAddr{g_virtio_blk_config}), cap::KRights::Read);
+    auto dma = aios::kernel::create_dma_frame();
+    give(dma ? std::expected<cap::CapHandle, cap::CapError>(*dma)
+             : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::OutOfSlots)),
+         rw);
+    for (std::uint64_t i = 0; i < pages; ++i) {
+        give(aios::kernel::create_device_frame(mm::PhysAddr{base + i * mm::kPageSize}), rw);
+    }
+    auto domain = aios::kernel::create_domain(10, kSpace, aios_virtio_blk_image_start,
+                                              image_size(aios_virtio_blk_image_start, aios_virtio_blk_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!ok || !domain || !sc || !aios::kernel::spawn(*domain, pages, bar, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const std::uint64_t dma_phys = dma ? t.lookup(cap::kBootRootSpace, *dma, cap::KRights::Read)->object.id : 0;
+    for (std::size_t i = 0; i < root_count; ++i) {
+        (void)t.remove(cap::kBootRootSpace, roots[i]);
+    }
+    (void)mm::frames().free(mm::PhysAddr{dma_phys});
+    const auto exit = aios::kernel::exit_of(10);
+    return !exit.faulted && exit.status == 0;
+}
+
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
 void run_selftests(const aios::kernel::limine::BootInfo& info) noexcept {
     using aios::kernel::cmdline::has_flag;
@@ -386,6 +482,18 @@ bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
     if (mcfg->count > 0 && mcfg->regions[0].start_bus == 0) {
         g_host_bridge_config = pci::config_address(mcfg->regions[0], 0, 0, 0);
     }
+    constexpr std::uint16_t kVirtioVendor = 0x1af4;
+    constexpr std::uint16_t kModernVirtioBlk = 0x1042;
+    for (std::size_t i = 0; i < list.count && g_virtio_blk_config == 0; ++i) {
+        const pci::Device& d = list.devices[i];
+        for (std::size_t r = 0; r < mcfg->count; ++r) {
+            const pci::EcamRegion& region = mcfg->regions[r];
+            if (d.vendor == kVirtioVendor && d.device_id == kModernVirtioBlk && region.segment == d.segment &&
+                d.bus >= region.start_bus && d.bus <= region.end_bus) {
+                g_virtio_blk_config = pci::config_address(region, d.bus, d.device, d.function);
+            }
+        }
+    }
     for (std::size_t i = 0; i < list.count; ++i) {
         const pci::Device& d = list.devices[i];
         serial::write("AIOS kernel: PCI ");
@@ -444,6 +552,36 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     return report_pci(*tables);
 }
 
+// Each application processor starts its own LAPIC timer after the lock check. Wait until every one
+// has taken 10 interrupts, then check that the kernel's clock counted the boot CPU's ticks only.
+bool check_cpu_timers(std::uint32_t online) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace lapic = aios::kernel::arch::lapic;
+    constexpr std::uint64_t kWanted = 10;
+    const auto all_ticking = [online] {
+        for (std::uint32_t cpu = 1; cpu < online; ++cpu) {
+            if (lapic::cpu_ticks(cpu) < kWanted) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const std::uint64_t deadline = lapic::ticks() + 1000;
+    aios::kernel::arch::enable_interrupts();
+    while (!all_ticking() && lapic::ticks() < deadline) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    if (!all_ticking() || lapic::ticks() != lapic::cpu_ticks(0)) {
+        serial::write("AIOS kernel: SMP: per-CPU timer check failed\n");
+        return false;
+    }
+    serial::write("AIOS kernel: SMP: LAPIC timer ticking on ");
+    serial::write_dec(online);
+    serial::write(" CPUs, the clock counts the boot CPU only\n");
+    return true;
+}
+
 // Releases the application processors and waits up to a second (in timer ticks) for each to report.
 bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -490,7 +628,7 @@ bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write(" CPUs (");
     serial::write_dec(total);
     serial::write(" increments)\n");
-    return true;
+    return check_cpu_timers(online);
 }
 
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
@@ -607,7 +745,7 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain()) {
+        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_virtio_blk_domain()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

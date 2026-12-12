@@ -89,8 +89,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.17 Conjunctive Knowledge queries: subjects that match every one of several patterns in a scope, as of a time (first step towards graph patterns)
 - [x] M2.18 Knowledge scopes as objects: creating a scope mints its root capability for the creator; delegation uses the "scope" right
 - [x] M2.19a Memory inferences cite their episodes: memory.record refuses a model-inferred Claim unless it cites live records of the space's own owner, and stores it with their joined label plus untrusted
-- [ ] M2.19b Memory consolidation: an L0 Judge proposes a preference from repeated episodes in an assembled view; it is recorded only through a Governor-checked memory.record that cites the episodes
+- [x] M2.19b Memory consolidation: an L0 Judge proposes a preference from repeated episodes in an assembled view; it is recorded only through a Governor-checked memory.record that cites the episodes
 - [ ] M2.20 Durable services: Knowledge and Memory snapshot to the object store and reload bit-for-bit (with M3.6 encoding), forgotten content never written
+- [ ] M2.21 Single-use writes: every Knowledge and Memory write calls `Governor::consume` after revalidating, so a copied `Authorized` cannot commit twice
+- [ ] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
+- [ ] M2.23 Knowledge path queries: subjects reachable through a chain of predicates (objects naming other subjects) in a scope, as of a time
+- [ ] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
 - [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
@@ -170,8 +174,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M6.16 Symmetric multiprocessing
   - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
-  - [ ] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
-  - [ ] M6.16d Run-queues per CPU: domains run on application processors; IPC across CPUs
+  - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
+  - [x] M6.16d Run-queues per CPU: every thread has a home CPU and only that CPU picks it; a thread moves only while not ready (hosted-tested)
+  - [ ] M6.16e Domains run on application processors: per-CPU current thread and scheduler context, a kernel lock around shared kernel state
+  - [ ] M6.16f IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
 
 ## M7. System services on the kernel (System Services, HAL)
 
@@ -180,10 +186,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
   - [x] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
   - [x] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
-- [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
+- [x] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
   - [x] M7.3a virtio building blocks: split virtqueue (driver side) and virtio PCI capability parsing, hosted-tested
   - [x] M7.3b Device capabilities: map a PCI BAR page and allocate DMA pages into a domain through capabilities
-  - [ ] M7.3c virtio-blk driver domain reads a sector from a QEMU disk and prints it
+  - [x] M7.3c virtio-blk driver domain reads a sector from a QEMU disk and prints it
 - [ ] M7.4 Persistent audit log and object store on disk
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)
