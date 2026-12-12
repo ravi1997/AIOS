@@ -5,6 +5,7 @@
 
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/domain.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/serial.hpp"
 
@@ -37,25 +38,29 @@ void announce(const char* kind, const InterruptFrame& f) noexcept {
 
 }  // namespace
 
-extern "C" void aios_isr_dispatch(InterruptFrame* frame) noexcept {
+extern "C" InterruptFrame* aios_isr_dispatch(InterruptFrame* frame) noexcept {
     const InterruptFrame& f = *frame;
     if (f.vector == kBreakpoint) {
         announce("trap", f);
-        return;
+        return frame;
     }
     if (f.vector >= 32) {
         if (auto handler = aios::kernel::arch::interrupt_handler(f.vector); handler != nullptr) {
             handler(*frame);
-            return;
+            return aios::kernel::frame_to_resume(frame);
         }
         if (f.vector == kSpuriousVector) {
-            return;  // spurious LAPIC interrupts need no EOI
+            return frame;  // spurious LAPIC interrupts need no EOI
         }
         serial::write("AIOS kernel: unexpected interrupt vector ");
         serial::write_dec(f.vector);
         serial::write("\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         aios::kernel::arch::halt_forever();
+    }
+
+    if ((f.cs & 3U) == 3U) {
+        aios::kernel::kill_current_domain(f.vector);  // a user fault ends the domain, not the kernel
     }
 
     announce("fatal", f);

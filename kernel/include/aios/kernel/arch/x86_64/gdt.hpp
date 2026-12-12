@@ -26,6 +26,9 @@ inline constexpr std::uint8_t kMachineCheck = 3;
 inline constexpr std::uint8_t kInterrupt = 4;
 }  // namespace ist
 
+/// Sets the stack the CPU switches to when an interrupt or exception arrives from ring 3.
+void set_ring0_stack(std::uint64_t top) noexcept;
+
 /// Loads the GDT and TSS on the bootstrap CPU and reloads every segment register.
 void load_gdt() noexcept;
 

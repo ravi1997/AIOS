@@ -3,6 +3,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 #include <doctest/doctest.h>
@@ -76,4 +77,46 @@ TEST_CASE("qmatmul refuses mismatched widths and widths that could overflow int3
     const QuantizedMatrix wt = quantize_rows(random_tensor(Shape{2, 8}, 6));
     CHECK_THROWS_AS((void)qmatmul(Tensor(Shape{1, 9}), wt), std::invalid_argument);
     CHECK(kMaxQuantK * 127 * 127 <= 2147483647ULL);
+}
+
+TEST_CASE("the half-step offset is added without rounding the float below one half up") {
+    const float below_half = std::nextafter(0.5F, 0.0F);
+    const auto w = *Tensor::from(Shape{1, 3}, {127, below_half, -below_half});
+    const QuantizedMatrix q = quantize_rows(w);
+    CHECK(q.values[1] == 0);
+    CHECK(q.values[2] == 0);
+}
+
+TEST_CASE("quantize_rows rejects non-finite elements") {
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    const float inf = std::numeric_limits<float>::infinity();
+    CHECK_THROWS_AS((void)quantize_rows(*Tensor::from(Shape{1, 2}, {1.0F, nan})), std::invalid_argument);
+    CHECK_THROWS_AS((void)quantize_rows(*Tensor::from(Shape{1, 2}, {nan, nan})), std::invalid_argument);
+    CHECK_THROWS_AS((void)quantize_rows(*Tensor::from(Shape{1, 2}, {-inf, 1.0F})), std::invalid_argument);
+}
+
+TEST_CASE("a row whose scale underflows to zero quantizes as a zero row") {
+    const float tiny = std::numeric_limits<float>::denorm_min();
+    const QuantizedMatrix q = quantize_rows(*Tensor::from(Shape{2, 2}, {tiny, 0.0F, -127 * tiny, tiny}));
+    CHECK(q.scales[0] == 0.0F);
+    CHECK(q.values[0] == 0);
+    CHECK(q.values[1] == 0);
+    CHECK(q.scales[1] == tiny);
+    CHECK(q.values[2] == -127);
+    CHECK(q.values[3] == 1);
+}
+
+TEST_CASE("malformed matrices and out-of-range rows are rejected") {
+    const QuantizedMatrix good = quantize_rows(random_tensor(Shape{2, 4}, 7));
+    QuantizedMatrix no_values{.rows = 1, .cols = 1, .values = {}, .scales = {1.0F}};
+    QuantizedMatrix no_scales{.rows = 1, .cols = 1, .values = {1}, .scales = {}};
+    QuantizedMatrix overflow{.rows = std::size_t{1} << 63U, .cols = 4, .values = {}, .scales = {}};
+    for (const QuantizedMatrix* bad : {&no_values, &no_scales, &overflow}) {
+        CHECK_THROWS_AS((void)dequantize(*bad), std::invalid_argument);
+        CHECK_THROWS_AS((void)qmatmul(Tensor(Shape{1, bad->cols}), *bad), std::invalid_argument);
+    }
+    CHECK_THROWS_AS((void)int_dot(no_values, 0, no_values, 0), std::invalid_argument);
+    CHECK_THROWS_AS((void)int_dot(good, 2, good, 0), std::invalid_argument);
+    CHECK_THROWS_AS((void)int_dot(good, 0, good, 2), std::invalid_argument);
+    CHECK_NOTHROW((void)int_dot(good, 1, good, 1));
 }

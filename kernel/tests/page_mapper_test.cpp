@@ -77,6 +77,14 @@ TEST_CASE("misaligned and non-canonical addresses are refused") {
     CHECK(space.map(0x0000800000000000, PhysAddr{0x5000}, PageFlags::None).error() == MmError::NonCanonical);
 }
 
+TEST_CASE("physical addresses beyond the 52-bit frame field are refused") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    CHECK(space.map(kKernelBase, PhysAddr{0x8000000000005000}, PageFlags::None).error() == MmError::OutOfRange);
+    CHECK(space.map_large(kKernelBase, PhysAddr{0x0010000000000000}, PageFlags::None).error() == MmError::OutOfRange);
+    CHECK_FALSE(space.translate(kKernelBase).has_value());
+}
+
 TEST_CASE("2 MiB pages map and translate, and need 2 MiB alignment") {
     FakeMachine m;
     auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
@@ -124,4 +132,38 @@ TEST_CASE("unmap removes a 4 KiB page and returns what it mapped") {
     CHECK(space.unmap(kKernelBase).value() == PhysAddr{0x5000});
     CHECK(space.translate(kKernelBase).error() == MmError::NotMapped);
     CHECK(space.unmap(kKernelBase).error() == MmError::NotMapped);
+}
+
+TEST_CASE("user mappings set the user bit on the leaf and on every table above it") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    constexpr std::uint64_t kUserCode = 0x400000;
+    REQUIRE(space.map(kUserCode, PhysAddr{0x9000}, PageFlags::User).has_value());
+    CHECK(space.user_accessible(kUserCode, false));
+    CHECK_FALSE(space.user_accessible(kUserCode, true));  // not writable
+    REQUIRE(space.map(kKernelBase, PhysAddr{0xa000}, PageFlags::Writable).has_value());
+    CHECK_FALSE(space.user_accessible(kKernelBase, false));
+    CHECK_FALSE(space.user_accessible(kUserCode + kPageSize, false));
+}
+
+TEST_CASE("a new address space can share the kernel half of another") {
+    FakeMachine m;
+    auto kernel = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(kernel.map(kKernelBase, PhysAddr{0x5000}, PageFlags::Writable).has_value());
+    auto user = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    user.share_upper_half(kernel);
+    CHECK(user.translate(kKernelBase).value() == PhysAddr{0x5000});
+    REQUIRE(user.map(0x400000, PhysAddr{0x9000}, PageFlags::User).has_value());
+    CHECK(kernel.translate(0x400000).error() == MmError::NotMapped);  // lower half stays private
+}
+
+TEST_CASE("kernel mappings made after sharing appear in every space once the upper half is pre-built") {
+    FakeMachine m;
+    auto kernel = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(kernel.prebuild_upper_half().has_value());
+    auto user = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    user.share_upper_half(kernel);
+    constexpr std::uint64_t kLate = 0xffff900000000000;  // a root slot nothing had used before
+    REQUIRE(kernel.map(kLate, PhysAddr{0x6000}, PageFlags::Writable).has_value());
+    CHECK(user.translate(kLate).value() == PhysAddr{0x6000});
 }

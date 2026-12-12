@@ -1,0 +1,297 @@
+#pragma once
+
+// Synchronous IPC between threads, rendezvous style: a message moves only when a sender and a
+// receiver meet at an endpoint, so the kernel never buffers messages. Messages are copied, never
+// shared. `call` sends and then waits for the one reply the receiver owes; `reply` is non-blocking.
+// Every queue is FIFO and the ready queue is FIFO, so for a given sequence of operations the
+// resulting schedule is always the same (replay).
+//
+// This is the kernel-independent core: thread ids, endpoint ids and kernel-side message buffers.
+// The system call layer copies user memory in and out, and checks Send/Receive capabilities before
+// calling it. Header-only, fixed capacity, no allocation.
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <type_traits>
+
+namespace aios::kernel::ipc {
+
+using ThreadId = std::uint32_t;
+using EndpointId = std::uint32_t;
+inline constexpr ThreadId kNoThread = 0xFFFFFFFF;
+
+/// A fixed-size typed message. `tag` names the payload's type (a schema id agreed by both sides).
+struct Message {
+    static constexpr std::size_t kMaxPayload = 112;
+
+    std::uint64_t tag = 0;
+    ThreadId sender = kNoThread;  // filled in by the kernel, never by the sender
+    std::uint32_t length = 0;
+    std::array<std::byte, kMaxPayload> data{};
+
+    template <class T>
+    static Message of(std::uint64_t tag, const T& value) noexcept {
+        static_assert(std::is_trivially_copyable_v<T> && sizeof(T) <= kMaxPayload);
+        Message m;
+        m.tag = tag;
+        m.length = sizeof(T);
+        __builtin_memcpy(m.data.data(), &value, sizeof(T));
+        return m;
+    }
+
+    /// The payload as `T`, only if the tag and the length both match.
+    template <class T>
+    [[nodiscard]] std::optional<T> as(std::uint64_t expected_tag) const noexcept {
+        static_assert(std::is_trivially_copyable_v<T> && std::is_default_constructible_v<T>);
+        if (tag != expected_tag || length != sizeof(T)) {
+            return std::nullopt;
+        }
+        T value{};
+        __builtin_memcpy(&value, data.data(), sizeof(T));
+        return value;
+    }
+};
+static_assert(sizeof(Message) == 128);
+
+enum class ThreadState : std::uint8_t { Inactive, Ready, SendBlocked, RecvBlocked, ReplyBlocked, Dead };
+
+enum class Outcome : std::uint8_t { Continue, Blocked };
+
+enum class IpcError : std::uint8_t {
+    None,
+    InvalidThread,
+    InvalidEndpoint,
+    NotRunnable,
+    NoCaller,
+    ReplyPending,
+    PeerDied,
+};
+
+/// FIFO of thread ids with O(n) removal; n is small and bounded. Also the default ready queue.
+template <std::size_t Capacity>
+struct FifoQueue {
+    std::array<ThreadId, Capacity> ids{};
+    std::size_t size = 0;
+
+    [[nodiscard]] bool empty() const noexcept { return size == 0; }
+    void push(ThreadId t) noexcept { ids[size++] = t; }
+    ThreadId pop() noexcept {
+        const ThreadId t = ids[0];
+        for (std::size_t i = 1; i < size; ++i) {
+            ids[i - 1] = ids[i];
+        }
+        --size;
+        return t;
+    }
+    void remove(ThreadId t) noexcept {
+        std::size_t out = 0;
+        for (std::size_t i = 0; i < size; ++i) {
+            if (ids[i] != t) {
+                ids[out++] = ids[i];
+            }
+        }
+        size = out;
+    }
+};
+
+/// `ReadyQueue` receives every wake-up (push) and block (remove); the kernel plugs its scheduler in
+/// here, tests use the FIFO default. pick_next() pops from it.
+template <std::size_t MaxThreads, std::size_t MaxEndpoints, class ReadyQueue = FifoQueue<MaxThreads>>
+class Ipc {
+public:
+    /// Makes an inactive thread ready.
+    std::expected<void, IpcError> start(ThreadId t) noexcept {
+        if (t >= MaxThreads) {
+            return std::unexpected(IpcError::InvalidThread);
+        }
+        if (threads_[t].state != ThreadState::Inactive) {
+            return std::unexpected(IpcError::NotRunnable);
+        }
+        threads_[t] = Thread{};
+        make_ready(t);
+        return {};
+    }
+
+    /// Removes and returns the first ready thread, or kNoThread.
+    ThreadId pick_next() noexcept {
+        if (ready_.empty()) {
+            return kNoThread;
+        }
+        return ready_.pop();
+    }
+
+    std::expected<Outcome, IpcError> send(ThreadId t, EndpointId ep, const Message& m) noexcept {
+        return send_impl(t, ep, m, false);
+    }
+
+    std::expected<Outcome, IpcError> call(ThreadId t, EndpointId ep, const Message& m) noexcept {
+        return send_impl(t, ep, m, true);
+    }
+
+    std::expected<Outcome, IpcError> recv(ThreadId t, EndpointId ep) noexcept {
+        if (const IpcError e = check(t, ep); e != IpcError::None) {
+            return std::unexpected(e);
+        }
+        Thread& self = threads_[t];
+        if (self.reply_to != kNoThread) {
+            return std::unexpected(IpcError::ReplyPending);
+        }
+        self.result = IpcError::None;
+        if (!endpoints_[ep].senders.empty()) {
+            take_from(t, endpoints_[ep].senders.pop());
+            return Outcome::Continue;
+        }
+        block(t, ThreadState::RecvBlocked);
+        endpoints_[ep].receivers.push(t);
+        return Outcome::Blocked;
+    }
+
+    std::expected<void, IpcError> reply(ThreadId t, const Message& m) noexcept {
+        if (t >= MaxThreads) {
+            return std::unexpected(IpcError::InvalidThread);
+        }
+        Thread& self = threads_[t];
+        if (self.state != ThreadState::Ready) {
+            return std::unexpected(IpcError::NotRunnable);
+        }
+        if (self.reply_to == kNoThread) {
+            return std::unexpected(IpcError::NoCaller);
+        }
+        Thread& caller = threads_[self.reply_to];
+        caller.inbox = m;
+        caller.inbox.sender = t;
+        caller.result = IpcError::None;
+        make_ready(self.reply_to);
+        self.reply_to = kNoThread;
+        return {};
+    }
+
+    /// Ends a thread: takes it off every queue, wakes a caller it owed a reply with PeerDied, and
+    /// wakes threads waiting for its reply with PeerDied.
+    void exit(ThreadId t) noexcept {
+        if (t >= MaxThreads || threads_[t].state == ThreadState::Inactive || threads_[t].state == ThreadState::Dead) {
+            return;
+        }
+        ready_.remove(t);
+        for (auto& ep : endpoints_) {
+            ep.senders.remove(t);
+            ep.receivers.remove(t);
+        }
+        Thread& self = threads_[t];
+        if (self.reply_to != kNoThread) {
+            wake_with_error(self.reply_to);
+        }
+        for (ThreadId other = 0; other < MaxThreads; ++other) {
+            Thread& o = threads_[other];
+            if (o.state == ThreadState::ReplyBlocked && o.waiting_on == t) {
+                wake_with_error(other);
+            }
+            if (o.reply_to == t) {
+                o.reply_to = kNoThread;
+            }
+        }
+        self = Thread{};
+        self.state = ThreadState::Dead;
+    }
+
+    [[nodiscard]] ThreadState state(ThreadId t) const noexcept {
+        return t < MaxThreads ? threads_[t].state : ThreadState::Inactive;
+    }
+    [[nodiscard]] const Message& inbox(ThreadId t) const noexcept { return threads_[t].inbox; }
+    [[nodiscard]] IpcError result(ThreadId t) const noexcept { return threads_[t].result; }
+
+private:
+    struct Thread {
+        ThreadState state = ThreadState::Inactive;
+        bool is_call = false;
+        ThreadId reply_to = kNoThread;    // caller this thread owes a reply
+        ThreadId waiting_on = kNoThread;  // server this thread waits for a reply from
+        IpcError result = IpcError::None;
+        Message outbox;
+        Message inbox;
+    };
+
+    struct Endpoint {
+        FifoQueue<MaxThreads> senders;
+        FifoQueue<MaxThreads> receivers;
+    };
+
+    [[nodiscard]] IpcError check(ThreadId t, EndpointId ep) const noexcept {
+        if (t >= MaxThreads) {
+            return IpcError::InvalidThread;
+        }
+        if (threads_[t].state != ThreadState::Ready) {
+            return IpcError::NotRunnable;
+        }
+        if (ep >= MaxEndpoints) {
+            return IpcError::InvalidEndpoint;
+        }
+        return IpcError::None;
+    }
+
+    std::expected<Outcome, IpcError> send_impl(ThreadId t, EndpointId ep, const Message& m, bool is_call) noexcept {
+        if (const IpcError e = check(t, ep); e != IpcError::None) {
+            return std::unexpected(e);
+        }
+        Thread& self = threads_[t];
+        self.outbox = m;
+        self.outbox.sender = t;
+        self.is_call = is_call;
+        self.result = IpcError::None;
+        if (!endpoints_[ep].receivers.empty()) {
+            const ThreadId r = endpoints_[ep].receivers.pop();
+            take_from(r, t);
+            make_ready(r);
+            return is_call ? Outcome::Blocked : Outcome::Continue;
+        }
+        block(t, ThreadState::SendBlocked);
+        endpoints_[ep].senders.push(t);
+        return Outcome::Blocked;
+    }
+
+    /// Receiver `r` takes sender `s`'s message. A plain sender becomes ready; a caller waits for the reply.
+    void take_from(ThreadId r, ThreadId s) noexcept {
+        Thread& sender = threads_[s];
+        threads_[r].inbox = sender.outbox;
+        if (sender.is_call) {
+            threads_[r].reply_to = s;
+            block(s, ThreadState::ReplyBlocked);
+            sender.waiting_on = r;
+        } else {
+            make_ready(s);
+        }
+    }
+
+    void block(ThreadId t, ThreadState why) noexcept {
+        ready_.remove(t);
+        threads_[t].state = why;
+    }
+
+    void make_ready(ThreadId t) noexcept {
+        Thread& th = threads_[t];
+        if (th.state != ThreadState::Ready) {
+            th.state = ThreadState::Ready;
+            th.waiting_on = kNoThread;
+            ready_.remove(t);
+            ready_.push(t);
+        }
+    }
+
+    void wake_with_error(ThreadId t) noexcept {
+        threads_[t].inbox = Message{};
+        threads_[t].result = IpcError::PeerDied;
+        for (auto& ep : endpoints_) {
+            ep.senders.remove(t);
+        }
+        make_ready(t);
+    }
+
+    std::array<Thread, MaxThreads> threads_{};
+    std::array<Endpoint, MaxEndpoints> endpoints_{};
+    ReadyQueue ready_;
+};
+
+}  // namespace aios::kernel::ipc

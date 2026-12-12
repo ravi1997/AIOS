@@ -1,10 +1,13 @@
 #include "aios/services/context.hpp"
 
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "../support/fixtures.hpp"
 #include "aios/core/governor.hpp"
 
 using namespace aios::core;
@@ -60,7 +63,7 @@ struct Harness {
     AuditLog audit;
     Governor gov{Policy{}, contracts, table(), audit};
     KnowledgeService knowledge{gov, table()};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
     ContextService context{knowledge, memory};
 
     Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }
@@ -197,4 +200,46 @@ TEST_CASE("knowledge is read as believed now and memory as valid now") {
     auto id = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
     REQUIRE(id.has_value());
     CHECK(h.context.view(*id)->claims().empty());
+}
+
+TEST_CASE("only the Context service stamps a view as assembled") {
+    static_assert(!std::is_default_constructible_v<AssemblyKey>, "only ContextService may mint an AssemblyKey");
+    // Not forgeable from bytes either (std::bit_cast and memcpy need trivially copyable types).
+    static_assert(!std::is_trivially_copyable_v<AssemblyKey>);
+    static_assert(!std::is_copy_constructible_v<AssemblyKey> && !std::is_move_constructible_v<AssemblyKey>);
+    static_assert(!std::is_trivially_destructible_v<AssemblyKey>);
+
+    const ContextView hand_built({claim(1, "colour", "red", 10)}, {});
+    CHECK_FALSE(hand_built.assembled());
+    CHECK_FALSE(hand_built.view_id().has_value());
+
+    Harness h;
+    h.know(claim(1, "colour", "red", 10));
+    auto first = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    auto second = h.context.assemble(read_caps(), kGoal, kStep, query(kPlenty));
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    const ContextView* view = h.context.view(*first);
+    REQUIRE(view != nullptr);
+    CHECK(view->assembled());
+    CHECK(view->view_id() == std::optional<ViewId>{*first});
+    CHECK(h.context.view(*second)->view_id() == std::optional<ViewId>{*second});
+
+    // A copy keeps the stamp: it holds the same Claims the service selected.
+    const ContextView copy = *view;
+    CHECK(copy.assembled());
+}
+
+TEST_CASE("assemble can be narrowed to named Claims, still under the requester's capabilities") {
+    Harness h;
+    h.know(claim(1, "colour", "red", 10));
+    h.remember(claim(2, "said", "hello", 20));
+    h.know(claim(3, "size", "big", 30));
+    h.know(claim(4, "shape", "round", 40), kOtherScope);  // no capability on this scope
+
+    ContextQuery q = query(kPlenty);
+    q.only = {ClaimId{1}, ClaimId{2}, ClaimId{4}};
+    auto id = h.context.assemble(read_caps(), kGoal, kStep, q);
+    REQUIRE(id.has_value());
+    CHECK(ids(*h.context.view(*id)) == std::vector<std::uint64_t>{2, 1});
 }

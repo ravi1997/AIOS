@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <stdexcept>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -70,4 +72,16 @@ TEST_CASE("corrupt, truncated and foreign files are rejected with a reason") {
         overflow[i] = 0xff;  // vocab = 2^64 - 1: the weight count overflows
     }
     CHECK(aios::nn::load_model(overflow).error() == ModelFileError::BadConfig);
+}
+
+TEST_CASE("a loaded model has its own weights identity, so it refuses the original's caches") {
+    const TinyTransformer model(kConfig, 42);
+    const auto loaded = aios::nn::load_model(aios::nn::save_model(model));
+    REQUIRE(loaded.has_value());
+    aios::nn::KvCache cache = model.make_cache();
+    (void)model.step(cache, 1);
+    CHECK_THROWS_AS((void)loaded->step(cache, 2), std::invalid_argument);
+    aios::nn::KvCache own = loaded->make_cache();
+    CHECK(aios::nn::bit_equal(loaded->step(own, 1),
+                              model.step(*std::make_unique<aios::nn::KvCache>(model.make_cache()), 1)));
 }

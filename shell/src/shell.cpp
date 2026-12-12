@@ -13,6 +13,8 @@ namespace {
 
 constexpr core::Budget kBudget{1'000'000, 0, 0};
 constexpr std::uint64_t kObjects = 4;
+constexpr core::ObjectId kMemorySpace{1000};  ///< The user's Memory space: where typed intents go.
+constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
 constexpr bool is_space(char c) {
@@ -59,11 +61,20 @@ const char* name(core::DenialReason r) {
         case core::DenialReason::NeedsApproval: return "NeedsApproval";
         case core::DenialReason::AuditUnavailable: return "AuditUnavailable";
         case core::DenialReason::MalformedPlan: return "MalformedPlan";
+        case core::DenialReason::MixedHolders: return "MixedHolders";
     }
     return "?";
 }
 
 }  // namespace
+
+core::ContractRegistry Shell::registry() {
+    core::ContractRegistry r = core::ContractRegistry::builtin();
+    (void)services::KnowledgeService::register_contracts(r);
+    (void)services::MemoryService::register_contracts(r);
+    (void)services::ContextService::register_contracts(r);
+    return r;
+}
 
 Shell::Shell() {
     constexpr std::array<const char*, kObjects> kSeed{"Q3 report draft", "meeting notes", "budget", "holiday photo"};
@@ -74,6 +85,10 @@ Shell::Shell() {
                 kUser, id, core::Rights::Read | core::Rights::Write | core::Rights::Delete | core::Rights::Send)) {
             caps_.add(*cap);
         }
+    }
+    (void)memory_.open_space(kMemorySpace, kUser);
+    if (auto cap = table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create)) {
+        caps_.add(*cap);
     }
     rules_.add({"read", {{core::Operation::Read, "object.read", ""}}});
     rules_.add({"archive",
@@ -173,10 +188,18 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
     pending_.reset();
     explain_from_ = log_.entries().size();
     core::Goal goal{goal_id, kUser};
+    // Only an intent that runs goes into Memory, and its recording counts among its goal's decisions.
+    if (!remember(intent)) {
+        return "internal error: intent not remembered\n";
+    }
 
     planning::RulePlanner planner{core::JudgeId{1}, goal_id, rules_};
     planning::AskUserJudge asker{core::JudgeId{2}};
-    const core::ContextView view({intent}, {});
+    const auto assembled = view_of(intent.id, goal_id);
+    if (!assembled) {
+        return "internal error: no context for this intent\n";
+    }
+    const core::ContextView& view = *assembled;
     std::string out;
     std::optional<core::Digest> shown;
     if (auto plan = planner.judge(view, kBudget)) {
@@ -207,11 +230,11 @@ std::string Shell::approve() {
     pending_.reset();
     planning::RulePlanner planner{core::JudgeId{1}, p.goal.id(), rules_};
     planning::AskUserJudge asker{core::JudgeId{2}};
-    const core::Claim* intent = intents_.find(p.intent);
-    if (intent == nullptr) {
-        return "internal error: intent not recorded\n";
+    const auto assembled = view_of(p.intent, p.goal.id());
+    if (!assembled) {
+        return "internal error: no context for this intent\n";
     }
-    const core::ContextView view({*intent}, {});
+    const core::ContextView& view = *assembled;
     // The user approved the plan they were shown; never let that approval cover a different one.
     const auto plan = planner.judge(view, kBudget);
     if (!plan || core::plan_digest(plan->value) != p.shown) {
@@ -223,6 +246,37 @@ std::string Shell::approve() {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
     return result.question->text + "\n";
+}
+
+bool Shell::remember(const core::Claim& intent) {
+    const core::StepSpec spec{
+        core::StepId{intent.id.v},
+        "remember the intent",
+        {core::Effect{core::Operation::Create, kMemorySpace, services::MemoryService::payload_for(intent.id),
+                      core::Reversibility::Reversible, intent.label, "memory.record"}},
+        core::Budget{1, 0, 0}};
+    // Typed by the user at this console: the user's own approval, for this record only.
+    auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {intent.id}, intent.label, {}, {}}, caps_,
+                                    kBudget, core::UserApproval{spec.id, kUser});
+    return auth && memory_.record(*auth, intent, "intent").has_value();
+}
+
+std::optional<core::ContextView> Shell::view_of(core::ClaimId intent, core::GoalId goal) {
+    services::ContextQuery q;
+    q.memory_spaces = {kMemorySpace};
+    q.now = now_;
+    q.budget = kViewBudget;
+    q.only = {intent};
+    const auto id = context_.assemble(caps_, goal, core::StepId{}, q);
+    if (!id) {
+        return std::nullopt;
+    }
+    std::optional<core::ContextView> out;
+    if (const core::ContextView* v = context_.view(*id); v != nullptr && !v->claims().empty()) {
+        out = *v;
+    }
+    (void)context_.release(*id);
+    return out;
 }
 
 std::string Shell::cancel() {

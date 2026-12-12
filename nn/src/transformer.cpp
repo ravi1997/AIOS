@@ -1,5 +1,6 @@
 #include "aios/nn/transformer.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
@@ -119,8 +120,18 @@ Tensor attend_one(std::span<const float> q, const Tensor& k, const Tensor& v, st
 
 }  // namespace
 
-KvCache::KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model)
-    : capacity_(capacity), bytes_(2 * layers * capacity * d_model * sizeof(float)) {
+namespace {
+
+/// Process-unique ids for freshly built weights. Never part of any output, so replay is unaffected.
+std::uint64_t next_weights_id() {
+    static std::atomic<std::uint64_t> counter{0};
+    return counter.fetch_add(1, std::memory_order_relaxed) + 1;
+}
+
+}  // namespace
+
+KvCache::KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model, std::uint64_t owner)
+    : capacity_(capacity), bytes_(2 * layers * capacity * d_model * sizeof(float)), owner_(owner) {
     for (std::size_t l = 0; l < layers; ++l) {
         k_.emplace_back(Shape{capacity, d_model});
         v_.emplace_back(Shape{capacity, d_model});
@@ -137,6 +148,7 @@ std::vector<const Tensor*> TinyTransformer::parameters() const {
 }
 
 std::vector<Tensor*> TinyTransformer::mutable_parameters() {
+    weights_id_ = next_weights_id();  // the weights may change: caches made before must be refused
     std::vector<Tensor*> out{&tok_emb_, &pos_emb_};
     for (TransformerLayer& l : layers_) {
         out.insert(out.end(), {&l.attn_gain, &l.wq, &l.wk, &l.wv, &l.wo, &l.mlp_gain, &l.w1, &l.w2});
@@ -146,14 +158,14 @@ std::vector<Tensor*> TinyTransformer::mutable_parameters() {
 }
 
 KvCache TinyTransformer::make_cache() const {
-    return {config_.n_layers, config_.max_seq, config_.d_model};
+    return {config_.n_layers, config_.max_seq, config_.d_model, weights_id_};
 }
 
 Tensor TinyTransformer::step(KvCache& cache, std::uint32_t token) const {
     const std::size_t d = config_.d_model;
-    if (cache.k_.size() != config_.n_layers || cache.capacity_ != config_.max_seq ||
+    if (cache.owner_ != weights_id_ || cache.k_.size() != config_.n_layers || cache.capacity_ != config_.max_seq ||
         cache.k_.front().shape() != Shape{config_.max_seq, d}) {
-        throw std::invalid_argument("aios::nn::TinyTransformer: cache belongs to another model shape");
+        throw std::invalid_argument("aios::nn::TinyTransformer: cache belongs to another model");
     }
     if (token >= config_.vocab) {
         throw std::invalid_argument("aios::nn::TinyTransformer: token id out of range");
@@ -194,26 +206,30 @@ Tensor TinyTransformer::step(KvCache& cache, std::uint32_t token) const {
 
 std::vector<std::uint32_t> TinyTransformer::generate_cached(std::span<const std::uint32_t> prompt,
                                                             std::size_t n) const {
-    if (prompt.empty() || prompt.size() > config_.max_seq) {
-        throw std::invalid_argument("aios::nn::TinyTransformer: sequence length must be in [1, max_seq]");
-    }
+    check_tokens(prompt);  // same up-front rules as generate()
     std::vector<std::uint32_t> seq(prompt.begin(), prompt.end());
+    const std::size_t room = config_.max_seq - seq.size();
+    const std::size_t todo = n < room ? n : room;
+    if (todo == 0) {
+        return seq;  // nothing to generate: no cache, no decoding
+    }
     KvCache cache = make_cache();
     Tensor logits(Shape{1, config_.vocab});
     for (const std::uint32_t t : prompt) {
         logits = step(cache, t);
     }
-    for (std::size_t i = 0; i < n && seq.size() < config_.max_seq; ++i) {
+    for (std::size_t i = 0; i < todo; ++i) {
         const std::uint32_t next = argmax_row(logits, 0);
         seq.push_back(next);
-        if (seq.size() < config_.max_seq) {
-            logits = step(cache, next);
+        if (i + 1 < todo) {
+            logits = step(cache, next);  // only decode a token whose logits will be used
         }
     }
     return seq;
 }
 
-TinyTransformer::TinyTransformer(const TransformerConfig& config, std::uint64_t seed) : config_(config) {
+TinyTransformer::TinyTransformer(const TransformerConfig& config, std::uint64_t seed)
+    : config_(config), weights_id_(next_weights_id()) {
     const auto& c = config;
     if (c.vocab == 0 || c.d_model == 0 || c.n_heads == 0 || c.d_ff == 0 || c.n_layers == 0 || c.max_seq == 0) {
         throw std::invalid_argument("aios::nn::TinyTransformer: every size must be positive");
@@ -241,17 +257,23 @@ TinyTransformer::TinyTransformer(const TransformerConfig& config, std::uint64_t 
     w_out_ = uniform(Shape{c.d_model, c.vocab}, glorot(c.d_model, c.vocab), rng);
 }
 
-Tensor TinyTransformer::forward(std::span<const std::uint32_t> tokens) const {
-    const std::size_t t = tokens.size();
-    if (t == 0 || t > config_.max_seq) {
+void TinyTransformer::check_tokens(std::span<const std::uint32_t> tokens) const {
+    if (tokens.empty() || tokens.size() > config_.max_seq) {
         throw std::invalid_argument("aios::nn::TinyTransformer: sequence length must be in [1, max_seq]");
     }
+    for (const std::uint32_t tok : tokens) {
+        if (tok >= config_.vocab) {
+            throw std::invalid_argument("aios::nn::TinyTransformer: token id out of range");
+        }
+    }
+}
+
+Tensor TinyTransformer::forward(std::span<const std::uint32_t> tokens) const {
+    check_tokens(tokens);
+    const std::size_t t = tokens.size();
     const std::size_t d = config_.d_model;
     Tensor x(Shape{t, d});
     for (std::size_t i = 0; i < t; ++i) {
-        if (tokens[i] >= config_.vocab) {
-            throw std::invalid_argument("aios::nn::TinyTransformer: token id out of range");
-        }
         for (std::size_t c = 0; c < d; ++c) {
             x.at(i, c) = tok_emb_.at(tokens[i], c) + pos_emb_.at(i, c);
         }
@@ -264,6 +286,7 @@ Tensor TinyTransformer::forward(std::span<const std::uint32_t> tokens) const {
 }
 
 std::vector<std::uint32_t> TinyTransformer::generate(std::span<const std::uint32_t> prompt, std::size_t n) const {
+    check_tokens(prompt);  // even when no step runs, so rejection never depends on n
     std::vector<std::uint32_t> seq(prompt.begin(), prompt.end());
     for (std::size_t step = 0; step < n && seq.size() < config_.max_seq; ++step) {
         const Tensor logits = forward(seq);

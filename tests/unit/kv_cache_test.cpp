@@ -75,3 +75,27 @@ TEST_CASE("a cache from another model shape and bad tokens are rejected") {
     CHECK_THROWS_AS((void)model.step(cache, 32), std::invalid_argument);
     CHECK(cache.size() == 0);  // a rejected token leaves the cache untouched
 }
+
+TEST_CASE("a cache is bound to the model that made it, even when the shapes match") {
+    const TinyTransformer a(kConfig, 3);
+    const TinyTransformer b(kConfig, 4);  // same shape, different weights
+    KvCache cache = a.make_cache();
+    (void)a.step(cache, 1);
+    CHECK_THROWS_AS((void)b.step(cache, 2), std::invalid_argument);
+    CHECK(cache.size() == 1);  // unchanged by the refusal
+    KvCache fresh = a.make_cache();
+    CHECK_THROWS_AS((void)b.step(fresh, 2), std::invalid_argument);
+
+    const TinyTransformer copy = a;  // a copy has the same weights, so it may continue the cache
+    const std::array<std::uint32_t, 2> tokens{1, 2};
+    CHECK(copy.step(cache, 2).data()[0] == a.forward(tokens).at(1, 0));
+}
+
+TEST_CASE("cached generation with nothing to generate returns the prompt") {
+    const TinyTransformer model(kConfig, 3);
+    const std::array<std::uint32_t, 3> prompt{1, 2, 3};
+    CHECK(model.generate_cached(prompt, 0) == std::vector<std::uint32_t>(prompt.begin(), prompt.end()));
+    const std::vector<std::uint32_t> full(kConfig.max_seq, 1);
+    CHECK(model.generate_cached(full, 5) == full);
+    CHECK(model.generate_cached(prompt, 1) == model.generate(prompt, 1));
+}

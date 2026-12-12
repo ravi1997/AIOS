@@ -1,6 +1,8 @@
 #include "aios/services/memory.hpp"
 
 #include <algorithm>
+#include <span>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -70,9 +72,10 @@ std::string MemoryService::share_payload(ClaimId id, PrincipalId with) {
     return claim_payload(id) + ";with:" + std::to_string(with.v);
 }
 
-core::Digest MemoryService::content_hash(const Claim& claim) {
-    // Length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
+core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest& salt) {
+    // Salt first, then length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
     core::Sha256 h;
+    h.update(std::span<const std::uint8_t>{salt});
     auto field = [&h](std::string_view text) {
         h.update(std::to_string(text.size()));
         h.update(":");
@@ -83,6 +86,33 @@ core::Digest MemoryService::content_hash(const Claim& claim) {
     field(claim.predicate);
     field(claim.object);
     return h.finish();
+}
+
+MemoryService::MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps,
+                             const core::Digest& secret)
+    : audit_(&audit), governor_(&governor), caps_(&caps), secret_(secret) {
+    if (std::ranges::all_of(secret, [](std::uint8_t b) { return b == 0; })) {
+        throw std::invalid_argument("MemoryService needs a private, non-zero secret");
+    }
+}
+
+core::Digest MemoryService::next_salt() {
+    core::Sha256 h;
+    h.update("aios.memory.salt/v1");
+    h.update(std::span<const std::uint8_t>{secret_});
+    h.update(std::to_string(salts_issued_++));
+    return h.finish();
+}
+
+std::optional<core::Digest> MemoryService::salt_of(const core::CapSet& caps, ObjectId space, ClaimId id) const {
+    if (!owner_of_space_.contains(space) || !grants_live(*caps_, caps, space, Rights::Read)) {
+        return std::nullopt;
+    }
+    const auto it = records_.find(id);
+    if (it == records_.end() || it->second.space != space) {
+        return std::nullopt;
+    }
+    return it->second.salt;
 }
 
 bool MemoryService::open_space(ObjectId space, PrincipalId owner) {
@@ -115,12 +145,13 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     }
     claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
     const ClaimId id = claim.id;
-    records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}});
+    records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt()});
     return {};
 }
 
 std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
-                                                                     const Pattern& pattern, Instant now) const {
+                                                                     const Pattern& pattern, Instant now,
+                                                                     std::span<const ClaimId> only) const {
     const auto it = owner_of_space_.find(space);
     if (it == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
@@ -131,6 +162,9 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     const PrincipalId who = it->second;
     std::vector<const Record*> hits;
     for (const auto& [id, r] : records_) {
+        if (!only.empty() && !std::ranges::contains(only, id)) {
+            continue;
+        }
         const bool visible = r.space == space || r.shared_with.contains(who);
         if (visible && pattern.matches(r.claim) && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
             hits.push_back(&r);
@@ -248,7 +282,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     tombstone.step = step;
     tombstone.contract = kForget;
     tombstone.contract_version = core::SemVer{0, 1, 0};
-    tombstone.args = content_hash(r.claim);
+    tombstone.args = content_hash(r.claim, r.salt);
     tombstone.args_label = r.claim.label;
     tombstone.verdict = core::Verdict::Committed;
     tombstone.effective = Reversibility::Irreversible;

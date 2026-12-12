@@ -1,16 +1,35 @@
+#include <cstddef>
 #include <cstdint>
 
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
 #include "aios/kernel/cmdline.hpp"
+#include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
+
+// Defined only in kernel images built with a test suite (kernel/CMakeLists.txt).
+extern "C" [[gnu::weak]] bool aios_kernel_test_suite() noexcept;
+
+extern "C" const std::byte aios_init_image_start[];
+extern "C" const std::byte aios_init_image_end[];
+extern "C" const std::byte aios_server_image_start[];
+extern "C" const std::byte aios_server_image_end[];
+extern "C" const std::byte aios_client_image_start[];
+extern "C" const std::byte aios_client_image_end[];
+extern "C" const std::byte aios_spinner_image_start[];
+extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_waiter_image_start[];
+extern "C" const std::byte aios_waiter_image_end[];
+extern "C" const std::byte aios_talker_image_start[];
+extern "C" const std::byte aios_talker_image_end[];
 
 namespace {
 
@@ -36,6 +55,164 @@ bool frame_selftest() noexcept {
         }
     }
     return mm::frames().free(*frame).has_value() && mm::frames().free_frames() == before;
+}
+
+// Creates domain 1 with a Write-only console capability, runs the init image and reports how it ended.
+bool run_init_domain(const char* cmdline) noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kInitSpace = 1;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& tables = cap::tables();
+    auto root = tables.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto console = root ? tables.delegate(cap::kBootRootSpace, *root, kInitSpace, cap::KRights::Write) : root;
+    const auto size = static_cast<std::uint64_t>(aios_init_image_end - aios_init_image_start);
+    auto domain = aios::kernel::create_domain(1, kInitSpace, aios_init_image_start, size);
+    if (!console || !domain) {
+        serial::write("AIOS kernel: could not create domain 1\n");
+        return false;
+    }
+    const std::uint64_t mode = aios::kernel::cmdline::has_flag(cmdline, "selftest-user-fault") ? 1 : 0;
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!sc || !aios::kernel::spawn(*domain, mode, *console, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)tables.remove(cap::kBootRootSpace, *root);
+    const auto exit = aios::kernel::exit_of(1);
+    return exit.faulted || exit.status == 0;  // a fault was reported by the trap handler; the kernel carries on
+}
+
+std::uint64_t image_size(const std::byte* begin, const std::byte* end) noexcept {
+    return static_cast<std::uint64_t>(end - begin);
+}
+
+// Domain 2 serves additions over endpoint 0 (Receive only); domain 3 is its client (Send only,
+// plus the console). Both must exit 0.
+bool run_ipc_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kServerSpace = 2;
+    constexpr cap::SpaceId kClientSpace = 3;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 0};
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    const auto all = cap::KRights::Send | cap::KRights::Receive | cap::KRights::Write | cap::KRights::Delegate;
+    auto ep = t.create(cap::kBootRootSpace, kEndpoint, all);
+    auto console = t.create(cap::kBootRootSpace, kConsole, all);
+    if (!ep || !console) {
+        return false;
+    }
+    auto server_ep = t.delegate(cap::kBootRootSpace, *ep, kServerSpace, cap::KRights::Receive);
+    auto client_ep = t.delegate(cap::kBootRootSpace, *ep, kClientSpace, cap::KRights::Send);
+    auto client_console = t.delegate(cap::kBootRootSpace, *console, kClientSpace, cap::KRights::Write);
+    auto server = aios::kernel::create_domain(2, kServerSpace, aios_server_image_start,
+                                              image_size(aios_server_image_start, aios_server_image_end));
+    auto client = aios::kernel::create_domain(3, kClientSpace, aios_client_image_start,
+                                              image_size(aios_client_image_start, aios_client_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!server_ep || !client_ep || !client_console || !server || !client || !sc ||
+        !aios::kernel::spawn(*server, *server_ep, 0, *sc) ||
+        !aios::kernel::spawn(*client, *client_ep, *client_console, *sc)) {
+        serial::write("AIOS kernel: could not create the IPC domains\n");
+        return false;
+    }
+    if (aios::kernel::run_until_idle() != 0) {
+        serial::write("AIOS kernel: IPC domains deadlocked\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto s = aios::kernel::exit_of(2);
+    const auto c = aios::kernel::exit_of(3);
+    return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
+}
+
+// Domain 4 spins forever on a 5-of-10-ticks budget; domain 5 shares its priority. Domain 5 only
+// gets to print if the timer preempts domain 4, which is stopped when the deadline passes.
+bool run_preemption_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpinnerSpace = 4;
+    constexpr cap::SpaceId kTalkerSpace = 5;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto talker_console =
+        console ? t.delegate(cap::kBootRootSpace, *console, kTalkerSpace, cap::KRights::Write) : console;
+    auto spinner = aios::kernel::create_domain(4, kSpinnerSpace, aios_spinner_image_start,
+                                               image_size(aios_spinner_image_start, aios_spinner_image_end));
+    auto talker = aios::kernel::create_domain(5, kTalkerSpace, aios_talker_image_start,
+                                              image_size(aios_talker_image_start, aios_talker_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 5, 10);
+    if (!talker_console || !spinner || !talker || !sc || !aios::kernel::spawn(*spinner, 0, 0, *sc) ||
+        !aios::kernel::spawn(*talker, *talker_console, 0, *sc)) {
+        return false;
+    }
+    constexpr std::uint64_t kRunTicks = 50;
+    (void)aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto talked = aios::kernel::exit_of(5);
+    return !talked.faulted && talked.status == 0;
+}
+
+// Domain 6 spins on a budget as long as its period, so it never runs out and only the timer can
+// enforce the deadline; domain 7 is blocked receiving on an endpoint nobody sends to. Both must be
+// stopped at the deadline, leaving no blocked thread behind.
+bool run_deadline_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kSpinnerSpace = 6;
+    constexpr cap::SpaceId kWaiterSpace = 7;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 1};
+    auto& t = cap::tables();
+    auto ep = t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Receive | cap::KRights::Delegate);
+    auto waiter_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kWaiterSpace, cap::KRights::Receive) : ep;
+    auto spinner = aios::kernel::create_domain(6, kSpinnerSpace, aios_spinner_image_start,
+                                               image_size(aios_spinner_image_start, aios_spinner_image_end));
+    auto waiter = aios::kernel::create_domain(7, kWaiterSpace, aios_waiter_image_start,
+                                              image_size(aios_waiter_image_start, aios_waiter_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!waiter_ep || !spinner || !waiter || !sc || !aios::kernel::spawn(*waiter, *waiter_ep, 0, *sc) ||
+        !aios::kernel::spawn(*spinner, 0, 0, *sc)) {
+        return false;
+    }
+    constexpr std::uint64_t kRunTicks = 50;
+    const std::uint32_t blocked = aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    if (blocked != 0 || !aios::kernel::exit_of(6).faulted || !aios::kernel::exit_of(7).faulted) {
+        serial::write("AIOS kernel: the deadline did not stop every domain\n");
+        return false;
+    }
+    serial::write("AIOS kernel: the deadline stopped a spinning and a blocked domain\n");
+    return true;
+}
+
+// A failed SchedContext creation (here: the boot root's capability space is full) must not use up
+// one of the kernel's scheduling-context slots.
+bool check_sched_context_slots() noexcept {
+    namespace cap = aios::kernel::cap;
+    auto& t = cap::tables();
+    constexpr cap::KObject kFiller{.type = cap::KObjectType::IoPort, .id = 0xFFFF};
+    cap::CapHandle fillers[cap::kHandlesPerSpace] = {};
+    std::size_t filled = 0;
+    for (auto h = t.create(cap::kBootRootSpace, kFiller, cap::KRights::Read); h;
+         h = t.create(cap::kBootRootSpace, kFiller, cap::KRights::Read)) {
+        fillers[filled++] = *h;
+    }
+    bool all_failed = true;
+    for (int i = 0; i < 16; ++i) {
+        all_failed = all_failed && !aios::kernel::create_sched_context(1, 10, 10);
+    }
+    for (std::size_t i = 0; i < filled; ++i) {
+        (void)t.remove(cap::kBootRootSpace, fillers[i]);
+    }
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!all_failed || !sc) {
+        aios::kernel::serial::write("AIOS kernel: failed SchedContext creations used up slots\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *sc);
+    aios::kernel::serial::write("AIOS kernel: SchedContext slots survive failed creations\n");
+    return true;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -109,6 +286,7 @@ extern "C" [[noreturn]] void kmain() {
 
     aios::kernel::arch::load_gdt();
     aios::kernel::arch::load_idt();
+    aios::kernel::arch::init_usermode();
     serial::write("AIOS kernel: descriptor tables loaded\n");
 
     aios::kernel::rt::init();
@@ -163,6 +341,17 @@ extern "C" [[noreturn]] void kmain() {
     serial::write(" slots, ");
     serial::write_dec(aios::kernel::cap::kMaxSpaces);
     serial::write(" spaces)\n");
+
+    if (&aios_kernel_test_suite != nullptr && !aios_kernel_test_suite()) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+
+    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
+        !check_sched_context_slots()) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
     run_selftests(info.cmdline);
 
     serial::write("AIOS kernel: ready\n");

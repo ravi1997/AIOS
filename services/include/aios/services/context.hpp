@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -19,8 +20,7 @@
 namespace aios::services {
 
 using core::GoalId;
-struct ViewTag;
-using ViewId = core::Id<ViewTag>;
+using core::ViewId;
 
 /// What a Judgment's working set should contain.
 struct ContextQuery {
@@ -33,6 +33,9 @@ struct ContextQuery {
     std::vector<std::string> relevant_predicates;
     /// When set (and the service has an Embedder), rank by similarity to this text next.
     std::optional<std::string> semantic_text;
+    /// When non-empty, only these Claims (still read under the requester's capabilities), for a
+    /// Step that must judge exactly the records it names, such as the intent a user just typed.
+    std::vector<ClaimId> only;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -53,8 +56,8 @@ enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 /// the ranked Claims that fit the byte and token budget. The bytes and tokens are charged to the
 /// Goal like CPU time. A view lives until `release` or until its Step ends.
 ///
-/// TODO(roadmap M2.5b): make `assemble` the only way to construct a core::ContextView, so it is
-/// the only path from storage into a Judge (needs a core change).
+/// Only this service holds a core::AssemblyKey, so only `assemble` makes views that
+/// sim::run_goal accepts: it is the only path from storage into a Judge whose output is acted on.
 /// TODO(roadmap M5.8): the ranker becomes a Tunable; the token estimate becomes the tokenizer's.
 class ContextService {
 public:
@@ -73,6 +76,30 @@ public:
                                                  const ContextQuery& query);
 
     [[nodiscard]] const core::ContextView* view(ViewId id) const;
+
+    /// Runs `judge` over a live view. The Context service, not the Judge, sets the Proposal's
+    /// label: it is at least as tainted as the whole view, whatever the Judge claims. A Proposal
+    /// that cites a Claim outside the view is refused.
+    template <core::Judge J>
+    std::expected<core::Proposal<typename J::output_type>, core::JudgeError> run(ViewId id, J& judge,
+                                                                                 core::Budget budget) const {
+        const core::ContextView* v = view(id);
+        if (v == nullptr) {
+            return std::unexpected(core::JudgeError{core::JudgeErrorCode::Internal, "no such context view"});
+        }
+        auto proposal = judge.judge(*v, budget);
+        if (!proposal) {
+            return proposal;
+        }
+        for (const ClaimId cited : proposal->justification) {
+            if (!std::ranges::any_of(v->claims(), [&](const Claim& c) { return c.id == cited; })) {
+                return std::unexpected(
+                    core::JudgeError{core::JudgeErrorCode::Internal, "justification cites a claim outside the view"});
+            }
+        }
+        proposal->label = proposal->label.join(v->label());
+        return proposal;
+    }
 
     /// context.release. False if the view does not exist (already released).
     bool release(ViewId id);

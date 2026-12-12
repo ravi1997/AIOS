@@ -41,6 +41,9 @@ public:
         return PageMapper(std::move(env), *root);
     }
 
+    /// Wraps existing tables rooted at `root` (for example, a space created earlier).
+    static PageMapper adopt(Env env, PhysAddr root) { return PageMapper(std::move(env), root); }
+
     [[nodiscard]] PhysAddr root() const noexcept { return root_; }
 
     std::expected<void, MmError> map(std::uint64_t virt, PhysAddr phys, PageFlags flags) {
@@ -98,6 +101,55 @@ public:
         return old;
     }
 
+    /// True when user mode may read (and, if `write`, write) the byte at `virt`: every level is
+    /// present and user-accessible, and writable too when asked. Used to vet syscall pointers.
+    [[nodiscard]] bool user_accessible(std::uint64_t virt, bool write) {
+        if (!canonical(virt)) {
+            return false;
+        }
+        const std::uint64_t need = kPresent | kUser | (write ? kWritable : 0);
+        std::uint64_t* table = env_.table(root_);
+        for (int level = 4; level >= 1; --level) {
+            const std::uint64_t entry = table[index(virt, level)];
+            if ((entry & need) != need) {
+                return false;
+            }
+            if (level == 1 || (level == 2 && (entry & kLarge) != 0)) {
+                return true;
+            }
+            table = env_.table(PhysAddr{entry & kAddrMask});
+        }
+        return false;
+    }
+
+    /// Allocates a third-level table for every empty upper-half root entry, so the kernel half's
+    /// root entries never change again and spaces that share them see later kernel mappings.
+    std::expected<void, MmError> prebuild_upper_half() {
+        std::uint64_t* root = env_.table(root_);
+        for (int i = 256; i < 512; ++i) {
+            if ((root[i] & kPresent) != 0) {
+                continue;
+            }
+            auto frame = env_.allocate_frame();
+            if (!frame) {
+                return std::unexpected(frame.error());
+            }
+            zero(env_.table(*frame));
+            root[i] = frame->value | kPresent | kWritable;
+        }
+        return {};
+    }
+
+    /// Points this space's upper half (root entries 256-511, the kernel) at `other`'s tables, so
+    /// kernel mappings made later in those subtrees show up in both.
+    void share_upper_half(PageMapper& other) {
+        std::uint64_t* mine = env_.table(root_);
+        const std::uint64_t* theirs = other.env_.table(other.root_);
+        for (int i = 256; i < 512; ++i) {
+            mine[i] = theirs[i];
+        }
+    }
+
     [[nodiscard]] std::expected<PhysAddr, MmError> translate(std::uint64_t virt) {
         return leaf_entry(virt).transform([virt](std::uint64_t entry) {
             const bool large = (entry & kLarge) != 0;
@@ -135,6 +187,9 @@ private:
         }
         if (virt % size != 0 || phys.value % size != 0) {
             return std::unexpected(MmError::Misaligned);
+        }
+        if ((phys.value & ~kAddrMask) != 0) {
+            return std::unexpected(MmError::OutOfRange);  // would spill into the flag bits
         }
         const std::uint64_t bits = std::to_underlying(flags);
         std::uint64_t* table = env_.table(root_);
