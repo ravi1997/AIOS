@@ -24,9 +24,8 @@ template <class T>
 class GovernedTunable {
 public:
     GovernedTunable(Tunable<T> tunable, core::ObjectId object) : tunable_(std::move(tunable)), object_(object) {}
-    // A copy, a move or an assignment would leave two replay records for one object (or bring
-    // back an older one), letting a consumed authorisation commit twice. Construct it in place.
-    // TODO(roadmap M5.9): one registry per ObjectId so two separately built instances cannot share it.
+    // One wrapper per tunable: a copy would fork its value and history. Replays are refused by
+    // the Governor (consume), whichever wrapper presents the authorisation.
     GovernedTunable(const GovernedTunable&) = delete;
     GovernedTunable& operator=(const GovernedTunable&) = delete;
     GovernedTunable(GovernedTunable&&) = delete;
@@ -79,10 +78,6 @@ public:
             e.contract != core::ContractId{kTunableSetContract}) {
             return std::unexpected(TunableError::WrongEffect);
         }
-        // TODO(roadmap M5.9): AuditIds are unique per log; one GovernedTunable assumes one Governor.
-        if (std::ranges::find(committed_, auth.audit()) != committed_.end()) {
-            return std::unexpected(TunableError::Replayed);
-        }
         const auto v = Tunable<T>::parse(e.payload);
         if (!v) {
             return std::unexpected(TunableError::Malformed);
@@ -96,18 +91,20 @@ public:
         if (!gov.revalidate(auth)) {
             return std::unexpected(TunableError::Revoked);
         }
-        Tunable<T>::grow(committed_);  // so recording the commit below cannot throw
+        // The Governor keeps the record of used authorisations, so another wrapper bound to the
+        // same object cannot commit this one again.
+        if (!gov.consume(auth)) {
+            return std::unexpected(TunableError::Replayed);
+        }
         if (auto ok = tunable_.apply(*claim); !ok) {
             return std::unexpected(ok.error());
         }
-        committed_.push_back(auth.audit());
-        return *claim;
+        return std::move(claim);  // moves the Claim: nothing can throw after the commit
     }
 
 private:
     Tunable<T> tunable_;
     core::ObjectId object_;
-    std::vector<core::AuditId> committed_;  ///< authorisations already committed, append-only
 };
 
 }  // namespace aios::nn

@@ -100,6 +100,12 @@ class Governor {
 public:
     Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
         : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log) {}
+    // One Governor per audit log: a copy would carry its own record of consumed authorisations.
+    Governor(const Governor&) = delete;
+    Governor& operator=(const Governor&) = delete;
+    Governor(Governor&&) = delete;
+    Governor& operator=(Governor&&) = delete;
+    ~Governor() = default;
 
     /// The approved Step is copied into `Authorized`, never moved: a moved vector would keep
     /// the proposer's references to its effects alive, letting it swap a payload after approval.
@@ -123,6 +129,13 @@ public:
     /// Once the audit log is exhausted only Steps made of reads may commit (fail closed).
     [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
 
+    /// Marks an authorised Step as used. Returns false if it was already consumed, so one
+    /// authorisation commits at most once whichever component holds it. Call it after
+    /// revalidate() and before the first change; it may throw std::bad_alloc, changing nothing.
+    /// The seen-set grows by one AuditId per committed authorisation. It is not on the allocation-free
+    /// authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
+    [[nodiscard]] bool consume(const Authorized<StepSpec>& authorized);
+
 private:
     [[nodiscard]] PrincipalId actor_of(const CapSet& delegated) const;
     /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step). `owners[i]`, when
@@ -138,6 +151,7 @@ private:
     const ContractRegistry* contracts_;
     const CapTable* caps_;
     AuditLog* log_;
+    std::vector<AuditId> consumed_;  ///< authorisations already committed, append-only
 };
 
 }  // namespace aios::core

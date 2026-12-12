@@ -168,3 +168,19 @@ TEST_CASE("revalidate fails closed once the audit log is exhausted, except for r
     CHECK_FALSE(gov.revalidate(*write));  // its capability is still live
     CHECK(gov.revalidate(*read));
 }
+
+TEST_CASE("an authorisation can be consumed once") {
+    AuditLog log;
+    Governor gov{Policy{}, kContracts, test_table(), log};
+    auto a = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    auto b = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    CHECK(gov.consume(*a));
+    CHECK_FALSE(gov.consume(*a));
+    const auto copy = *a;  // NOLINT(performance-unnecessary-copy-initialization): a copy is the same authorisation
+    CHECK_FALSE(gov.consume(copy));
+    CHECK(gov.consume(*b));
+}
+
+static_assert(!std::is_copy_constructible_v<Governor>);
