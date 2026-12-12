@@ -2,6 +2,7 @@
 
 #include <array>
 #include <charconv>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -13,15 +14,20 @@ namespace {
 constexpr core::Budget kBudget{1'000'000, 0, 0};
 constexpr std::uint64_t kObjects = 4;
 
+// Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
+constexpr bool is_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
 std::vector<std::string_view> words(std::string_view line) {
     std::vector<std::string_view> out;
     std::size_t i = 0;
     while (i < line.size()) {
-        while (i < line.size() && line[i] == ' ') {
+        while (i < line.size() && is_space(line[i])) {
             ++i;
         }
         const std::size_t start = i;
-        while (i < line.size() && line[i] != ' ') {
+        while (i < line.size() && !is_space(line[i])) {
             ++i;
         }
         if (i > start) {
@@ -92,10 +98,17 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() != 3) {
             return "usage: do <verb> <object id>\n";
         }
+        if (pending_) {
+            return "goal #" + std::to_string(pending_->goal.id().v) +
+                   " is waiting for approval; type approve or cancel first\n";
+        }
         return run(w[1], w[2]);
     }
-    if (cmd == "approve") {
-        return approve();
+    if (cmd == "approve" || cmd == "cancel") {
+        if (w.size() != 1) {
+            return "usage: " + std::string(cmd) + " (no arguments)\n";
+        }
+        return cmd == "approve" ? approve() : cancel();
     }
     if (cmd == "explain") {
         return explain();
@@ -118,6 +131,7 @@ std::string Shell::help() {
            "  ls                     list objects\n"
            "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
            "  approve                approve the goal waiting for you\n"
+           "  cancel                 drop the goal waiting for you\n"
            "  explain                show the Governor's decisions for the last goal\n"
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
@@ -156,7 +170,9 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
     planning::AskUserJudge asker{core::JudgeId{2}};
     const core::ContextView view({intent}, {});
     std::string out;
+    std::optional<core::Digest> shown;
     if (auto plan = planner.judge(view, kBudget)) {
+        shown = core::plan_digest(plan->value);
         out += "plan for goal #" + std::to_string(goal_id.v) + ":\n";
         for (const auto& s : plan->value.steps) {
             for (const auto& e : s.effects) {
@@ -169,8 +185,8 @@ std::string Shell::run(std::string_view verb, std::string_view object) {
     if (result.outcome == sim::Outcome::Completed) {
         return out + "completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
-    if (goal.state() == core::GoalState::AwaitingApproval) {
-        pending_ = Pending{goal, intent};
+    if (goal.state() == core::GoalState::AwaitingApproval && shown) {
+        pending_ = Pending{goal, intent, *shown};
     }
     return out + result.question->text + (pending_ ? " Type approve to go ahead.\n" : "\n");
 }
@@ -184,12 +200,26 @@ std::string Shell::approve() {
     planning::RulePlanner planner{core::JudgeId{1}, p.goal.id(), rules_};
     planning::AskUserJudge asker{core::JudgeId{2}};
     const core::ContextView view({p.intent}, {});
+    // The user approved the plan they were shown; never let that approval cover a different one.
+    const auto plan = planner.judge(view, kBudget);
+    if (!plan || core::plan_digest(plan->value) != p.shown) {
+        return "the plan changed since you saw it; state the intent again\n";
+    }
     // The approval is the user's own, typed at this console, for this goal only.
     const auto result = sim::run_goal(p.goal, planner, asker, view, governor_, executor_, caps_, kBudget, kUser);
     if (result.outcome == sim::Outcome::Completed) {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
     return result.question->text + "\n";
+}
+
+std::string Shell::cancel() {
+    if (!pending_) {
+        return "nothing is waiting for approval\n";
+    }
+    const auto id = pending_->goal.id();
+    pending_.reset();
+    return "goal #" + std::to_string(id.v) + " cancelled; nothing ran\n";
 }
 
 std::string Shell::explain() const {

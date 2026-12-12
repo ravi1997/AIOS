@@ -17,7 +17,7 @@ bool has(const std::string& text, const std::string& part) {
 TEST_CASE("help lists the commands") {
     Shell sh;
     const auto out = sh.handle("help");
-    for (const char* cmd : {"ls", "do", "approve", "explain", "audit", "outbox", "quit"}) {
+    for (const char* cmd : {"ls", "do", "approve", "cancel", "explain", "audit", "outbox", "quit"}) {
         CHECK(has(out, cmd));
     }
 }
@@ -76,4 +76,37 @@ TEST_CASE("bad input gets a usage message") {
     CHECK_FALSE(sh.done());
     (void)sh.handle("quit");
     CHECK(sh.done());
+}
+
+TEST_CASE("approve takes no arguments and leaves the pending goal untouched when given some") {
+    Shell sh;
+    (void)sh.handle("do mail 2");
+    CHECK(has(sh.handle("approve no"), "usage"));
+    CHECK(has(sh.handle("approve 7"), "usage"));
+    CHECK(has(sh.handle("outbox"), "empty"));  // nothing was sent
+    CHECK(has(sh.handle("approve"), "completed"));
+}
+
+TEST_CASE("a new intent does not silently drop a goal waiting for approval") {
+    Shell sh;
+    (void)sh.handle("do mail 2");
+    CHECK(has(sh.handle("do fly 1"), "waiting for approval"));
+    CHECK(has(sh.handle("approve"), "completed"));
+    CHECK(has(sh.handle("outbox"), "mail.send"));
+}
+
+TEST_CASE("cancel drops the pending goal without running it") {
+    Shell sh;
+    (void)sh.handle("do mail 2");
+    CHECK(has(sh.handle("cancel"), "cancelled"));
+    CHECK(has(sh.handle("approve"), "nothing"));
+    CHECK(has(sh.handle("outbox"), "empty"));
+    CHECK(has(sh.handle("cancel"), "nothing"));
+    CHECK(has(sh.handle("do archive 1"), "completed"));
+}
+
+TEST_CASE("tabs and CRLF line endings separate words like spaces") {
+    Shell sh;
+    CHECK(has(sh.handle("help\r"), "commands"));
+    CHECK(has(sh.handle("do\tarchive\t1\r\n"), "completed"));
 }
