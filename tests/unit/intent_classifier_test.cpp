@@ -27,7 +27,7 @@ core::Claim intent_claim(std::string text, core::Label label = core::kTrusted) {
     return c;
 }
 
-constexpr core::Budget kEnough{.cpu_ns = 10'000'000, .memory_bytes = 0, .tokens = 0};
+constexpr core::Budget kEnough{.cpu_ns = 10'000'000, .memory_bytes = 1'000'000, .tokens = 0};
 
 }  // namespace
 
@@ -92,6 +92,20 @@ TEST_CASE("no intent claim means no answer, and a small budget is refused") {
     CHECK(judge.judge(core::ContextView({other}, {}), kEnough).error().code == core::JudgeErrorCode::NoAnswer);
     CHECK(judge.judge(core::ContextView({intent_claim("find it")}, {}), core::Budget{1, 0, 0}).error().code ==
           core::JudgeErrorCode::OverBudget);
+}
+
+TEST_CASE("memory is charged and input size is bounded before any feature extraction") {
+    const nn::IntentClassifier judge = classifier();
+    const core::ContextView view({intent_claim("find it")}, {});
+    CHECK(nn::IntentClassifier::kCost.memory_bytes > 0);
+    const core::Budget no_memory{.cpu_ns = 10'000'000, .memory_bytes = 0, .tokens = 0};
+    CHECK(judge.judge(view, no_memory).error().code == core::JudgeErrorCode::OverBudget);
+    CHECK(judge.judge(view, kEnough).has_value());
+    const std::string huge(nn::IntentClassifier::kMaxTextBytes + 1, 'a');
+    CHECK(judge.judge(core::ContextView({intent_claim(huge)}, {}), kEnough).error().code ==
+          core::JudgeErrorCode::OverBudget);
+    const std::string max_len(nn::IntentClassifier::kMaxTextBytes, 'a');
+    CHECK(judge.judge(core::ContextView({intent_claim(max_len)}, {}), kEnough).has_value());
 }
 
 TEST_CASE("training is reproducible: the model hash is pinned") {
