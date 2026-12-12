@@ -32,7 +32,7 @@ float canonical(std::size_t n, Term term) noexcept {
         }
         total = total + fold(lane);
     }
-    return total;
+    return canonical_nan(total);
 }
 
 }  // namespace
