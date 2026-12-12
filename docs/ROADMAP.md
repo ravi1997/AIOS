@@ -147,7 +147,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M8.1b An agent runs its Goal through the Governor with only its own capabilities and is retired when the Goal completes
 - [x] M8.1c Audit records name the agent domain as actor (each capability records its holder; the Governor's actor is that holder)
 - [x] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
-- [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
+- [x] M8.2a Budget broker: a fixed resource pool granted to Goals by priority, then submission order, deterministically; Goals return what they do not use
+- [ ] M8.2b Broker grants become scheduling-context capabilities (minted in the CapTable, revoked on release); waiting Goals age so low priority cannot starve
+- [ ] M8.2c The AI scheduler proposes Goal priorities as a Proposal; the broker only applies priorities the Governor authorised
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 
 ## M9. Human interaction
