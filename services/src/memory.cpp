@@ -1,6 +1,7 @@
 #include "aios/services/memory.hpp"
 
 #include <algorithm>
+#include <span>
 #include <string_view>
 #include <utility>
 
@@ -70,9 +71,10 @@ std::string MemoryService::share_payload(ClaimId id, PrincipalId with) {
     return claim_payload(id) + ";with:" + std::to_string(with.v);
 }
 
-core::Digest MemoryService::content_hash(const Claim& claim) {
-    // Length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
+core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest& salt) {
+    // Salt first, then length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
     core::Sha256 h;
+    h.update(std::span<const std::uint8_t>{salt});
     auto field = [&h](std::string_view text) {
         h.update(std::to_string(text.size()));
         h.update(":");
@@ -83,6 +85,25 @@ core::Digest MemoryService::content_hash(const Claim& claim) {
     field(claim.predicate);
     field(claim.object);
     return h.finish();
+}
+
+core::Digest MemoryService::next_salt() {
+    core::Sha256 h;
+    h.update("aios.memory.salt/v1");
+    h.update(std::span<const std::uint8_t>{secret_});
+    h.update(std::to_string(salts_issued_++));
+    return h.finish();
+}
+
+std::optional<core::Digest> MemoryService::salt_of(const core::CapSet& caps, ObjectId space, ClaimId id) const {
+    if (!owner_of_space_.contains(space) || !grants_live(*caps_, caps, space, Rights::Read)) {
+        return std::nullopt;
+    }
+    const auto it = records_.find(id);
+    if (it == records_.end() || it->second.space != space) {
+        return std::nullopt;
+    }
+    return it->second.salt;
 }
 
 bool MemoryService::open_space(ObjectId space, PrincipalId owner) {
@@ -115,7 +136,7 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     }
     claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
     const ClaimId id = claim.id;
-    records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}});
+    records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt()});
     return {};
 }
 
@@ -248,7 +269,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     tombstone.step = step;
     tombstone.contract = kForget;
     tombstone.contract_version = core::SemVer{0, 1, 0};
-    tombstone.args = content_hash(r.claim);
+    tombstone.args = content_hash(r.claim, r.salt);
     tombstone.args_label = r.claim.label;
     tombstone.verdict = core::Verdict::Committed;
     tombstone.effective = Reversibility::Irreversible;
