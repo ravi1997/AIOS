@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         g++-14 \
         clang-19 clang-format-19 clang-tidy-19 libclang-rt-19-dev \
         doctest-dev \
-        gdb qemu-system-x86 \
+        gdb qemu-system-x86 xorriso \
     && rm -rf /var/lib/apt/lists/*
 
 # Unversioned names for editors and ad-hoc use.

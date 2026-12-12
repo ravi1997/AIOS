@@ -29,6 +29,7 @@ enum class DenialReason : std::uint8_t {
     OverBudget,
     NeedsApproval,
     AuditUnavailable,
+    MalformedPlan,  ///< A Plan that is not a DAG of distinct Steps.
 };
 
 /// One fixed-schema audit record (design doc, "Audit record format").
