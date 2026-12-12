@@ -121,7 +121,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.5 Physical frame allocator and kernel paging
 - [x] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
 - [x] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
-- [ ] M6.8 Protection domains in user mode; syscall entry
+- [x] M6.8 Protection domains in user mode; syscall entry
 - [ ] M6.9 Synchronous typed IPC with message copy
 - [ ] M6.10 Scheduling contexts (CPU budget as a capability, seL4 MCS style)
 - [ ] M6.11 Run the core Governor test suite inside the kernel image

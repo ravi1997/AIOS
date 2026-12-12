@@ -5,6 +5,7 @@
 
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/domain.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/serial.hpp"
 
@@ -56,6 +57,10 @@ extern "C" void aios_isr_dispatch(InterruptFrame* frame) noexcept {
         serial::write("\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         aios::kernel::arch::halt_forever();
+    }
+
+    if ((f.cs & 3U) == 3U) {
+        aios::kernel::kill_current_domain(f.vector);  // a user fault ends the domain, not the kernel
     }
 
     announce("fatal", f);
