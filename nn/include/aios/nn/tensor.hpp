@@ -55,7 +55,7 @@ private:
 
 /// Dense, row-major, owning float32 tensor. The scalar reference backend defines its numerics;
 /// every accelerated backend must reproduce the reference bit for bit.
-// TODO(roadmap M5.2): storage moves to an arena allocator so the engine can run freestanding.
+// TODO(roadmap M5.12): storage moves to an arena allocator so the engine can run freestanding.
 class Tensor {
 public:
     explicit Tensor(Shape shape) : shape_(shape), data_(shape.numel(), 0.0F) {}

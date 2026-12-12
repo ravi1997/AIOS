@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
 
 using namespace aios::nn;
@@ -114,28 +115,33 @@ TEST_CASE("matmul of 2x3 by 3x2") {
     CHECK(ref::matmul(Tensor(Shape{3}), b).error() == TensorError::RankMismatch);
 }
 
-TEST_CASE("matmul accumulates in ascending k with separate multiply and add rounding") {
-    // 1e8 + 1 - 1e8 in float: ascending-k order gives 0 (1e8+1 rounds to 1e8), a different order gives 1.
+TEST_CASE("matmul uses the canonical dot with separate multiply and add rounding") {
+    // 1e8, 1, -1e8 sit in lanes 0..2; the fold adds lane 2 to lane 0 first: (1e8 + -1e8) + 1 = 1.
+    // Left-to-right order would give (1e8 + 1) + -1e8 = 0.
     auto a = *Tensor::from(Shape{1, 3}, {1e8F, 1.0F, -1e8F});
     auto b = *Tensor::from(Shape{3, 1}, {1, 1, 1});
-    CHECK(ref::matmul(a, b)->data()[0] == 0.0F);
-    // Small term last: ascending k gives (1e8 - 1e8) + 1 = 1; descending would give 0.
+    CHECK(ref::matmul(a, b)->data()[0] == 1.0F);
+    // Lanes 0..2 hold 1e8, -1e8, 1; the fold gives (1e8 + 1) + -1e8 = 0, where left to right gives 1.
     auto a2 = *Tensor::from(Shape{1, 3}, {1e8F, -1e8F, 1.0F});
-    CHECK(ref::matmul(a2, b)->data()[0] == 1.0F);
+    CHECK(ref::matmul(a2, b)->data()[0] == 0.0F);
 
-    // No FMA contraction: acc = -p, then acc + x*x must round x*x first, giving exactly 0.
+    // No FMA contraction: lane 0 holds -p, then adds x*x (element 16), which must round first and give 0.
     // A fused multiply-add would keep the low bits of x*x and give 2^-24.
     const float x = 1.0F + 0x1p-12F;
     const float p = x * x;
-    auto u = *Tensor::from(Shape{1, 2}, {-p, x});
-    auto v = *Tensor::from(Shape{2, 1}, {1.0F, x});
+    Tensor u(Shape{1, kReduceLanes + 1});
+    Tensor v(Shape{kReduceLanes + 1, 1});
+    u.data()[0] = -p;
+    v.data()[0] = 1.0F;
+    u.data()[kReduceLanes] = x;
+    v.data()[kReduceLanes] = x;
     CHECK(std::bit_cast<std::uint32_t>(ref::matmul(u, v)->data()[0]) == 0U);
 }
 
-TEST_CASE("sum reduces left to right") {
+TEST_CASE("tensor sum uses the canonical order") {
     auto a = *Tensor::from(Shape{3}, {1e8F, 1.0F, -1e8F});
-    CHECK(ref::sum(a) == 0.0F);
-    CHECK(ref::sum(*Tensor::from(Shape{3}, {1e8F, -1e8F, 1.0F})) == 1.0F);  // left to right, not reversed
+    CHECK(ref::sum(a) == 1.0F);
+    CHECK(ref::sum(*Tensor::from(Shape{3}, {1e8F, -1e8F, 1.0F})) == 0.0F);  // the fold, not left to right
     auto b = *Tensor::from(Shape{2, 2}, {1, 2, 3, 4});
     CHECK(ref::sum(b) == 10.0F);
 }

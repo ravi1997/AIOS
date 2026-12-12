@@ -35,7 +35,8 @@ aios_add_test(unit_tests
 
 # Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
 aios_add_test(nn_tests
-  unit/tensor_test.cpp)
+  unit/tensor_test.cpp
+  unit/reduce_test.cpp)
 
 aios_add_test(experiments
   experiments/e1_authority_test.cpp

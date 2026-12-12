@@ -2,7 +2,8 @@
 # later build freestanding. Numerics follow cmake/Determinism.cmake: no FMA contraction, no fast-math.
 add_library(aios_nn
   src/tensor.cpp
-  src/reference_ops.cpp)
+  src/reference_ops.cpp
+  src/reduce.cpp)
 add_library(aios::nn ALIAS aios_nn)
 target_include_directories(aios_nn PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
