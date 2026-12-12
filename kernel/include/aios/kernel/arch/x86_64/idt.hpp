@@ -20,6 +20,9 @@ const char* exception_mnemonic(std::uint64_t vector) noexcept;
 /// Installs gates for all 256 vectors and loads the IDT.
 void load_idt() noexcept;
 
+/// Loads the IDT that load_idt built, on another CPU. The table is shared by every processor.
+void reload_idt() noexcept;
+
 /// Handler for an interrupt vector (32-255). Runs with interrupts disabled on the IST interrupt stack
 /// and must acknowledge the interrupt controller itself.
 using InterruptHandler = void (*)(InterruptFrame& frame) noexcept;

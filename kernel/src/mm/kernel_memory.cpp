@@ -170,6 +170,19 @@ const std::byte* firmware_bytes(std::uint64_t phys, std::uint64_t size) noexcept
     return nullptr;
 }
 
+std::expected<void, MmError> map_user_frame(AddressSpace space, std::uint64_t virt, PhysAddr phys,
+                                            PageFlags flags) noexcept {
+    if (virt % kPageSize != 0 || virt >= kUserTop) {
+        return std::unexpected(MmError::OutOfRange);
+    }
+    const auto nx_bit = static_cast<std::uint64_t>(PageFlags::NoExecute);
+    if (g_nx == PageFlags::None) {
+        flags = static_cast<PageFlags>(static_cast<std::uint64_t>(flags) & ~nx_bit);
+    }
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    return mapper.map(virt, phys, flags | PageFlags::User | PageFlags::Borrowed);
+}
+
 std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t virt, PageFlags flags,
                                            const void* contents, std::uint64_t size) noexcept {
     if (virt % kPageSize != 0 || virt >= kUserTop || size > kPageSize) {

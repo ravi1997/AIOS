@@ -5,8 +5,8 @@
 
 set(aios_kernel_sources
   src/kmain.cpp src/limine_requests.cpp src/qemu.cpp src/serial.cpp src/traps.cpp
-  src/arch/x86_64/gdt.cpp src/arch/x86_64/idt.cpp src/arch/x86_64/isr_stubs.cpp src/arch/x86_64/lapic.cpp src/arch/x86_64/usermode.cpp
-  src/domain.cpp src/user/init_image.cpp src/user/ipc_images.cpp
+  src/arch/x86_64/gdt.cpp src/arch/x86_64/idt.cpp src/arch/x86_64/isr_stubs.cpp src/arch/x86_64/lapic.cpp src/arch/x86_64/smp.cpp src/arch/x86_64/usermode.cpp
+  src/domain.cpp src/user/init_image.cpp src/user/ipc_images.cpp src/user/device_images.cpp
   src/cap/kernel_caps.cpp src/mm/kernel_memory.cpp
   src/rt/cxxrt.cpp src/rt/heap.cpp src/rt/libc.cpp src/rt/selftest.cpp)
 # -fno-tree-loop-distribute-patterns stops GCC turning rt/libc.cpp's memcpy loop into a memcpy call.

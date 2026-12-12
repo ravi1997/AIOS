@@ -43,7 +43,9 @@ constexpr bool includes(KRights have, KRights need) noexcept {
     return (have & need) == need;
 }
 
-enum class KObjectType : std::uint8_t { Frame, Endpoint, Domain, SchedContext, Irq, IoPort };
+/// Frame: a page of RAM (`id` = its physical address), e.g. a DMA buffer. DeviceFrame: a page of
+/// device registers (MMIO), mapped uncached and never handed to the frame allocator.
+enum class KObjectType : std::uint8_t { Frame, Endpoint, Domain, SchedContext, Irq, IoPort, DeviceFrame };
 
 /// What a capability points at. `id` is the object's kernel-assigned identity (a physical address
 /// for frames, an index for kernel objects).

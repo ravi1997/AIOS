@@ -6,6 +6,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
@@ -28,6 +29,8 @@ extern "C" const std::byte aios_client_image_start[];
 extern "C" const std::byte aios_client_image_end[];
 extern "C" const std::byte aios_spinner_image_start[];
 extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_dma_image_start[];
+extern "C" const std::byte aios_dma_image_end[];
 extern "C" const std::byte aios_waiter_image_start[];
 extern "C" const std::byte aios_waiter_image_end[];
 extern "C" const std::byte aios_talker_image_start[];
@@ -232,6 +235,50 @@ bool check_sched_context_slots() noexcept {
     return true;
 }
 
+// Physical address of PCI 0000:00:00.0's configuration page, once ECAM was found (0 before).
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
+std::uint64_t g_host_bridge_config = 0;
+
+// Domain 8 gets a DMA page (Read, Write) and the host bridge's configuration page (Read only) as
+// capabilities and nothing else: it must map both, report the DMA page's physical address through
+// it, and exit with the vendor id it reads from configuration space.
+bool run_device_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
+    namespace serial = aios::kernel::serial;
+    if (g_host_bridge_config == 0) {
+        serial::write("AIOS kernel: no PCI configuration page for the device domain\n");
+        return false;
+    }
+    constexpr cap::SpaceId kDriverSpace = 8;
+    auto& t = cap::tables();
+    auto dma = aios::kernel::create_dma_frame();
+    auto config = aios::kernel::create_device_frame(mm::PhysAddr{g_host_bridge_config});
+    auto driver_dma =
+        dma ? t.delegate(cap::kBootRootSpace, *dma, kDriverSpace, cap::KRights::Read | cap::KRights::Write)
+            : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle));
+    auto driver_config = config ? t.delegate(cap::kBootRootSpace, *config, kDriverSpace, cap::KRights::Read) : config;
+    auto domain = aios::kernel::create_domain(8, kDriverSpace, aios_dma_image_start,
+                                              image_size(aios_dma_image_start, aios_dma_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!driver_dma || !driver_config || !domain || !sc ||
+        !aios::kernel::spawn(*domain, *driver_dma, *driver_config, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const std::uint64_t dma_phys = t.lookup(cap::kBootRootSpace, *dma, cap::KRights::Read)->object.id;
+    const std::uint64_t written = *static_cast<const std::uint64_t*>(mm::phys_to_virt(mm::PhysAddr{dma_phys}));
+    (void)t.remove(cap::kBootRootSpace, *dma);
+    (void)t.remove(cap::kBootRootSpace, *config);
+    (void)mm::frames().free(mm::PhysAddr{dma_phys});
+    const auto exit = aios::kernel::exit_of(8);
+    if (exit.faulted || exit.status != 0x8086 || written != dma_phys) {
+        serial::write("AIOS kernel: the device domain did not see its DMA page and PCI configuration\n");
+        return false;
+    }
+    serial::write("AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id\n");
+    return true;
+}
+
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
 void run_selftests(const aios::kernel::limine::BootInfo& info) noexcept {
     using aios::kernel::cmdline::has_flag;
@@ -312,6 +359,9 @@ bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
     }
     EcamEnv env;
     const pci::DeviceList list = pci::enumerate(env, *mcfg);
+    if (mcfg->count > 0 && mcfg->regions[0].start_bus == 0) {
+        g_host_bridge_config = pci::config_address(mcfg->regions[0], 0, 0, 0);
+    }
     for (std::size_t i = 0; i < list.count; ++i) {
         const pci::Device& d = list.devices[i];
         serial::write("AIOS kernel: PCI ");
@@ -368,6 +418,32 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write_hex(madt->lapic_address);
     serial::write("\n");
     return report_pci(*tables);
+}
+
+// Releases the application processors and waits up to a second (in timer ticks) for each to report.
+bool bring_up_cpus(const aios::kernel::limine::BootInfo& info) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace smp = aios::kernel::arch::smp;
+    namespace lapic = aios::kernel::arch::lapic;
+    const smp::StartReport report = smp::start_application_processors(info);
+    if (report.refused) {
+        serial::write("AIOS kernel: SMP: inconsistent MP response, application processors left parked\n");
+        return false;
+    }
+    const std::uint32_t expected = report.started + 1;
+    const std::uint64_t deadline = lapic::ticks() + 1000;
+    aios::kernel::arch::enable_interrupts();
+    while (smp::cpus_online() < expected && lapic::ticks() < deadline) {
+        asm volatile("hlt");
+    }
+    aios::kernel::arch::disable_interrupts();
+    const std::uint32_t online = smp::cpus_online();
+    serial::write("AIOS kernel: SMP: ");
+    serial::write_dec(online);
+    serial::write(" of ");
+    serial::write_dec(report.listed == 0 ? 1 : report.listed);
+    serial::write(" CPUs online\n");
+    return online == expected;
 }
 
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
@@ -462,6 +538,10 @@ extern "C" [[noreturn]] void kmain() {
     }
     aios::kernel::arch::disable_interrupts();
     serial::write("AIOS kernel: 10 timer ticks observed\n");
+    if (!bring_up_cpus(info)) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
 
     if (!aios::kernel::cap::selftest()) {
         serial::write("AIOS kernel: capability tables self-check failed\n");
@@ -480,7 +560,7 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots()) {
+        !check_sched_context_slots() || !run_device_domain()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
