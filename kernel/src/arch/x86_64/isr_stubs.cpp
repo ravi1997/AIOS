@@ -1,4 +1,5 @@
-// Interrupt entry stubs: the kernel's only hand-written assembly for interrupts. Each stub pushes a
+// Interrupt entry stubs: the kernel's only hand-written assembly for interrupts. Vectors 0-31 are CPU
+// exceptions, 32-255 are hardware and software interrupts (none push an error code). Each stub pushes a
 // zero error code when the CPU does not push one, then its vector number, and jumps to the common
 // path, which saves the general registers as an InterruptFrame and calls aios_isr_dispatch.
 // Stack at the call: 5 CPU words + error + vector + 15 registers = 22 words, so RSP stays 16-aligned.
@@ -56,6 +57,16 @@ aios_isr_\vector:
     AIOS_ISR_ERR   30
     AIOS_ISR_NOERR 31
 
+    .altmacro
+    .macro AIOS_ISR_NOERR_N n
+    AIOS_ISR_NOERR %n
+    .endm
+    .set aios_vector, 32
+    .rept 224
+    AIOS_ISR_NOERR_N aios_vector
+    .set aios_vector, aios_vector + 1
+    .endr
+
     .type aios_isr_common, @function
 aios_isr_common:
     pushq %rax
@@ -98,9 +109,18 @@ aios_isr_common:
     .balign 8
     .global aios_isr_table
 aios_isr_table:
-    .irp v, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
-    .quad aios_isr_\v
+    .macro AIOS_ISR_ENTRY n
+    .quad aios_isr_\n
+    .endm
+    .macro AIOS_ISR_ENTRY_N n
+    AIOS_ISR_ENTRY %n
+    .endm
+    .set aios_vector, 0
+    .rept 256
+    AIOS_ISR_ENTRY_N aios_vector
+    .set aios_vector, aios_vector + 1
     .endr
+    .noaltmacro
     .text
 )");
 // clang-format on
