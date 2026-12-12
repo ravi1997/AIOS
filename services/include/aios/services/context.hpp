@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -30,6 +32,8 @@ struct ContextQuery {
     core::Budget budget;                     ///< memory_bytes and tokens bound the view.
     /// Explicit relevance tags: Claims with these predicates rank first.
     std::vector<std::string> relevant_predicates;
+    /// When set (and the service has an Embedder), rank by similarity to this text next.
+    std::optional<std::string> semantic_text;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -45,7 +49,8 @@ enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
 ///
 /// `assemble` pulls copies of Claims from Knowledge and Memory under the requester's own
-/// capabilities, ranks them deterministically (relevance tags, then recency, then id), and keeps
+/// capabilities, ranks them deterministically (relevance tags, then similarity to the query text
+/// when an Embedder is present, then recency, then id), and keeps
 /// the ranked Claims that fit the byte and token budget. The bytes and tokens are charged to the
 /// Goal like CPU time. A view lives until `release` or until its Step ends.
 ///
@@ -56,6 +61,8 @@ class ContextService {
 public:
     ContextService(const KnowledgeService& knowledge, const MemoryService& memory)
         : knowledge_(&knowledge), memory_(&memory) {}
+    ContextService(const KnowledgeService& knowledge, const MemoryService& memory, const Embedder& embedder)
+        : knowledge_(&knowledge), memory_(&memory), embedder_(&embedder) {}
 
     /// Adds context.assemble and context.release.
     static bool register_contracts(core::ContractRegistry& registry);
@@ -67,6 +74,30 @@ public:
                                                  const ContextQuery& query);
 
     [[nodiscard]] const core::ContextView* view(ViewId id) const;
+
+    /// Runs `judge` over a live view. The Context service, not the Judge, sets the Proposal's
+    /// label: it is at least as tainted as the whole view, whatever the Judge claims. A Proposal
+    /// that cites a Claim outside the view is refused.
+    template <core::Judge J>
+    std::expected<core::Proposal<typename J::output_type>, core::JudgeError> run(ViewId id, J& judge,
+                                                                                 core::Budget budget) const {
+        const core::ContextView* v = view(id);
+        if (v == nullptr) {
+            return std::unexpected(core::JudgeError{core::JudgeErrorCode::Internal, "no such context view"});
+        }
+        auto proposal = judge.judge(*v, budget);
+        if (!proposal) {
+            return proposal;
+        }
+        for (const ClaimId cited : proposal->justification) {
+            if (!std::ranges::any_of(v->claims(), [&](const Claim& c) { return c.id == cited; })) {
+                return std::unexpected(
+                    core::JudgeError{core::JudgeErrorCode::Internal, "justification cites a claim outside the view"});
+            }
+        }
+        proposal->label = proposal->label.join(v->label());
+        return proposal;
+    }
 
     /// context.release. False if the view does not exist (already released).
     bool release(ViewId id);
@@ -85,6 +116,7 @@ private:
 
     const KnowledgeService* knowledge_;
     const MemoryService* memory_;
+    const Embedder* embedder_{nullptr};
     std::uint64_t next_view_{1};
     std::map<ViewId, Entry> views_;
     std::map<GoalId, ContextCost> charged_;

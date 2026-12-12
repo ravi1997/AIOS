@@ -1,5 +1,6 @@
 #pragma once
 
+#include <bit>
 #include <cstddef>
 #include <span>
 
@@ -20,6 +21,16 @@ namespace aios::nn {
 
 inline constexpr std::size_t kReduceLanes = 16;
 inline constexpr std::size_t kReduceBlock = 4096;
+
+/// NaN policy for reductions: which operand's payload and sign survive an operation is hardware- and
+/// order-specific, so every NaN that sum, dot and matmul produce is replaced by this one quiet NaN
+/// (+, payload 0). Every backend applies the same rule, so NaN results stay bit-identical too.
+inline constexpr float kCanonicalNaN = std::bit_cast<float>(0x7fc00000U);
+
+/// x, or kCanonicalNaN when x is any NaN.
+[[nodiscard]] constexpr float canonical_nan(float x) noexcept {
+    return x != x ? kCanonicalNaN : x;
+}
 static_assert(kReduceBlock % kReduceLanes == 0);
 
 namespace ref {

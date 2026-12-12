@@ -1,15 +1,22 @@
+#include <cstddef>
 #include <cstdint>
 
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/boot/limine.hpp"
+#include "aios/kernel/cap/kernel_caps.hpp"
 #include "aios/kernel/cmdline.hpp"
+#include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
+
+extern "C" const std::byte aios_init_image_start[];
+extern "C" const std::byte aios_init_image_end[];
 
 namespace {
 
@@ -35,6 +42,33 @@ bool frame_selftest() noexcept {
         }
     }
     return mm::frames().free(*frame).has_value() && mm::frames().free_frames() == before;
+}
+
+// Creates domain 1 with a Write-only console capability, runs the init image and reports how it ended.
+bool run_init_domain(const char* cmdline) noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kInitSpace = 1;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& tables = cap::tables();
+    auto root = tables.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto console = root ? tables.delegate(cap::kBootRootSpace, *root, kInitSpace, cap::KRights::Write) : root;
+    const auto size = static_cast<std::uint64_t>(aios_init_image_end - aios_init_image_start);
+    auto domain = aios::kernel::create_domain(1, kInitSpace, aios_init_image_start, size);
+    if (!console || !domain) {
+        serial::write("AIOS kernel: could not create domain 1\n");
+        return false;
+    }
+    const std::uint64_t mode = aios::kernel::cmdline::has_flag(cmdline, "selftest-user-fault") ? 1 : 0;
+    const auto exit = aios::kernel::run_domain(*domain, mode, *console);
+    (void)tables.remove(cap::kBootRootSpace, *root);
+    if (exit.faulted) {
+        return true;  // already reported by the trap handler; the kernel carries on
+    }
+    serial::write("AIOS kernel: domain 1 exited with code ");
+    serial::write_dec(exit.status);
+    serial::write("\n");
+    return exit.status == 0;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -108,6 +142,7 @@ extern "C" [[noreturn]] void kmain() {
 
     aios::kernel::arch::load_gdt();
     aios::kernel::arch::load_idt();
+    aios::kernel::arch::init_usermode();
     serial::write("AIOS kernel: descriptor tables loaded\n");
 
     aios::kernel::rt::init();
@@ -151,6 +186,22 @@ extern "C" [[noreturn]] void kmain() {
     }
     aios::kernel::arch::disable_interrupts();
     serial::write("AIOS kernel: 10 timer ticks observed\n");
+
+    if (!aios::kernel::cap::selftest()) {
+        serial::write("AIOS kernel: capability tables self-check failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: capability tables ok (");
+    serial::write_dec(aios::kernel::cap::kMaxCaps);
+    serial::write(" slots, ");
+    serial::write_dec(aios::kernel::cap::kMaxSpaces);
+    serial::write(" spaces)\n");
+
+    if (!run_init_domain(info.cmdline)) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
     run_selftests(info.cmdline);
 
     serial::write("AIOS kernel: ready\n");
