@@ -6,6 +6,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -59,6 +60,13 @@ public:
     /// is refused with std::invalid_argument.
     MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps,
                   const core::Digest& secret);
+    // Authoritative state: a copy restored over the original would bring back erased content or
+    // revoked sharing without any authorization or audit.
+    MemoryService(const MemoryService&) = delete;
+    MemoryService& operator=(const MemoryService&) = delete;
+    MemoryService(MemoryService&&) = delete;
+    MemoryService& operator=(MemoryService&&) = delete;
+    ~MemoryService() = default;
 
     /// Adds memory.record, memory.recall, memory.forget, memory.share and memory.unshare.
     static bool register_contracts(core::ContractRegistry& registry);
@@ -67,6 +75,10 @@ public:
     [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with);
     /// SHA-256 over the salt and a fixed encoding of the record's content (what the tombstone keeps).
     [[nodiscard]] static core::Digest content_hash(const Claim& claim, const core::Digest& salt);
+    /// The `effects` digest of a tombstone: which record was erased and whose it was. Both are
+    /// low-entropy metadata, never content, so an auditor confirms them by recomputing this.
+    /// TODO(roadmap M1.4): structured tombstone fields once AuditRecord carries them.
+    [[nodiscard]] static core::Digest tombstone_effects(ClaimId id, PrincipalId owner);
 
     /// The salt of a record in the caller's own space, while the record exists. The owner may keep
     /// it to prove later which content a tombstone stood for.
@@ -88,8 +100,10 @@ public:
 
     /// memory.recall: the space owner's records plus records shared to the owner, matching
     /// `pattern` and valid at `now`, in record order.
+    /// When `only` is non-empty, just those records (filtered before anything is copied).
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
-                                                                        const Pattern& pattern, Instant now) const;
+                                                                        const Pattern& pattern, Instant now,
+                                                                        std::span<const ClaimId> only = {}) const;
 
     /// One record of the space's own owner (never one merely shared to it): the read-own right.
     [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
@@ -138,6 +152,7 @@ private:
     std::uint64_t salts_issued_{0};
     std::map<ObjectId, PrincipalId> owner_of_space_;
     std::map<ClaimId, Record> records_;
+    std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
     std::map<std::string, Instant, std::less<>> retention_;
 };
 
