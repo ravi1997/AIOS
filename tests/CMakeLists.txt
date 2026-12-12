@@ -66,6 +66,7 @@ aios_add_test(nn_tests
   unit/graph_test.cpp
   unit/judge_router_test.cpp
   unit/tunable_test.cpp
+  unit/model_registry_test.cpp
   unit/model_file_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
