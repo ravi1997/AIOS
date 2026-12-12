@@ -79,7 +79,8 @@ aios_add_test(nn_tests
   unit/q8_test.cpp
   unit/q8_transformer_test.cpp
   unit/attention_grad_test.cpp
-  unit/transformer_grad_test.cpp)
+  unit/transformer_grad_test.cpp
+  unit/sampling_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
