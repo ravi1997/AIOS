@@ -27,7 +27,6 @@ run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet 'cor
 echo "== kernel"
 cmake --preset kernel >/dev/null
 cmake --build --preset kernel
-boot/make-iso.sh build/kernel/kernel/aios-kernel.elf build/kernel/aios.iso qemu-exit
-boot/qemu-smoke.sh build/kernel/aios.iso 60
+boot/kernel-tests.sh build/kernel/kernel/aios-kernel.elf build/kernel/tests 60
 
 echo "All checks passed."
