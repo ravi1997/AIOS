@@ -67,8 +67,13 @@ aios_add_test(nn_tests
   unit/judge_router_test.cpp
   unit/tunable_test.cpp
   unit/model_file_test.cpp
-  unit/governed_tunable_test.cpp)
+  unit/governed_tunable_test.cpp
+  unit/shadow_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
+
+aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
+target_link_libraries(nn_experiments PRIVATE aios::nn_judges)
+set_tests_properties(nn_experiments PROPERTIES LABELS "experiment")
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
 aios_add_test(kernel_unit_tests
