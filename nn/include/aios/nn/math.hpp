@@ -18,6 +18,8 @@ inline constexpr float kNaN = std::numeric_limits<float>::quiet_NaN();
 inline constexpr float kLn2Hi = 0.693359375F;              // 0x3f318000: few mantissa bits, so k * kLn2Hi is exact
 inline constexpr float kLn2Lo = -2.12194440054690583e-4F;  // ln 2 - kLn2Hi
 inline constexpr float kLog2e = 1.44269504088896341F;
+/// Largest float whose e^x is finite (0x42b17217); e^x overflows for every x above it.
+inline constexpr float kExpMaxArg = 88.72283172607421875F;
 
 [[nodiscard]] constexpr bool is_nan(float x) noexcept {
     return x != x;
@@ -74,7 +76,7 @@ struct Reduced {
 /// e^x.
 [[nodiscard]] constexpr float exp(float x) noexcept {
     if (detail::is_nan(x)) return x;
-    if (x > 89.0F) return detail::kInf;
+    if (x > detail::kExpMaxArg) return detail::kInf;  // never let a multiply overflow (not constant)
     if (x < -104.0F) return 0.0F;
     const auto [k, r] = detail::reduce_ln2(x);
     return detail::scale(1.0F + detail::expm1_poly(r), k);
@@ -83,7 +85,8 @@ struct Reduced {
 /// e^x - 1, accurate near zero.
 [[nodiscard]] constexpr float expm1(float x) noexcept {
     if (detail::is_nan(x)) return x;
-    if (x > 89.0F) return detail::kInf;
+    if (x == 0.0F) return x;  // keeps the sign of -0
+    if (x > detail::kExpMaxArg) return detail::kInf;
     if (x < -18.0F) return -1.0F;  // e^-18 is below half an ulp of 1
     const auto [k, r] = detail::reduce_ln2(x);
     const float q = detail::expm1_poly(r);
@@ -131,7 +134,10 @@ struct Reduced {
     const float a = detail::with_sign_of(x, 1.0F);
     if (a > 9.1F) return detail::with_sign_of(1.0F, x);
     const float e = expm1(a + a);
-    return detail::with_sign_of(e / (e + 2.0F), x);
+    // Small |x|: e / (e + 2) keeps relative accuracy. From tanh = 1/2 on, 1 - 2 / (e + 2) keeps the
+    // quotient small, so the result rises monotonically into the saturation at 1.
+    if (a < 0.5493061443F) return detail::with_sign_of(e / (e + 2.0F), x);  // atanh(1/2)
+    return detail::with_sign_of(1.0F - (2.0F / (e + 2.0F)), x);
 }
 
 /// Logistic function 1 / (1 + e^-x), evaluated on the side that does not lose precision.

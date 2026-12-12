@@ -29,6 +29,7 @@ enum class DenialReason : std::uint8_t {
     OverBudget,
     NeedsApproval,
     AuditUnavailable,
+    MalformedPlan,  ///< A Plan that is not a DAG of distinct Steps.
 };
 
 /// One fixed-schema audit record (design doc, "Audit record format").
@@ -68,8 +69,9 @@ public:
     AuditSink& operator=(AuditSink&&) = delete;
     virtual ~AuditSink() = default;
 
-    /// Returns false when the record could not be made durable (e.g. disk full).
-    [[nodiscard]] virtual bool write(const AuditRecord& record) noexcept = 0;
+    /// Makes `records` durable all-or-nothing. Returns false when none of them could be
+    /// written (e.g. disk full); a sink must never keep part of a batch.
+    [[nodiscard]] virtual bool write(std::span<const AuditRecord> records) noexcept = 0;
 };
 
 enum class AuditError : std::uint8_t { Exhausted };
@@ -88,9 +90,20 @@ public:
 
     AuditLog() = default;
     explicit AuditLog(AuditSink& sink) : sink_(&sink) {}
+    // One log, one chain: copying or moving would let a reset log replace an exhausted one, or
+    // two chains write duplicate sequence numbers to the same sink.
+    AuditLog(const AuditLog&) = delete;
+    AuditLog& operator=(const AuditLog&) = delete;
+    AuditLog(AuditLog&&) = delete;
+    AuditLog& operator=(AuditLog&&) = delete;
+    ~AuditLog() = default;
 
     /// Seals `draft` (seq, at, prev, self) and appends it. Fails once the sink has failed.
     std::expected<AuditId, AuditError> append(AuditRecord draft);
+
+    /// Seals and appends `drafts` as one atomic batch: all become durable or none do.
+    /// Returns the id of the last record.
+    std::expected<AuditId, AuditError> append_batch(std::vector<AuditRecord> drafts);
 
     void set_clock(Clock clock) { clock_ = std::move(clock); }
 
