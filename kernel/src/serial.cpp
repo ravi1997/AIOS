@@ -2,20 +2,15 @@
 
 #include <cstdint>
 
+#include "aios/kernel/arch/x86_64/io.hpp"
+
 namespace aios::kernel::serial {
 namespace {
 
+using arch::inb;
+using arch::outb;
+
 constexpr std::uint16_t kCom1 = 0x3F8;
-
-inline void outb(std::uint16_t port, std::uint8_t value) noexcept {
-    asm volatile("outb %0, %1" : : "a"(value), "Nd"(port));
-}
-
-inline std::uint8_t inb(std::uint16_t port) noexcept {
-    std::uint8_t value = 0;
-    asm volatile("inb %1, %0" : "=a"(value) : "Nd"(port));
-    return value;
-}
 
 }  // namespace
 
@@ -35,6 +30,26 @@ void write(const char* s) noexcept {
         }
         outb(kCom1, static_cast<std::uint8_t>(*s));
     }
+}
+
+void write_hex(std::uint64_t value) noexcept {
+    constexpr const char* kDigits = "0123456789abcdef";
+    char buf[19] = {'0', 'x'};
+    for (int i = 0; i < 16; ++i) {
+        buf[2 + i] = kDigits[(value >> (60 - 4 * i)) & 0xFU];
+    }
+    buf[18] = '\0';
+    write(buf);
+}
+
+void write_dec(std::uint64_t value) noexcept {
+    char buf[21] = {};
+    int pos = 20;
+    do {
+        buf[--pos] = static_cast<char>('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    write(&buf[pos]);
 }
 
 }  // namespace aios::kernel::serial

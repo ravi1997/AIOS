@@ -4,6 +4,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -84,11 +85,10 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     return false;
 }
 
-std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<StepSpec>& proposal,
-                                                                const CapSet& delegated, const Budget& available,
-                                                                std::optional<UserApproval> approval) {
-    const StepSpec& step = proposal.value;
-
+std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& step, std::span<const StepId> owners,
+                                                const Label& evidence, JudgeId judge, const CapSet& delegated,
+                                                const Budget& available, std::optional<PrincipalId> approver,
+                                                std::optional<Denial> forced) {
     // Resolve every contract up front; unknown ones stay null and are denied below.
     std::vector<const ServiceContract*> contracts;
     contracts.reserve(step.effects.size());
@@ -104,14 +104,14 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
     }
 
-    // TODO(roadmap M4.2): the actor and goal come from the Goal that owns this Step.
+    // TODO(roadmap M4.4): the actor comes from the Goal's owner, not the first capability.
     const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().delegated_by;
     const Digest effects_digest = hash_effects(step.effects);
 
     // Writes one record per effect (one for an empty Step) as a single atomic batch, so a
     // decision is either fully recorded or not at all. Returns the last record's id.
     auto record = [&](Verdict verdict, DenialReason reason,
-                      std::optional<PrincipalId> approver) -> std::expected<AuditId, AuditError> {
+                      std::optional<PrincipalId> approved_by) -> std::expected<AuditId, AuditError> {
         if (audit_down) {
             return std::unexpected(AuditError::Exhausted);
         }
@@ -121,11 +121,12 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         for (std::size_t i = 0; i < n; ++i) {
             AuditRecord r;
             r.actor = actor;
-            r.step = step.id;
-            r.proposed_by = proposal.judge;
+            r.goal = goal;
+            r.step = i < owners.size() ? owners[i] : step.id;
+            r.proposed_by = judge;
             r.verdict = verdict;
             r.reason = reason;
-            r.approved_by = approver;
+            r.approved_by = approved_by;
             r.effects = effects_digest;
             r.effective = Reversibility::Pure;
             if (i < step.effects.size()) {
@@ -134,7 +135,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
                 r.contract = e.contract;
                 r.contract_version = c != nullptr ? c->version : SemVer{};
                 r.args = Sha256::hash(e.payload);
-                r.args_label = e.argument_label.join(proposal.label);
+                r.args_label = e.argument_label.join(evidence);
                 r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
             }
             batch.push_back(std::move(r));
@@ -142,11 +143,15 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         return log_->append_batch(std::move(batch));
     };
 
-    auto deny = [&](DenialReason reason, std::string detail) -> std::expected<Authorized<StepSpec>, Denial> {
+    auto deny = [&](DenialReason reason, std::string detail) -> std::expected<AuditId, Denial> {
         // Every denial is logged; if even that fails the log is now exhausted, and the denial stands.
         [[maybe_unused]] const auto logged = record(Verdict::Denied, reason, std::nullopt);
         return std::unexpected(Denial{reason, std::move(detail)});
     };
+
+    if (forced) {
+        return deny(forced->reason, std::move(forced->detail));
+    }
 
     // 5. Contracts: every effect names a known, non-privileged service whose declared effect
     //    class matches the primitive it performs.
@@ -193,7 +198,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         const Reversibility effective = worst(effect.reversibility, c.floor);
 
         // 3. An argument is as tainted as the data in it and the evidence behind the Proposal.
-        const Label arg_label = effect.argument_label.join(proposal.label);
+        const Label arg_label = effect.argument_label.join(evidence);
         for (const auto& arg : c.args) {
             if (arg_label.exceeds(arg.max_taint) || (arg.sink && arg_label.tainted())) {
                 needs_approval = true;
@@ -210,23 +215,70 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
             needs_approval = true;
         }
     }
-    const bool approved = approval.has_value() && approval->step == step.id;
+    const bool approved = approver.has_value();
     if (needs_approval && !approved) {
         return deny(DenialReason::NeedsApproval, "user approval required");
     }
 
     const bool user_approved = needs_approval && approved;
     const auto recorded = record(user_approved ? Verdict::Approved : Verdict::Allowed, DenialReason::None,
-                                 user_approved ? std::optional<PrincipalId>{approval->user} : std::nullopt);
+                                 user_approved ? approver : std::nullopt);
     if (recorded) {
-        return Authorized<StepSpec>{step, delegated, *recorded};
+        return *recorded;
     }
     // The log is exhausted. Reads still pass every check above, so they proceed unaudited and
     // carry the zero AuditId; anything else fails closed.
     if (reads_only) {
-        return Authorized<StepSpec>{step, delegated, AuditId{0}};
+        return AuditId{0};
     }
     return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
+}
+
+std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<StepSpec>& proposal,
+                                                                const CapSet& delegated, const Budget& available,
+                                                                std::optional<UserApproval> approval) {
+    const StepSpec& step = proposal.value;
+    const auto approver = approval && approval->step == step.id && !approval->goal
+                              ? std::optional<PrincipalId>{approval->user}
+                              : std::nullopt;
+    auto id = decide(GoalId{}, step, {}, proposal.label, proposal.judge, delegated, available, approver, std::nullopt);
+    if (!id) {
+        return std::unexpected(std::move(id.error()));
+    }
+    return Authorized<StepSpec>{step, delegated, *id};
+}
+
+std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
+                                                            const Budget& available,
+                                                            std::optional<UserApproval> approval) {
+    const Plan& plan = proposal.value;
+    // The whole plan is checked as one Step made of every effect it could perform, so its
+    // capabilities, worst reversibility and total budget are known before anything runs.
+    StepSpec flat{StepId{}, "plan", {}, Budget{}};
+    std::vector<StepId> owners;
+    std::optional<Budget> total = Budget{};
+    for (const auto& s : plan.steps) {
+        flat.effects.insert(flat.effects.end(), s.effects.begin(), s.effects.end());
+        owners.insert(owners.end(), s.effects.size(), s.id);
+        total = total ? checked_add(*total, s.budget) : std::nullopt;
+    }
+    // Malformed or overflowing plans are denied, and audited, like any other decision.
+    std::optional<Denial> forced;
+    if (!topological_order(plan)) {
+        forced = Denial{DenialReason::MalformedPlan, "plan is not a DAG of distinct steps"};
+    } else if (!total) {
+        forced = Denial{DenialReason::OverBudget, "plan budget overflows"};
+    } else {
+        flat.budget = *total;
+    }
+    const auto approver =
+        approval && approval->goal == plan.goal ? std::optional<PrincipalId>{approval->user} : std::nullopt;
+    auto id = decide(plan.goal, flat, owners, proposal.label, proposal.judge, delegated, available, approver,
+                     std::move(forced));
+    if (!id) {
+        return std::unexpected(std::move(id.error()));
+    }
+    return Authorized<Plan>{plan, delegated, *id};
 }
 
 }  // namespace aios::core

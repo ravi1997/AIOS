@@ -16,7 +16,7 @@ target_link_libraries(aios_test_main PUBLIC doctest::doctest)
 
 function(aios_add_test name)
   add_executable(${name} ${ARGN} $<TARGET_OBJECTS:aios_test_main>)
-  target_link_libraries(${name} PRIVATE aios::sim doctest::doctest)
+  target_link_libraries(${name} PRIVATE aios::sim aios::planning aios::shell aios::nn doctest::doctest)
   aios_set_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -33,12 +33,30 @@ aios_add_test(unit_tests
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
-  unit/executor_test.cpp)
+  unit/executor_test.cpp
+  unit/goal_test.cpp
+  unit/plan_test.cpp
+  unit/resume_test.cpp
+  unit/planner_test.cpp
+  unit/shell_test.cpp
+  unit/intent_test.cpp)
+
+# Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
+aios_add_test(nn_tests
+  unit/tensor_test.cpp
+  unit/reduce_test.cpp)
+
+# Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
+aios_add_test(kernel_unit_tests
+  ../kernel/tests/frame_allocator_test.cpp
+  ../kernel/tests/page_mapper_test.cpp)
+target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
   experiments/e1_authority_test.cpp
   experiments/e3_replay_test.cpp
   experiments/e4_rollback_test.cpp
+  experiments/e2_l0_test.cpp
   experiments/e5_injection_test.cpp)
 set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
@@ -57,3 +75,8 @@ target_link_libraries(services_tests PRIVATE aios::services)
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)
 set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")
+
+# The shell reads a scripted session from stdin and must finish cleanly.
+add_test(NAME aios_shell_smoke
+  COMMAND sh -c "printf 'help\\nls\\ndo archive 1\\ndo mail 2\\napprove\\nexplain\\naudit\\nquit\\n' | $<TARGET_FILE:aios-shell>")
+set_tests_properties(aios_shell_smoke PROPERTIES LABELS "smoke" PASS_REGULAR_EXPRESSION "chain verified")
