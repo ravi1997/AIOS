@@ -1,5 +1,6 @@
 #include "aios/kernel/mm/kernel_memory.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -134,6 +135,67 @@ std::expected<void*, MmError> map_mmio(PhysAddr phys) noexcept {
     return reinterpret_cast<void*>(virt);
 }
 
+std::expected<AddressSpace, MmError> new_user_space() noexcept {
+    auto created = PageMapper<KernelEnv>::create(KernelEnv{.hhdm = g_hhdm});
+    if (!created) {
+        return std::unexpected(created.error());
+    }
+    created->share_upper_half(*g_space);
+    return AddressSpace{created->root()};
+}
+
+std::expected<void, MmError> map_user_page(AddressSpace space, std::uint64_t virt, PageFlags flags,
+                                           const void* contents, std::uint64_t size) noexcept {
+    if (virt % kPageSize != 0 || virt >= kUserTop || size > kPageSize) {
+        return std::unexpected(MmError::Misaligned);
+    }
+    auto frame = g_frames->allocate();
+    if (!frame) {
+        return std::unexpected(frame.error());
+    }
+    auto* dst = static_cast<std::uint8_t*>(phys_to_virt(*frame));
+    const auto* src = static_cast<const std::uint8_t*>(contents);
+    for (std::uint64_t i = 0; i < kPageSize; ++i) {
+        dst[i] = i < size ? src[i] : 0;
+    }
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    auto mapped = mapper.map(virt, *frame, flags | PageFlags::User);
+    if (!mapped) {
+        (void)g_frames->free(*frame);
+    }
+    return mapped;
+}
+
+std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t virt, void* out,
+                                            std::uint64_t size) noexcept {
+    if (size > kUserTop || virt > kUserTop - size) {
+        return std::unexpected(MmError::OutOfRange);
+    }
+    auto mapper = PageMapper<KernelEnv>::adopt(KernelEnv{.hhdm = g_hhdm}, space.root);
+    auto* dst = static_cast<std::uint8_t*>(out);
+    for (std::uint64_t done = 0; done < size;) {
+        const std::uint64_t at = virt + done;
+        if (!mapper.user_accessible(at, false)) {
+            return std::unexpected(MmError::NotMapped);
+        }
+        const std::uint64_t chunk = std::min(size - done, kPageSize - at % kPageSize);
+        const auto* src = static_cast<const std::uint8_t*>(phys_to_virt(*mapper.translate(at)));
+        for (std::uint64_t i = 0; i < chunk; ++i) {
+            dst[done + i] = src[i];
+        }
+        done += chunk;
+    }
+    return {};
+}
+
+void activate(AddressSpace space) noexcept {
+    asm volatile("mov %0, %%cr3" : : "r"(space.root.value) : "memory");
+}
+
+void activate_kernel() noexcept {
+    activate(AddressSpace{g_space->root()});
+}
+
 FrameAllocator& frames() noexcept {
     return *g_frames;
 }
@@ -187,6 +249,9 @@ std::expected<MemoryReport, MmError> init(const limine::BootInfo& boot) noexcept
         }
     }
 
+    if (auto r = space->prebuild_upper_half(); !r) {
+        return std::unexpected(r.error());
+    }
     const std::uint64_t cr3 = space->root().value;
     asm volatile("mov %0, %%cr3" : : "r"(cr3) : "memory");
     return MemoryReport{.page_tables = space->root(), .free_frames = g_frames->free_frames()};

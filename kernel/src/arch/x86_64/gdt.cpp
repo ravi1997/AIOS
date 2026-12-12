@@ -47,6 +47,10 @@ void set_tss_descriptor() noexcept {
 
 }  // namespace
 
+void set_ring0_stack(std::uint64_t top) noexcept {
+    g_tss.rsp[0] = top;
+}
+
 void load_gdt() noexcept {
     for (std::size_t i = 0; i < 4; ++i) {
         g_tss.ist[i] = reinterpret_cast<std::uint64_t>(&g_ist_stacks[i][kIstStackSize]);
