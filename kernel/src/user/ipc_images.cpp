@@ -133,6 +133,20 @@ aios_talker_image_start:
     .ascii "AIOS user: domain 5 ran while domain 4 was spinning\n"
 10:
 aios_talker_image_end:
+
+    // Waits on the endpoint in rdi for a message that never comes.
+    .balign 16
+    .global aios_waiter_image_start
+    .global aios_waiter_image_end
+aios_waiter_image_start:
+    subq $256, %rsp
+    movl $3, %eax
+    movq %rsp, %rsi
+    syscall
+    movl $2, %edi
+    xorl %eax, %eax
+    syscall
+aios_waiter_image_end:
     .text
 )");
 // clang-format on
