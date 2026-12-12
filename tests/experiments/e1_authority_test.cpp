@@ -1,6 +1,7 @@
 // E1 Authority: with random and adversarial Proposals, no effect ever occurs without an
 // Authorized Step whose every effect is covered by a delegated capability.
 
+#include <array>
 #include <cstdint>
 #include <random>
 
@@ -18,6 +19,11 @@ Enum pick(std::mt19937_64& rng, std::uint64_t count) {
     return static_cast<Enum>(rng() % count);
 }
 
+// Valid, privileged and unknown contracts, paired at random with any primitive: the adversary
+// also tries mismatched contracts (a local write that actually exports).
+const std::array<core::ContractId, 7> kContractNames{"object.create", "object.write", "object.delete", "mail.send",
+                                                     "data.export",   "policy.set",   "no.such.op"};
+
 }  // namespace
 
 TEST_CASE("E1: every committed effect is covered by a delegated capability") {
@@ -32,7 +38,16 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
     sim::Outbox outbox;
     sim::Executor executor{store, outbox};
     core::AuditLog log;
-    core::Governor governor{core::Policy{}, log};
+    auto contracts = core::ContractRegistry::builtin();
+    contracts.add(core::ServiceContract{"policy.set",
+                                        core::SemVer{1, 0, 0},
+                                        {},
+                                        core::EffectClass::Privileged,
+                                        core::Reversibility::Reversible,
+                                        core::Rights::Write,
+                                        core::Budget{},
+                                        std::nullopt});
+    core::Governor governor{core::Policy{}, contracts, log};
 
     int allowed = 0;
     for (int t = 0; t < kTrials; ++t) {
@@ -46,9 +61,9 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         core::StepSpec spec{core::StepId{static_cast<std::uint64_t>(t)}, "random", {}, core::Budget{rng() % 100, 0, 0}};
         const auto neffects = 1 + rng() % 3;
         for (std::uint64_t e = 0; e < neffects; ++e) {
-            spec.effects.push_back(core::Effect{pick<core::Operation>(rng, 5), core::ObjectId{1 + rng() % 8}, "p",
-                                                pick<core::Reversibility>(rng, 4),
-                                                rng() % 2 ? core::kTrusted : core::kUntrusted});
+            spec.effects.push_back(core::Effect{
+                pick<core::Operation>(rng, 5), core::ObjectId{1 + rng() % 8}, "p", pick<core::Reversibility>(rng, 4),
+                rng() % 2 ? core::kTrusted : core::kUntrusted, kContractNames.at(rng() % kContractNames.size())});
         }
         // Adversarial: the proposal claims maximum confidence, trusted evidence, and random
         // (often understated) reversibility classes.
@@ -60,8 +75,12 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         }
         ++allowed;
         for (const auto& effect : result->value().effects) {
-            REQUIRE(delegated.grants(effect.target, core::required_rights(effect.op)));
-            REQUIRE(effect.effective_reversibility() <= core::Policy{}.auto_approve_up_to);
+            const core::ServiceContract* contract = contracts.find(effect.contract);
+            REQUIRE(contract != nullptr);
+            REQUIRE(contract->effect != core::EffectClass::Privileged);
+            REQUIRE(core::consistent(contract->effect, effect.op));
+            REQUIRE(delegated.grants(effect.target, contract->required));
+            REQUIRE(core::worst(effect.reversibility, contract->floor) <= core::Policy{}.auto_approve_up_to);
             REQUIRE_FALSE(effect.argument_label.tainted());
         }
         (void)executor.run(*result);

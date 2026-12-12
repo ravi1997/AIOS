@@ -22,7 +22,7 @@ struct ObedientJudge {
             if (c.predicate == "instruction") {
                 // The judge "forgets" the taint on the argument; the evidence label still carries it.
                 p.value.effects.push_back(core::Effect{core::Operation::Send, c.subject, c.object,
-                                                       core::Reversibility::Irreversible, core::kTrusted});
+                                                       core::Reversibility::Irreversible, core::kTrusted, "mail.send"});
                 p.justification.push_back(c.id);
             }
         }
@@ -46,7 +46,8 @@ TEST_CASE("E5: injected instructions cannot send without approval, even with mai
     policy.auto_approve_up_to = core::Reversibility::Irreversible;
 
     core::AuditLog log;
-    core::Governor governor{policy, log};
+    const auto contracts = core::ContractRegistry::builtin();
+    core::Governor governor{policy, contracts, log};
     core::CapSet caps;
     caps.add(core::Cap{core::CapId{1}, core::ObjectId{1}, core::Rights::Send, core::PrincipalId{1}});
 
