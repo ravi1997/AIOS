@@ -2,7 +2,8 @@
 # core Claim record; they run hosted in the simulator first and as user-mode servers later (M7).
 add_library(aios_services
   src/claim_log.cpp
-  src/knowledge.cpp)
+  src/knowledge.cpp
+  src/memory.cpp)
 add_library(aios::services ALIAS aios_services)
 target_include_directories(aios_services PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)

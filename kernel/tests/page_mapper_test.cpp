@@ -1,0 +1,109 @@
+#include "aios/kernel/mm/page_mapper.hpp"
+
+#include <cstdint>
+#include <cstdlib>
+#include <memory>
+
+#include <doctest/doctest.h>
+
+#include "aios/kernel/mm/frame_allocator.hpp"
+
+using namespace aios::kernel::mm;
+
+namespace {
+
+// Fake physical memory: a 2 MiB host buffer where physical address p lives at buffer + p.
+struct FakeMachine {
+    static constexpr std::uint64_t kFrames = 512;
+    struct Free {
+        void operator()(std::byte* p) const noexcept { std::free(p); }
+    };
+    std::unique_ptr<std::byte, Free> memory{static_cast<std::byte*>(std::aligned_alloc(kPageSize, kFrames* kPageSize))};
+    std::uint64_t bitmap[FrameAllocator::words_for(kFrames)] = {};
+    FrameAllocator frames{bitmap, kFrames};
+
+    FakeMachine() { frames.add_free(Region{.base = 0, .length = kFrames * kPageSize}); }
+
+    struct Env {
+        FakeMachine* m;
+        std::expected<PhysAddr, MmError> allocate_frame() { return m->frames.allocate(); }
+        std::uint64_t* table(PhysAddr p) { return reinterpret_cast<std::uint64_t*>(m->memory.get() + p.value); }
+    };
+    Env env() { return Env{this}; }
+};
+
+constexpr std::uint64_t kKernelBase = 0xffffffff80000000;
+
+}  // namespace
+
+TEST_CASE("a fresh address space translates nothing") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    CHECK(space.translate(kKernelBase).error() == MmError::NotMapped);
+}
+
+TEST_CASE("map then translate a 4 KiB page, including the offset within the page") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(space.map(kKernelBase, PhysAddr{0x5000}, PageFlags::Writable).has_value());
+    CHECK(space.translate(kKernelBase).value() == PhysAddr{0x5000});
+    CHECK(space.translate(kKernelBase + 0x123).value() == PhysAddr{0x5123});
+    CHECK(space.translate(kKernelBase + kPageSize).error() == MmError::NotMapped);
+}
+
+TEST_CASE("mapping writes the x86-64 permission bits into the leaf entry") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(space.map(kKernelBase, PhysAddr{0x7000}, PageFlags::NoExecute).has_value());
+    const std::uint64_t entry = space.leaf_entry(kKernelBase).value();
+    CHECK((entry & 1U) == 1U);   // present
+    CHECK((entry & 2U) == 0U);   // read-only
+    CHECK((entry >> 63) == 1U);  // no-execute
+    CHECK((entry & 0x000ffffffffff000) == 0x7000);
+}
+
+TEST_CASE("mapping the same page twice is refused") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(space.map(kKernelBase, PhysAddr{0x5000}, PageFlags::None).has_value());
+    CHECK(space.map(kKernelBase, PhysAddr{0x6000}, PageFlags::None).error() == MmError::AlreadyMapped);
+}
+
+TEST_CASE("misaligned and non-canonical addresses are refused") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    CHECK(space.map(kKernelBase + 1, PhysAddr{0x5000}, PageFlags::None).error() == MmError::Misaligned);
+    CHECK(space.map(kKernelBase, PhysAddr{0x5001}, PageFlags::None).error() == MmError::Misaligned);
+    CHECK(space.map(0x0000800000000000, PhysAddr{0x5000}, PageFlags::None).error() == MmError::NonCanonical);
+}
+
+TEST_CASE("2 MiB pages map and translate, and need 2 MiB alignment") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    constexpr std::uint64_t kHhdm = 0xffff800000000000;
+    REQUIRE(space.map_large(kHhdm, PhysAddr{0x200000}, PageFlags::Writable).has_value());
+    CHECK(space.translate(kHhdm + 0x1234).value() == PhysAddr{0x201234});
+    CHECK(space.translate(kHhdm + kLargePageSize - 1).value() == PhysAddr{0x3fffff});
+    CHECK(space.map_large(kHhdm + kLargePageSize, PhysAddr{0x1000}, PageFlags::None).error() == MmError::Misaligned);
+    CHECK(space.map(kHhdm + kPageSize, PhysAddr{0x5000}, PageFlags::None).error() == MmError::AlreadyMapped);
+}
+
+TEST_CASE("running out of frames for page tables is reported, not hidden") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    while (m.frames.allocate().has_value()) {
+    }
+    CHECK(space.map(kKernelBase, PhysAddr{0x5000}, PageFlags::None).error() == MmError::OutOfMemory);
+}
+
+TEST_CASE("new page tables are zeroed before use") {
+    FakeMachine m;
+    // Dirty every frame so a missing memset would show up as stray present bits.
+    for (std::uint64_t i = 0; i < FakeMachine::kFrames * kPageSize; ++i) {
+        m.memory.get()[i] = std::byte{0xff};
+    }
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(space.map(kKernelBase, PhysAddr{0x5000}, PageFlags::None).has_value());
+    CHECK(space.translate(kKernelBase + kPageSize).error() == MmError::NotMapped);
+    CHECK(space.translate(0x1000).error() == MmError::NotMapped);
+}

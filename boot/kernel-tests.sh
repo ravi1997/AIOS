@@ -20,6 +20,7 @@ run() {
 run boot "qemu-exit" 33 \
   "AIOS kernel: booted by Limine" "AIOS kernel: hhdm offset 0x" "AIOS kernel: usable memory" \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
+  "AIOS kernel: paging on, kernel page tables at 0x" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
@@ -33,5 +34,12 @@ run page-fault "qemu-exit selftest-pf" 35 \
 
 run uncaught-exception "qemu-exit selftest-uncaught" 35 \
   "AIOS kernel: terminate called" "AIOS kernel: halted"
+
+# Kernel page tables enforce W^X: rodata is read-only and data is not executable.
+run write-rodata "qemu-exit selftest-write-rodata" 35 \
+  "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000003"
+
+run exec-data "qemu-exit selftest-exec-data" 35 \
+  "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000011"
 
 echo "kernel-tests: all scenarios passed"
