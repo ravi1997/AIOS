@@ -146,6 +146,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M6.15 Device interrupts reach driver domains through endpoints
   - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
   - [ ] M6.15b MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
+- [ ] M6.16 Symmetric multiprocessing
+  - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
+  - [ ] M6.16b Per-CPU data (GS base), local APIC timer on every CPU, and a lock for the kernel's shared state
+  - [ ] M6.16c Run-queues per CPU: domains run on application processors; IPC across CPUs
 
 ## M7. System services on the kernel (System Services, HAL)
 

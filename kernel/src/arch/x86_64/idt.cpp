@@ -73,6 +73,10 @@ void load_idt() noexcept {
                         .offset_high = static_cast<std::uint32_t>(handler >> 32),
                         .reserved = 0};
     }
+    reload_idt();
+}
+
+void reload_idt() noexcept {
     const IdtPointer idtr{.limit = sizeof(g_idt) - 1, .base = reinterpret_cast<std::uint64_t>(&g_idt[0])};
     asm volatile("lidt %0" : : "m"(idtr) : "memory");
 }
