@@ -30,7 +30,8 @@ aios_add_test(unit_tests
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
-  unit/governor_rules_test.cpp)
+  unit/governor_rules_test.cpp
+  unit/sha256_test.cpp)
 
 aios_add_test(experiments
   experiments/e1_authority_test.cpp

@@ -6,13 +6,14 @@
 #include <vector>
 
 #include "aios/core/id.hpp"
+#include "aios/core/sha256.hpp"
 
 namespace aios::core {
 
 struct AuditEntry {
     AuditId id;
-    std::uint64_t prev_hash{0};
-    std::uint64_t hash{0};
+    Digest prev_hash{};
+    Digest hash{};  ///< SHA-256(prev_hash || id (little-endian u64) || event)
     std::string event;
 };
 
@@ -20,17 +21,17 @@ struct AuditEntry {
 ///
 /// Audit integrity ranks above user control (decided 2026-12-12): there is deliberately no
 /// way to disable, clear, truncate or rewrite the log, for any principal.
-/// TODO(roadmap M1): AuditRecord schema (argument/effect hashes, not content) and fail-closed
+/// Entries are chained with SHA-256.
+/// TODO(roadmap M1.4): AuditRecord schema (argument/effect hashes, not content) and fail-closed
 /// behaviour when the log cannot be written.
-///
-/// TODO(phase-zero): FNV-1a is a placeholder; a cryptographic hash (and signing) is required
-/// before the log can be called tamper-evident.
+/// TODO(roadmap M1.7): sign the head with the system key so truncation of a copy is detectable.
 class AuditLog {
 public:
     AuditId append(std::string event);
 
     [[nodiscard]] const std::vector<AuditEntry>& entries() const noexcept { return entries_; }
-    [[nodiscard]] std::uint64_t head() const noexcept { return entries_.empty() ? 0 : entries_.back().hash; }
+    /// Hash of the newest entry; all zeros for an empty log.
+    [[nodiscard]] Digest head() const noexcept { return entries_.empty() ? Digest{} : entries_.back().hash; }
 
     /// Recompute the chain and report whether it is intact.
     [[nodiscard]] bool verify() const { return verify(entries_); }

@@ -9,7 +9,7 @@ using namespace aios::core;
 TEST_CASE("audit log is hash-chained") {
     AuditLog log;
     CHECK(log.verify());
-    CHECK(log.head() == 0);
+    CHECK(log.head() == Digest{});
 
     log.append("first");
     log.append("second");
