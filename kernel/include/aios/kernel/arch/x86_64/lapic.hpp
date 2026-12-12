@@ -19,10 +19,17 @@ inline constexpr std::uint8_t kSpuriousVector = 0xFF;
 /// periodic interrupts on kTimerVector. Interrupts stay disabled; the caller enables them.
 std::expected<void, mm::MmError> start_timer(std::uint32_t hz) noexcept;
 
-/// Ticks since start_timer, counted by the timer interrupt.
+/// Starts the calling application processor's timer at the boot CPU's calibrated rate (every local
+/// APIC sits at the same address, so the boot CPU's mapping serves all). False before start_timer.
+bool start_timer_on_this_cpu() noexcept;
+
+/// Ticks since start_timer, counted by the boot CPU's timer interrupt only: the kernel's clock.
 std::uint64_t ticks() noexcept;
 
-/// Called on every tick, after the count is updated and the interrupt acknowledged.
+/// Timer interrupts taken by processor `cpu` (0 is the boot CPU); 0 for an unknown index.
+std::uint64_t cpu_ticks(std::uint32_t cpu) noexcept;
+
+/// Called on every boot CPU tick, after the count is updated and the interrupt acknowledged.
 void set_tick_hook(void (*hook)(InterruptFrame& frame) noexcept) noexcept;
 
 /// Signals end of interrupt to the local APIC.

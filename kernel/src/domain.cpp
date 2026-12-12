@@ -6,6 +6,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
 #include "aios/kernel/ipc/ipc.hpp"
@@ -498,7 +499,7 @@ void kill_current_domain(std::uint64_t vector) noexcept {
 /// Runs on the stack of the frame about to be resumed. A preempted thread yields here and later
 /// returns through this function to its saved frame.
 extern "C" void aios_interrupt_exit() noexcept {
-    if (aios::kernel::g_preempting) {
+    if (aios::kernel::g_preempting && aios::kernel::arch::smp::on_boot_cpu()) {
         aios::kernel::g_preempting = false;
         aios::kernel::yield_to_scheduler();
     }

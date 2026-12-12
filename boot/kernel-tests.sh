@@ -37,6 +37,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: PCI 0000:00:00.0 8086:29c0 class 06.00.00" "AIOS kernel: PCI 0000:00:1f.2 8086:2922 class 01.06.01" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" "AIOS kernel: SMP: 2 of 2 CPUs online" \
   "AIOS kernel: SMP: ticket lock exact across 2 CPUs (40000 increments)" \
+  "AIOS kernel: SMP: LAPIC timer ticking on 2 CPUs, the clock counts the boot CPU only" \
   "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" \
   "AIOS kernel: domain 1 syscall denied: invalid capability" "AIOS user: hello from domain 1" \
   "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \

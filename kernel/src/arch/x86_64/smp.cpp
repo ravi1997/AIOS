@@ -8,6 +8,7 @@
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/smp/cpu_plan.hpp"
 #include "aios/kernel/sync/ticket_lock.hpp"
@@ -91,7 +92,12 @@ ControlState read_control() noexcept {
     }
     add_under_lock();
     g_lock_finished.fetch_add(1, std::memory_order_release);
-    halt_forever();
+    if (!lapic::start_timer_on_this_cpu()) {
+        halt_forever();
+    }
+    for (;;) {  // nothing to run yet (M6.16d): sleep between timer interrupts
+        asm volatile("sti; hlt; cli" ::: "memory");
+    }
 }
 
 }  // namespace
@@ -152,6 +158,10 @@ std::uint32_t current_cpu() noexcept {
     std::uint32_t edx = 0;
     asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
     return g_index_ready ? g_index_by_apic[ebx >> 24] : aios::kernel::smp::kNotStarted;
+}
+
+bool on_boot_cpu() noexcept {
+    return !g_index_ready || current_cpu() == 0;
 }
 
 void start_lock_check() noexcept {
