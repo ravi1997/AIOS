@@ -62,7 +62,7 @@ struct Harness {
         const std::string payload =
             promoted_as ? KnowledgeService::promote_payload(arg, *promoted_as) : KnowledgeService::payload_for(arg);
         const Effect e{op, kScope, payload, Reversibility::Reversible, arg_label, contract};
-        const StepSpec spec{StepId{1}, contract, {e}, Budget{1, 0, 0}};
+        const StepSpec spec{StepId{1}, contract.str(), {e}, Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty, approval);
     }
 
