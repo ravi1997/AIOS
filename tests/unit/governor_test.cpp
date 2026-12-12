@@ -184,3 +184,14 @@ TEST_CASE("an authorisation can be consumed once") {
 }
 
 static_assert(!std::is_copy_constructible_v<Governor>);
+
+TEST_CASE("only the Governor that minted an authorisation can consume it, even on a shared log") {
+    AuditLog log;
+    Governor first{Policy{}, kContracts, test_table(), log};
+    Governor second{Policy{}, kContracts, test_table(), log};
+    auto a = first.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    REQUIRE(a.has_value());
+    CHECK_FALSE(second.consume(*a));
+    CHECK(first.consume(*a));
+    CHECK_FALSE(second.consume(*a));
+}
