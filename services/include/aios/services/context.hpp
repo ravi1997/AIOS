@@ -33,6 +33,9 @@ struct ContextQuery {
     std::vector<std::string> relevant_predicates;
     /// When set (and the service has an Embedder), rank by similarity to this text next.
     std::optional<std::string> semantic_text;
+    /// When non-empty, only these Claims (still read under the requester's capabilities), for a
+    /// Step that must judge exactly the records it names, such as the intent a user just typed.
+    std::vector<ClaimId> only;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.

@@ -77,6 +77,14 @@ TEST_CASE("misaligned and non-canonical addresses are refused") {
     CHECK(space.map(0x0000800000000000, PhysAddr{0x5000}, PageFlags::None).error() == MmError::NonCanonical);
 }
 
+TEST_CASE("physical addresses beyond the 52-bit frame field are refused") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    CHECK(space.map(kKernelBase, PhysAddr{0x8000000000005000}, PageFlags::None).error() == MmError::OutOfRange);
+    CHECK(space.map_large(kKernelBase, PhysAddr{0x0010000000000000}, PageFlags::None).error() == MmError::OutOfRange);
+    CHECK_FALSE(space.translate(kKernelBase).has_value());
+}
+
 TEST_CASE("2 MiB pages map and translate, and need 2 MiB alignment") {
     FakeMachine m;
     auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
