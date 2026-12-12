@@ -117,7 +117,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
 - [x] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
 - [x] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
-- [ ] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
+- [x] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [x] M5.8a `Tunable<T>` surfaces: type, bounds, default, metric; changes are reversible Claims, bounds enforced on apply
 - [x] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
@@ -168,6 +168,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
   - [x] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
 - [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
+  - [x] M7.3a virtio building blocks: split virtqueue (driver side) and virtio PCI capability parsing, hosted-tested
+  - [ ] M7.3b Device capabilities: map a PCI BAR page and allocate DMA pages into a domain through capabilities
+  - [ ] M7.3c virtio-blk driver domain reads a sector from a QEMU disk and prints it
 - [ ] M7.4 Persistent audit log and object store on disk
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)
