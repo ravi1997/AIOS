@@ -47,7 +47,9 @@ aios_add_test(nn_tests
   unit/tensor_test.cpp
   unit/reduce_test.cpp
   unit/math_test.cpp
-  unit/mlp_test.cpp)
+  unit/mlp_test.cpp
+  unit/intent_classifier_test.cpp)
+target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
 aios_add_test(kernel_unit_tests
