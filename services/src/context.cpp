@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace aios::services {
 
@@ -57,6 +58,10 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
                                        : ContextError::MissingCapability);
         }
         std::ranges::move(*got, std::back_inserter(pool));
+    }
+
+    if (!query.only.empty()) {
+        std::erase_if(pool, [&](const Claim& c) { return !std::ranges::contains(query.only, c.id); });
     }
 
     struct Ranked {
