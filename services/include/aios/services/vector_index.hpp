@@ -19,8 +19,8 @@ using Embedding = std::vector<float>;
 /// Turns text into a fixed-size vector. Implementations must be deterministic and identify
 /// themselves by a model hash, so an index records which model built it.
 ///
-/// TODO(roadmap M5.5): a learned embedder from the native inference engine implements this; until
-/// then HashingEmbedder stands in.
+/// TokenTableEmbedder (token_embedder.hpp) is backed by the native engine; HashingEmbedder needs no
+/// training and stays for tests and bootstrapping.
 class Embedder {
 public:
     Embedder() = default;
