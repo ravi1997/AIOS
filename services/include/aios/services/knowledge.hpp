@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
 #include "aios/core/effect.hpp"
@@ -44,6 +45,10 @@ struct KnowledgeError {
 /// TODO(roadmap M2.2): the "scope" right (creating and delegating scopes) is not modelled yet.
 class KnowledgeService {
 public:
+    /// `governor` rechecks every write's authority at execution time (a capability revoked since
+    /// authorization stops it); `caps` decides which read capabilities are live.
+    KnowledgeService(core::Governor& governor, const core::CapTable& caps) : governor_(&governor), caps_(&caps) {}
+
     /// Adds knowledge.query, knowledge.assert, knowledge.retract and knowledge.promote.
     /// Returns false if any of them is already registered.
     static bool register_contracts(core::ContractRegistry& registry);
@@ -72,6 +77,12 @@ public:
 private:
     std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
 
+    /// The effect authorising `contract` on `payload`, after rechecking authority now.
+    std::expected<const core::Effect*, KnowledgeError> authorized(const core::Authorized<core::StepSpec>& auth,
+                                                                  const char* contract, const std::string& payload);
+
+    core::Governor* governor_;
+    const core::CapTable* caps_;
     ClaimLog log_;
     std::map<ClaimId, ObjectId> scope_of_;
 };

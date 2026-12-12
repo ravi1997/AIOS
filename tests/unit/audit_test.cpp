@@ -1,6 +1,7 @@
 #include "aios/core/audit.hpp"
 
 #include <cstddef>
+#include <type_traits>
 
 #include <doctest/doctest.h>
 
@@ -23,11 +24,11 @@ AuditRecord draft(std::uint64_t step, Verdict v = Verdict::Allowed) {
 class LimitedSink final : public AuditSink {
 public:
     explicit LimitedSink(std::size_t capacity) : capacity_(capacity) {}
-    bool write(const AuditRecord& /*record*/) noexcept override {
-        if (written_ == capacity_) {
-            return false;
+    bool write(std::span<const AuditRecord> records) noexcept override {
+        if (written_ + records.size() > capacity_) {
+            return false;  // all-or-nothing
         }
-        ++written_;
+        written_ += records.size();
         return true;
     }
     [[nodiscard]] std::size_t written() const noexcept { return written_; }
@@ -114,9 +115,10 @@ TEST_CASE("a failed sink write exhausts the log, which then refuses everything")
 TEST_CASE("the Governor records hashes of arguments, never the arguments") {
     AuditLog log;
     const auto contracts = ContractRegistry::builtin();
-    Governor gov{Policy{}, contracts, log};
+    CapTable table;
+    Governor gov{Policy{}, contracts, table, log};
     CapSet caps;
-    caps.add(Cap{CapId{1}, ObjectId{1}, Rights::Send, PrincipalId{7}});
+    caps.add(*table.mint_root(PrincipalId{7}, ObjectId{1}, Rights::Send));
     const Effect e{Operation::Send, ObjectId{1}, "top secret body", Reversibility::Irreversible, kTrusted, "mail.send"};
     const Proposal<StepSpec> p{StepSpec{StepId{5}, "send", {e}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{3}};
 
@@ -144,9 +146,10 @@ TEST_CASE("an exhausted log makes the Governor deny everything except reads") {
     LimitedSink sink{0};
     AuditLog log{sink};
     const auto contracts = ContractRegistry::builtin();
-    Governor gov{Policy{}, contracts, log};
+    CapTable table;
+    Governor gov{Policy{}, contracts, table, log};
     CapSet caps;
-    caps.add(Cap{CapId{1}, ObjectId{1}, Rights::Read | Rights::Write, PrincipalId{1}});
+    caps.add(*table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read | Rights::Write));
     auto step = [](Operation op, const char* contract) {
         return Proposal<StepSpec>{
             StepSpec{StepId{1}, "s", {Effect{op, ObjectId{1}, "", Reversibility::Pure, kTrusted, contract}}, Budget{}},
@@ -190,3 +193,66 @@ static_assert(!CanTruncate<AuditLog>);
 static_assert(!CanMutateEntries<AuditLog>);
 static_assert(!CanPop<AuditLog>);
 static_assert(!CanResetExhaustion<AuditLog>);
+// A fresh log can never be assigned over (or moved into) one the Governor holds.
+static_assert(!std::is_copy_constructible_v<AuditLog>);
+static_assert(!std::is_copy_assignable_v<AuditLog>);
+static_assert(!std::is_move_constructible_v<AuditLog>);
+static_assert(!std::is_move_assignable_v<AuditLog>);
+
+namespace {
+
+Proposal<StepSpec> two_writes() {
+    const Effect w{Operation::Write, ObjectId{1}, "x", Reversibility::Reversible, kTrusted, "object.write"};
+    return Proposal<StepSpec>{StepSpec{StepId{9}, "two", {w, w}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{1}};
+}
+
+}  // namespace
+
+TEST_CASE("a decision is recorded as one atomic batch") {
+    LimitedSink sink{1};  // room for one record, the decision needs two
+    AuditLog log{sink};
+    const auto contracts = ContractRegistry::builtin();
+    CapTable table;
+    Governor gov{Policy{}, contracts, table, log};
+    CapSet caps;
+    caps.add(*table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Write));
+
+    auto r = gov.authorize(two_writes(), caps, Budget{1'000'000, 0, 0});
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().reason == DenialReason::AuditUnavailable);
+    CHECK(sink.written() == 0);  // no half-recorded "allowed" decision survives
+    CHECK(log.entries().empty());
+}
+
+TEST_CASE("reads that discover exhaustion still pass, unaudited, with the zero id") {
+    LimitedSink sink{1};
+    AuditLog log{sink};
+    const auto contracts = ContractRegistry::builtin();
+    CapTable table;
+    Governor gov{Policy{}, contracts, table, log};
+    CapSet caps;
+    caps.add(*table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read | Rights::Write));
+    const auto read = Proposal<StepSpec>{
+        StepSpec{StepId{2},
+                 "r",
+                 {Effect{Operation::Read, ObjectId{1}, "", Reversibility::Pure, kTrusted, "object.read"}},
+                 Budget{}},
+        {},
+        {},
+        kTrusted,
+        {},
+        JudgeId{1}};
+
+    auto first = gov.authorize(read, caps, Budget{1'000'000, 0, 0});  // recorded: seq 1
+    REQUIRE(first.has_value());
+    CHECK(first->audit() == AuditId{1});
+
+    auto second = gov.authorize(read, caps, Budget{1'000'000, 0, 0});  // sink full now
+    REQUIRE(second.has_value());
+    CHECK(log.exhausted());
+    CHECK(second->audit() == AuditId{0});  // never someone else's record
+
+    auto third = gov.authorize(read, caps, Budget{1'000'000, 0, 0});
+    REQUIRE(third.has_value());
+    CHECK(third->audit() == AuditId{0});
+}
