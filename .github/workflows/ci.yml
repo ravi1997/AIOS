@@ -67,7 +67,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: kernel-serial-log
-          path: build/kernel/serial.log
+          path: build/kernel/tests/*.serial.log
           if-no-files-found: ignore
 
   docker:
