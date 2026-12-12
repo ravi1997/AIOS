@@ -77,6 +77,10 @@ TEST_CASE("an agent completes its Goal with its own attenuated capabilities and 
     REQUIRE(result.has_value());
     CHECK(result->outcome == sim::Outcome::Completed);
     CHECK(w.store.get(ObjectId{1}) == "[archived]");
+    REQUIRE_FALSE(w.log.entries().empty());
+    for (const auto& r : w.log.entries()) {
+        CHECK(r.actor == *agent);  // the audit names the agent domain, not the user
+    }
     CHECK(w.agents.find(*agent) == nullptr);  // destroyed after its Goal
     for (const auto& cap : held.caps()) {
         CHECK_FALSE(w.table.live(cap));

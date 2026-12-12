@@ -58,7 +58,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
         return true;
     }
     const PrincipalId actor =
-        authorized.caps().caps().empty() ? PrincipalId{} : authorized.caps().caps().front().delegated_by;
+        authorized.caps().caps().empty() ? PrincipalId{} : authorized.caps().caps().front().holder;
     const Digest effects_digest = hash_effects(step.effects);
     std::vector<AuditRecord> batch;
     batch.reserve(std::max<std::size_t>(step.effects.size(), 1));
@@ -104,8 +104,9 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
         return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
     }
 
-    // TODO(roadmap M4.4): the actor comes from the Goal's owner, not the first capability.
-    const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().delegated_by;
+    // The actor is the domain holding the delegated authority: the user, or an agent (M8.1c).
+    // TODO(roadmap M8.1d): refuse a CapSet whose capabilities have different holders.
+    const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().holder;
     const Digest effects_digest = hash_effects(step.effects);
 
     // Writes one record per effect (one for an empty Step) as a single atomic batch, so a

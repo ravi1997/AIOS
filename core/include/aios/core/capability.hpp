@@ -48,12 +48,15 @@ struct Cap {
     CapId id;
     ObjectId target;
     Rights rights{Rights::None};
-    PrincipalId delegated_by;
+    PrincipalId delegated_by;  ///< The principal at the root of the delegation chain.
+    PrincipalId holder;        ///< Who acts with it: the root, or the domain it was derived for.
     // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes)
 
     constexpr Cap() = default;
     constexpr Cap(CapId id_, ObjectId target_, Rights rights_, PrincipalId delegated_by_) noexcept
-        : id(id_), target(target_), rights(rights_), delegated_by(delegated_by_) {}
+        : Cap(id_, target_, rights_, delegated_by_, delegated_by_) {}
+    constexpr Cap(CapId id_, ObjectId target_, Rights rights_, PrincipalId delegated_by_, PrincipalId holder_) noexcept
+        : id(id_), target(target_), rights(rights_), delegated_by(delegated_by_), holder(holder_) {}
 
     bool operator==(const Cap&) const = default;
 

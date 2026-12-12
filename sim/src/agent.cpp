@@ -42,16 +42,16 @@ std::expected<core::PrincipalId, AgentManager::Error> AgentManager::spawn(core::
     if (table_->size() + grants.size() > core::CapTable::kCapacity) {
         return std::unexpected(Error::TableFull);
     }
+    const core::PrincipalId id = principals_->new_agent();
     core::CapSet derived;
     for (std::size_t i = 0; i < grants.size(); ++i) {
-        const auto child = table_->derive(*parents.at(i), grants[i].rights);
+        const auto child = table_->derive(*parents.at(i), grants[i].rights, id);  // held by the agent
         if (!child) {
             revoke_all(*table_, derived);
             return std::unexpected(Error::TableFull);
         }
         derived.add(*child);
     }
-    const core::PrincipalId id = principals_->new_agent();
     try {
         agents_.emplace(id, Agent{id, goal, user, derived});
     } catch (...) {
