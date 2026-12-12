@@ -1,6 +1,7 @@
 #include "aios/sim/agent.hpp"
 
-#include <optional>
+#include <array>
+#include <cstddef>
 
 namespace aios::sim {
 namespace {
@@ -16,38 +17,47 @@ void revoke_all(core::CapTable& table, const core::CapSet& caps) {
 std::expected<core::PrincipalId, AgentManager::Error> AgentManager::spawn(core::GoalId goal, core::PrincipalId user,
                                                                           const core::CapSet& user_caps,
                                                                           std::span<const Grant> grants) {
+    if (Principals::is_agent(user)) {
+        return std::unexpected(Error::NotAUser);
+    }
     if (grants.size() > core::CapSet::kCapacity) {
         return std::unexpected(Error::TooManyGrants);
     }
-    core::CapSet derived;
-    for (const auto& g : grants) {
-        std::optional<core::Cap> child;
-        bool covered = false;
+    // Check every grant first, so a refusal derives (and spends table slots on) nothing.
+    // TODO(roadmap M1.8): revoked slots are not reclaimed yet, so failures must not consume any.
+    std::array<const core::Cap*, core::CapSet::kCapacity> parents{};
+    for (std::size_t i = 0; i < grants.size(); ++i) {
+        const auto& g = grants[i];
         for (const auto& parent : user_caps.caps()) {
-            if (parent.target != g.target || !core::includes(parent.rights, g.rights | core::Rights::Delegate) ||
-                table_->root_of(parent) != user) {
-                continue;
-            }
-            covered = true;
-            child = table_->derive(parent, g.rights);
-            if (child) {
+            if (parent.target == g.target && core::includes(parent.rights, g.rights | core::Rights::Delegate) &&
+                table_->root_of(parent) == user) {
+                parents.at(i) = &parent;
                 break;
             }
         }
+        if (parents.at(i) == nullptr) {
+            return std::unexpected(Error::NotDelegable);
+        }
+    }
+    if (table_->size() + grants.size() > core::CapTable::kCapacity) {
+        return std::unexpected(Error::TableFull);
+    }
+    core::CapSet derived;
+    for (std::size_t i = 0; i < grants.size(); ++i) {
+        const auto child = table_->derive(*parents.at(i), grants[i].rights);
         if (!child) {
             revoke_all(*table_, derived);
-            return std::unexpected(covered ? Error::TableFull : Error::NotDelegable);
+            return std::unexpected(Error::TableFull);
         }
         derived.add(*child);
     }
-    const core::PrincipalId id{next_};
+    const core::PrincipalId id = principals_->new_agent();
     try {
         agents_.emplace(id, Agent{id, goal, user, derived});
     } catch (...) {
         revoke_all(*table_, derived);  // never leave live authority with no holder
         throw;
     }
-    ++next_;
     return id;
 }
 
