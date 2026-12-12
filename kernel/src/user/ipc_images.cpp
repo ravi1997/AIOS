@@ -107,7 +107,8 @@ aios_client_image_end:
 // Preemption check: the spinner never blocks or exits; the talker (rdi = console handle) prints a
 // line and exits. The talker can only run if the timer takes the CPU away from the spinner.
 // The spinner also leaves state the kernel must not leak or trust: a marker in xmm0 (the talker
-// exits 1 unless it starts with a clean xmm0), a zero FS base, and RFLAGS.AC set.
+// exits 1 unless it starts with a clean xmm0), a zero FS base, and RFLAGS.AC set. The spinner checks
+// its marker on every turn and exits 1 if a switch lost it, so it must end stopped at the deadline.
 // clang-format off
 asm(R"(
     .section .rodata.aios_spin_images, "a"
@@ -115,8 +116,8 @@ asm(R"(
     .global aios_spinner_image_start
     .global aios_spinner_image_end
 aios_spinner_image_start:
-    movabsq $0x5a5a5a5a5a5a5a5a, %rax
-    movq %rax, %xmm0
+    movabsq $0x5a5a5a5a5a5a5a5a, %rbx
+    movq %rbx, %xmm0
     movl $0x1b, %eax
     movl %eax, %fs
     pushfq
@@ -124,7 +125,12 @@ aios_spinner_image_start:
     popfq
 1:
     pause
-    jmp 1b
+    movq %xmm0, %rcx
+    cmpq %rbx, %rcx
+    je 1b
+    movl $1, %edi
+    xorl %eax, %eax
+    syscall
 aios_spinner_image_end:
 
     .balign 16

@@ -155,7 +155,8 @@ bool run_preemption_domains() noexcept {
         return false;
     }
     const auto talked = aios::kernel::exit_of(5);
-    return !talked.faulted && talked.status == 0;
+    const bool spinner_kept_its_state = aios::kernel::exit_of(4).faulted;  // stopped, not exited 1
+    return spinner_kept_its_state && !talked.faulted && talked.status == 0;
 }
 
 // Domain 6 spins on a budget as long as its period, so it never runs out and only the timer can
