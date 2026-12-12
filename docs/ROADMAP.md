@@ -132,6 +132,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.10a Scheduling contexts: budget, period and priority with deterministic selection, hosted-tested
 - [x] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
 - [x] M6.11 Run the core Governor test suite inside the kernel image
+- [x] M6.12a Hardening from review: frame allocator tracks reserved and allocated frames, page mapper refuses out-of-range physical addresses, linear capability revoke, heap rejects huge sizes, #NP/#SS names
+- [ ] M6.12b Hardening from review: equal-priority round robin in should_preempt, deadline enforced from the timer, SchedContext slots taken only with a capability, deadline stops blocked threads
+- [ ] M6.12c Hardening from review: per-thread x87/SSE state, kernel FS base on entry, SFMASK clears AC and NT, NMI/#DF/#MC fatal from ring 3
+- [ ] M6.12d Hardening from review: Recv/Call vet the out buffer first, TooLarge for oversized messages, length-aware DebugWrite, NX only with EFER.NXE, image size checked first
+- [ ] M6.12e Hardening from review: LAPIC calibration (PIT gate, zero rate), MMIO cache attributes, read-only HHDM alias of kernel text, GCC-only flags, ISO build log in kernel-tests, #DF selftest
+- [ ] M6.13 Tear down a domain: free its address space, capabilities and scheduling context
 
 ## M7. System services on the kernel (System Services, HAL)
 
