@@ -59,7 +59,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
-- [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
+- [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
@@ -111,7 +111,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
 - [ ] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
-- [ ] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
+- [x] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
 - [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
 - [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
 - [ ] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
@@ -131,8 +131,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.9a Synchronous typed IPC engine (send, receive, call, reply; FIFO, message copy, peer death), hosted-tested
 - [x] M6.9b Kernel threads with context switching; IPC system calls between two user domains in QEMU
 - [x] M6.10a Scheduling contexts: budget, period and priority with deterministic selection, hosted-tested
-- [ ] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
-- [ ] M6.11 Run the core Governor test suite inside the kernel image
+- [x] M6.10b Timer preemption in the kernel; scheduling contexts bound to threads through SchedContext capabilities (seL4 MCS style)
+- [x] M6.11 Run the core Governor test suite inside the kernel image
 
 ## M7. System services on the kernel (System Services, HAL)
 

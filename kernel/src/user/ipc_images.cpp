@@ -103,3 +103,36 @@ aios_client_image_end:
     .text
 )");
 // clang-format on
+
+// Preemption check: the spinner never blocks or exits; the talker (rdi = console handle) prints a
+// line and exits. The talker can only run if the timer takes the CPU away from the spinner.
+// clang-format off
+asm(R"(
+    .section .rodata.aios_spin_images, "a"
+    .balign 16
+    .global aios_spinner_image_start
+    .global aios_spinner_image_end
+aios_spinner_image_start:
+1:
+    pause
+    jmp 1b
+aios_spinner_image_end:
+
+    .balign 16
+    .global aios_talker_image_start
+    .global aios_talker_image_end
+aios_talker_image_start:
+    movl $1, %eax
+    leaq 9f(%rip), %rsi
+    movl $(10f - 9f), %edx
+    syscall
+    xorl %edi, %edi
+    xorl %eax, %eax
+    syscall
+9:
+    .ascii "AIOS user: domain 5 ran while domain 4 was spinning\n"
+10:
+aios_talker_image_end:
+    .text
+)");
+// clang-format on
