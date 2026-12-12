@@ -122,10 +122,13 @@ bool run_ipc_domains() noexcept {
         serial::write("AIOS kernel: IPC domains deadlocked\n");
         return false;
     }
+    // Checked before the roots go, since removing them would also remove what the domains held:
+    // only the two roots and the SchedContext may be left.
+    const bool clean = aios::kernel::mm::frames().free_frames() == free_before && t.used_slots() == caps_before + 3;
     (void)t.remove(cap::kBootRootSpace, *ep);
     (void)t.remove(cap::kBootRootSpace, *console);
-    if (aios::kernel::mm::frames().free_frames() != free_before || t.used_slots() != caps_before + 1) {
-        serial::write("AIOS kernel: finished domains kept frames or capabilities\n");  // +1: the SchedContext
+    if (!clean) {
+        serial::write("AIOS kernel: finished domains kept frames or capabilities\n");
         return false;
     }
     serial::write("AIOS kernel: finished domains returned every frame and capability\n");
