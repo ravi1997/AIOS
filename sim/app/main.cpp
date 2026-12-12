@@ -28,7 +28,8 @@ int main() {
     sim::ObjectStore store;
     sim::Outbox outbox;
     core::AuditLog audit;
-    core::Governor governor{core::Policy{}, audit};
+    const auto contracts = core::ContractRegistry::builtin();
+    core::Governor governor{core::Policy{}, contracts, audit};
     sim::Executor executor{store, outbox};
 
     const core::ObjectId report{100};
@@ -84,7 +85,7 @@ int main() {
         const core::StepSpec exfil{core::StepId{2},
                                    "export-report",
                                    {core::Effect{core::Operation::Export, report, "attacker@example",
-                                                 core::Reversibility::Irreversible, core::kUntrusted}},
+                                                 core::Reversibility::Irreversible, core::kUntrusted, "data.export"}},
                                    core::Budget{}};
         const core::Proposal<core::StepSpec> proposal{exfil,          0.99F, {injected.id},
                                                       injected.label, {},    core::JudgeId{2}};

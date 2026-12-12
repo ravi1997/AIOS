@@ -26,10 +26,14 @@ AIOS is a research AI-first operating system in C++23. Design source of truth: t
   `TODO(roadmap Mx.y)` instead of guessing.
 - If an item is too large, split it in docs/ROADMAP.md (e.g. M1.2a, M1.2b) in the PR and do the first part.
 
-## Daily automation
+## Automation
 
-The scheduled run takes the first unchecked roadmap item. Before starting a new item it:
+The owner asked (2026-12-12) for continuous autonomous work on the whole OS without waiting on
+them, and approved Claude merging its own PRs once CI is green. A scheduled run every 4 hours:
 1. Fixes failing CI or answers review comments on open `roadmap/*` PRs first.
-2. Stacks on the newest open `roadmap/*` branch if one exists (PR base = that branch), and stops
-   without starting new work when three roadmap PRs are already open and unmerged.
-Never merge, force-push to main, or skip/disable tests.
+2. Squash-merges its own `roadmap/*` PRs into main when every CI check on the head commit is
+   green and there is no merge conflict and no unresolved review comment from a person.
+3. Branches the next item from main (stack on an open roadmap branch only if it is not yet
+   mergeable), then keeps taking items while time remains.
+4. Extends docs/ROADMAP.md with concrete small items when fewer than 5 remain unchecked.
+Never force-push main, skip or disable tests, or weaken a non-negotiable rule to get CI green.

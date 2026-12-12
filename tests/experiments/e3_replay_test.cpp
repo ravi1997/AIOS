@@ -18,7 +18,8 @@ std::uint64_t run_scenario(std::uint64_t seed) {
     std::mt19937_64 rng{seed};
     sim::EventQueue events;
     core::AuditLog log;
-    core::Governor governor{core::Policy{}, log};
+    const auto contracts = core::ContractRegistry::builtin();
+    core::Governor governor{core::Policy{}, contracts, log};
     core::CapSet caps;
     caps.add(core::Cap{core::CapId{1}, core::ObjectId{1}, core::Rights::Write, core::PrincipalId{1}});
 
@@ -27,7 +28,7 @@ std::uint64_t run_scenario(std::uint64_t seed) {
             core::StepSpec spec{core::StepId{i},
                                 "s",
                                 {core::Effect{core::Operation::Write, core::ObjectId{1 + i % 2}, "",
-                                              core::Reversibility::Reversible, core::kTrusted}},
+                                              core::Reversibility::Reversible, core::kTrusted, "object.write"}},
                                 {}};
             (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps, core::Budget{});
         });

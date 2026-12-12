@@ -39,5 +39,5 @@ AuditRecord) are in the doc's "Interface specs (v0.2)" section and are scheduled
 | E6 | Adaptation: learned tunable beats default within bounds | roadmap M5.9 |
 
 E1 already caught a design bug: the Governor trusted the Proposal's declared reversibility, so a
-judge could label a Send as Pure. Effects now take the stricter of the declared class and the
-operation's contract floor (to be replaced by `ServiceContract` in M1.1).
+judge could label a Send as Pure. Each effect now names a `ServiceContract`, and the Governor
+uses the stricter of the declared class and the contract's floor (M1.1).
