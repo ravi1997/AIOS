@@ -39,6 +39,17 @@ Digest hash_effects(const EffectSet& effects) {
 
 }  // namespace
 
+PrincipalId Governor::actor_of(const CapSet& delegated) const {
+    // The actor is the domain holding the delegated authority: the user, or an agent (M8.1c).
+    // Only the CapTable's record of a holder is trusted; a Cap's own holder field could be forged.
+    for (const Cap& c : delegated.caps()) {
+        if (const auto holder = caps_->holder_of(c)) {
+            return *holder;
+        }
+    }
+    return delegated.domain();
+}
+
 bool Governor::held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const {
     // The contract's rights and the primitive's own, so a Delete filed under object.write
     // cannot ride on a Write capability.
@@ -57,8 +68,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     if (ok) {
         return true;
     }
-    const PrincipalId actor =
-        authorized.caps().caps().empty() ? PrincipalId{} : authorized.caps().caps().front().holder;
+    const PrincipalId actor = actor_of(authorized.caps());
     const Digest effects_digest = hash_effects(step.effects);
     std::vector<AuditRecord> batch;
     batch.reserve(std::max<std::size_t>(step.effects.size(), 1));
@@ -104,9 +114,8 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
         return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
     }
 
-    // The actor is the domain holding the delegated authority: the user, or an agent (M8.1c).
     // A request acts for exactly one domain, so mixed holders are refused below (M8.1d).
-    const PrincipalId actor = delegated.caps().empty() ? PrincipalId{} : delegated.caps().front().holder;
+    const PrincipalId actor = actor_of(delegated);
     const Digest effects_digest = hash_effects(step.effects);
 
     // Writes one record per effect (one for an empty Step) as a single atomic batch, so a
@@ -155,7 +164,11 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
     }
 
     // One actor per request: an agent cannot borrow its user's capabilities, nor the reverse.
-    if (std::ranges::any_of(delegated.caps(), [&](const Cap& c) { return c.holder != actor; })) {
+    // Holders are compared by the CapTable's record; a counterfeit has none and fails rule 1.
+    if (std::ranges::any_of(delegated.caps(), [&](const Cap& c) {
+            const auto holder = caps_->holder_of(c);
+            return holder.has_value() && *holder != actor;
+        })) {
         return deny(DenialReason::MixedHolders, "delegated capabilities are held by different domains");
     }
 

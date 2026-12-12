@@ -43,7 +43,7 @@ std::expected<core::PrincipalId, AgentManager::Error> AgentManager::spawn(core::
         return std::unexpected(Error::TableFull);
     }
     const core::PrincipalId id = principals_->new_agent();
-    core::CapSet derived;
+    core::CapSet derived{id};  // audited as the agent even with no grants
     for (std::size_t i = 0; i < grants.size(); ++i) {
         const auto child = table_->derive(*parents.at(i), grants[i].rights, id);  // held by the agent
         if (!child) {

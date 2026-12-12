@@ -47,6 +47,10 @@ public:
     /// The principal at the root of `cap`'s delegation chain, if `cap` is live.
     [[nodiscard]] std::optional<PrincipalId> root_of(const Cap& cap) const noexcept;
 
+    /// Who holds `cap`, by this table's own record, when `cap` was issued here exactly as given
+    /// (revoked or not). Nullopt for a counterfeit, so a forged holder is never trusted.
+    [[nodiscard]] std::optional<PrincipalId> holder_of(const Cap& cap) const noexcept;
+
     [[nodiscard]] std::size_t size() const noexcept { return size_; }
 
 private:

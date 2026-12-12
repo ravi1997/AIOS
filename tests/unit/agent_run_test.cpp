@@ -142,3 +142,44 @@ TEST_CASE("M8.1d: a delegated set mixing the user's and an agent's capabilities 
     REQUIRE_FALSE(w.log.entries().empty());
     CHECK(w.log.entries().back().reason == core::DenialReason::MixedHolders);
 }
+
+TEST_CASE("an agent with no grants is still audited as itself") {
+    World w;
+    const auto agent = w.agents.spawn(core::GoalId{1}, kUser, w.user_caps, {});
+    REQUIRE(agent.has_value());
+    CHECK(w.agents.find(*agent)->caps.domain() == *agent);
+    core::Goal goal{core::GoalId{1}, kUser};
+    planning::RulePlanner planner{core::JudgeId{1}, goal.id(), w.rules};
+    planning::AskUserJudge asker{core::JudgeId{2}};
+    const auto result =
+        sim::run_as_agent(w.agents, *agent, goal, planner, asker, World::intent(1), w.governor, w.executor, kBudget);
+    REQUIRE(result.has_value());
+    CHECK(result->outcome == sim::Outcome::AskedUser);
+    REQUIRE_FALSE(w.log.entries().empty());
+    for (const auto& r : w.log.entries()) {
+        CHECK(r.actor == *agent);  // not the boot root
+    }
+}
+
+TEST_CASE("a counterfeit holder is never written into the audit") {
+    World w;
+    const std::array grants{sim::Grant{ObjectId{1}, Rights::Read | Rights::Write}};
+    const auto agent = w.agents.spawn(core::GoalId{1}, kUser, w.user_caps, grants);
+    REQUIRE(agent.has_value());
+    core::Cap forged = w.agents.find(*agent)->caps.caps().front();
+    forged.holder = kUser;  // claims to be the user
+    core::CapSet presented{*agent};
+    presented.add(forged);
+    core::Goal goal{core::GoalId{1}, kUser};
+    planning::RulePlanner planner{core::JudgeId{1}, goal.id(), w.rules};
+    planning::AskUserJudge asker{core::JudgeId{2}};
+    const auto result =
+        sim::run_goal(goal, planner, asker, World::intent(1), w.governor, w.executor, presented, kBudget);
+    CHECK(result.outcome == sim::Outcome::AskedUser);
+    CHECK(w.store.get(ObjectId{1}) == "doc");
+    REQUIRE_FALSE(w.log.entries().empty());
+    for (const auto& r : w.log.entries()) {
+        CHECK(r.actor == *agent);  // the declared domain, never the forged holder
+        CHECK(r.actor != kUser);
+    }
+}

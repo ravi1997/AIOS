@@ -53,6 +53,14 @@ bool CapTable::live(const Cap& cap) const noexcept {
     return true;
 }
 
+std::optional<PrincipalId> CapTable::holder_of(const Cap& cap) const noexcept {
+    const auto i = index_of(cap.id);
+    if (!i || cap.issuer_ != this || entries_[*i].cap != cap) {
+        return std::nullopt;
+    }
+    return entries_[*i].cap.holder;
+}
+
 std::optional<PrincipalId> CapTable::root_of(const Cap& cap) const noexcept {
     if (!live(cap)) {
         return std::nullopt;

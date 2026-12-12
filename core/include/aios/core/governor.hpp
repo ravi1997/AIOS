@@ -108,6 +108,7 @@ public:
     [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
 
 private:
+    [[nodiscard]] PrincipalId actor_of(const CapSet& delegated) const;
     /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step). `owners[i]`, when
     /// given, is the Step that effect i belongs to. `approver` is the user whose approval matched this decision. A
     /// `forced` denial skips the rules but is still audited.
