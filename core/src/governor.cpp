@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -59,7 +60,15 @@ bool Governor::held(const Effect& effect, const ServiceContract& contract, const
     });
 }
 
+std::uint64_t Governor::next_instance() noexcept {
+    static std::atomic<std::uint64_t> counter{0};
+    return ++counter;
+}
+
 bool Governor::consume(const Authorized<StepSpec>& authorized) {
+    if (authorized.issuer_ != instance_) {
+        return false;
+    }
     if (std::ranges::find(consumed_, authorized.audit()) != consumed_.end()) {
         return false;
     }
@@ -276,7 +285,8 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<StepSpec>{step, delegated, *id, actor_of(delegated)};  // a private copy; see the header
+    return Authorized<StepSpec>{step, delegated, *id, actor_of(delegated),
+                                instance_};  // a private copy; see the header
 }
 
 std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
@@ -308,7 +318,7 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated)};
+    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated), instance_};
 }
 
 }  // namespace aios::core
