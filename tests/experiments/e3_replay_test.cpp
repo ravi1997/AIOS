@@ -30,7 +30,8 @@ std::uint64_t run_scenario(std::uint64_t seed) {
                                 {core::Effect{core::Operation::Write, core::ObjectId{1 + i % 2}, "",
                                               core::Reversibility::Reversible, core::kTrusted, "object.write"}},
                                 {}};
-            (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps, core::Budget{});
+            (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps,
+                                     core::Budget{1'000'000, 0, 0});
         });
     }
     events.run();

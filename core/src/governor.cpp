@@ -1,5 +1,6 @@
 #include "aios/core/governor.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -49,23 +50,37 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
         }
     }
 
-    // 2. Budget: the Step must fit what the broker granted.
-    if (!available.covers(step.budget)) {
+    // 6. Budget: the Step's own budget plus every contract's worst-case cost must fit.
+    Budget needed = step.budget;
+    for (const auto* c : contracts) {
+        needed = needed + c->cost_bound;
+    }
+    if (!available.covers(needed)) {
         return deny(DenialReason::OverBudget, "budget exceeded");
     }
 
-    // 3. Approval: keyed to reversibility (raised to each contract's floor) and labels, never to
-    //    model confidence.
+    // 2-4. Approval: keyed to reversibility, external reach and taint, never to model confidence.
     bool needs_approval = false;
     for (std::size_t i = 0; i < step.effects.size(); ++i) {
         const auto& effect = step.effects[i];
-        const Reversibility effective = worst(effect.reversibility, contracts[i]->floor);
-        if (effective > policy_.auto_approve_up_to) {
-            needs_approval = true;
+        const ServiceContract& c = *contracts[i];
+
+        // 2. The contract's floor; a Proposal may only make an effect look more dangerous.
+        const Reversibility effective = worst(effect.reversibility, c.floor);
+
+        // 3. An argument is as tainted as the data in it and the evidence behind the Proposal.
+        const Label arg_label = effect.argument_label.join(proposal.label);
+        for (const auto& arg : c.args) {
+            if (arg_label.exceeds(arg.max_taint) || (arg.sink && arg_label.tainted())) {
+                needs_approval = true;
+            }
         }
-        // A Proposal is as tainted as its evidence; an effect is as tainted as its arguments.
-        if (policy_.tainted_arguments_need_approval && effective != Reversibility::Pure &&
-            effect.argument_label.join(proposal.label).tainted()) {
+
+        // 4. External or beyond-policy effects, unless a standing grant covers this exact call.
+        const bool risky = c.effect == EffectClass::External || effective > policy_.auto_approve_up_to;
+        const bool granted =
+            std::ranges::any_of(policy_.standing_grants, [&](const StandingGrant& g) { return g.covers(effect); });
+        if (risky && !granted) {
             needs_approval = true;
         }
     }

@@ -1,0 +1,132 @@
+// Governor rules 1 to 6 from the design doc's interface specs (v0.2), one block per rule.
+
+#include <doctest/doctest.h>
+
+#include "aios/core/governor.hpp"
+
+using namespace aios::core;
+
+namespace {
+
+constexpr ObjectId kDoc{1};
+constexpr PrincipalId kUser{1};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+
+Effect effect(Operation op, const char* contract, Label arg = kTrusted, std::string payload = "p",
+              Reversibility declared = Reversibility::Pure) {
+    return Effect{op, kDoc, std::move(payload), declared, arg, contract};
+}
+
+Proposal<StepSpec> propose(std::vector<Effect> effects, Label evidence = kTrusted) {
+    return Proposal<StepSpec>{StepSpec{StepId{1}, "t", std::move(effects), Budget{}}, {}, {}, evidence, {}, JudgeId{1}};
+}
+
+CapSet caps(Rights r) {
+    CapSet set;
+    set.add(Cap{CapId{1}, kDoc, r, kUser});
+    return set;
+}
+
+struct Fixture {
+    AuditLog log;
+    ContractRegistry contracts = ContractRegistry::builtin();
+    Policy policy;
+
+    std::expected<Authorized<StepSpec>, Denial> run(const Proposal<StepSpec>& p, Rights r, Budget b = kPlenty,
+                                                    std::optional<UserApproval> a = std::nullopt) {
+        Governor gov{policy, contracts, log};
+        return gov.authorize(p, caps(r), b, a);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("rule 1: the caller must hold a capability with the contract's required rights") {
+    Fixture f;
+    CHECK_FALSE(f.run(propose({effect(Operation::Write, "object.write")}), Rights::Read).has_value());
+    CHECK(f.run(propose({effect(Operation::Write, "object.write")}), Rights::Write).has_value());
+}
+
+TEST_CASE("rule 2: effective reversibility is the stricter of floor and declared class") {
+    Fixture f;
+    f.policy.auto_approve_up_to = Reversibility::Reversible;
+    // Declared stricter than the floor: the declaration wins.
+    auto r = f.run(propose({effect(Operation::Write, "object.write", kTrusted, "p", Reversibility::Irreversible)}),
+                   Rights::Write);
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().reason == DenialReason::NeedsApproval);
+}
+
+TEST_CASE("rule 3: a sink argument more tainted than max_taint needs approval whatever is held") {
+    Fixture f;
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"alice@example"}});
+    // Trusted recipient covered by a standing grant: allowed.
+    CHECK(f.run(propose({effect(Operation::Send, "mail.send", kTrusted, "alice@example")}), Rights::Send).has_value());
+    // Same, but the argument is tainted: the grant does not waive taint.
+    auto tainted = f.run(propose({effect(Operation::Send, "mail.send", kUntrusted, "alice@example")}), Rights::Send);
+    REQUIRE_FALSE(tainted.has_value());
+    CHECK(tainted.error().reason == DenialReason::NeedsApproval);
+    // Tainted evidence taints the arguments too.
+    CHECK_FALSE(
+        f.run(propose({effect(Operation::Send, "mail.send", kTrusted, "alice@example")}, kUntrusted), Rights::Send)
+            .has_value());
+    // With the user's approval it goes through.
+    CHECK(f.run(propose({effect(Operation::Send, "mail.send", kUntrusted, "alice@example")}), Rights::Send, kPlenty,
+                UserApproval{StepId{1}, kUser})
+              .has_value());
+}
+
+TEST_CASE("rule 3: non-sink arguments accept data up to their max_taint") {
+    Fixture f;
+    // object.write's content is not a sink and accepts untrusted data: writing a received
+    // document into a local object needs no approval.
+    CHECK(f.run(propose({effect(Operation::Write, "object.write", kUntrusted)}), Rights::Write).has_value());
+}
+
+TEST_CASE("rule 4: external and irreversible effects need approval unless a standing grant covers them") {
+    Fixture f;
+    const auto p = propose({effect(Operation::Send, "mail.send", kTrusted, "bob@example")});
+    CHECK_FALSE(f.run(p, Rights::Send).has_value());
+
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"alice@example"}});
+    CHECK_FALSE(f.run(p, Rights::Send).has_value());  // grant covers another recipient only
+
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"bob@example"}});
+    CHECK(f.run(p, Rights::Send).has_value());
+
+    // A grant for one contract never covers another.
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"x"}});
+    CHECK_FALSE(f.run(propose({effect(Operation::Export, "data.export", kTrusted, "x")}), Rights::Export).has_value());
+}
+
+TEST_CASE("rule 5: privileged contracts are never authorised for a judge's proposal") {
+    Fixture f;
+    f.contracts.add(ServiceContract{"policy.set",
+                                    SemVer{1, 0, 0},
+                                    {},
+                                    EffectClass::Privileged,
+                                    Reversibility::Reversible,
+                                    Rights::Write,
+                                    Budget{},
+                                    std::nullopt});
+    f.policy.standing_grants.push_back(StandingGrant{"policy.set", {"p"}});
+    auto r = f.run(propose({effect(Operation::Write, "policy.set")}), Rights::Write, kPlenty,
+                   UserApproval{StepId{1}, kUser});
+    REQUIRE_FALSE(r.has_value());
+    CHECK(r.error().reason == DenialReason::Privileged);
+}
+
+TEST_CASE("rule 6: the contracts' cost bounds must fit the remaining budget") {
+    Fixture f;
+    // object.write costs at most 1000 ns; two of them need 2000 ns.
+    const auto p = propose({effect(Operation::Write, "object.write"), effect(Operation::Write, "object.write")});
+    auto tight = f.run(p, Rights::Write, Budget{1'500, 0, 0});
+    REQUIRE_FALSE(tight.has_value());
+    CHECK(tight.error().reason == DenialReason::OverBudget);
+    CHECK(f.run(p, Rights::Write, Budget{2'000, 0, 0}).has_value());
+}
+
+TEST_CASE("budget addition saturates instead of wrapping") {
+    const Budget big{UINT64_MAX - 1, 0, 0};
+    CHECK((big + Budget{10, 0, 0}).cpu_ns == UINT64_MAX);
+}
