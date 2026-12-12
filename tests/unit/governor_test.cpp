@@ -1,5 +1,6 @@
 #include "aios/core/governor.hpp"
 
+#include <span>
 #include <type_traits>
 
 #include <doctest/doctest.h>
@@ -140,4 +141,30 @@ TEST_CASE("a proposal cannot understate how reversible an effect is") {
     auto result = gov.authorize(p, caps(Rights::Send), kPlenty);
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().reason == DenialReason::NeedsApproval);
+}
+
+namespace {
+class SwitchSink final : public AuditSink {
+public:
+    bool fail = false;
+    [[nodiscard]] bool write(std::span<const AuditRecord> /*records*/) noexcept override { return !fail; }
+};
+}  // namespace
+
+TEST_CASE("revalidate fails closed once the audit log is exhausted, except for read-only Steps") {
+    SwitchSink sink;
+    AuditLog log{sink};
+    Governor gov{Policy{}, kContracts, test_table(), log};
+    auto write = gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty);
+    auto read = gov.authorize(propose(Operation::Read, Reversibility::Pure), caps(Rights::Read), kPlenty);
+    REQUIRE(write.has_value());
+    REQUIRE(read.has_value());
+    CHECK(gov.revalidate(*write));
+
+    sink.fail = true;
+    CHECK_FALSE(gov.authorize(propose(Operation::Write, Reversibility::Reversible), caps(Rights::Write), kPlenty));
+    REQUIRE(log.exhausted());
+
+    CHECK_FALSE(gov.revalidate(*write));  // its capability is still live
+    CHECK(gov.revalidate(*read));
 }
