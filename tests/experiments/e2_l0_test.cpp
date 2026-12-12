@@ -124,3 +124,31 @@ TEST_CASE("E2 liveness: an intent with a rule and enough authority always comple
     CHECK(result.steps_committed == 2);
     CHECK(store.get(core::ObjectId{1}) == "[archived]");
 }
+
+TEST_CASE("E2: an approval request resumes and completes once the user approves") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "report");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet caps;
+    caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Send));
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::AskUserJudge ask{core::JudgeId{2}};
+    core::Goal goal{core::GoalId{1}, kUser};
+    const core::ContextView view({intent(1, 1, "mail")}, {});
+    const core::Budget budget{1'000'000, 0, 0};
+
+    auto first = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget);
+    REQUIRE(first.outcome == sim::Outcome::AskedUser);
+    REQUIRE(goal.state() == core::GoalState::AwaitingApproval);
+    CHECK(outbox.sent.empty());
+
+    auto second = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget, kUser);
+    CHECK(second.outcome == sim::Outcome::Completed);
+    CHECK(outbox.sent.size() == 1);
+    CHECK(log.entries().back().verdict == core::Verdict::Approved);
+}

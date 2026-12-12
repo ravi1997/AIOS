@@ -16,7 +16,7 @@ target_link_libraries(aios_test_main PUBLIC doctest::doctest)
 
 function(aios_add_test name)
   add_executable(${name} ${ARGN} $<TARGET_OBJECTS:aios_test_main>)
-  target_link_libraries(${name} PRIVATE aios::sim aios::planning doctest::doctest)
+  target_link_libraries(${name} PRIVATE aios::sim aios::planning aios::shell doctest::doctest)
   aios_set_warnings(${name})
   add_test(NAME ${name} COMMAND ${name})
 endfunction()
@@ -37,7 +37,8 @@ aios_add_test(unit_tests
   unit/goal_test.cpp
   unit/plan_test.cpp
   unit/resume_test.cpp
-  unit/planner_test.cpp)
+  unit/planner_test.cpp
+  unit/shell_test.cpp)
 
 aios_add_test(experiments
   experiments/e1_authority_test.cpp
@@ -54,3 +55,8 @@ endif()
 
 add_test(NAME aios_sim_demo COMMAND aios-sim)
 set_tests_properties(aios_sim_demo PROPERTIES LABELS "smoke")
+
+# The shell reads a scripted session from stdin and must finish cleanly.
+add_test(NAME aios_shell_smoke
+  COMMAND sh -c "printf 'help\\nls\\ndo archive 1\\ndo mail 2\\napprove\\nexplain\\naudit\\nquit\\n' | $<TARGET_FILE:aios-shell>")
+set_tests_properties(aios_shell_smoke PROPERTIES LABELS "smoke" PASS_REGULAR_EXPRESSION "chain verified")

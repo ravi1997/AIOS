@@ -30,6 +30,7 @@ endif()
 add_subdirectory(core)
 add_subdirectory(sim)
 add_subdirectory(planning)
+add_subdirectory(shell)
 
 if(AIOS_BUILD_TESTS)
   enable_testing()
