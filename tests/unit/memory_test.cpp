@@ -2,11 +2,13 @@
 
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "../support/fixtures.hpp"
 #include "aios/core/governor.hpp"
 
 using namespace aios::core;
@@ -57,7 +59,7 @@ struct Harness {
     }();
     AuditLog audit;
     Governor gov{Policy{}, contracts, table(), audit};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
 
     Harness() {
         REQUIRE(memory.open_space(kAliceSpace, kAlice));
@@ -223,7 +225,7 @@ TEST_CASE("forget fails closed: no tombstone, no erasure") {
     ContractRegistry contracts = ContractRegistry::builtin();
     REQUIRE(MemoryService::register_contracts(contracts));
     Governor gov{Policy{}, contracts, table(), audit};
-    MemoryService memory{audit, gov, table()};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
     REQUIRE(memory.open_space(kAliceSpace, kAlice));
 
     const StepSpec rec{StepId{1},
@@ -289,4 +291,11 @@ TEST_CASE("salts are deterministic for a given service secret, so replays match"
     two.record(kAliceSpace, alice(Rights::Create), episode(1, "x"));
     CHECK(one.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1}) ==
           two.memory.salt_of(alice(Rights::Read), kAliceSpace, ClaimId{1}));
+}
+
+TEST_CASE("a public all-zero secret is refused") {
+    AuditLog audit;
+    const ContractRegistry contracts = ContractRegistry::builtin();
+    Governor gov{Policy{}, contracts, table(), audit};
+    CHECK_THROWS_AS(MemoryService(audit, gov, table(), Digest{}), std::invalid_argument);
 }

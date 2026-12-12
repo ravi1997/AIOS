@@ -55,9 +55,10 @@ class MemoryService {
 public:
     /// `audit` receives tombstones; `governor` rechecks each write's authority at execution
     /// time; `caps` decides which read capabilities are live; `secret` keys the tombstone salts.
+    /// `secret` must be private: anyone who knows it can regenerate every salt. An all-zero secret
+    /// is refused with std::invalid_argument.
     MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps,
-                  const core::Digest& secret = {})
-        : audit_(&audit), governor_(&governor), caps_(&caps), secret_(secret) {}
+                  const core::Digest& secret);
 
     /// Adds memory.record, memory.recall, memory.forget, memory.share and memory.unshare.
     static bool register_contracts(core::ContractRegistry& registry);

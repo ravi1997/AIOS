@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <utility>
 
@@ -85,6 +86,14 @@ core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest&
     field(claim.predicate);
     field(claim.object);
     return h.finish();
+}
+
+MemoryService::MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps,
+                             const core::Digest& secret)
+    : audit_(&audit), governor_(&governor), caps_(&caps), secret_(secret) {
+    if (std::ranges::all_of(secret, [](std::uint8_t b) { return b == 0; })) {
+        throw std::invalid_argument("MemoryService needs a private, non-zero secret");
+    }
 }
 
 core::Digest MemoryService::next_salt() {
