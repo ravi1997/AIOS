@@ -126,7 +126,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
 - [x] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
-- [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
+- [x] M5.11a GGUF v3 reader: header, metadata and tensor table, bounds-checked; F32 tensors import as `Tensor` (weights only, never foundational)
+- [ ] M5.11b Import F16 and the common quantised ggml types (Q8_0, Q4_0) into the M5.14 int8 format
+- [ ] M5.11c Map a GGUF model's tensors onto `TinyTransformer` by name and check it runs bit-exactly against the native file
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
 - [x] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
 - [x] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
