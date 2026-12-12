@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include "../support/assembled.hpp"
 #include "aios/planning/ask_user.hpp"
 #include "aios/planning/rule_planner.hpp"
 #include "aios/sim/goal_runner.hpp"
@@ -71,7 +72,7 @@ TEST_CASE("E2: every scenario completes or asks the user, with L0 judges only") 
         planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
         planning::AskUserJudge ask{core::JudgeId{2}};
         core::Goal goal{core::GoalId{1}, kUser};
-        const core::ContextView view({intent(1, target.v, verb)}, {});
+        const core::ContextView view = test::assembled({intent(1, target.v, verb)});
         const auto result = sim::run_goal(goal, planner, ask, view, gov, executor, caps, core::Budget{1'000'000, 0, 0});
 
         CAPTURE(s);
@@ -118,8 +119,8 @@ TEST_CASE("E2 liveness: an intent with a rule and enough authority always comple
     planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
-    const auto result = sim::run_goal(goal, planner, ask, core::ContextView({intent(1, 1, "archive")}, {}), gov,
-                                      executor, caps, core::Budget{1'000'000, 0, 0});
+    const auto result = sim::run_goal(goal, planner, ask, test::assembled({intent(1, 1, "archive")}), gov, executor,
+                                      caps, core::Budget{1'000'000, 0, 0});
     CHECK(result.outcome == sim::Outcome::Completed);
     CHECK(result.steps_committed == 2);
     CHECK(store.get(core::ObjectId{1}) == "[archived]");
@@ -139,7 +140,7 @@ TEST_CASE("E2: an approval request resumes and completes once the user approves"
     planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
-    const core::ContextView view({intent(1, 1, "mail")}, {});
+    const core::ContextView view = test::assembled({intent(1, 1, "mail")});
     const core::Budget budget{1'000'000, 0, 0};
 
     auto first = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget);
@@ -167,7 +168,7 @@ TEST_CASE("E2: a goal denied for missing authority recovers once the user grants
     planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
-    const core::ContextView view({intent(1, 1, "archive")}, {});
+    const core::ContextView view = test::assembled({intent(1, 1, "archive")});
     const core::Budget budget{1'000'000, 0, 0};
 
     REQUIRE(sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget).outcome == sim::Outcome::AskedUser);
@@ -191,7 +192,7 @@ TEST_CASE("E2: a committed send is recorded, so a failed later Step cannot resen
     planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
-    const core::ContextView view({intent(1, 1, "mail"), intent(2, 2, "delete")}, {});
+    const core::ContextView view = test::assembled({intent(1, 1, "mail"), intent(2, 2, "delete")});
     const core::Budget budget{1'000'000, 0, 0};
 
     const auto r = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget, kUser);
