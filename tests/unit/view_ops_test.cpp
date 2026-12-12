@@ -2,6 +2,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <span>
 
 #include <doctest/doctest.h>
@@ -114,4 +115,14 @@ TEST_CASE("arena kernels need no heap: everything fits in a fixed stack buffer")
     REQUIRE(ref::matmul_into(to_const(a), to_const(b), c).has_value());
     CHECK(same_bits(c.data, a.data));  // b is the identity: ones at flat 0, 5, 10, 15
     CHECK(arena.used() == 3 * Arena::kAlignment);
+}
+
+TEST_CASE("empty views with huge dimensions are checked without overflow or long loops") {
+    constexpr std::size_t kHuge = std::numeric_limits<std::size_t>::max();
+    const ConstTensorView tall{.shape = Shape{kHuge, 0}, .data = {}};
+    const ConstTensorView flat{.shape = Shape{0, 2}, .data = {}};
+    const TensorView out{.shape = Shape{0, 2}, .data = {}};
+    CHECK(ref::matmul_into(tall, flat, out).error() == TensorError::ShapeMismatch);
+    const TensorView wide{.shape = Shape{0, kHuge}, .data = {}};
+    CHECK(ref::transpose_into(tall, wide).has_value());  // constant time: nothing to move
 }

@@ -93,7 +93,8 @@ std::expected<void, TensorError> matmul_into(ConstTensorView a, ConstTensorView 
     const std::size_t k = a.shape[1];
     const std::size_t n = b.shape[1];
     const ConstTensorView o = to_const(out);
-    if (b.shape[0] != k || out.shape != Shape{m, n} || !well_formed(a) || !well_formed(b) || !well_formed(o)) {
+    if (b.shape[0] != k || out.shape[0] != m || out.shape[1] != n || !well_formed(a) || !well_formed(b) ||
+        !well_formed(o)) {
         return std::unexpected(TensorError::ShapeMismatch);
     }
     if (overlaps(a.data, o.data) || overlaps(b.data, o.data)) {
@@ -120,11 +121,14 @@ std::expected<void, TensorError> transpose_into(ConstTensorView a, TensorView ou
     const std::size_t m = a.shape[0];
     const std::size_t n = a.shape[1];
     const ConstTensorView o = to_const(out);
-    if (out.shape != Shape{n, m} || !well_formed(a) || !well_formed(o)) {
+    if (out.shape[0] != n || out.shape[1] != m || !well_formed(a) || !well_formed(o)) {
         return std::unexpected(TensorError::ShapeMismatch);
     }
     if (overlaps(a.data, o.data)) {
         return std::unexpected(TensorError::Overlap);
+    }
+    if (out.data.empty()) {
+        return {};  // m or n is 0; skip the loops, which could still run m empty rows
     }
     for (std::size_t i = 0; i < m; ++i) {
         for (std::size_t j = 0; j < n; ++j) {
@@ -135,10 +139,16 @@ std::expected<void, TensorError> transpose_into(ConstTensorView a, TensorView ou
 }
 
 std::expected<Tensor, TensorError> add(const Tensor& a, const Tensor& b) {
+    if (a.shape() != b.shape()) {
+        return std::unexpected(TensorError::ShapeMismatch);  // before allocating the output
+    }
     return into_new(a.shape(), [&](TensorView out) { return add_into(view_of(a), view_of(b), out); });
 }
 
 std::expected<Tensor, TensorError> mul(const Tensor& a, const Tensor& b) {
+    if (a.shape() != b.shape()) {
+        return std::unexpected(TensorError::ShapeMismatch);  // before allocating the output
+    }
     return into_new(a.shape(), [&](TensorView out) { return mul_into(view_of(a), view_of(b), out); });
 }
 
