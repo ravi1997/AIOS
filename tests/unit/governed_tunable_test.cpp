@@ -185,6 +185,7 @@ TEST_CASE("the change Claim is about the tunable's object, whatever the caller's
 static_assert(!std::is_copy_constructible_v<GovernedTunable<float>>);
 static_assert(!std::is_copy_assignable_v<GovernedTunable<float>>);
 static_assert(!std::is_move_assignable_v<GovernedTunable<float>>);
+static_assert(!std::is_move_constructible_v<GovernedTunable<float>>);
 
 namespace {
 class SwitchableSink final : public core::AuditSink {

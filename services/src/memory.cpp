@@ -24,6 +24,7 @@ namespace {
 
 constexpr const char* kRecord = "memory.record";
 constexpr const char* kRecall = "memory.recall";
+constexpr const char* kList = "memory.list";
 constexpr const char* kForget = "memory.forget";
 constexpr const char* kShare = "memory.share";
 constexpr const char* kUnshare = "memory.unshare";
@@ -51,13 +52,14 @@ std::unexpected<MemoryError> fail(Code code) {
 }  // namespace
 
 bool MemoryService::register_contracts(core::ContractRegistry& registry) {
-    for (const char* id : {kRecord, kRecall, kForget, kShare, kUnshare}) {
+    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
     }
     registry.add(contract(kRecord, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create));
     registry.add(contract(kRecall, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
+    registry.add(contract(kList, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
     registry.add(contract(kForget, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delete));
     auto share = contract(kShare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate);
     share.inverse = kUnshare;
@@ -283,20 +285,42 @@ std::size_t MemoryService::expire(Instant now) {
     return n;
 }
 
+std::optional<Instant> MemoryService::deadline(const Record& r) const {
+    const auto ttl = retention_.find(r.kind);
+    if (ttl == retention_.end()) {
+        return std::nullopt;
+    }
+    const Instant at = r.claim.recorded_at;
+    return ttl->second > UINT64_MAX - at ? UINT64_MAX : at + ttl->second;
+}
+
 std::optional<Instant> MemoryService::next_expiry() const {
     std::optional<Instant> earliest;
     for (const auto& [id, r] : records_) {
-        const auto ttl = retention_.find(r.kind);
-        if (ttl == retention_.end()) {
-            continue;
-        }
-        const Instant at = r.claim.recorded_at;
-        const Instant due = ttl->second > UINT64_MAX - at ? UINT64_MAX : at + ttl->second;
-        if (!earliest || due < *earliest) {
+        const auto due = deadline(r);
+        if (due && (!earliest || *due < *earliest)) {
             earliest = due;
         }
     }
     return earliest;
+}
+
+std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const core::CapSet& caps,
+                                                                         ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<RecordEntry> out;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space) {
+            out.push_back(RecordEntry{id, r.kind, r.claim.recorded_at, deadline(r),
+                                      std::vector<PrincipalId>(r.shared_with.begin(), r.shared_with.end())});
+        }
+    }
+    return out;
 }
 
 bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step) {
