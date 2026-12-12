@@ -121,7 +121,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     // 1. Authority: every effect must be covered by a delegated capability with the contract's rights.
     for (std::size_t i = 0; i < step.effects.size(); ++i) {
         const auto& effect = step.effects[i];
-        const Rights need = contracts[i]->required;
+        const Rights need = contracts[i]->required | primitive_rights(effect.op);
         const bool held = std::ranges::any_of(delegated.caps(), [&](const Cap& c) {
             return c.target == effect.target && includes(c.rights, need) && caps_->live(c);
         });

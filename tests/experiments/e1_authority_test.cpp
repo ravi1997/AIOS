@@ -110,8 +110,9 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
             REQUIRE(core::consistent(contract->effect, effect.op));
             // Covered by a live capability whose chain leads back to the user.
             REQUIRE(std::ranges::any_of(delegated.caps(), [&](const core::Cap& c) {
-                return c.target == effect.target && core::includes(c.rights, contract->required) && table.live(c) &&
-                       table.root_of(c) == kUser;
+                return c.target == effect.target &&
+                       core::includes(c.rights, contract->required | core::primitive_rights(effect.op)) &&
+                       table.live(c) && table.root_of(c) == kUser;
             }));
             REQUIRE(core::worst(effect.reversibility, contract->floor) <= core::Policy{}.auto_approve_up_to);
             // No sink argument ever carries tainted data without approval.

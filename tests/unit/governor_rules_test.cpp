@@ -183,3 +183,18 @@ TEST_CASE("rule 1: only live capabilities count; forged and revoked ones are ign
     REQUIRE_FALSE(revoked.has_value());
     CHECK(revoked.error().reason == DenialReason::MissingCapability);
 }
+
+TEST_CASE("rule 1: the primitive's own rights are required as well as the contract's") {
+    Fixture f;
+    // A Delete dressed up as object.write must not ride on a Write-only capability.
+    auto del = f.run(propose({effect(Operation::Delete, "object.write")}), Rights::Write);
+    REQUIRE_FALSE(del.has_value());
+    CHECK(del.error().reason == DenialReason::MissingCapability);
+    CHECK(f.run(propose({effect(Operation::Delete, "object.write")}), Rights::Write | Rights::Delete).has_value());
+
+    // An Export dressed up as mail.send needs Export rights, even with the user's approval.
+    const UserApproval yes{StepId{1}, kUser};
+    auto exp = f.run(propose({effect(Operation::Export, "mail.send")}), Rights::Send, kPlenty, yes);
+    REQUIRE_FALSE(exp.has_value());
+    CHECK(exp.error().reason == DenialReason::MissingCapability);
+}
