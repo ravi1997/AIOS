@@ -23,6 +23,13 @@ A model's output is a `Proposal`, and only a capability, never a Proposal, can c
 3. Principle order: kernel integrity, then audit integrity, then user control. No principal can disable the audit log.
 4. Exceptions and RTTI are enabled in every build, kernel included.
 5. Replay is bit-exact across backends: no FMA contraction, no fast-math, fixed reduction order, in-house transcendentals, scalar reference backend.
+6. Effect payloads are references, not content (M1.5c2b): an `Effect` carries a fixed-size
+   `ContentRef` (SHA-256 and length) and the bytes live in a content-addressed `ContentStore`.
+   This keeps a Step fixed-size and heap-free without capping object size, and the audit log
+   already records payloads by hash. Rejected: an inline fixed-size payload (caps every object
+   write at a few hundred bytes) and an inline payload with a heap fallback (Steps allocate
+   again). Holding content confers no authority; only an Authorized Step can write it to an
+   object. Taken autonomously by the roadmap run; open to revision in the Phase Zero doc.
 
 The remaining interface specs (ServiceContract, Governor rules 1 to 6, Goal state machine,
 AuditRecord) are in the doc's "Interface specs (v0.2)" section and are scheduled in ROADMAP.md.
