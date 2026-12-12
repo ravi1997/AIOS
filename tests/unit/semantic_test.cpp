@@ -29,9 +29,14 @@ Claim claim(std::uint64_t id, std::string object, Instant at) {
     return c;
 }
 
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
 CapSet held(ObjectId target, Rights r) {
     CapSet set;
-    set.add(Cap{CapId{target.v}, target, r, kAlice});
+    set.add(*table().mint_root(kAlice, target, r));
     return set;
 }
 
@@ -44,9 +49,9 @@ struct Harness {
         return r;
     }();
     AuditLog audit;
-    Governor gov{Policy{}, contracts, audit};
-    KnowledgeService knowledge{embedder};
-    MemoryService memory{audit};
+    Governor gov{Policy{}, contracts, table(), audit};
+    KnowledgeService knowledge{gov, table(), embedder};
+    MemoryService memory{audit, gov, table()};
     ContextService context{knowledge, memory, embedder};
 
     Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }
@@ -109,7 +114,10 @@ TEST_CASE("semantic query respects as-of: a retracted claim is not found now, bu
 }
 
 TEST_CASE("without an embedder, semantic query reports it instead of guessing") {
-    KnowledgeService plain;
+    AuditLog audit;
+    const ContractRegistry contracts = ContractRegistry::builtin();
+    Governor gov{Policy{}, contracts, table(), audit};
+    KnowledgeService plain{gov, table()};
     CHECK(plain.semantic_query(held(kScope, Rights::Read), kScope, "x", 1, AsOf{}).error().code ==
           KnowledgeError::Code::NoEmbedder);
 }

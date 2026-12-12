@@ -18,6 +18,15 @@ constexpr ObjectId kBobSpace{200};
 constexpr ObjectId kScope{7};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
+Cap mint(PrincipalId who, ObjectId target, Rights r) {
+    return *table().mint_root(who, target, r);
+}
+
 CapSet caps(std::initializer_list<Cap> list) {
     CapSet set;
     for (const Cap& c : list) {
@@ -46,9 +55,9 @@ struct Harness {
         return r;
     }();
     AuditLog audit;
-    Governor gov{Policy{}, contracts, audit};
-    MemoryService memory{audit};
-    KnowledgeService knowledge;
+    Governor gov{Policy{}, contracts, table(), audit};
+    MemoryService memory{audit, gov, table()};
+    KnowledgeService knowledge{gov, table()};
 
     Harness() {
         REQUIRE(memory.open_space(kAliceSpace, kAlice));
@@ -61,16 +70,15 @@ struct Harness {
                             {Effect{Operation::Create, kAliceSpace, MemoryService::payload_for(c.id),
                                     Reversibility::Reversible, c.label, "memory.record"}},
                             Budget{1, 0, 0}};
-        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
-                                  caps({Cap{CapId{1}, kAliceSpace, Rights::Create, kAlice}}), kPlenty,
-                                  UserApproval{StepId{9}, kAlice});
+        auto auth =
+            gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
+                          caps({mint(kAlice, kAliceSpace, Rights::Create)}), kPlenty, UserApproval{StepId{9}, kAlice});
         REQUIRE(auth.has_value());
         REQUIRE(memory.record(*auth, c, "preference").has_value());
     }
 };
 
-const CapSet kAliceCaps =
-    caps({Cap{CapId{1}, kAliceSpace, Rights::Read, kAlice}, Cap{CapId{2}, kScope, Rights::Create, kAlice}});
+const CapSet kAliceCaps = caps({mint(kAlice, kAliceSpace, Rights::Read), mint(kAlice, kScope, Rights::Create)});
 
 }  // namespace
 
@@ -114,8 +122,7 @@ TEST_CASE("the step carries the record's real label, so a model inference needs 
 TEST_CASE("only the owner can promote: a record shared to Bob stays out of his reach for promotion") {
     Harness h;
     h.record(remembered(1, EpistemicStatus::UserAsserted, kTrusted));
-    const CapSet bob =
-        caps({Cap{CapId{3}, kBobSpace, Rights::Read, kBob}, Cap{CapId{4}, kScope, Rights::Create, kBob}});
+    const CapSet bob = caps({mint(kBob, kBobSpace, Rights::Read), mint(kBob, kScope, Rights::Create)});
     const PromotionRequest req{StepId{2}, kBobSpace, ClaimId{1}, kScope, ClaimId{50}};
     auto proposal = propose_promotion(h.memory, bob, req, JudgeId{3});
     REQUIRE_FALSE(proposal.has_value());
@@ -136,9 +143,9 @@ TEST_CASE("a record forgotten between approval and execution is not promoted") {
                           {Effect{Operation::Delete, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
                                   Reversibility::Irreversible, kTrusted, "memory.forget"}},
                           Budget{1, 0, 0}};
-    auto fauth = h.gov.authorize(Proposal<StepSpec>{forget, {}, {}, kTrusted, {}, JudgeId{1}},
-                                 caps({Cap{CapId{5}, kAliceSpace, Rights::Delete, kAlice}}), kPlenty,
-                                 UserApproval{StepId{3}, kAlice});
+    auto fauth =
+        h.gov.authorize(Proposal<StepSpec>{forget, {}, {}, kTrusted, {}, JudgeId{1}},
+                        caps({mint(kAlice, kAliceSpace, Rights::Delete)}), kPlenty, UserApproval{StepId{3}, kAlice});
     REQUIRE(fauth.has_value());
     REQUIRE(h.memory.forget(*fauth, ClaimId{1}).has_value());
 
