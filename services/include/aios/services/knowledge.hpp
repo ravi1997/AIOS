@@ -30,6 +30,8 @@ struct KnowledgeError {
         LogRejected,    ///< The Claim log refused the append; see `log`.
         NoEmbedder,     ///< Semantic query on a service built without an Embedder.
         Contradiction,  ///< A current Claim in the scope gives a single-valued predicate another value.
+        ScopeExists,    ///< create_scope named a scope that was already created or already holds Claims.
+        CapTableFull,   ///< create_scope found no room to mint the scope's root capability.
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -48,7 +50,11 @@ struct KnowledgeError {
 /// contract marks its argument as accepting only trusted data, so promoting a model inference
 /// (always tainted) needs user approval at the Governor.
 /// TODO(roadmap M2.4): promote should take a Memory claim id and fetch it through Memory.
-/// TODO(roadmap M2.2): the "scope" right (creating and delegating scopes) is not modelled yet.
+///
+/// Scopes are objects (M2.18): knowledge.create_scope, authorised under Create on a parent object,
+/// mints the creator's root capability on the new scope. Delegating a scope is ordinary
+/// attenuation of that root (Rights::Delegate is the "scope" right), so revoking the root
+/// revokes every delegation.
 class KnowledgeService {
 public:
     /// `governor` rechecks every write's authority at execution time (a capability revoked since
@@ -58,7 +64,8 @@ public:
     KnowledgeService(core::Governor& governor, const core::CapTable& caps, const Embedder& embedder)
         : governor_(&governor), caps_(&caps), index_(std::in_place, embedder) {}
 
-    /// Adds knowledge.query, knowledge.assert, knowledge.retract and knowledge.promote.
+    /// Adds knowledge.query, knowledge.assert, knowledge.retract, knowledge.promote and
+    /// knowledge.create_scope.
     /// Returns false if any of them is already registered.
     static bool register_contracts(core::ContractRegistry& registry);
 
@@ -66,6 +73,8 @@ public:
     [[nodiscard]] static std::string payload_for(ClaimId id);
     /// The payload of a knowledge.promote effect: binds the source and the one Claim it creates.
     [[nodiscard]] static std::string promote_payload(ClaimId source, ClaimId new_id);
+    /// The payload of a knowledge.create_scope effect: binds the one scope it creates.
+    [[nodiscard]] static std::string scope_payload(ObjectId scope);
 
     /// One Claim by id, for a caller holding Read on its scope. A Claim the caller may not read
     /// is reported exactly like one that does not exist.
@@ -121,6 +130,13 @@ public:
     std::expected<void, KnowledgeError> promote(const core::Authorized<core::StepSpec>& auth, const Claim& source,
                                                 ClaimId new_id, Instant now);
 
+    /// knowledge.create_scope: creates `scope` under the parent object the authorization targets
+    /// and mints, in `table` (which must be the table this service checks), a root capability on
+    /// it with every right, held by the principal at the root of the authorising capability.
+    /// A scope is created once; one that already holds Claims cannot be claimed this way.
+    std::expected<core::Cap, KnowledgeError> create_scope(const core::Authorized<core::StepSpec>& auth,
+                                                          core::CapTable& table, ObjectId scope);
+
 private:
     std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
     /// A believed Claim in `scope` that `claim` contradicts (see declare_single_valued).
@@ -135,6 +151,7 @@ private:
     ClaimLog log_;
     std::map<ClaimId, ObjectId> scope_of_;
     std::set<std::string, std::less<>> single_valued_;
+    std::map<ObjectId, ObjectId> parent_of_;  ///< Created scopes and the object each was created under.
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
     mutable std::optional<VectorIndex> index_;
     mutable bool index_stale_{false};

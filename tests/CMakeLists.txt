@@ -80,7 +80,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/msix_test.cpp
   ../kernel/tests/acpi_test.cpp
   ../kernel/tests/pci_test.cpp
-  ../kernel/tests/virtio_test.cpp)
+  ../kernel/tests/virtio_test.cpp
+  ../kernel/tests/smp_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
@@ -99,6 +100,7 @@ endif()
 aios_add_test(services_tests
   unit/claim_log_test.cpp
   unit/knowledge_test.cpp
+  unit/knowledge_scope_test.cpp
   unit/memory_test.cpp
   unit/memory_consolidation_test.cpp
   unit/promotion_test.cpp
