@@ -132,6 +132,8 @@ public:
     /// Marks an authorised Step as used. Returns false if it was already consumed, so one
     /// authorisation commits at most once whichever component holds it. Call it after
     /// revalidate() and before the first change; it may throw std::bad_alloc, changing nothing.
+    /// The seen-set grows by one AuditId per committed authorisation. It is not on the allocation-free
+    /// authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
     [[nodiscard]] bool consume(const Authorized<StepSpec>& authorized);
 
 private:
