@@ -1,6 +1,9 @@
 #include "aios/core/audit.hpp"
 
 #include <cstddef>
+#include <expected>
+#include <optional>
+#include <stdexcept>
 #include <type_traits>
 
 #include <doctest/doctest.h>
@@ -255,4 +258,43 @@ TEST_CASE("reads that discover exhaustion still pass, unaudited, with the zero i
     auto third = gov.authorize(read, caps, Budget{1'000'000, 0, 0});
     REQUIRE(third.has_value());
     CHECK(third->audit() == AuditId{0});
+}
+
+TEST_CASE("an append from inside a batch is rejected, so each batch stays atomic") {
+    LimitedSink sink{100};
+    AuditLog log{sink};
+    REQUIRE(log.append(draft(1)).has_value());
+
+    std::optional<std::expected<AuditId, AuditError>> nested;
+    const auto outer = log.append_each(2, [&](std::size_t i) {
+        if (i == 0) {
+            nested = log.append(draft(99));
+        }
+        return draft(10 + i);
+    });
+    REQUIRE(nested.has_value());
+    REQUIRE_FALSE(nested->has_value());
+    CHECK(nested->error() == AuditError::Busy);
+    REQUIRE(outer.has_value());
+    CHECK(log.entries().size() == 3);
+    CHECK(sink.written() == 3);  // nothing written twice
+    CHECK(log.entries()[1].step == StepId{10});
+    CHECK(log.verify());
+}
+
+TEST_CASE("a batch that throws after a nested append leaves the chain as it was") {
+    LimitedSink sink{100};
+    AuditLog log{sink};
+    REQUIRE(log.append(draft(1)).has_value());
+    const auto outer = log.append_each(2, [&](std::size_t i) -> AuditRecord {
+        if (i == 1) {
+            (void)log.append(draft(99));
+            throw std::runtime_error("make failed");
+        }
+        return draft(10);
+    });
+    CHECK_FALSE(outer.has_value());
+    CHECK(log.entries().size() == 1);
+    CHECK(sink.written() == 1);
+    CHECK(log.verify());
 }

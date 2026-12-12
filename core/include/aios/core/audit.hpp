@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -29,6 +30,8 @@ enum class DenialReason : std::uint8_t {
     OverBudget,
     NeedsApproval,
     AuditUnavailable,
+    MalformedPlan,  ///< A Plan that is not a DAG of distinct Steps.
+    MixedHolders,   ///< Delegated capabilities held by different domains (one actor per request).
 };
 
 /// One fixed-schema audit record (design doc, "Audit record format").
@@ -73,7 +76,10 @@ public:
     [[nodiscard]] virtual bool write(std::span<const AuditRecord> records) noexcept = 0;
 };
 
-enum class AuditError : std::uint8_t { Exhausted };
+enum class AuditError : std::uint8_t {
+    Exhausted,
+    Busy,  ///< An append from inside another batch (a record maker or a sink); rejected, log unchanged.
+};
 
 /// Append-only, SHA-256 hash-chained log of AuditRecords.
 ///
@@ -104,6 +110,37 @@ public:
     /// Returns the id of the last record.
     std::expected<AuditId, AuditError> append_batch(std::vector<AuditRecord> drafts);
 
+    /// Seals and appends `n` records, the i-th made by `make(i)`, as one atomic batch. Records
+    /// are built in place, so with room reserved this touches no heap.
+    template <class Make>
+    std::expected<AuditId, AuditError> append_each(std::size_t n, const Make& make) {
+        if (busy_) {
+            return std::unexpected(AuditError::Busy);
+        }
+        if (exhausted_ || n == 0) {
+            return std::unexpected(AuditError::Exhausted);
+        }
+        // No append may interleave with this batch, from `make` or from the sink, so the batch
+        // reaches the sink once, whole, and a rollback removes only its own records.
+        const BusyScope scope{busy_};
+        const std::size_t first = entries_.size();
+        try {
+            for (std::size_t i = 0; i < n; ++i) {
+                seal(make(i));
+            }
+        } catch (...) {
+            entries_.resize(first);
+            exhausted_ = true;
+            return std::unexpected(AuditError::Exhausted);
+        }
+        return commit(first);
+    }
+
+    /// Preallocates room for `records` in total, so appends up to that many never allocate.
+    /// Reserving only adds room; nothing already logged changes.
+    /// TODO(roadmap M1.5d): a bounded in-memory window over a sink that keeps the whole chain.
+    void reserve(std::size_t records) { entries_.reserve(records); }
+
     void set_clock(Clock clock) { clock_ = std::move(clock); }
 
     [[nodiscard]] bool exhausted() const noexcept { return exhausted_; }
@@ -116,10 +153,29 @@ public:
     [[nodiscard]] static bool verify(std::span<const AuditRecord> records);
 
 private:
+    class BusyScope {
+    public:
+        explicit BusyScope(bool& flag) noexcept : flag_(&flag) { *flag_ = true; }
+        BusyScope(const BusyScope&) = delete;
+        BusyScope& operator=(const BusyScope&) = delete;
+        BusyScope(BusyScope&&) = delete;
+        BusyScope& operator=(BusyScope&&) = delete;
+        ~BusyScope() { *flag_ = false; }
+
+    private:
+        bool* flag_;
+    };
+
+    /// Fills in seq, at, prev and self, and appends `draft` to the in-memory chain.
+    void seal(AuditRecord draft);
+    /// Writes entries from `first` on to the sink; on failure drops them and fails closed.
+    std::expected<AuditId, AuditError> commit(std::size_t first);
+
     AuditSink* sink_{nullptr};
     Clock clock_;
     std::vector<AuditRecord> entries_;
     bool exhausted_{false};
+    bool busy_{false};
 };
 
 }  // namespace aios::core

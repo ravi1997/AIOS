@@ -33,8 +33,10 @@ public:
     std::optional<Cap> mint_root(PrincipalId root, ObjectId target, Rights rights) noexcept;
 
     /// A child of `parent` with a subset of its rights. The parent must be live and carry
-    /// Rights::Delegate. The child keeps the parent's root principal.
-    std::optional<Cap> derive(const Cap& parent, Rights subset) noexcept;
+    /// Rights::Delegate. The child keeps the parent's root principal; it is held by `holder`
+    /// (for example an agent's domain), or by the parent's holder when none is given.
+    std::optional<Cap> derive(const Cap& parent, Rights subset,
+                              std::optional<PrincipalId> holder = std::nullopt) noexcept;
 
     /// Revokes `id` and, through the parent links, every capability derived from it.
     void revoke(CapId id) noexcept;
@@ -44,6 +46,10 @@ public:
 
     /// The principal at the root of `cap`'s delegation chain, if `cap` is live.
     [[nodiscard]] std::optional<PrincipalId> root_of(const Cap& cap) const noexcept;
+
+    /// Who holds `cap`, by this table's own record, when `cap` was issued here exactly as given
+    /// (revoked or not). Nullopt for a counterfeit, so a forged holder is never trusted.
+    [[nodiscard]] std::optional<PrincipalId> holder_of(const Cap& cap) const noexcept;
 
     [[nodiscard]] std::size_t size() const noexcept { return size_; }
 

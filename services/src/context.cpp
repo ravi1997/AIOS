@@ -1,0 +1,121 @@
+#include "aios/services/context.hpp"
+
+#include <algorithm>
+#include <tuple>
+#include <utility>
+
+namespace aios::services {
+
+namespace {
+
+core::ServiceContract contract(const char* id, core::EffectClass effect, core::Rights required) {
+    core::ServiceContract c;
+    c.id = id;
+    c.version = core::SemVer{0, 1, 0};
+    c.args = {core::ArgSpec{"query", false, core::kUntrusted}};
+    c.effect = effect;
+    c.floor = core::Reversibility::Pure;
+    c.required = required;
+    c.cost_bound = core::Budget{1, 0, 0};
+    return c;
+}
+
+constexpr std::uint64_t kClaimOverheadBytes = 32;  // ids, times, status, label
+constexpr std::uint64_t kBytesPerToken = 4;
+
+}  // namespace
+
+bool ContextService::register_contracts(core::ContractRegistry& registry) {
+    if (registry.find("context.assemble") != nullptr || registry.find("context.release") != nullptr) {
+        return false;
+    }
+    registry.add(contract("context.assemble", core::EffectClass::ReadLocal, core::Rights::Read));
+    registry.add(contract("context.release", core::EffectClass::ControlLocal, core::Rights::None));
+    return true;
+}
+
+ContextCost ContextService::cost(const Claim& claim) {
+    const std::uint64_t text = claim.predicate.size() + claim.object.size();
+    return ContextCost{kClaimOverheadBytes + text, 1 + ((text + kBytesPerToken - 1) / kBytesPerToken)};
+}
+
+std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
+                                                             const ContextQuery& query) {
+    std::vector<Claim> pool;
+    for (const ObjectId scope : query.knowledge_scopes) {
+        auto got = knowledge_->query(caps, scope, query.pattern, AsOf{.valid_at = query.now, .known_at = query.now});
+        if (!got) {
+            return std::unexpected(ContextError::MissingCapability);
+        }
+        std::ranges::move(*got, std::back_inserter(pool));
+    }
+    for (const ObjectId space : query.memory_spaces) {
+        auto got = memory_->recall(caps, space, query.pattern, query.now);
+        if (!got) {
+            return std::unexpected(got.error().code == MemoryError::Code::UnknownSpace
+                                       ? ContextError::UnknownSource
+                                       : ContextError::MissingCapability);
+        }
+        std::ranges::move(*got, std::back_inserter(pool));
+    }
+
+    struct Ranked {
+        bool relevant;
+        float similarity;
+        Claim claim;
+    };
+    std::vector<Ranked> ranked;
+    ranked.reserve(pool.size());
+    const bool semantic = embedder_ != nullptr && query.semantic_text.has_value();
+    const Embedding q = semantic ? embedder_->embed(*query.semantic_text) : Embedding{};
+    for (Claim& c : pool) {
+        const bool relevant = std::ranges::contains(query.relevant_predicates, c.predicate);
+        const float sim = semantic ? cosine(q, embedder_->embed(claim_text(c))) : 0.0F;
+        ranked.push_back(Ranked{relevant, sim, std::move(c)});
+    }
+    std::ranges::sort(ranked, [](const Ranked& a, const Ranked& b) {
+        // Relevant first, then most similar, then newest, then lowest id: a total, deterministic order.
+        return std::tuple{!a.relevant, b.similarity, b.claim.recorded_at, a.claim.id} <
+               std::tuple{!b.relevant, a.similarity, a.claim.recorded_at, b.claim.id};
+    });
+
+    std::vector<Claim> chosen;
+    ContextCost used;
+    for (Ranked& r : ranked) {
+        Claim& c = r.claim;
+        const ContextCost k = cost(c);
+        if (used.bytes + k.bytes <= query.budget.memory_bytes && used.tokens + k.tokens <= query.budget.tokens) {
+            used.bytes += k.bytes;
+            used.tokens += k.tokens;
+            chosen.push_back(std::move(c));
+        }
+    }
+
+    ContextCost& total = charged_[goal];
+    total.bytes += used.bytes;
+    total.tokens += used.tokens;
+
+    const ViewId id{next_view_++};
+    views_.emplace(id, Entry{step, core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens}}});
+    return id;
+}
+
+const core::ContextView* ContextService::view(ViewId id) const {
+    const auto it = views_.find(id);
+    return it == views_.end() ? nullptr : &it->second.view;
+}
+
+bool ContextService::release(ViewId id) {
+    return views_.erase(id) == 1;
+}
+
+void ContextService::end_step(core::StepId step) {
+    std::erase_if(views_, [&](const auto& entry) { return entry.second.step == step; });
+}
+
+ContextCost ContextService::charged(GoalId goal) const {
+    const auto it = charged_.find(goal);
+    return it == charged_.end() ? ContextCost{} : it->second;
+}
+
+}  // namespace aios::services
