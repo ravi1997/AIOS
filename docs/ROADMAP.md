@@ -109,12 +109,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
 - [x] M5.12a Arena allocator: aligned bump allocation from a caller buffer, marks, high-water mark, arena tensor views
-- [ ] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
+- [x] M5.12b Reference kernels write into arena views: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [x] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
 - [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
 - [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
-- [ ] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
+- [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [ ] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
 - [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
 
@@ -147,7 +147,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M8.1b An agent runs its Goal through the Governor with only its own capabilities and is retired when the Goal completes
 - [x] M8.1c Audit records name the agent domain as actor (each capability records its holder; the Governor's actor is that holder)
 - [x] M8.1d The Governor refuses a delegated CapSet whose capabilities have different holders
-- [ ] M8.2 AI scheduler as a budget broker handing out scheduling-context capabilities by Goal priority
+- [x] M8.2a Budget broker: a fixed resource pool granted to Goals by priority, then submission order, deterministically; Goals return what they do not use
+- [ ] M8.2b Broker grants become scheduling-context capabilities (minted in the CapTable, revoked on release); waiting Goals age so low priority cannot starve
+- [ ] M8.2c The AI scheduler proposes Goal priorities as a Proposal; the broker only applies priorities the Governor authorised
 - [ ] M8.3 (v0.1) One system agent running end to end in the simulator, then on the kernel
 
 ## M9. Human interaction
