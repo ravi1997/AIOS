@@ -1,6 +1,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/kernel/acpi/acpi.hpp"
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
@@ -150,8 +151,13 @@ bool run_preemption_domains() noexcept {
     constexpr std::uint64_t kRunTicks = 50;
     (void)aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
     (void)t.remove(cap::kBootRootSpace, *console);
+    if (!aios::kernel::arch::kernel_entry_state_ok()) {
+        aios::kernel::serial::write("AIOS kernel: ring 3 changed the kernel's FS base or RFLAGS.AC\n");
+        return false;
+    }
     const auto talked = aios::kernel::exit_of(5);
-    return !talked.faulted && talked.status == 0;
+    const bool spinner_kept_its_state = aios::kernel::exit_of(4).faulted;  // stopped, not exited 1
+    return spinner_kept_its_state && !talked.faulted && talked.status == 0;
 }
 
 // Domain 6 spins on a budget as long as its period, so it never runs out and only the timer can
@@ -242,6 +248,44 @@ void run_selftests(const char* cmdline) noexcept {
     }
 }
 
+/// Reads ACPI tables straight from the HHDM, refusing ranges outside firmware memory it covers.
+struct FirmwareEnv {
+    [[nodiscard]] const std::byte* map(std::uint64_t phys, std::uint64_t size) const noexcept {
+        return aios::kernel::mm::firmware_bytes(phys, size);
+    }
+};
+
+/// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
+bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
+    namespace acpi = aios::kernel::acpi;
+    namespace serial = aios::kernel::serial;
+    if (info.rsdp_phys == 0) {
+        serial::write("AIOS kernel: no ACPI tables\n");
+        return true;
+    }
+    auto tables = acpi::Tables<FirmwareEnv>::open(FirmwareEnv{}, info.rsdp_phys);
+    auto madt = tables ? tables->madt() : std::expected<acpi::Madt, acpi::AcpiError>(std::unexpected(tables.error()));
+    if (!madt) {
+        serial::write("AIOS kernel: ACPI tables unreadable, error ");
+        serial::write_dec(static_cast<std::uint64_t>(madt.error()));
+        serial::write("\n");
+        return false;
+    }
+    serial::write("AIOS kernel: ACPI MADT: ");
+    serial::write_dec(madt->cpu_count);
+    serial::write(" CPUs, ");
+    serial::write_dec(madt->io_apic_count);
+    serial::write(" I/O APICs");
+    if (madt->io_apic_count > 0) {
+        serial::write(", first at ");
+        serial::write_hex(madt->io_apics[0].address);
+    }
+    serial::write(", local APIC at ");
+    serial::write_hex(madt->lapic_address);
+    serial::write("\n");
+    return true;
+}
+
 std::uint64_t usable_bytes(const aios::kernel::limine::BootInfo& info) noexcept {
     std::uint64_t total = 0;
     for (std::uint64_t i = 0; i < info.memmap_count; ++i) {
@@ -309,6 +353,10 @@ extern "C" [[noreturn]] void kmain() {
     serial::write(", ");
     serial::write_dec(memory->free_frames * mm::kPageSize / 1024);
     serial::write(" KiB free\n");
+    if (!report_acpi(info)) {
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
     if (!frame_selftest()) {
         serial::write("AIOS kernel: frame allocator self-check failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
