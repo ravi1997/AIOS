@@ -6,6 +6,7 @@
 #include "aios/kernel/boot/limine.hpp"
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/qemu.hpp"
+#include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
 
 namespace {
@@ -23,6 +24,9 @@ void run_selftests(const char* cmdline) noexcept {
     }
     if (has_flag(cmdline, "selftest-ud2")) {
         asm volatile("ud2");
+    }
+    if (has_flag(cmdline, "selftest-uncaught")) {
+        aios::kernel::rt::throw_uncaught();
     }
     if (has_flag(cmdline, "selftest-pf")) {
         constexpr std::uint64_t kUnmapped = 0x10;  // the lower half is not mapped
@@ -75,6 +79,14 @@ extern "C" [[noreturn]] void kmain() {
     aios::kernel::arch::load_gdt();
     aios::kernel::arch::load_idt();
     serial::write("AIOS kernel: descriptor tables loaded\n");
+
+    aios::kernel::rt::init();
+    if (!aios::kernel::rt::cxx_selftest()) {
+        serial::write("AIOS kernel: C++ runtime selftest failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: C++ runtime ok (throw, catch, RTTI)\n");
     run_selftests(info.cmdline);
 
     serial::write("AIOS kernel: ready\n");
