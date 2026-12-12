@@ -82,7 +82,14 @@ public:
 
     [[nodiscard]] const TransformerConfig& config() const noexcept { return config_; }
 
+    /// Every parameter tensor in the fixed file order (model_file.hpp): token and position embeddings,
+    /// then per layer attn_gain, wq, wk, wv, wo, mlp_gain, w1, w2, then final_gain and w_out.
+    [[nodiscard]] std::vector<const Tensor*> parameters() const;
+
 private:
+    friend class ModelFileAccess;
+    [[nodiscard]] std::vector<Tensor*> mutable_parameters();
+
     TransformerConfig config_;
     Tensor tok_emb_{Shape{}};  ///< [vocab, d_model]
     Tensor pos_emb_{Shape{}};  ///< [max_seq, d_model]

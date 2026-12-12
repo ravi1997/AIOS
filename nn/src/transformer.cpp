@@ -127,6 +127,24 @@ KvCache::KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model)
     }
 }
 
+std::vector<const Tensor*> TinyTransformer::parameters() const {
+    std::vector<const Tensor*> out{&tok_emb_, &pos_emb_};
+    for (const TransformerLayer& l : layers_) {
+        out.insert(out.end(), {&l.attn_gain, &l.wq, &l.wk, &l.wv, &l.wo, &l.mlp_gain, &l.w1, &l.w2});
+    }
+    out.insert(out.end(), {&final_gain_, &w_out_});
+    return out;
+}
+
+std::vector<Tensor*> TinyTransformer::mutable_parameters() {
+    std::vector<Tensor*> out{&tok_emb_, &pos_emb_};
+    for (TransformerLayer& l : layers_) {
+        out.insert(out.end(), {&l.attn_gain, &l.wq, &l.wk, &l.wv, &l.wo, &l.mlp_gain, &l.w1, &l.w2});
+    }
+    out.insert(out.end(), {&final_gain_, &w_out_});
+    return out;
+}
+
 KvCache TinyTransformer::make_cache() const {
     return {config_.n_layers, config_.max_seq, config_.d_model};
 }

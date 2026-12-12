@@ -107,7 +107,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
 - [x] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [x] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
-- [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
+- [x] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
 
 ## M6. Deterministic microkernel and HAL
 
