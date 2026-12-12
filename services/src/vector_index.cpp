@@ -64,6 +64,12 @@ core::Digest HashingEmbedder::model_hash() const {
     return core::Sha256::hash("aios.hashing-embedder.v1/dim=" + std::to_string(dim_));
 }
 
+float cosine(const Embedding& a, const Embedding& b) {
+    const float na = norm(a);
+    const float nb = norm(b);
+    return (na == 0.0F || nb == 0.0F) ? 0.0F : dot(a, b) / (na * nb);
+}
+
 std::string claim_text(const Claim& claim) {
     return claim.predicate + " " + claim.object;
 }

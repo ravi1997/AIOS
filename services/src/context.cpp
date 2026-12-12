@@ -59,15 +59,30 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
         std::ranges::move(*got, std::back_inserter(pool));
     }
 
-    auto relevant = [&](const Claim& c) { return std::ranges::contains(query.relevant_predicates, c.predicate); };
-    std::ranges::sort(pool, [&](const Claim& a, const Claim& b) {
-        // Relevant first, then newest, then lowest id: a total, deterministic order.
-        return std::tuple{!relevant(a), b.recorded_at, a.id} < std::tuple{!relevant(b), a.recorded_at, b.id};
+    struct Ranked {
+        bool relevant;
+        float similarity;
+        Claim claim;
+    };
+    std::vector<Ranked> ranked;
+    ranked.reserve(pool.size());
+    const bool semantic = embedder_ != nullptr && query.semantic_text.has_value();
+    const Embedding q = semantic ? embedder_->embed(*query.semantic_text) : Embedding{};
+    for (Claim& c : pool) {
+        const bool relevant = std::ranges::contains(query.relevant_predicates, c.predicate);
+        const float sim = semantic ? cosine(q, embedder_->embed(claim_text(c))) : 0.0F;
+        ranked.push_back(Ranked{relevant, sim, std::move(c)});
+    }
+    std::ranges::sort(ranked, [](const Ranked& a, const Ranked& b) {
+        // Relevant first, then most similar, then newest, then lowest id: a total, deterministic order.
+        return std::tuple{!a.relevant, b.similarity, b.claim.recorded_at, a.claim.id} <
+               std::tuple{!b.relevant, a.similarity, a.claim.recorded_at, b.claim.id};
     });
 
     std::vector<Claim> chosen;
     ContextCost used;
-    for (Claim& c : pool) {
+    for (Ranked& r : ranked) {
+        Claim& c = r.claim;
         const ContextCost k = cost(c);
         if (used.bytes + k.bytes <= query.budget.memory_bytes && used.tokens + k.tokens <= query.budget.tokens) {
             used.bytes += k.bytes;
