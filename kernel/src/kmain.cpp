@@ -5,6 +5,7 @@
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/boot/limine.hpp"
+#include "aios/kernel/cap/kernel_caps.hpp"
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/qemu.hpp"
@@ -151,6 +152,17 @@ extern "C" [[noreturn]] void kmain() {
     }
     aios::kernel::arch::disable_interrupts();
     serial::write("AIOS kernel: 10 timer ticks observed\n");
+
+    if (!aios::kernel::cap::selftest()) {
+        serial::write("AIOS kernel: capability tables self-check failed\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    serial::write("AIOS kernel: capability tables ok (");
+    serial::write_dec(aios::kernel::cap::kMaxCaps);
+    serial::write(" slots, ");
+    serial::write_dec(aios::kernel::cap::kMaxSpaces);
+    serial::write(" spaces)\n");
     run_selftests(info.cmdline);
 
     serial::write("AIOS kernel: ready\n");

@@ -6,7 +6,7 @@
 add_executable(aios-kernel
   src/kmain.cpp src/limine_requests.cpp src/qemu.cpp src/serial.cpp src/traps.cpp
   src/arch/x86_64/gdt.cpp src/arch/x86_64/idt.cpp src/arch/x86_64/isr_stubs.cpp src/arch/x86_64/lapic.cpp
-  src/mm/kernel_memory.cpp
+  src/cap/kernel_caps.cpp src/mm/kernel_memory.cpp
   src/rt/cxxrt.cpp src/rt/heap.cpp src/rt/libc.cpp src/rt/selftest.cpp)
 target_include_directories(aios-kernel PRIVATE include)
 # -fno-tree-loop-distribute-patterns stops GCC turning rt/libc.cpp's memcpy loop into a memcpy call.
