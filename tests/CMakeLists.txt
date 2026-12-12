@@ -102,6 +102,7 @@ aios_add_test(services_tests
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
   unit/memory_test.cpp
+  unit/memory_consolidation_test.cpp
   unit/promotion_test.cpp
   unit/context_test.cpp
   unit/vector_index_test.cpp
