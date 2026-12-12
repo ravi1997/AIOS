@@ -87,7 +87,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/acpi_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp
-  ../kernel/tests/smp_test.cpp)
+  ../kernel/tests/smp_test.cpp
+  ../kernel/tests/spinlock_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
@@ -108,6 +109,7 @@ aios_add_test(services_tests
   unit/knowledge_test.cpp
   unit/knowledge_scope_test.cpp
   unit/memory_test.cpp
+  unit/memory_consolidation_test.cpp
   unit/promotion_test.cpp
   unit/context_test.cpp
   unit/vector_index_test.cpp
