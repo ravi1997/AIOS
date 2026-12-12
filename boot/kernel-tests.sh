@@ -25,6 +25,8 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: capability tables ok (4096 slots, 64 spaces)" \
   "AIOS kernel: domain 1 syscall denied: invalid capability" "AIOS user: hello from domain 1" \
   "AIOS kernel: domain 1 syscall denied: bad user pointer" "AIOS kernel: domain 1 exited with code 0" \
+  "AIOS user: client got 40 + 2 = 42 over IPC" "AIOS kernel: domain 3 syscall denied: missing Receive right" \
+  "AIOS kernel: domain 2 exited with code 0" "AIOS kernel: domain 3 exited with code 0" \
   "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \

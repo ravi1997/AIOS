@@ -22,6 +22,13 @@ void init_usermode() noexcept;
 std::uint64_t enter_user(KernelContext& ctx, std::uint64_t entry, std::uint64_t stack, std::uint64_t arg0,
                          std::uint64_t arg1) noexcept;
 
+/// Saves callee-saved registers and the stack pointer into `save`, then resumes `load`. A context
+/// for a new thread is a stack whose top holds six zero registers and then the address to start at.
+void switch_context(KernelContext& save, const KernelContext& load) noexcept;
+
+/// The stack SYSCALL switches to: the current thread's kernel stack.
+void set_syscall_stack(std::uint64_t top) noexcept;
+
 /// Abandons the current (syscall or interrupt) stack and returns `status` from enter_user.
 [[noreturn]] void resume_kernel(const KernelContext& ctx, std::uint64_t status) noexcept;
 
