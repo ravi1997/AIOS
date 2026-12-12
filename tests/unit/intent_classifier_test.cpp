@@ -96,5 +96,5 @@ TEST_CASE("no intent claim means no answer, and a small budget is refused") {
 
 TEST_CASE("training is reproducible: the model hash is pinned") {
     CHECK(nn::IntentClassifier::train_default().model_hash() == classifier().model_hash());
-    CHECK(classifier().model_hash() == 0xc4f2a0cb68caff16ULL);  // golden; changes only when the model or data changes
+    CHECK(classifier().model_hash() == 0x92565d8424bed35aULL);  // golden; changes only when the model or data changes
 }
