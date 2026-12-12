@@ -71,7 +71,7 @@ struct Harness {
     Authorized<StepSpec> auth(const char* contract, Operation op, ObjectId space, PrincipalId who,
                               const std::string& payload, Rights r) {
         const Effect e{op, space, payload, Reversibility::Reversible, kTrusted, contract};
-        StepSpec spec{StepId{1}, std::string(contract), {e}, Budget{1, 0, 0}};
+        StepSpec spec{StepId{1}, contract, {e}, Budget{1, 0, 0}};
         auto a = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held(space, who, r), kPlenty,
                                UserApproval{StepId{1}, who});
         REQUIRE(a.has_value());
