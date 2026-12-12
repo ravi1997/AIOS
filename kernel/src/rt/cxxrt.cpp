@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <exception>
 
+#include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
@@ -86,7 +87,10 @@ namespace {
 
 constexpr std::size_t kTlsArena = 4096;
 constexpr std::size_t kTlsArenaAlign = 64;
-alignas(kTlsArenaAlign) std::byte g_tls[kTlsArena];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
+// One static TLS block per CPU, so thread_local kernel state (the C++ runtime's exception globals
+// among it) is never shared between processors.
+alignas(kTlsArenaAlign)
+    std::byte g_tls[arch::kMaxCpus][kTlsArena];  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
 void enable_sse() noexcept {
     std::uint64_t cr0 = 0;
@@ -116,19 +120,19 @@ void write_msr(std::uint32_t msr, std::uint64_t value) noexcept {
     }
 }
 
-void init_tls() noexcept {
+void init_tls(std::uint32_t cpu) noexcept {
     const auto align = reinterpret_cast<std::uintptr_t>(__tls_align);
     const auto tdata = static_cast<std::size_t>(__tdata_end - __tdata_start);
     const auto memsz = static_cast<std::size_t>(__tbss_end - __tdata_start);
     const std::size_t block = (memsz + align - 1) & ~(align - 1);
-    if (align > kTlsArenaAlign || block + sizeof(std::uint64_t) > kTlsArena) {
+    if (cpu >= arch::kMaxCpus || align > kTlsArenaAlign || block + sizeof(std::uint64_t) > kTlsArena) {
         fatal("AIOS kernel: static TLS does not fit the boot arena\n");
     }
     for (std::size_t i = 0; i < block; ++i) {
-        g_tls[i] = i < tdata ? __tdata_start[i] : std::byte{0};
+        g_tls[cpu][i] = i < tdata ? __tdata_start[i] : std::byte{0};
     }
-    const auto thread_pointer = reinterpret_cast<std::uint64_t>(&g_tls[block]);
-    *reinterpret_cast<std::uint64_t*>(&g_tls[block]) = thread_pointer;  // [FS:0] = FS
+    const auto thread_pointer = reinterpret_cast<std::uint64_t>(&g_tls[cpu][block]);
+    *reinterpret_cast<std::uint64_t*>(&g_tls[cpu][block]) = thread_pointer;  // [FS:0] = FS
     constexpr std::uint32_t kFsBase = 0xC0000100;
     write_msr(kFsBase, thread_pointer);
     aios::kernel::arch::set_kernel_fs_base(thread_pointer);
@@ -142,11 +146,15 @@ void init_tls() noexcept {
 
 void init() noexcept {
     enable_sse();
-    init_tls();
+    init_tls(0);
     for (const InitFn* fn = __init_array_start; fn != __init_array_end; ++fn) {
         (*fn)();
     }
     std::set_terminate(on_terminate);
+}
+
+void init_cpu(std::uint32_t cpu) noexcept {
+    init_tls(cpu);
 }
 
 }  // namespace aios::kernel::rt
