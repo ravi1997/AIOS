@@ -35,8 +35,8 @@ enum class FindError : std::uint8_t { MissingCapability, NoEmbedder };
 /// TODO(roadmap M3.3): Claims about new objects come from observing their content (events).
 class ObjectFinder {
 public:
-    /// Claims looked at per requested object, so several Claims about one object still leave
-    /// room for others.
+    /// Initial Claims looked at per requested object; the window doubles until `k` objects are
+    /// found or the scope's matching Claims are exhausted.
     static constexpr std::size_t kClaimsPerObject = 4;
 
     ObjectFinder(const services::KnowledgeService& knowledge, const ObjectStore& store, const core::CapTable& table)

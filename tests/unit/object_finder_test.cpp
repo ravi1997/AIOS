@@ -153,3 +153,15 @@ TEST_CASE("as-of: a retracted description finds the object only as known before 
     CHECK(objects(*h.finder.find(r, kScope, "kernel panic", 3, AsOf{.valid_at = 2, .known_at = 4})) ==
           std::vector<std::uint64_t>{1});
 }
+
+TEST_CASE("hidden or duplicate Claims never crowd out an eligible object") {
+    Harness h;
+    h.store.put(ObjectId{1}, "visible");
+    for (std::uint64_t hidden = 10; hidden < 20; ++hidden) {  // more than any fixed fan-out
+        h.describe(ObjectId{hidden}, "budget spreadsheet copy", hidden);
+    }
+    h.describe(ObjectId{1}, "budget notes", 30);
+    auto hits = h.finder.find(reader({ObjectId{1}}), kScope, "budget spreadsheet copy", 1, AsOf{50, 50});
+    REQUIRE(hits.has_value());
+    CHECK(objects(*hits) == std::vector<std::uint64_t>{1});
+}
