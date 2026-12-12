@@ -2,9 +2,12 @@
 // destroyed when the Goal completes.
 
 #include <array>
+#include <ranges>
+#include <vector>
 
 #include <doctest/doctest.h>
 
+#include "../support/assembled.hpp"
 #include "aios/core/audit.hpp"
 #include "aios/core/cap_table.hpp"
 #include "aios/core/goal.hpp"
@@ -57,7 +60,7 @@ struct World {
         c.object = "archive";
         c.status = core::EpistemicStatus::UserAsserted;
         c.owner = kUser;
-        return core::ContextView({c}, {});
+        return test::assembled({c});
     }
 };
 }  // namespace
@@ -182,4 +185,19 @@ TEST_CASE("a counterfeit holder is never written into the audit") {
         CHECK(r.actor == *agent);  // the declared domain, never the forged holder
         CHECK(r.actor != kUser);
     }
+}
+
+TEST_CASE("run_goal refuses a view that did not come from context.assemble") {
+    World w;
+    core::Goal goal{core::GoalId{1}, kUser};
+    planning::RulePlanner planner{core::JudgeId{1}, goal.id(), w.rules};
+    planning::AskUserJudge asker{core::JudgeId{2}};
+    const core::ContextView forged(World::intent(1).claims() | std::ranges::to<std::vector>(), {});
+    REQUIRE_FALSE(forged.assembled());
+    const auto result = sim::run_goal(goal, planner, asker, forged, w.governor, w.executor, w.user_caps, kBudget);
+    CHECK(result.outcome == sim::Outcome::AskedUser);
+    CHECK(result.steps_committed == 0);
+    CHECK(goal.state() == core::GoalState::Received);  // never planned
+    CHECK(w.store.get(ObjectId{1}) == "doc");
+    CHECK(w.log.entries().empty());  // the Governor was never asked
 }

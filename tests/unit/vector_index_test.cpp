@@ -1,6 +1,8 @@
 #include "aios/services/vector_index.hpp"
 
+#include <limits>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -92,4 +94,45 @@ TEST_CASE("an empty query or index returns nothing") {
     index.add(claim(1, "p", "word"));
     CHECK(index.search("", 5).empty());
     CHECK(index.search("word", 0).empty());
+}
+
+// M2.10c: scores stay valid at any finite magnitude (a NaN would break the sort's ordering).
+TEST_CASE("cosine is safe at extreme magnitudes and never NaN") {
+    CHECK(static_cast<double>(cosine({1e20F}, {1e20F})) == doctest::Approx(1.0));
+    CHECK(static_cast<double>(cosine({1e-30F}, {1e-30F})) == doctest::Approx(1.0));
+    CHECK(static_cast<double>(cosine({3e38F, 3e38F}, {3e38F, -3e38F})) == doctest::Approx(0.0));
+    CHECK(static_cast<double>(cosine({1e-45F}, {-1e-45F})) == doctest::Approx(-1.0));
+    const float nan = std::numeric_limits<float>::quiet_NaN();
+    CHECK(cosine({nan}, {1.0F}) == 0.0F);
+    CHECK(cosine({std::numeric_limits<float>::infinity()}, {1.0F}) == 0.0F);
+}
+
+namespace {
+/// Embeds "big" and "tiny" as extreme vectors in the same direction.
+struct ExtremeEmbedder final : Embedder {
+    [[nodiscard]] std::size_t dim() const noexcept override { return 2; }
+    [[nodiscard]] Embedding embed(std::string_view text) const override {
+        if (text.find("big") != std::string_view::npos) {
+            return {1e20F, 1e20F};
+        }
+        if (text.find("tiny") != std::string_view::npos) {
+            return {1e-30F, 1e-30F};
+        }
+        return {1.0F, 0.0F};
+    }
+    [[nodiscard]] Digest model_hash() const override { return Sha256::hash("extreme"); }
+};
+}  // namespace
+
+TEST_CASE("the index scores extreme vectors like any others") {
+    const ExtremeEmbedder embedder;
+    VectorIndex index{embedder};
+    index.add(claim(1, "is", "big"));
+    index.add(claim(2, "is", "tiny"));
+    index.add(claim(3, "is", "other"));
+    const auto hits = index.search("big", 3);
+    REQUIRE(hits.size() == 3);
+    CHECK(static_cast<double>(hits[0].score) == doctest::Approx(1.0));
+    CHECK(static_cast<double>(hits[1].score) == doctest::Approx(1.0));
+    CHECK(ids(hits) == std::vector<std::uint64_t>{1, 2, 3});
 }
