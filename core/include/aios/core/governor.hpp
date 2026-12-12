@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/effect.hpp"
+#include "aios/core/plan.hpp"
 #include "aios/core/proposal.hpp"
 #include "aios/core/service_contract.hpp"
 
@@ -63,6 +65,8 @@ struct Policy {
 struct UserApproval {
     StepId step;
     PrincipalId user;
+    /// Set to approve a whole Plan for this Goal instead of one Step.
+    std::optional<GoalId> goal{};  // NOLINT(readability-redundant-member-init): keeps {step, user} warning-free
 };
 
 struct Denial {
@@ -90,12 +94,27 @@ public:
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
 
+    /// Static check of a whole Plan before any Step runs: the same rules over every effect it
+    /// could perform, with the sum of its Steps' budgets. A malformed Plan (cycle, unknown
+    /// Step index, duplicate Step id) is denied. Each Step is still authorised on its own
+    /// when it runs, so a plan-level authorisation is necessary, never sufficient.
+    [[nodiscard]] std::expected<Authorized<Plan>, Denial> authorize(
+        const Proposal<Plan>& proposal, const CapSet& delegated, const Budget& available,
+        std::optional<UserApproval> approval = std::nullopt);
+
     /// Rechecks rule 1 just before an authorised Step commits: every effect must still be
     /// covered by a live capability, so revoking one after authorisation stops the commit.
     /// A failed recheck is a decision, audited as Aborted. Returns true when the Step may commit.
     [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
 
 private:
+    /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step). `owners[i]`, when
+    /// given, is the Step that effect i belongs to. `approver` is the user whose approval matched this decision. A
+    /// `forced` denial skips the rules but is still audited.
+    std::expected<AuditId, Denial> decide(GoalId goal, const StepSpec& step, std::span<const StepId> owners,
+                                          const Label& evidence, JudgeId judge, const CapSet& delegated,
+                                          const Budget& available, std::optional<PrincipalId> approver,
+                                          std::optional<Denial> forced);
     [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
 
     Policy policy_;
