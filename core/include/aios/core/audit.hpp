@@ -75,7 +75,10 @@ public:
     [[nodiscard]] virtual bool write(std::span<const AuditRecord> records) noexcept = 0;
 };
 
-enum class AuditError : std::uint8_t { Exhausted };
+enum class AuditError : std::uint8_t {
+    Exhausted,
+    Busy,  ///< An append from inside another batch (a record maker or a sink); rejected, log unchanged.
+};
 
 /// Append-only, SHA-256 hash-chained log of AuditRecords.
 ///
@@ -110,9 +113,15 @@ public:
     /// are built in place, so with room reserved this touches no heap.
     template <class Make>
     std::expected<AuditId, AuditError> append_each(std::size_t n, const Make& make) {
+        if (busy_) {
+            return std::unexpected(AuditError::Busy);
+        }
         if (exhausted_ || n == 0) {
             return std::unexpected(AuditError::Exhausted);
         }
+        // No append may interleave with this batch, from `make` or from the sink, so the batch
+        // reaches the sink once, whole, and a rollback removes only its own records.
+        const BusyScope scope{busy_};
         const std::size_t first = entries_.size();
         try {
             for (std::size_t i = 0; i < n; ++i) {
@@ -143,6 +152,19 @@ public:
     [[nodiscard]] static bool verify(std::span<const AuditRecord> records);
 
 private:
+    class BusyScope {
+    public:
+        explicit BusyScope(bool& flag) noexcept : flag_(&flag) { *flag_ = true; }
+        BusyScope(const BusyScope&) = delete;
+        BusyScope& operator=(const BusyScope&) = delete;
+        BusyScope(BusyScope&&) = delete;
+        BusyScope& operator=(BusyScope&&) = delete;
+        ~BusyScope() { *flag_ = false; }
+
+    private:
+        bool* flag_;
+    };
+
     /// Fills in seq, at, prev and self, and appends `draft` to the in-memory chain.
     void seal(AuditRecord draft);
     /// Writes entries from `first` on to the sink; on failure drops them and fails closed.
@@ -152,6 +174,7 @@ private:
     Clock clock_;
     std::vector<AuditRecord> entries_;
     bool exhausted_{false};
+    bool busy_{false};
 };
 
 }  // namespace aios::core

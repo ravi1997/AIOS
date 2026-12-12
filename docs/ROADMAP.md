@@ -54,8 +54,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
 - [x] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
 - [x] M1.5a Fixed-capacity `CapSet` (no heap, constexpr), counting-allocator test harness
-- [x] M1.5b Authorising a Step allocates nothing: inline `FixedText` denial details, no scratch storage in the decision path, audit records built in place in reserved room, `authorize` takes the Proposal by value (counting-allocator test covers allow, deny and revalidate)
-- [ ] M1.5c Fixed-size `ContractId` (no small-string dependence) and allocation-free Plan authorisation (no flattened `StepSpec`)
+- [x] M1.5b Denying, auditing and revalidating allocate nothing: inline `FixedText` denial details, no scratch storage in the decision path, audit records built in place in reserved room (allowing allocates only the Step's private copy)
+- [ ] M1.5c Fixed-size `ContractId` and an inline, fixed-capacity `StepSpec`, so allowing a Step and authorising a Plan allocate nothing
 - [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)

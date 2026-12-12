@@ -230,10 +230,10 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
     return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
 }
 
-std::expected<Authorized<StepSpec>, Denial> Governor::authorize(Proposal<StepSpec> proposal, const CapSet& delegated,
-                                                                const Budget& available,
+std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<StepSpec>& proposal,
+                                                                const CapSet& delegated, const Budget& available,
                                                                 std::optional<UserApproval> approval) {
-    StepSpec& step = proposal.value;
+    const StepSpec& step = proposal.value;
     const auto approver = approval && approval->step == step.id && !approval->goal
                               ? std::optional<PrincipalId>{approval->user}
                               : std::nullopt;
@@ -241,7 +241,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(Proposal<StepSpe
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<StepSpec>{std::move(step), delegated, *id};
+    return Authorized<StepSpec>{step, delegated, *id};  // a private copy; see the header
 }
 
 std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,

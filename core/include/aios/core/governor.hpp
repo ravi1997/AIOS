@@ -96,11 +96,12 @@ public:
     Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
         : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log) {}
 
-    /// Taken by value: a caller that moves its Proposal in gets it back inside `Authorized`
-    /// without a copy, so authorising a Step allocates nothing when the audit log has room
-    /// reserved (M1.5b).
+    /// The approved Step is copied into `Authorized`, never moved: a moved vector would keep
+    /// the proposer's references to its effects alive, letting it swap a payload after approval.
+    /// That copy is the only allocation on this path when the audit log has room reserved.
+    /// TODO(roadmap M1.5c): fixed-capacity, inline StepSpec so the private copy needs no heap.
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
-        Proposal<StepSpec> proposal, const CapSet& delegated, const Budget& available,
+        const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
 
     /// Static check of a whole Plan before any Step runs: the same rules over every effect it

@@ -79,9 +79,9 @@ struct Fixture {
 
 TEST_CASE("a denial allocates nothing and is still audited") {
     Fixture f{Rights::Read};
-    auto proposal = propose(Operation::Write, "object.write");
+    const auto proposal = propose(Operation::Write, "object.write");
     const auto before = g_allocations.load();
-    const auto result = f.gov.authorize(std::move(proposal), f.caps, kPlenty);
+    const auto result = f.gov.authorize(proposal, f.caps, kPlenty);
     const auto after = g_allocations.load();
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().reason == DenialReason::MissingCapability);
@@ -91,9 +91,9 @@ TEST_CASE("a denial allocates nothing and is still audited") {
 
 TEST_CASE("an unknown contract is denied without allocating") {
     Fixture f{Rights::Write};
-    auto proposal = propose(Operation::Write, "no.such.op");
+    const auto proposal = propose(Operation::Write, "no.such.op");
     const auto before = g_allocations.load();
-    const auto result = f.gov.authorize(std::move(proposal), f.caps, kPlenty);
+    const auto result = f.gov.authorize(proposal, f.caps, kPlenty);
     const auto after = g_allocations.load();
     REQUIRE_FALSE(result.has_value());
     CHECK(result.error().reason == DenialReason::UnknownContract);
@@ -101,15 +101,20 @@ TEST_CASE("an unknown contract is denied without allocating") {
     CHECK(after == before);
 }
 
-TEST_CASE("authorising a moved Proposal allocates nothing") {
+TEST_CASE("authorising a Step allocates only its private copy") {
     Fixture f{Rights::Write};
-    auto proposal = propose(Operation::Write, "object.write");
+    const auto proposal = propose(Operation::Write, "object.write");
+    const auto copy_before = g_allocations.load();
+    const StepSpec copy = proposal.value;
+    const auto copy_cost = g_allocations.load() - copy_before;
+
     const auto before = g_allocations.load();
-    const auto result = f.gov.authorize(std::move(proposal), f.caps, kPlenty);
+    const auto result = f.gov.authorize(proposal, f.caps, kPlenty);
     const auto after = g_allocations.load();
     REQUIRE(result.has_value());
+    CHECK(result->value().effects.size() == copy.effects.size());
     CHECK(f.log.entries().size() == 1);
-    CHECK(after == before);
+    CHECK(after - before == copy_cost);
 }
 
 TEST_CASE("an aborted revalidation allocates nothing and is audited") {
