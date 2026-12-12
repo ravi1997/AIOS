@@ -11,7 +11,7 @@ namespace aios::sim {
 
 enum class AgentRunError : std::uint8_t {
     NoSuchAgent,
-    WrongGoal,  ///< An agent exists for one Goal only.
+    WrongGoal,  ///< An agent exists for one Goal, of one user, only.
 };
 
 /// Runs `goal` inside `agent`'s protection domain (roadmap M8.1b): the Governor sees only the
@@ -29,7 +29,7 @@ std::expected<RunResult, AgentRunError> run_as_agent(AgentManager& agents, core:
     if (a == nullptr) {
         return std::unexpected(AgentRunError::NoSuchAgent);
     }
-    if (a->goal != goal.id()) {
+    if (a->goal != goal.id() || a->user != goal.owner()) {
         return std::unexpected(AgentRunError::WrongGoal);
     }
     const core::CapSet caps = a->caps;  // the agent's own authority, and nothing else

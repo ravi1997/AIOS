@@ -110,6 +110,11 @@ TEST_CASE("an agent runs only its own Goal") {
     planning::AskUserJudge asker{core::JudgeId{2}};
     CHECK(sim::run_as_agent(w.agents, *agent, other, planner, asker, World::intent(1), w.governor, w.executor, kBudget)
               .error() == sim::AgentRunError::WrongGoal);
+    core::Goal same_id_other_user{core::GoalId{1}, core::PrincipalId{2}};
+    CHECK(sim::run_as_agent(w.agents, *agent, same_id_other_user, planner, asker, World::intent(1), w.governor,
+                            w.executor, kBudget)
+              .error() == sim::AgentRunError::WrongGoal);
+    CHECK(w.agents.find(*agent) != nullptr);
     CHECK(sim::run_as_agent(w.agents, core::PrincipalId{999}, other, planner, asker, World::intent(1), w.governor,
                             w.executor, kBudget)
               .error() == sim::AgentRunError::NoSuchAgent);
