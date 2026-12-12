@@ -15,6 +15,7 @@ namespace serial = aios::kernel::serial;
 
 constexpr std::uint64_t kBreakpoint = 3;
 constexpr std::uint64_t kPageFault = 14;
+constexpr std::uint64_t kSpuriousVector = 0xFF;
 
 void reg(const char* name, std::uint64_t value) noexcept {
     serial::write("  ");
@@ -41,6 +42,20 @@ extern "C" void aios_isr_dispatch(InterruptFrame* frame) noexcept {
     if (f.vector == kBreakpoint) {
         announce("trap", f);
         return;
+    }
+    if (f.vector >= 32) {
+        if (auto handler = aios::kernel::arch::interrupt_handler(f.vector); handler != nullptr) {
+            handler(*frame);
+            return;
+        }
+        if (f.vector == kSpuriousVector) {
+            return;  // spurious LAPIC interrupts need no EOI
+        }
+        serial::write("AIOS kernel: unexpected interrupt vector ");
+        serial::write_dec(f.vector);
+        serial::write("\n");
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        aios::kernel::arch::halt_forever();
     }
 
     announce("fatal", f);

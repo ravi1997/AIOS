@@ -19,6 +19,8 @@ enum class PageFlags : std::uint64_t {
     None = 0,
     Writable = 1ULL << 1,
     User = 1ULL << 2,
+    WriteThrough = 1ULL << 3,
+    CacheDisable = 1ULL << 4,  // device memory (MMIO)
     Global = 1ULL << 8,
     NoExecute = 1ULL << 63,
 };
@@ -65,6 +67,35 @@ public:
             table = env_.table(PhysAddr{entry & kAddrMask});
         }
         return std::unexpected(MmError::NotMapped);
+    }
+
+    /// Removes a 4 KiB mapping and returns the frame it pointed to. The caller flushes the TLB.
+    /// Page-table frames are kept even when they become empty.
+    std::expected<PhysAddr, MmError> unmap(std::uint64_t virt) {
+        if (!canonical(virt)) {
+            return std::unexpected(MmError::NonCanonical);
+        }
+        if (virt % kPageSize != 0) {
+            return std::unexpected(MmError::Misaligned);
+        }
+        std::uint64_t* table = env_.table(root_);
+        for (int level = 4; level > 1; --level) {
+            const std::uint64_t entry = table[index(virt, level)];
+            if ((entry & kPresent) == 0) {
+                return std::unexpected(MmError::NotMapped);
+            }
+            if ((entry & kLarge) != 0) {
+                return std::unexpected(MmError::Misaligned);  // inside a 2 MiB page
+            }
+            table = env_.table(PhysAddr{entry & kAddrMask});
+        }
+        std::uint64_t& leaf = table[index(virt, 1)];
+        if ((leaf & kPresent) == 0) {
+            return std::unexpected(MmError::NotMapped);
+        }
+        const PhysAddr old{leaf & kAddrMask};
+        leaf = 0;
+        return old;
     }
 
     [[nodiscard]] std::expected<PhysAddr, MmError> translate(std::uint64_t virt) {

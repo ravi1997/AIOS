@@ -65,8 +65,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
-- [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
+- [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
+- [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
 - [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
+- [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
+- [ ] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
+- [ ] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
 
 ## M3. Objects, transactions and events (System Services)
 
@@ -92,8 +96,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.1 (v0.1) Tensor type and scalar reference backend; `-ffp-contract=off`, no fast-math (already enforced by `cmake/Determinism.cmake`)
 - [x] M5.2 (v0.1) Fixed reduction order independent of SIMD width and thread count; tests across simulated widths
 - [x] M5.3 (v0.1) In-house transcendentals (exp, log, tanh, sigmoid) with error bounds; no libm in numeric kernels
-- [ ] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
-- [ ] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
+- [x] M5.4 (v0.1) Small MLP: forward pass, backprop, SGD; deterministic training from a seed
+- [x] M5.5 (v0.1) Intent classifier judge trained on a small in-repo dataset, behind the `Judge` concept, with model hash
 - [ ] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [ ] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
@@ -115,8 +119,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.3 GDT, IDT, exception handlers with serial diagnostics
 - [x] M6.4 Freestanding unwinder and libsupc++ port so `throw` and RTTI work in the kernel (test: throw/catch in QEMU)
 - [x] M6.5 Physical frame allocator and kernel paging
-- [ ] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
-- [ ] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
+- [x] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
+- [x] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
 - [ ] M6.8 Protection domains in user mode; syscall entry
 - [ ] M6.9 Synchronous typed IPC with message copy
 - [ ] M6.10 Scheduling contexts (CPU budget as a capability, seL4 MCS style)

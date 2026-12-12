@@ -107,3 +107,21 @@ TEST_CASE("new page tables are zeroed before use") {
     CHECK(space.translate(kKernelBase + kPageSize).error() == MmError::NotMapped);
     CHECK(space.translate(0x1000).error() == MmError::NotMapped);
 }
+
+TEST_CASE("device memory is mapped uncached") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(space.map(kKernelBase, PhysAddr{0xfee00000}, PageFlags::Writable | PageFlags::CacheDisable).has_value());
+    const std::uint64_t entry = space.leaf_entry(kKernelBase).value();
+    CHECK((entry & (1U << 4)) != 0U);  // PCD
+    CHECK((entry & 0x000ffffffffff000) == 0xfee00000);
+}
+
+TEST_CASE("unmap removes a 4 KiB page and returns what it mapped") {
+    FakeMachine m;
+    auto space = PageMapper<FakeMachine::Env>::create(m.env()).value();
+    REQUIRE(space.map(kKernelBase, PhysAddr{0x5000}, PageFlags::None).has_value());
+    CHECK(space.unmap(kKernelBase).value() == PhysAddr{0x5000});
+    CHECK(space.translate(kKernelBase).error() == MmError::NotMapped);
+    CHECK(space.unmap(kKernelBase).error() == MmError::NotMapped);
+}
