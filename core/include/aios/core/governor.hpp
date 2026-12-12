@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "aios/core/audit.hpp"
+#include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/proposal.hpp"
@@ -29,7 +30,7 @@ public:
 
 private:
     friend class Governor;
-    Authorized(T value, CapSet caps, AuditId audit) : value_(std::move(value)), caps_(std::move(caps)), audit_(audit) {}
+    Authorized(T value, const CapSet& caps, AuditId audit) : value_(std::move(value)), caps_(caps), audit_(audit) {}
 
     T value_;
     CapSet caps_;
@@ -71,7 +72,8 @@ struct Denial {
 
 /// The single gate between proposing and acting.
 ///
-/// Authority enters only through `delegated` (from a user), never through the Proposal.
+/// Authority enters only through `delegated` (from a user), never through the Proposal, and
+/// only capabilities that are live in the CapTable (minted there, chain unrevoked) count.
 /// Rules, in order (design doc interface specs v0.2): contract known and not privileged (5);
 /// capability with the contract's rights (1); cost bounds fit the budget (6); effective
 /// reversibility is the stricter of floor and declaration (2); tainted sink arguments need
@@ -81,16 +83,24 @@ struct Denial {
 /// Steps made only of ReadLocal effects.
 class Governor {
 public:
-    Governor(Policy policy, const ContractRegistry& contracts, AuditLog& log)
-        : policy_(std::move(policy)), contracts_(&contracts), log_(&log) {}
+    Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
+        : policy_(std::move(policy)), contracts_(&contracts), caps_(&caps), log_(&log) {}
 
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
 
+    /// Rechecks rule 1 just before an authorised Step commits: every effect must still be
+    /// covered by a live capability, so revoking one after authorisation stops the commit.
+    /// A failed recheck is a decision, audited as Aborted. Returns true when the Step may commit.
+    [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
+
 private:
+    [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
+
     Policy policy_;
     const ContractRegistry* contracts_;
+    const CapTable* caps_;
     AuditLog* log_;
 };
 
