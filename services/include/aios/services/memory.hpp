@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "aios/core/audit.hpp"
+#include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
 #include "aios/core/governor.hpp"
@@ -48,7 +49,10 @@ struct MemoryError {
 /// per-record salt that is itself erased with the content.
 class MemoryService {
 public:
-    explicit MemoryService(core::AuditLog& audit) : audit_(&audit) {}
+    /// `audit` receives tombstones; `governor` rechecks each write's authority at execution
+    /// time; `caps` decides which read capabilities are live.
+    MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps)
+        : audit_(&audit), governor_(&governor), caps_(&caps) {}
 
     /// Adds memory.record, memory.recall, memory.forget, memory.share and memory.unshare.
     static bool register_contracts(core::ContractRegistry& registry);
@@ -110,7 +114,13 @@ private:
     /// Writes the tombstone, then erases. False (and nothing erased) if the audit write fails.
     bool erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step);
 
+    /// The effect authorising `contract` on `payload`, after rechecking authority now.
+    std::expected<const core::Effect*, MemoryError> authorized(const core::Authorized<core::StepSpec>& auth,
+                                                               const char* contract, const std::string& payload);
+
     core::AuditLog* audit_;
+    core::Governor* governor_;
+    const core::CapTable* caps_;
     std::map<ObjectId, PrincipalId> owner_of_space_;
     std::map<ClaimId, Record> records_;
     std::map<std::string, Instant, std::less<>> retention_;

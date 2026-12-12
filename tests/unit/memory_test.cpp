@@ -1,6 +1,7 @@
 #include "aios/services/memory.hpp"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,9 +20,14 @@ constexpr ObjectId kAliceSpace{100};
 constexpr ObjectId kBobSpace{200};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
 CapSet caps(ObjectId space, Rights r, PrincipalId by) {
     CapSet set;
-    set.add(Cap{CapId{space.v}, space, r, by});
+    set.add(*table().mint_root(by, space, r));
     return set;
 }
 CapSet alice(Rights r) {
@@ -50,8 +56,8 @@ struct Harness {
         return r;
     }();
     AuditLog audit;
-    Governor gov{Policy{}, contracts, audit};
-    MemoryService memory{audit};
+    Governor gov{Policy{}, contracts, table(), audit};
+    MemoryService memory{audit, gov, table()};
 
     Harness() {
         REQUIRE(memory.open_space(kAliceSpace, kAlice));
@@ -117,7 +123,7 @@ TEST_CASE("sharing is explicit, per record, and revocable") {
     h.record(kAliceSpace, alice(Rights::Create), episode(2, "private"));
 
     auto share = h.authorize("memory.share", Operation::Write, kAliceSpace,
-                             {MemoryService::share_payload(ClaimId{1}, kBob)}, alice(Rights::Delegate));
+                             {MemoryService::share_payload(ClaimId{1}, kBob)}, alice(Rights::Write | Rights::Delegate));
     REQUIRE(share.has_value());
     REQUIRE(h.memory.share(*share, ClaimId{1}, kBob).has_value());
 
@@ -125,8 +131,9 @@ TEST_CASE("sharing is explicit, per record, and revocable") {
     REQUIRE(seen.size() == 1);
     CHECK(seen[0].id == ClaimId{1});
 
-    auto unshare = h.authorize("memory.unshare", Operation::Write, kAliceSpace,
-                               {MemoryService::share_payload(ClaimId{1}, kBob)}, alice(Rights::Delegate));
+    auto unshare =
+        h.authorize("memory.unshare", Operation::Write, kAliceSpace, {MemoryService::share_payload(ClaimId{1}, kBob)},
+                    alice(Rights::Write | Rights::Delegate));
     REQUIRE(unshare.has_value());
     REQUIRE(h.memory.unshare(*unshare, ClaimId{1}, kBob).has_value());
     CHECK(h.recall(bob(Rights::Read), kBobSpace).empty());
@@ -197,7 +204,7 @@ namespace {
 class SwitchableSink final : public AuditSink {
 public:
     bool ok{true};
-    [[nodiscard]] bool write(const AuditRecord&) noexcept override { return ok; }
+    [[nodiscard]] bool write(std::span<const AuditRecord>) noexcept override { return ok; }
 };
 
 }  // namespace
@@ -207,8 +214,8 @@ TEST_CASE("forget fails closed: no tombstone, no erasure") {
     AuditLog audit{sink};
     ContractRegistry contracts = ContractRegistry::builtin();
     REQUIRE(MemoryService::register_contracts(contracts));
-    Governor gov{Policy{}, contracts, audit};
-    MemoryService memory{audit};
+    Governor gov{Policy{}, contracts, table(), audit};
+    MemoryService memory{audit, gov, table()};
     REQUIRE(memory.open_space(kAliceSpace, kAlice));
 
     const StepSpec rec{StepId{1},
@@ -236,4 +243,20 @@ TEST_CASE("forget fails closed: no tombstone, no erasure") {
     memory.set_retention("conversation", 1);
     CHECK(memory.expire(1'000) == 0);
     CHECK(memory.size() == 1);
+}
+
+TEST_CASE("a forged capability recalls nothing, and a revoked one stops forget") {
+    Harness h;
+    h.record(kAliceSpace, alice(Rights::Create), episode(1, "x"));
+    CapSet forged;
+    forged.add(Cap{CapId{5}, kAliceSpace, Rights::Read, kAlice});
+    CHECK(h.memory.recall(forged, kAliceSpace, {}, 10).error().code == MemoryError::Code::MissingCapability);
+
+    const CapSet del = alice(Rights::Delete);
+    auto auth = h.authorize("memory.forget", Operation::Delete, kAliceSpace, {MemoryService::payload_for(ClaimId{1})},
+                            del, Reversibility::Irreversible, UserApproval{StepId{1}, kAlice});
+    REQUIRE(auth.has_value());
+    table().revoke(del.caps().front().id);
+    CHECK(h.memory.forget(*auth, ClaimId{1}).error().code == MemoryError::Code::MissingCapability);
+    CHECK(h.memory.size() == 1);
 }
