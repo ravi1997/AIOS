@@ -5,7 +5,8 @@ add_library(aios_services
   src/context.cpp
   src/knowledge.cpp
   src/memory.cpp
-  src/promotion.cpp)
+  src/promotion.cpp
+  src/vector_index.cpp)
 add_library(aios::services ALIAS aios_services)
 target_include_directories(aios_services PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
