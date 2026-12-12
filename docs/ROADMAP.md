@@ -142,6 +142,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M6.12d Hardening from review: Recv/Call vet the out buffer first, TooLarge for oversized messages, length-aware DebugWrite, NX only with EFER.NXE, image size checked first
 - [ ] M6.12e Hardening from review: LAPIC calibration (PIT gate, zero rate), MMIO cache attributes, read-only HHDM alias of kernel text, GCC-only flags, ISO build log in kernel-tests, #DF selftest
 - [ ] M6.13 Tear down a domain: free its address space, capabilities and scheduling context
+- [ ] M6.15 Device interrupts reach driver domains through endpoints
+  - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
+  - [ ] M6.15b MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
 
 ## M7. System services on the kernel (System Services, HAL)
 
