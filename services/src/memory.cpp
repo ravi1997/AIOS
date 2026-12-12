@@ -1,0 +1,298 @@
+#include "aios/services/memory.hpp"
+
+#include <algorithm>
+#include <span>
+#include <stdexcept>
+#include <string_view>
+#include <utility>
+
+#include "aios/core/sha256.hpp"
+#include "aios/services/authorization.hpp"
+
+namespace aios::services {
+
+using core::Authorized;
+using core::EffectClass;
+using core::Reversibility;
+using core::Rights;
+using core::StepSpec;
+using Code = MemoryError::Code;
+
+namespace {
+
+constexpr const char* kRecord = "memory.record";
+constexpr const char* kRecall = "memory.recall";
+constexpr const char* kForget = "memory.forget";
+constexpr const char* kShare = "memory.share";
+constexpr const char* kUnshare = "memory.unshare";
+
+core::ServiceContract contract(const char* id, EffectClass effect, Reversibility floor, Rights required) {
+    core::ServiceContract c;
+    c.id = id;
+    c.version = core::SemVer{0, 1, 0};
+    c.args = {core::ArgSpec{"record", false, core::kUntrusted}};  // memory holds tainted data too
+    c.effect = effect;
+    c.floor = floor;
+    c.required = required;
+    c.cost_bound = core::Budget{1, 0, 0};
+    return c;
+}
+
+bool valid_at(const Claim& c, Instant t) {
+    return c.valid_from <= t && (!c.valid_to || t < *c.valid_to);
+}
+
+std::unexpected<MemoryError> fail(Code code) {
+    return std::unexpected(MemoryError{code});
+}
+
+}  // namespace
+
+bool MemoryService::register_contracts(core::ContractRegistry& registry) {
+    for (const char* id : {kRecord, kRecall, kForget, kShare, kUnshare}) {
+        if (registry.find(id) != nullptr) {
+            return false;
+        }
+    }
+    registry.add(contract(kRecord, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create));
+    registry.add(contract(kRecall, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
+    registry.add(contract(kForget, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delete));
+    auto share = contract(kShare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate);
+    share.inverse = kUnshare;
+    registry.add(std::move(share));
+    registry.add(contract(kUnshare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate));
+    return true;
+}
+
+std::string MemoryService::payload_for(ClaimId id) {
+    return claim_payload(id);
+}
+
+std::string MemoryService::share_payload(ClaimId id, PrincipalId with) {
+    return claim_payload(id) + ";with:" + std::to_string(with.v);
+}
+
+core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest& salt) {
+    // Salt first, then length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
+    core::Sha256 h;
+    h.update(std::span<const std::uint8_t>{salt});
+    auto field = [&h](std::string_view text) {
+        h.update(std::to_string(text.size()));
+        h.update(":");
+        h.update(text);
+    };
+    field(std::to_string(claim.id.v));
+    field(std::to_string(claim.subject.v));
+    field(claim.predicate);
+    field(claim.object);
+    return h.finish();
+}
+
+MemoryService::MemoryService(core::AuditLog& audit, core::Governor& governor, const core::CapTable& caps,
+                             const core::Digest& secret)
+    : audit_(&audit), governor_(&governor), caps_(&caps), secret_(secret) {
+    if (std::ranges::all_of(secret, [](std::uint8_t b) { return b == 0; })) {
+        throw std::invalid_argument("MemoryService needs a private, non-zero secret");
+    }
+}
+
+core::Digest MemoryService::next_salt() {
+    core::Sha256 h;
+    h.update("aios.memory.salt/v1");
+    h.update(std::span<const std::uint8_t>{secret_});
+    h.update(std::to_string(salts_issued_++));
+    return h.finish();
+}
+
+std::optional<core::Digest> MemoryService::salt_of(const core::CapSet& caps, ObjectId space, ClaimId id) const {
+    if (!owner_of_space_.contains(space) || !grants_live(*caps_, caps, space, Rights::Read)) {
+        return std::nullopt;
+    }
+    const auto it = records_.find(id);
+    if (it == records_.end() || it->second.space != space) {
+        return std::nullopt;
+    }
+    return it->second.salt;
+}
+
+bool MemoryService::open_space(ObjectId space, PrincipalId owner) {
+    const bool owner_has_space =
+        std::ranges::any_of(owner_of_space_, [&](const auto& entry) { return entry.second == owner; });
+    if (owner_has_space || owner_of_space_.contains(space)) {
+        return false;
+    }
+    owner_of_space_.emplace(space, owner);
+    return true;
+}
+
+void MemoryService::set_retention(std::string kind, Instant ttl) {
+    retention_[std::move(kind)] = ttl;
+}
+
+std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec>& auth, Claim claim,
+                                                       std::string kind) {
+    auto found = authorized(auth, kRecord, payload_for(claim.id));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    const core::Effect* e = *found;
+    const auto space = owner_of_space_.find(e->target);
+    if (space == owner_of_space_.end()) {
+        return fail(Code::UnknownSpace);
+    }
+    if (records_.contains(claim.id)) {
+        return fail(Code::DuplicateId);
+    }
+    claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
+    const ClaimId id = claim.id;
+    records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt()});
+    return {};
+}
+
+std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
+                                                                     const Pattern& pattern, Instant now) const {
+    const auto it = owner_of_space_.find(space);
+    if (it == owner_of_space_.end()) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const PrincipalId who = it->second;
+    std::vector<const Record*> hits;
+    for (const auto& [id, r] : records_) {
+        const bool visible = r.space == space || r.shared_with.contains(who);
+        if (visible && pattern.matches(r.claim) && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
+            hits.push_back(&r);
+        }
+    }
+    // Deterministic order: by record time, then id.
+    std::ranges::sort(hits, [](const Record* a, const Record* b) {
+        return std::pair{a->claim.recorded_at, a->claim.id} < std::pair{b->claim.recorded_at, b->claim.id};
+    });
+    std::vector<Claim> out;
+    out.reserve(hits.size());
+    for (const Record* r : hits) {
+        out.push_back(r->claim);
+    }
+    return out;
+}
+
+std::expected<Claim, MemoryError> MemoryService::read_own(const core::CapSet& caps, ObjectId space, ClaimId id) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const auto it = records_.find(id);
+    if (it == records_.end() || it->second.space != space) {
+        return fail(Code::UnknownRecord);
+    }
+    return it->second.claim;
+}
+
+std::expected<MemoryService::Record*, MemoryError> MemoryService::authorized_record(const Authorized<StepSpec>& auth,
+                                                                                    const char* contract, ClaimId id,
+                                                                                    const std::string& payload,
+                                                                                    Rights need) {
+    auto found = authorized(auth, contract, payload);
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    const auto it = records_.find(id);
+    if (it == records_.end() || it->second.space != (*found)->target) {
+        return fail(Code::UnknownRecord);
+    }
+    if (!auth.caps().grants((*found)->target, need)) {
+        return fail(Code::MissingCapability);
+    }
+    return &it->second;
+}
+
+std::expected<const core::Effect*, MemoryError> MemoryService::authorized(const Authorized<StepSpec>& auth,
+                                                                          const char* contract,
+                                                                          const std::string& payload) {
+    const core::Effect* e = find_effect(auth, contract, payload);
+    if (e == nullptr) {
+        return fail(Code::NotAuthorized);
+    }
+    // Authority is checked again now, not trusted from decision time; a failure is audited.
+    if (!governor_->revalidate(auth)) {
+        return fail(Code::MissingCapability);
+    }
+    return e;
+}
+
+std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec>& auth, ClaimId id) {
+    auto r = authorized_record(auth, kForget, id, payload_for(id), Rights::Delete);
+    if (!r) {
+        return std::unexpected(r.error());
+    }
+    const auto it = records_.find(id);
+    if (!erase(it, it->second.claim.owner, auth.value().id)) {
+        return fail(Code::AuditUnavailable);
+    }
+    return {};
+}
+
+std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>& auth, ClaimId id, PrincipalId with) {
+    auto r = authorized_record(auth, kShare, id, share_payload(id, with), Rights::Delegate);
+    if (!r) {
+        return std::unexpected(r.error());
+    }
+    (*r)->shared_with.insert(with);
+    return {};
+}
+
+std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpec>& auth, ClaimId id,
+                                                        PrincipalId with) {
+    auto r = authorized_record(auth, kUnshare, id, share_payload(id, with), Rights::Delegate);
+    if (!r) {
+        return std::unexpected(r.error());
+    }
+    (*r)->shared_with.erase(with);
+    return {};
+}
+
+std::size_t MemoryService::expire(Instant now) {
+    std::size_t n = 0;
+    for (auto it = records_.begin(); it != records_.end();) {
+        const auto ttl = retention_.find(it->second.kind);
+        const auto next = std::next(it);
+        if (ttl != retention_.end() && now - std::min(now, it->second.claim.recorded_at) >= ttl->second) {
+            if (!erase(it, kRetentionActor, core::StepId{0})) {
+                return n;  // fail closed: keep everything we could not tombstone
+            }
+            ++n;
+        }
+        it = next;
+    }
+    return n;
+}
+
+bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step) {
+    const Record& r = it->second;
+    core::AuditRecord tombstone;
+    tombstone.actor = actor;
+    tombstone.step = step;
+    tombstone.contract = kForget;
+    tombstone.contract_version = core::SemVer{0, 1, 0};
+    tombstone.args = content_hash(r.claim, r.salt);
+    tombstone.args_label = r.claim.label;
+    tombstone.verdict = core::Verdict::Committed;
+    tombstone.effective = Reversibility::Irreversible;
+    tombstone.effects = core::Sha256::hash("erase " + claim_payload(r.claim.id));
+    if (!audit_->append(tombstone)) {
+        return false;
+    }
+    records_.erase(it);
+    return true;
+}
+
+std::optional<PrincipalId> MemoryService::owner_of(ClaimId id) const {
+    const auto it = records_.find(id);
+    return it == records_.end() ? std::nullopt : std::optional{it->second.claim.owner};
+}
+
+}  // namespace aios::services
