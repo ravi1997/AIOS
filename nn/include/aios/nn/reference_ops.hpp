@@ -2,6 +2,7 @@
 
 #include <expected>
 
+#include "aios/nn/arena.hpp"
 #include "aios/nn/tensor.hpp"
 
 /// Scalar reference backend. Its evaluation order is the specification: every multiply and add
@@ -25,5 +26,17 @@ namespace aios::nn::ref {
 [[nodiscard]] float sum(const Tensor& a) noexcept;
 /// [m,n] -> [n,m].
 [[nodiscard]] std::expected<Tensor, TensorError> transpose(const Tensor& a);
+
+/// Allocation-free forms (roadmap M5.12b): the same arithmetic in the same order, written into a
+/// caller-provided view (typically carved from an Arena), so results are bit-identical to the forms
+/// above. ShapeMismatch when the output shape is wrong or a view's storage size differs from its
+/// shape. Elementwise kernels may write in place (output storage == input storage) but refuse any
+/// other overlap; matmul_into and transpose_into refuse every overlap. Both give TensorError::Overlap.
+[[nodiscard]] std::expected<void, TensorError> add_into(ConstTensorView a, ConstTensorView b, TensorView out);
+[[nodiscard]] std::expected<void, TensorError> mul_into(ConstTensorView a, ConstTensorView b, TensorView out);
+[[nodiscard]] std::expected<void, TensorError> scale_into(ConstTensorView a, float s, TensorView out);
+[[nodiscard]] std::expected<void, TensorError> relu_into(ConstTensorView a, TensorView out);
+[[nodiscard]] std::expected<void, TensorError> matmul_into(ConstTensorView a, ConstTensorView b, TensorView out);
+[[nodiscard]] std::expected<void, TensorError> transpose_into(ConstTensorView a, TensorView out);
 
 }  // namespace aios::nn::ref

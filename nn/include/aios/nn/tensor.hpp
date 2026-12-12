@@ -16,6 +16,7 @@ namespace aios::nn {
 enum class TensorError : unsigned char {
     ShapeMismatch,  ///< element counts or dimensions do not line up
     RankMismatch,   ///< the operation needs a different number of axes
+    Overlap,        ///< an output's storage overlaps an input in a way the kernel cannot handle
 };
 
 /// Dimensions of a dense tensor, outermost first. Rank 0 is a scalar.
