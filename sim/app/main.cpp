@@ -28,15 +28,19 @@ int main() {
     sim::ObjectStore store;
     sim::Outbox outbox;
     core::AuditLog audit;
+    audit.set_clock([&events] { return events.now(); });
     const auto contracts = core::ContractRegistry::builtin();
-    core::Governor governor{core::Policy{}, contracts, audit};
-    sim::Executor executor{store, outbox};
+    core::CapTable cap_table;
+    core::Governor governor{core::Policy{}, contracts, cap_table, audit};
+    sim::Executor executor{store, outbox, governor};
 
     const core::ObjectId report{100};
     store.put(report, "Q3 report draft");
 
     core::CapSet delegated;
-    delegated.add(core::Cap{core::CapId{1}, report, core::Rights::Read | core::Rights::Write, kUser});
+    if (const auto cap = cap_table.mint_root(kUser, report, core::Rights::Read | core::Rights::Write)) {
+        delegated.add(*cap);
+    }
 
     int failures = 0;
 
@@ -99,12 +103,13 @@ int main() {
 
     std::cout << "AIOS simulator v0.0.1\n";
     for (const auto& e : audit.entries()) {
-        std::cout << "  audit " << e.id.v << ": " << e.event << '\n';
+        std::cout << "  audit " << e.seq << ": step#" << e.step.v << " " << e.contract << " "
+                  << (e.verdict == core::Verdict::Denied ? "denied" : "allowed") << '\n';
     }
     std::cout << "report = \"" << store.get(report).value_or("<missing>") << "\"\n";
     std::cout << "outbox = " << outbox.sent.size() << " message(s)\n";
-    std::cout << "audit chain " << (audit.verify() ? "intact" : "BROKEN") << ", head " << std::hex << audit.head()
-              << std::dec << '\n';
+    std::cout << "audit chain " << (audit.verify() ? "intact" : "BROKEN") << ", head " << core::to_hex(audit.head())
+              << '\n';
 
     return failures == 0 && outbox.sent.empty() && audit.verify() ? EXIT_SUCCESS : EXIT_FAILURE;
 }
