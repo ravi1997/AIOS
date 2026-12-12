@@ -82,7 +82,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.12 Knowledge contradictions: a predicate declared single-valued refuses an assert or promote that gives a subject another value over an overlapping valid interval in the same scope, naming the conflicting Claim; the caller retracts first, and as-of history is unchanged
 - [ ] M2.13 "What do you remember about me": `memory.list` gives the owner every record in their space (id, kind, recorded time, retention deadline) without content of records shared to them, so the user can review and forget
 - [ ] M2.14 Context explanation: each assembled view keeps why every Claim is in it (tag, similarity, recency rank) and what was cut for budget; the shell's explain shows it
-- [ ] M2.15 Learned embedder hookup (with M5): an `Embedder` backed by the native inference engine, bit-exact against its scalar reference; the vector index rebuilds when the embedder's model id changes
+- [ ] M2.15a `TokenTableEmbedder`: an `Embedder` from the native engine's BPE tokenizer and a learned [vocab, dim] token table, averaged in token order (bit-exact), with a model hash over merges and weight bits
+- [x] M2.15b Knowledge takes a new embedding model with `use_embedder`; a different model hash rebuilds the vector index from the Claim log on the next semantic query, without losing a Claim
 
 ## M3. Objects, transactions and events (System Services)
 

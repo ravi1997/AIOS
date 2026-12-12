@@ -140,3 +140,39 @@ TEST_CASE("context.assemble ranks by similarity to the query text after relevanc
     CHECK(ids(std::vector<Claim>(h.context.view(*view)->claims().begin(), h.context.view(*view)->claims().end())) ==
           std::vector<std::uint64_t>{1, 2, 3});
 }
+
+TEST_CASE("giving Knowledge a different embedding model rebuilds the index from the log, losing nothing") {
+    Harness h;
+    h.know(claim(1, "holiday photos from the beach", 1));
+    h.know(claim(2, "quarterly sales report", 2));
+    h.know(claim(3, "sales forecast", 3));
+    CHECK(h.knowledge.embedder_model() == h.embedder.model_hash());
+
+    const HashingEmbedder same{256};
+    CHECK_FALSE(h.knowledge.use_embedder(same));  // same model: the index stands
+
+    const HashingEmbedder other{64};
+    REQUIRE(other.model_hash() != h.embedder.model_hash());
+    CHECK(h.knowledge.use_embedder(other));
+    CHECK(h.knowledge.embedder_model() == other.model_hash());
+    auto hits = h.knowledge.semantic_query(held(kScope, Rights::Read), kScope, "sales report", 3, AsOf{10, 10});
+    REQUIRE(hits.has_value());
+    CHECK(hits->size() == 3);  // every Claim was re-embedded
+    CHECK(hits->front().id == ClaimId{2});
+}
+
+TEST_CASE("a Knowledge service started without an embedder can be given one later") {
+    Harness h;
+    KnowledgeService plain{h.gov, table()};
+    const Claim c = claim(1, "quarterly sales report", 1);
+    h.write("knowledge.assert", Operation::Create, c.id, kScope, Rights::Create,
+            [&](const Authorized<StepSpec>& a) { REQUIRE(plain.assert_claim(a, c).has_value()); });
+    CHECK(plain.embedder_model() == std::nullopt);
+    CHECK(plain.semantic_query(held(kScope, Rights::Read), kScope, "sales", 1, AsOf{10, 10}).error().code ==
+          KnowledgeError::Code::NoEmbedder);
+
+    CHECK(plain.use_embedder(h.embedder));
+    auto hits = plain.semantic_query(held(kScope, Rights::Read), kScope, "sales", 1, AsOf{10, 10});
+    REQUIRE(hits.has_value());
+    CHECK(ids(*hits) == std::vector<std::uint64_t>{1});
+}
