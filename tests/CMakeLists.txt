@@ -43,6 +43,7 @@ aios_add_test(experiments
   experiments/e1_authority_test.cpp
   experiments/e3_replay_test.cpp
   experiments/e4_rollback_test.cpp
+  experiments/e2_l0_test.cpp
   experiments/e5_injection_test.cpp)
 set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
