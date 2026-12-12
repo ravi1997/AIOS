@@ -43,7 +43,8 @@ aios_add_test(unit_tests
   unit/intent_test.cpp
   unit/names_test.cpp
   unit/agent_test.cpp
-  unit/agent_run_test.cpp)
+  unit/agent_run_test.cpp
+  unit/budget_broker_test.cpp)
 
 # Native numerics (roadmap M5), a separate binary so parallel tracks do not collide on one list.
 aios_add_test(nn_tests
@@ -56,7 +57,9 @@ aios_add_test(nn_tests
   unit/tokenizer_test.cpp
   unit/attention_test.cpp
   unit/arena_test.cpp
-  unit/quant_test.cpp)
+  unit/quant_test.cpp
+  unit/view_ops_test.cpp
+  unit/transformer_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
