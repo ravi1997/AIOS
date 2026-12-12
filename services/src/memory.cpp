@@ -1,6 +1,8 @@
 #include "aios/services/memory.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -275,6 +277,22 @@ std::size_t MemoryService::expire(Instant now) {
         it = next;
     }
     return n;
+}
+
+std::optional<Instant> MemoryService::next_expiry() const {
+    std::optional<Instant> earliest;
+    for (const auto& [id, r] : records_) {
+        const auto ttl = retention_.find(r.kind);
+        if (ttl == retention_.end()) {
+            continue;
+        }
+        const Instant at = r.claim.recorded_at;
+        const Instant due = ttl->second > UINT64_MAX - at ? UINT64_MAX : at + ttl->second;
+        if (!earliest || due < *earliest) {
+            earliest = due;
+        }
+    }
+    return earliest;
 }
 
 bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step) {

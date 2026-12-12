@@ -117,6 +117,10 @@ public:
     /// Erases every record past its kind's retention at `now`. Returns how many.
     std::size_t expire(Instant now);
 
+    /// The earliest instant at which `expire` would erase a live record (recorded time plus its
+    /// kind's retention, saturating), or nullopt when no record has a retention.
+    [[nodiscard]] std::optional<Instant> next_expiry() const;
+
     [[nodiscard]] std::optional<PrincipalId> owner_of(ClaimId id) const;
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
 
