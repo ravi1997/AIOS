@@ -11,7 +11,7 @@ set(aios_kernel_sources
   src/rt/cxxrt.cpp src/rt/heap.cpp src/rt/libc.cpp src/rt/selftest.cpp)
 # -fno-tree-loop-distribute-patterns stops GCC turning rt/libc.cpp's memcpy loop into a memcpy call.
 set(aios_kernel_flags
-  -ffreestanding -fno-stack-protector -fno-pic -fno-tree-loop-distribute-patterns
+  -ffreestanding -fno-stack-protector -fno-pic $<$<CXX_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns>
   -mno-red-zone -mno-mmx -mno-sse -mno-sse2 -mcmodel=kernel -nostdlib)
 
 foreach(lib libstdc++.a libsupc++.a libgcc_eh.a libgcc.a)
