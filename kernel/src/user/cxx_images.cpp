@@ -13,3 +13,4 @@
         ".text\n")
 
 AIOS_USER_IMAGE("aios_hello_image", "aios-user-hello.bin");
+AIOS_USER_IMAGE("aios_virtio_blk_image", "aios-user-virtio-blk.bin");
