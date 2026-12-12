@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cstdint>
 #include <optional>
+#include <set>
+#include <span>
 #include <utility>
 
 #include "aios/services/authorization.hpp"
@@ -93,6 +95,33 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const 
     std::vector<Claim> out = log_.query(pattern, t);
     std::erase_if(out, [&](const Claim& c) { return scope_of_.at(c.id) != scope; });
     return out;
+}
+
+std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::subjects_matching(
+    const core::CapSet& caps, ObjectId scope, std::span<const Pattern> patterns, AsOf t) const {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::set<ObjectId> result;
+    bool first = true;
+    for (const Pattern& p : patterns) {
+        auto got = query(caps, scope, p, t);
+        if (!got) {
+            return std::unexpected(got.error());
+        }
+        std::set<ObjectId> these;
+        for (const Claim& c : *got) {
+            if (first || result.contains(c.subject)) {
+                these.insert(c.subject);
+            }
+        }
+        result = std::move(these);
+        first = false;
+        if (result.empty()) {
+            break;
+        }
+    }
+    return std::vector<ObjectId>(result.begin(), result.end());
 }
 
 std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::semantic_query(const core::CapSet& caps,
