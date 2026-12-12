@@ -188,6 +188,9 @@ private:
         if (virt % size != 0 || phys.value % size != 0) {
             return std::unexpected(MmError::Misaligned);
         }
+        if ((phys.value & ~kAddrMask) != 0) {
+            return std::unexpected(MmError::OutOfRange);  // would spill into the flag bits
+        }
         const std::uint64_t bits = std::to_underlying(flags);
         std::uint64_t* table = env_.table(root_);
         for (int level = 4; level > leaf_level; --level) {

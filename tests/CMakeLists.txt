@@ -60,6 +60,7 @@ aios_add_test(nn_tests
   unit/quant_test.cpp
   unit/view_ops_test.cpp
   unit/transformer_test.cpp
+  unit/graph_test.cpp
   unit/judge_router_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 

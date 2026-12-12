@@ -225,18 +225,24 @@ private:
         --used_;
     }
 
-    /// Iterative, so the depth of a delegation chain never touches the kernel stack.
+    /// Iterative, so the depth of a delegation chain never touches the kernel stack, and linear in
+    /// the subtree size: after releasing a leaf the walk resumes at its parent, not at the root.
     std::size_t remove_descendants(std::uint32_t root) noexcept {
         std::size_t removed = 0;
-        while (slots_[root].first_child != kNone) {
-            std::uint32_t leaf = slots_[root].first_child;
-            while (slots_[leaf].first_child != kNone) {
-                leaf = slots_[leaf].first_child;
+        std::uint32_t cur = root;
+        for (;;) {
+            if (const std::uint32_t child = slots_[cur].first_child; child != kNone) {
+                cur = child;
+                continue;
             }
-            release(leaf);
+            if (cur == root) {
+                return removed;
+            }
+            const std::uint32_t parent = slots_[cur].parent;
+            release(cur);
             ++removed;
+            cur = parent;
         }
-        return removed;
     }
 
     std::array<Slot, Slots> slots_{};
