@@ -5,7 +5,7 @@ add_library(aios_sim
 add_library(aios::sim ALIAS aios_sim)
 target_include_directories(aios_sim PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>)
-target_link_libraries(aios_sim PUBLIC aios::core)
+target_link_libraries(aios_sim PUBLIC aios::core aios::planning)
 aios_set_warnings(aios_sim)
 
 add_executable(aios-sim app/main.cpp)

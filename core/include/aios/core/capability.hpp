@@ -34,26 +34,32 @@ constexpr bool includes(Rights have, Rights need) noexcept {
     return (have & need) == need;
 }
 
+class CapTable;
+
 /// Unforgeable, attenuable reference to an object, rooted in a delegating principal.
 ///
-/// In the simulator unforgeability is by convention (only CapTable mints). In the kernel it is
-/// enforced by the capability table living outside the holder's address space.
-/// TODO(phase-zero): revocation and the delegation chain are not modelled yet.
+/// Only a CapTable issues live capabilities: it stamps each one with its own identity, which
+/// no other code can set. A Cap built from its public fields alone is a counterfeit and is
+/// never live, even when every field matches a minted entry. Attenuation goes through
+/// CapTable::derive. In the kernel the table also lives outside the holder's address space.
 struct Cap {
+    // Plain fields on purpose: holders may read them, and altering one makes the Cap not live.
+    // NOLINTBEGIN(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes)
     CapId id;
     ObjectId target;
     Rights rights{Rights::None};
     PrincipalId delegated_by;
+    // NOLINTEND(cppcoreguidelines-non-private-member-variables-in-classes,misc-non-private-member-variables-in-classes)
 
-    /// A copy with fewer rights. Returns nullopt if `subset` would add rights.
-    [[nodiscard]] std::optional<Cap> attenuate(Rights subset, CapId new_id) const {
-        if (!includes(rights, subset)) {
-            return std::nullopt;
-        }
-        return Cap{new_id, target, subset, delegated_by};
-    }
+    constexpr Cap() = default;
+    constexpr Cap(CapId id_, ObjectId target_, Rights rights_, PrincipalId delegated_by_) noexcept
+        : id(id_), target(target_), rights(rights_), delegated_by(delegated_by_) {}
 
     bool operator==(const Cap&) const = default;
+
+private:
+    friend class CapTable;
+    const CapTable* issuer_{nullptr};  ///< Set only by the table that minted this capability.
 };
 
 /// The capabilities a principal delegated to one Goal or Step.
