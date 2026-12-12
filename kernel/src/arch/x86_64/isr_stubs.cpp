@@ -99,8 +99,8 @@ aios_isr_common:
     andq $~0x40000, (%rsp)
     popfq
     movl $0xC0000100, %ecx
-    movl aios_kernel_fs_base(%rip), %eax
-    movl aios_kernel_fs_base+4(%rip), %edx
+    movl %gs:24, %eax
+    movl %gs:28, %edx
     wrmsr
     movq %rsp, %rdi
     call aios_isr_dispatch

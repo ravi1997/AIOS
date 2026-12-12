@@ -23,6 +23,13 @@ namespace aios::services {
 using core::GoalId;
 using core::ViewId;
 
+/// A walk through Knowledge for a ContextQuery: from `start`, a chain of predicates whose
+/// objects are object references (KnowledgeService::path_claims).
+struct ContextPath {
+    ObjectId start;
+    std::vector<std::string> predicates;
+};
+
 /// What a Judgment's working set should contain.
 struct ContextQuery {
     std::vector<ObjectId> knowledge_scopes;  ///< Knowledge scopes to read (Read capability needed).
@@ -37,6 +44,9 @@ struct ContextQuery {
     /// When non-empty, only these Claims (still read under the requester's capabilities), for a
     /// Step that must judge exactly the records it names, such as the intent a user just typed.
     std::vector<ClaimId> only;
+    /// When set, each Knowledge scope gives only the Claims on this path (still filtered by
+    /// `pattern`), as believed now. Memory spaces are unaffected.
+    std::optional<ContextPath> path;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
