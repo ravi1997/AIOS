@@ -54,7 +54,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.3 In-house SHA-256 (test vectors from FIPS 180-4) replacing FNV-1a in the audit chain
 - [x] M1.4 `AuditRecord` schema: argument and effect hashes instead of content, every denial logged, Governor fails closed when the log cannot be written (injectable failing sink in tests)
 - [x] M1.5a Fixed-capacity `CapSet` (no heap, constexpr), counting-allocator test harness
-- [ ] M1.5b The Governor performs no heap allocation: fixed-size contract ids and denial details, records written to a preallocated ring (extend the counting-allocator test to `authorize`)
+- [x] M1.5b Denying, auditing and revalidating allocate nothing: inline `FixedText` denial details, no scratch storage in the decision path, audit records built in place in reserved room (allowing allocates only the Step's private copy)
+- [ ] M1.5c Fixed-size `ContractId` and an inline, fixed-capacity `StepSpec`, so allowing a Step and authorising a Plan allocate nothing
+- [ ] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
 - [ ] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
@@ -67,7 +69,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [x] M2.5a Context service: `context.assemble` builds a budgeted, capability-filtered view (ranked by relevance tags, then recency), charges bytes and tokens to the Goal; `context.release` and release at Step end
 - [ ] M2.5b `context.assemble` is the only path into a Judge: `ContextView` constructible only by the Context service (core change)
-- [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
+- [x] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 - [x] M2.7 `Embedder` interface (hashing stub until M5 supplies a learned one) and an exact, rebuildable vector index over Claims with deterministic ranking
 - [x] M2.8 Semantic retrieval: `knowledge.query` by meaning (scope- and as-of-filtered) and similarity ranking in `context.assemble`
 - [ ] M2.9 Semantic object store: content-addressed objects found by meaning through Claims about them (with M3.1)
@@ -107,8 +109,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.12 Arena allocator for tensor storage: no heap in numeric kernels, ready to build freestanding
 - [ ] M5.13 Compute graph: static DAG of tensor ops with shape inference and deterministic execution order
 - [ ] M5.14 Int8 quantization (symmetric per-row scales, integer accumulation) with bit-exact dequantized results
-- [ ] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
-- [ ] M5.16 Transformer block on the reference backend: embedding, RMSNorm, attention with causal mask, softmax, MLP
+- [x] M5.15 Byte-level BPE tokenizer trained in-repo, deterministic merges, round-trip tests
+- [x] M5.16a Transformer primitives on the reference backend: row softmax, RMSNorm, single-head causal attention
+- [ ] M5.16b Transformer block: token embedding, multi-head attention, residuals, MLP, logits; a tiny model generates deterministically
 - [ ] M5.17 KV cache with a fixed memory budget; incremental decoding matches full recomputation bit for bit
 - [ ] M5.18 Native model file format (versioned header, hashed tensors) and loader feeding the model manager
 
@@ -121,8 +124,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M6.5 Physical frame allocator and kernel paging
 - [x] M6.6 Timer interrupts (LAPIC) and a deterministic tick source
 - [x] M6.7 Kernel capability tables (create, attenuate, delegate, revoke)
-- [ ] M6.8 Protection domains in user mode; syscall entry
-- [ ] M6.9 Synchronous typed IPC with message copy
+- [x] M6.8 Protection domains in user mode; syscall entry
+- [x] M6.9a Synchronous typed IPC engine (send, receive, call, reply; FIFO, message copy, peer death), hosted-tested
+- [ ] M6.9b Kernel threads with context switching; IPC system calls between two user domains in QEMU
 - [ ] M6.10 Scheduling contexts (CPU budget as a capability, seL4 MCS style)
 - [ ] M6.11 Run the core Governor test suite inside the kernel image
 
