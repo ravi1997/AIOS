@@ -21,6 +21,10 @@ extern "C" const std::byte aios_server_image_start[];
 extern "C" const std::byte aios_server_image_end[];
 extern "C" const std::byte aios_client_image_start[];
 extern "C" const std::byte aios_client_image_end[];
+extern "C" const std::byte aios_spinner_image_start[];
+extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_talker_image_start[];
+extern "C" const std::byte aios_talker_image_end[];
 
 namespace {
 
@@ -64,7 +68,8 @@ bool run_init_domain(const char* cmdline) noexcept {
         return false;
     }
     const std::uint64_t mode = aios::kernel::cmdline::has_flag(cmdline, "selftest-user-fault") ? 1 : 0;
-    if (!aios::kernel::spawn(*domain, mode, *console) || aios::kernel::run_until_idle() != 0) {
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!sc || !aios::kernel::spawn(*domain, mode, *console, *sc) || aios::kernel::run_until_idle() != 0) {
         return false;
     }
     (void)tables.remove(cap::kBootRootSpace, *root);
@@ -99,8 +104,10 @@ bool run_ipc_domains() noexcept {
                                               image_size(aios_server_image_start, aios_server_image_end));
     auto client = aios::kernel::create_domain(3, kClientSpace, aios_client_image_start,
                                               image_size(aios_client_image_start, aios_client_image_end));
-    if (!server_ep || !client_ep || !client_console || !server || !client ||
-        !aios::kernel::spawn(*server, *server_ep, 0) || !aios::kernel::spawn(*client, *client_ep, *client_console)) {
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!server_ep || !client_ep || !client_console || !server || !client || !sc ||
+        !aios::kernel::spawn(*server, *server_ep, 0, *sc) ||
+        !aios::kernel::spawn(*client, *client_ep, *client_console, *sc)) {
         serial::write("AIOS kernel: could not create the IPC domains\n");
         return false;
     }
@@ -113,6 +120,33 @@ bool run_ipc_domains() noexcept {
     const auto s = aios::kernel::exit_of(2);
     const auto c = aios::kernel::exit_of(3);
     return !s.faulted && s.status == 0 && !c.faulted && c.status == 0;
+}
+
+// Domain 4 spins forever on a 5-of-10-ticks budget; domain 5 shares its priority. Domain 5 only
+// gets to print if the timer preempts domain 4, which is stopped when the deadline passes.
+bool run_preemption_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpinnerSpace = 4;
+    constexpr cap::SpaceId kTalkerSpace = 5;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto talker_console =
+        console ? t.delegate(cap::kBootRootSpace, *console, kTalkerSpace, cap::KRights::Write) : console;
+    auto spinner = aios::kernel::create_domain(4, kSpinnerSpace, aios_spinner_image_start,
+                                               image_size(aios_spinner_image_start, aios_spinner_image_end));
+    auto talker = aios::kernel::create_domain(5, kTalkerSpace, aios_talker_image_start,
+                                              image_size(aios_talker_image_start, aios_talker_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 5, 10);
+    if (!talker_console || !spinner || !talker || !sc || !aios::kernel::spawn(*spinner, 0, 0, *sc) ||
+        !aios::kernel::spawn(*talker, *talker_console, 0, *sc)) {
+        return false;
+    }
+    constexpr std::uint64_t kRunTicks = 50;
+    (void)aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + kRunTicks);
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto talked = aios::kernel::exit_of(5);
+    return !talked.faulted && talked.status == 0;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -242,7 +276,7 @@ extern "C" [[noreturn]] void kmain() {
     serial::write_dec(aios::kernel::cap::kMaxSpaces);
     serial::write(" spaces)\n");
 
-    if (!run_init_domain(info.cmdline) || !run_ipc_domains()) {
+    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
