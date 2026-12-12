@@ -54,7 +54,8 @@ aios_add_test(nn_tests
   unit/intent_classifier_test.cpp
   unit/avx2_test.cpp
   unit/tokenizer_test.cpp
-  unit/attention_test.cpp)
+  unit/attention_test.cpp
+  unit/arena_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 # Kernel logic that does not touch hardware (memory management, ...) is tested hosted as well.
@@ -62,7 +63,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/frame_allocator_test.cpp
   ../kernel/tests/page_mapper_test.cpp
   ../kernel/tests/cap_table_test.cpp
-  ../kernel/tests/ipc_test.cpp)
+  ../kernel/tests/ipc_test.cpp
+  ../kernel/tests/sched_test.cpp)
 target_include_directories(kernel_unit_tests PRIVATE ../kernel/include)
 
 aios_add_test(experiments
