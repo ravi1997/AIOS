@@ -2,8 +2,28 @@
 
 namespace aios::sim {
 
+core::Digest ObjectStore::intern(std::string_view content) {
+    const core::Digest d = core::Sha256::hash(content);
+    blobs_.try_emplace(d, content);
+    return d;
+}
+
 std::optional<std::string> ObjectStore::get(ObjectId id) const {
     if (auto it = objects_.find(id); it != objects_.end()) {
+        return blob(it->second);
+    }
+    return std::nullopt;
+}
+
+std::optional<core::Digest> ObjectStore::version(ObjectId id) const {
+    if (auto it = objects_.find(id); it != objects_.end()) {
+        return it->second;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> ObjectStore::blob(const core::Digest& digest) const {
+    if (auto it = blobs_.find(digest); it != blobs_.end()) {
         return it->second;
     }
     return std::nullopt;
@@ -15,7 +35,8 @@ std::uint64_t ObjectStore::digest() const {
         h ^= byte;
         h *= 1099511628211ULL;
     };
-    for (const auto& [id, content] : objects_) {
+    for (const auto& [id, version] : objects_) {
+        const std::string& content = blobs_.at(version);
         for (unsigned s = 0; s < 64; s += 8) {
             mix((id.v >> s) & 0xFFU);
         }
@@ -38,13 +59,13 @@ std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::apply(const core:
             if (objs.contains(effect.target)) {
                 return std::unexpected(Error::AlreadyExists);
             }
-            objs[effect.target] = effect.payload;
+            objs[effect.target] = store_->intern(effect.payload);
             return {};
         case core::Operation::Write:
             if (!objs.contains(effect.target)) {
                 return std::unexpected(Error::NoSuchObject);
             }
-            objs[effect.target] = effect.payload;
+            objs[effect.target] = store_->intern(effect.payload);
             return {};
         case core::Operation::Delete:
             if (objs.erase(effect.target) == 0) {

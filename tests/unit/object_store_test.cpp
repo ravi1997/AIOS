@@ -1,6 +1,10 @@
 #include "aios/sim/object_store.hpp"
 
+#include <string>
+
 #include <doctest/doctest.h>
+
+#include "aios/core/sha256.hpp"
 
 using namespace aios;
 
@@ -47,4 +51,57 @@ TEST_CASE("a rolled-back transaction rejects further effects") {
     CHECK(txn.apply(core::Effect{core::Operation::Create, core::ObjectId{1}, "x", core::Reversibility::Reversible,
                                  core::kTrusted, "object.create"})
               .error() == sim::ObjectStore::Txn::Error::Closed);
+}
+
+namespace {
+core::Effect write(std::uint64_t id, std::string payload) {
+    return core::Effect{core::Operation::Write,          core::ObjectId{id}, std::move(payload),
+                        core::Reversibility::Reversible, core::kTrusted,     "object.write"};
+}
+}  // namespace
+
+TEST_CASE("M3.1a: an object's version is the SHA-256 of its content") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "hello");
+    REQUIRE(store.version(core::ObjectId{1}).has_value());
+    CHECK(*store.version(core::ObjectId{1}) == core::Sha256::hash("hello"));
+    CHECK_FALSE(store.version(core::ObjectId{2}).has_value());
+}
+
+TEST_CASE("M3.1a: identical content is stored once") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "same");
+    store.put(core::ObjectId{2}, "same");
+    store.put(core::ObjectId{3}, "other");
+    CHECK(store.blob_count() == 2);
+    CHECK(store.version(core::ObjectId{1}) == store.version(core::ObjectId{2}));
+}
+
+TEST_CASE("M3.1a: a write makes a new version and never changes the old one") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "v1");
+    const auto old = *store.version(core::ObjectId{1});
+    auto txn = store.begin();
+    REQUIRE(txn.apply(write(1, "v2")).has_value());
+    txn.commit();
+    CHECK(store.get(core::ObjectId{1}) == "v2");
+    CHECK(store.blob(old) == "v1");  // the old content is still addressable by its digest
+    CHECK(store.blob(*store.version(core::ObjectId{1})) == "v2");
+}
+
+TEST_CASE("M3.1a: a rolled-back write leaves the object's version alone") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "v1");
+    const auto before = store.version(core::ObjectId{1});
+    const auto digest = store.digest();
+    auto txn = store.begin();
+    REQUIRE(txn.apply(write(1, "v2")).has_value());
+    txn.rollback();
+    CHECK(store.version(core::ObjectId{1}) == before);
+    CHECK(store.digest() == digest);
+}
+
+TEST_CASE("M3.1a: an unknown digest finds no blob") {
+    const sim::ObjectStore store;
+    CHECK_FALSE(store.blob(core::Sha256::hash("never stored")).has_value());
 }
