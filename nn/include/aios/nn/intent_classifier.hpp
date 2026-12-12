@@ -47,9 +47,13 @@ public:
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
     [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
 
-    /// Fixed cost charged per judgment.
+    /// Longest intent text judged. Longer claims are refused as OverBudget, so kCost stays an upper bound.
+    static constexpr std::size_t kMaxTextBytes = 4096;
+
+    /// Conservative cost charged per judgment, for inputs up to kMaxTextBytes: the feature vector, a
+    /// word buffer and padded copy (each at most kMaxTextBytes), and the MLP activations, rounded up.
     // TODO(roadmap M5.6): measure cost per level once the judge router exists.
-    static constexpr core::Budget kCost{.cpu_ns = 100'000, .memory_bytes = 0, .tokens = 0};
+    static constexpr core::Budget kCost{.cpu_ns = 100'000, .memory_bytes = 64 * 1024, .tokens = 0};
 
 private:
     explicit IntentClassifier(Mlp net) : net_(std::move(net)) {}
