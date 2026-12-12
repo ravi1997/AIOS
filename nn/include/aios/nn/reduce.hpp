@@ -31,9 +31,6 @@ namespace ref {
 /// Throws std::invalid_argument when the lengths differ: that is a programming error, not input.
 [[nodiscard]] float dot(std::span<const float> a, std::span<const float> b);
 
-/// Canonical sum of n elements read at x[i * stride], e.g. a matrix column.
-[[nodiscard]] float sum_strided(const float* x, std::size_t stride, std::size_t n) noexcept;
-
 /// Canonical dot of n elements read at a[i * stride_a] and b[i * stride_b], for strided views such as
 /// matrix columns. The caller guarantees every index is in range.
 [[nodiscard]] float dot_strided(const float* a, std::size_t stride_a, const float* b, std::size_t stride_b,
