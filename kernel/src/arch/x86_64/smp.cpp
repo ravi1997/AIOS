@@ -11,6 +11,7 @@
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/rt.hpp"
 #include "aios/kernel/smp/cpu_plan.hpp"
 #include "aios/kernel/sync/ticket_lock.hpp"
 
@@ -38,7 +39,8 @@ std::atomic<bool> g_lock_go{false};
 std::atomic<std::uint32_t> g_lock_finished{0};
 std::atomic<bool> g_identity_ok{true};
 sync::TicketLock g_lock;
-std::uint64_t g_lock_counter = 0;  // plain on purpose: only g_lock keeps it exact
+thread_local std::uint32_t t_cpu_tag = 0;  // each CPU writes its own; a shared TLS block would mix them
+std::uint64_t g_lock_counter = 0;          // plain on purpose: only g_lock keeps it exact
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 std::uint64_t read_msr(std::uint32_t msr) noexcept {
@@ -83,16 +85,21 @@ ControlState read_control() noexcept {
     load_gdt(cpu);
     reload_idt();
     install_cpu_block(cpu);
+    rt::init_cpu(cpu);
     const std::uint32_t mxcsr = 0x1F80;  // as on the boot CPU: exceptions masked, round to nearest
     asm volatile("fninit; ldmxcsr %0" : : "m"(mxcsr));
     if (current_cpu() != cpu || cpu_block_index() != cpu) {
         g_identity_ok.store(false, std::memory_order_relaxed);
     }
     g_online.fetch_add(1, std::memory_order_release);
+    t_cpu_tag = cpu + 1;
     while (!g_lock_go.load(std::memory_order_acquire)) {
         asm volatile("pause");
     }
     add_under_lock();
+    if (t_cpu_tag != cpu + 1) {
+        g_identity_ok.store(false, std::memory_order_relaxed);
+    }
     g_lock_finished.fetch_add(1, std::memory_order_release);
     if (!lapic::start_timer_on_this_cpu()) {
         halt_forever();
@@ -170,6 +177,7 @@ void start_lock_check() noexcept {
     if (current_cpu() != 0 || cpu_block_index() != 0) {
         g_identity_ok.store(false, std::memory_order_relaxed);
     }
+    t_cpu_tag = 1;
     g_lock_go.store(true, std::memory_order_release);
     add_under_lock();
 }
@@ -184,7 +192,7 @@ std::uint64_t lock_check_total() noexcept {
 }
 
 bool every_cpu_knew_its_index() noexcept {
-    return g_identity_ok.load(std::memory_order_relaxed);
+    return g_identity_ok.load(std::memory_order_relaxed) && t_cpu_tag == 1;
 }
 
 }  // namespace aios::kernel::arch::smp

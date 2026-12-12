@@ -8,8 +8,10 @@ add_library(aios_nn
   src/avx2_ops.cpp
   src/tokenizer.cpp
   src/attention.cpp
+  src/attention_grad.cpp
   src/quant.cpp
   src/transformer.cpp
+  src/transformer_grad.cpp
   src/graph.cpp
   src/model_file.cpp
   src/gguf.cpp

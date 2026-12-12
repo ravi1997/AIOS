@@ -103,10 +103,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
 - [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
 - [x] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
-- [ ] M2.27 Single-valued predicates are declared per scope under a capability on the scope (a schema Claim), not host-wide
+- [x] M2.27 Single-valued predicates are declared per scope by `knowledge.declare_single_valued` under Write on the scope (host-wide declarations remain for system predicates)
 - [x] M2.28 Context along a path: a ContextQuery can name a start object and predicate path; the view holds the Claims on that path (M2.23) within budget
 - [ ] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
-- [ ] M2.30 Consolidation sweeps every open memory space, each with the capabilities its own owner delegated
+- [x] M2.30 Consolidation sweeps every open memory space, each with the capabilities its own owner delegated
 - [x] M2.31 Path context ranks by hop: Claims nearer the path's start rank before farther ones (after relevance tags), so a tight budget keeps the first hops
 - [ ] M2.32 Retraction reaches inferences in Knowledge: retracting a Claim retracts the promoted inferences that cite it, each audited, so nothing derived outlives its evidence
 - [ ] M2.33 `memory.export`: the owner reads every live record of their space with provenance, as one audited read, for portability
@@ -163,7 +163,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.19a Keep weights quantised: `Q8Matrix` in ggml Q8_0 blocks, read from GGUF as is; `q8_matmul` dequantises one row at a time and matches dequantise-then-matmul bit for bit
 - [x] M5.19b Quantise like ggml: `f32_to_f16` (round to nearest even) and `quantize_q8_0`; `save_gguf` can write the weight matrices as Q8_0
 - [x] M5.19c TinyTransformer runs on Q8_0 weights (a weight-storage variant loaded from GGUF), with logits identical to the dequantised model
-- [ ] M5.20 Train TinyTransformer in-repo: backprop through attention, RMSNorm and the MLP; deterministic from a seed, gradients checked against finite differences
+- [ ] M5.20 Train TinyTransformer in-repo
+  - [x] M5.20a Backward passes of softmax, RMSNorm, causal attention and SiLU, canonical reductions, checked against finite differences
+  - [x] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
+  - [ ] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
 - [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
 - [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
 - [ ] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
@@ -203,8 +206,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16d Run-queues per CPU: every thread has a home CPU and only that CPU picks it; a thread moves only while not ready (hosted-tested)
   - [x] M6.16e Per-CPU kernel state: each CPU keeps its own current thread, scheduler context and preemption flag; the kernel schedules through the per-CPU run queues (all domains still on the boot CPU)
   - [x] M6.16f Per-CPU block behind GS (SWAPGS on every ring 3 entry and exit): per-CPU SYSCALL stack and a CPU index ring 3 cannot touch
-  - [ ] M6.16g Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state, per-CPU ring-0 stacks in each TSS, per-CPU kernel TLS (FS base)
-  - [ ] M6.16h IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
+  - [x] M6.16g Per-CPU ring-0 stack in each CPU's TSS and per-CPU kernel TLS (FS base kept in the CPU block), checked across CPUs in QEMU
+  - [ ] M6.16h Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state
+  - [ ] M6.16i IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
 
 ## M7. System services on the kernel (System Services, HAL)
 

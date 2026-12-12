@@ -15,11 +15,13 @@ struct alignas(64) CpuBlock {
     std::uint64_t syscall_stack_top = 0;  // kernel stack SYSCALL switches to
     std::uint64_t user_rsp = 0;           // ring 3's stack pointer, saved by SYSCALL entry
     std::uint64_t index = 0;              // this CPU's index (0 is the boot CPU)
+    std::uint64_t kernel_fs_base = 0;     // this CPU's kernel TLS pointer, reloaded on every entry
 
     // Offsets used by the entry assembly (usermode.cpp); cpu_block_test.cpp checks them.
     static constexpr std::size_t kSyscallStackTop = 0;
     static constexpr std::size_t kUserRsp = 8;
     static constexpr std::size_t kIndex = 16;
+    static constexpr std::size_t kKernelFsBase = 24;
 };
 
 /// Points this CPU's GS base at its block and clears the user GS base. Call once per CPU, in
