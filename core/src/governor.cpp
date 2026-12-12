@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -59,8 +60,32 @@ bool Governor::held(const Effect& effect, const ServiceContract& contract, const
     });
 }
 
+std::uint64_t Governor::next_instance() noexcept {
+    static std::atomic<std::uint64_t> counter{0};
+    return ++counter;
+}
+
+bool Governor::consume(const Authorized<StepSpec>& authorized) {
+    if (authorized.issuer_ != instance_) {
+        return false;
+    }
+    if (std::ranges::find(consumed_, authorized.audit()) != consumed_.end()) {
+        return false;
+    }
+    consumed_.push_back(authorized.audit());
+    return true;
+}
+
 bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     const StepSpec& step = authorized.value();
+    // Fail closed at the commit boundary too: with the log exhausted, only Steps made of reads
+    // may still commit (the same rule authorize() applies). The abort cannot be audited.
+    if (log_->exhausted() && !std::ranges::all_of(step.effects, [&](const Effect& e) {
+            const ServiceContract* c = contracts_->find(e.contract);
+            return c != nullptr && c->effect == EffectClass::ReadLocal;
+        })) {
+        return false;
+    }
     const bool ok = std::ranges::all_of(step.effects, [&](const Effect& e) {
         const ServiceContract* c = contracts_->find(e.contract);
         return c != nullptr && held(e, *c, authorized.caps());
@@ -260,7 +285,8 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<StepSpec>{step, delegated, *id, actor_of(delegated)};  // a private copy; see the header
+    return Authorized<StepSpec>{step, delegated, *id, actor_of(delegated),
+                                instance_};  // a private copy; see the header
 }
 
 std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
@@ -292,7 +318,7 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated)};
+    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated), instance_};
 }
 
 }  // namespace aios::core

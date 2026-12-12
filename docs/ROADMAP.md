@@ -95,7 +95,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M2.22 Writes report `AuditUnavailable` (not `MissingCapability`) when revalidation fails because the audit log is exhausted
 - [ ] M2.23 Knowledge path queries: subjects reachable through a chain of predicates (objects naming other subjects) in a scope, as of a time
 - [ ] M2.24 Consolidation sweep: the simulator runs the ConsolidationJudge over each space's episodes on a schedule and records each new preference once (never twice for the same evidence)
-- [ ] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
+- [x] M2.25 `knowledge.list_scopes`: the scopes a caller can read, with the parent each was created under
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -128,8 +128,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.6 Judge router (cheapest sufficient level, L0 to L4) as a Judge itself
 - [x] M5.7 Model manager: versioned judges, model registry by hash, swap without losing Proposal provenance
 - [x] M5.8a `Tunable<T>` surfaces: type, bounds, default, metric; changes are reversible Claims, bounds enforced on apply
-- [ ] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
-- [ ] M5.8 `Tunable<T>` surfaces: type, bounds, default, metric; learning changes are audited, reversible Claims
+- [x] M5.8b Tunable changes go through the Governor and are audited (touches core: coordinate with the core track)
 - [ ] M5.9 Shadow mode and E6: a learned tunable beats its default on the declared metric and never leaves bounds
 - [x] M5.10 AVX2 backend that matches the scalar reference bit for bit in CI
 - [ ] M5.11 Optional import of existing trained models (weights only, e.g. GGUF/ONNX reader) without making them foundational
@@ -171,8 +170,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [ ] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
 - [ ] M6.16 Symmetric multiprocessing
   - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
-  - [ ] M6.16b Per-CPU data (GS base), local APIC timer on every CPU, and a lock for the kernel's shared state
-  - [ ] M6.16c Run-queues per CPU: domains run on application processors; IPC across CPUs
+  - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
+  - [ ] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
+  - [ ] M6.16d Run-queues per CPU: domains run on application processors; IPC across CPUs
 
 ## M7. System services on the kernel (System Services, HAL)
 
