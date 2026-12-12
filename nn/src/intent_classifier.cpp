@@ -96,7 +96,9 @@ Tensor features_of(std::span<const std::string_view> texts) {
     Tensor x(Shape{texts.size(), kIntentFeatures});
     for (std::size_t r = 0; r < texts.size(); ++r) {
         const auto f = text_features(texts[r]);
-        for (std::size_t c = 0; c < kIntentFeatures; ++c) x.at(r, c) = f[c];
+        for (std::size_t c = 0; c < kIntentFeatures; ++c) {
+            x.at(r, c) = f[c];
+        }
     }
     return x;
 }
@@ -104,7 +106,9 @@ Tensor features_of(std::span<const std::string_view> texts) {
 std::size_t argmax(std::span<const float> v) {
     std::size_t best = 0;
     for (std::size_t i = 1; i < v.size(); ++i) {
-        if (v[i] > v[best]) best = i;
+        if (v[i] > v[best]) {
+            best = i;
+        }
     }
     return best;
 }
@@ -115,10 +119,14 @@ std::vector<float> text_features(std::string_view text) {
     std::vector<float> f(kIntentFeatures, 0.0F);
     std::string word;
     auto flush = [&] {
-        if (word.empty()) return;
+        if (word.empty()) {
+            return;
+        }
         f[bucket("w:" + word)] = 1.0F;
         const std::string padded = " " + word + " ";
-        for (std::size_t i = 0; i + 3 <= padded.size(); ++i) f[bucket(std::string_view(padded).substr(i, 3))] = 1.0F;
+        for (std::size_t i = 0; i + 3 <= padded.size(); ++i) {
+            f[bucket(std::string_view(padded).substr(i, 3))] = 1.0F;
+        }
         word.clear();
     };
     for (const char raw : text) {
@@ -142,14 +150,18 @@ IntentClassifier IntentClassifier::train_default() {
     }
     const Tensor x = features_of(texts);
     Mlp net(kSizes, Activation::Tanh, kSeed);
-    for (int step = 0; step < kSteps; ++step) (void)net.train_step(x, labels, kLearningRate);
+    for (int step = 0; step < kSteps; ++step) {
+        (void)net.train_step(x, labels, kLearningRate);
+    }
 
     IntentClassifier c(std::move(net));
     const Tensor logits = c.net_.forward(x);
     std::size_t correct = 0;
     for (std::size_t r = 0; r < labels.size(); ++r) {
         const auto row = logits.data().subspan(r * kIntentKinds, kIntentKinds);
-        if (argmax(row) == labels.at(r)) ++correct;
+        if (argmax(row) == labels.at(r)) {
+            ++correct;
+        }
     }
     c.training_accuracy_ = static_cast<float>(correct) / static_cast<float>(labels.size());
     return c;
@@ -162,7 +174,9 @@ IntentClassifier::Prediction IntentClassifier::classify(std::string_view text) c
     const std::size_t best = argmax(row);
     // Softmax probability of the winner, shifted by the max logit: 1 / sum_j exp(z_j - z_best).
     float s = 0.0F;
-    for (const float z : row) s = s + math::exp(z - row[best]);
+    for (const float z : row) {
+        s = s + math::exp(z - row[best]);
+    }
     return {.kind = static_cast<IntentKind>(best), .confidence = 1.0F / s};
 }
 
@@ -173,7 +187,9 @@ std::expected<core::Proposal<IntentKind>, core::JudgeError> IntentClassifier::ju
             core::JudgeError{.code = core::JudgeErrorCode::OverBudget, .detail = "intent classifier"});
     }
     for (const core::Claim& claim : view.claims()) {
-        if (claim.predicate != "intent" || claim.status != core::EpistemicStatus::UserAsserted) continue;
+        if (claim.predicate != "intent" || claim.status != core::EpistemicStatus::UserAsserted) {
+            continue;
+        }
         const Prediction p = classify(claim.object);
         return core::Proposal<IntentKind>{.value = p.kind,
                                           .confidence = p.confidence,
