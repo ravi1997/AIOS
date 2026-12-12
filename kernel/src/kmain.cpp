@@ -157,8 +157,9 @@ bool run_preemption_domains() noexcept {
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
-void run_selftests(const char* cmdline) noexcept {
+void run_selftests(const aios::kernel::limine::BootInfo& info) noexcept {
     using aios::kernel::cmdline::has_flag;
+    const char* cmdline = info.cmdline;
     if (has_flag(cmdline, "selftest-int3")) {
         asm volatile("int3");
         aios::kernel::serial::write("AIOS kernel: selftest resumed after #BP\n");
@@ -172,6 +173,17 @@ void run_selftests(const char* cmdline) noexcept {
     if (has_flag(cmdline, "selftest-write-rodata")) {
         static const std::uint64_t kReadOnly = 0;  // in .rodata, which is mapped read-only
         asm volatile("movq $1, (%0)" : : "r"(&kReadOnly) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-write-hhdm-rodata")) {
+        static const std::uint64_t kReadOnly = 0;  // its HHDM alias must be read-only as well
+        const std::uint64_t phys =
+            reinterpret_cast<std::uint64_t>(&kReadOnly) - info.kernel_virt_base + info.kernel_phys_base;
+        asm volatile("movq $1, (%0)" : : "r"(info.hhdm_offset + phys) : "memory");
+    }
+    if (has_flag(cmdline, "selftest-double-fault")) {
+        // #BP cannot push its frame on an unmapped stack, nor can the #PF that follows: the CPU
+        // raises #DF, which runs on its own IST stack and must still report.
+        asm volatile("movq $0x1000, %%rsp; int3" : : : "memory");
     }
     if (has_flag(cmdline, "selftest-exec-data")) {
         static std::uint8_t ret_instruction = 0xC3;  // in .data, which is mapped no-execute
@@ -292,7 +304,7 @@ extern "C" [[noreturn]] void kmain() {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
-    run_selftests(info.cmdline);
+    run_selftests(info);
 
     serial::write("AIOS kernel: ready\n");
     aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Success);

@@ -54,6 +54,12 @@ run uncaught-exception "qemu-exit selftest-uncaught" 35 \
 run write-rodata "qemu-exit selftest-write-rodata" 35 \
   "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000003"
 
+run write-hhdm-rodata "qemu-exit selftest-write-hhdm-rodata" 35 \
+  "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000003"
+
+run double-fault "qemu-exit selftest-double-fault" 35 \
+  "AIOS kernel: fatal #DF (vector 8)"
+
 run exec-data "qemu-exit selftest-exec-data" 35 \
   "AIOS kernel: fatal #PF (vector 14)" "error 0x0000000000000011"
 
