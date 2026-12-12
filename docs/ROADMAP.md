@@ -63,14 +63,14 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.1 Append-only bitemporal Claim log with as-of queries (valid time and record time) and supersession
 - [x] M2.2 Knowledge service: shared by capability; `knowledge.promote` is the only way a `ModelInferred` Claim enters
 - [x] M2.3 Memory service: one owning principal per record, retention policy, not shared by default; `memory.forget` leaves an audit tombstone
-- [ ] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
+- [x] M2.4 Memory-to-Knowledge promotion as a Governor-checked Step
 - [ ] M2.5 Context service: `context.assemble` builds a budgeted, capability-filtered view and is the only path into a Judge
 - [ ] M2.6 Label propagation end to end; rerun E5 through `context.assemble` with an injected document
 
 ## M3. Objects, transactions and events (System Services)
 
 - [x] M3.1a Content-addressed immutable object store: SHA-256 versions, dedup, old versions readable by digest
-- [ ] M3.1b Object names become Claims
+- [x] M3.1b Object names become Claims: bind, rename and unbind as bitemporal `name` Claims; one name per object, one object per name
 - [ ] M3.2 Transactions over service contracts: reversible undo log, compensable inverses, outbound effects only after commit
 - [ ] M3.3 Event system: typed events from Steps become Observations, then Claims
 - [ ] M3.4 Run recorder and replayer (E3 at service level: seed, judge versions, model hashes, inputs)
@@ -137,6 +137,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 ## M9. Human interaction
 
 - [x] M9.1a (v0.1) Text shell over the simulator (`aios-shell`): state an intent, see the plan, approve, `explain` a decision
+- [x] M9.1c The shell records every intent in the `IntentLog` (M4.1) and lists them with `history`
 - [ ] M9.1b (v0.1) The same shell on the kernel's serial console
 - [ ] M9.2 `explain()` over Proposals: which Claims and judges led to a decision
 - [ ] M9.3 Tunables UI: list, explain, reset, freeze every adapted value
