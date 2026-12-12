@@ -142,6 +142,16 @@ TEST_CASE("an audit record carries a long contract id without allocating") {
     CHECK(after == before);
 }
 
+TEST_CASE("copying a Step with a long name allocates nothing for the name") {
+    // Longer than any small-string buffer: a std::string name would allocate on every copy.
+    const StepSpec spec{StepId{1}, "a_step_name_well_past_any_small_string_size", {}, Budget{}};
+    const auto before = g_allocations.load();
+    const StepSpec copy = spec;
+    const auto after = g_allocations.load();
+    CHECK(copy.name == spec.name);
+    CHECK(after == before);
+}
+
 namespace {
 
 /// Counts records and discards them: durability is the sink's business, not the window's.

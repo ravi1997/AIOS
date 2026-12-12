@@ -17,11 +17,16 @@ std::expected<core::Proposal<core::Plan>, core::JudgeError> RulePlanner::judge(c
             return std::unexpected(
                 core::JudgeError{core::JudgeErrorCode::NoAnswer, "no rule for '" + claim.object + "'"});
         }
+        const auto name = core::StepName::parse(rule->verb);
+        if (!name) {
+            return std::unexpected(
+                core::JudgeError{core::JudgeErrorCode::Internal, "rule verb '" + rule->verb + "' cannot name a Step"});
+        }
         for (const auto& t : rule->steps) {
             const core::StepId id{p.value.steps.size() + 1};
             p.value.steps.push_back(core::StepSpec{
                 id,
-                rule->verb,
+                *name,
                 {core::Effect{t.op, claim.subject, t.payload, core::Reversibility::Pure, claim.label, t.contract}},
                 core::Budget{}});
             if (p.value.steps.size() > 1) {

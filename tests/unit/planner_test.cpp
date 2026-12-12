@@ -1,5 +1,7 @@
 // M4.5: the L0 rule planner and the "ask the user" judge.
 
+#include <string>
+
 #include <doctest/doctest.h>
 
 #include "aios/planning/ask_user.hpp"
@@ -119,4 +121,14 @@ TEST_CASE("the question names every intent and cites them as evidence") {
     CHECK(q->value.text.find("fly") != std::string::npos);
     CHECK(q->value.text.find("archive") != std::string::npos);
     CHECK(q->justification == std::vector<core::ClaimId>{core::ClaimId{1}, core::ClaimId{2}});
+}
+
+TEST_CASE("a rule whose verb cannot name a Step is refused, not truncated") {
+    const std::string verb(core::StepName::kMaxSize + 1, 'v');
+    planning::RuleTable t;
+    t.add({verb, {{core::Operation::Read, "object.read", ""}}});
+    planning::RulePlanner planner{core::JudgeId{7}, kGoal, std::move(t)};
+    auto p = planner.judge(core::ContextView({intent(1, 42, verb.c_str())}, {}), kBudget);
+    REQUIRE_FALSE(p.has_value());
+    CHECK(p.error().code == core::JudgeErrorCode::Internal);
 }
