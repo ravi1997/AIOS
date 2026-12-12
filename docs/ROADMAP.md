@@ -78,7 +78,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 
 ## M4. Goals and planning (Intent System)
 
-- [ ] M4.1 Intent recorded as an immutable `UserAsserted` Claim
+- [x] M4.1 Intent recorded as an immutable `UserAsserted` Claim
 - [x] M4.2 Goal state machine: Received, Planned, AwaitingApproval, Authorized, Executing, Verifying, Completed, Replanning, Paused, Cancelled, Failed (exhaustive transition tests)
 - [x] M4.3 Plan as a DAG of StepSpecs; Governor static check of a whole plan (capabilities, worst reversibility, budget)
 - [x] M4.4 Interruption: resume re-enters Authorized, not Executing; unacknowledged External effects are never auto-retried
