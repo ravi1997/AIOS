@@ -20,6 +20,15 @@ public:
     /// The principal that holds authority at boot, before any user exists.
     static constexpr PrincipalId kBootRoot{0};
 
+    CapTable() = default;
+    // The table is the authority of record: a copy could fork it, and assigning a saved copy
+    // back would undo revocations, so it can be neither copied nor moved.
+    CapTable(const CapTable&) = delete;
+    CapTable& operator=(const CapTable&) = delete;
+    CapTable(CapTable&&) = delete;
+    CapTable& operator=(CapTable&&) = delete;
+    ~CapTable() = default;
+
     /// A new root capability held by `root`. Nullopt when the table is full.
     std::optional<Cap> mint_root(PrincipalId root, ObjectId target, Rights rights) noexcept;
 
@@ -30,7 +39,7 @@ public:
     /// Revokes `id` and, through the parent links, every capability derived from it.
     void revoke(CapId id) noexcept;
 
-    /// True when `cap` was minted here exactly as given and neither it nor any ancestor is revoked.
+    /// True when `cap` was issued by this table exactly as given and neither it nor any ancestor is revoked.
     [[nodiscard]] bool live(const Cap& cap) const noexcept;
 
     /// The principal at the root of `cap`'s delegation chain, if `cap` is live.

@@ -90,7 +90,14 @@ public:
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
 
+    /// Rechecks rule 1 just before an authorised Step commits: every effect must still be
+    /// covered by a live capability, so revoking one after authorisation stops the commit.
+    /// A failed recheck is a decision, audited as Aborted. Returns true when the Step may commit.
+    [[nodiscard]] bool revalidate(const Authorized<StepSpec>& authorized);
+
 private:
+    [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
+
     Policy policy_;
     const ContractRegistry* contracts_;
     const CapTable* caps_;

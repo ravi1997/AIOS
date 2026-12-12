@@ -40,7 +40,6 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         store.put(core::ObjectId{i}, "obj");
     }
     sim::Outbox outbox;
-    sim::Executor executor{store, outbox};
     core::AuditLog log;
     auto contracts = core::ContractRegistry::builtin();
     contracts.add(core::ServiceContract{"policy.set",
@@ -60,6 +59,7 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         // forged capabilities.
         core::CapTable table;
         core::Governor governor{core::Policy{}, contracts, table, log};
+        sim::Executor executor{store, outbox, governor};
         core::CapSet delegated;
         const auto ncaps = rng() % 4;
         for (std::uint64_t c = 0; c < ncaps; ++c) {

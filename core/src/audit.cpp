@@ -69,7 +69,6 @@ std::expected<AuditId, AuditError> AuditLog::append_batch(std::vector<AuditRecor
     const std::size_t first = entries_.size();
     try {
         // Seal and insert first, so the in-memory chain never lags what the sink holds.
-        entries_.reserve(first + drafts.size());
         for (auto& draft : drafts) {
             draft.seq = entries_.size() + 1;
             draft.at = clock_ ? clock_() : Instant{0};

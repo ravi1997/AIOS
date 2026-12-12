@@ -38,6 +38,52 @@ Digest hash_effects(const EffectSet& effects) {
 
 }  // namespace
 
+bool Governor::held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const {
+    // The contract's rights and the primitive's own, so a Delete filed under object.write
+    // cannot ride on a Write capability.
+    const Rights need = contract.required | primitive_rights(effect.op);
+    return std::ranges::any_of(delegated.caps(), [&](const Cap& c) {
+        return c.target == effect.target && includes(c.rights, need) && caps_->live(c);
+    });
+}
+
+bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
+    const StepSpec& step = authorized.value();
+    const bool ok = std::ranges::all_of(step.effects, [&](const Effect& e) {
+        const ServiceContract* c = contracts_->find(e.contract);
+        return c != nullptr && held(e, *c, authorized.caps());
+    });
+    if (ok) {
+        return true;
+    }
+    const PrincipalId actor =
+        authorized.caps().caps().empty() ? PrincipalId{} : authorized.caps().caps().front().delegated_by;
+    const Digest effects_digest = hash_effects(step.effects);
+    std::vector<AuditRecord> batch;
+    batch.reserve(std::max<std::size_t>(step.effects.size(), 1));
+    for (std::size_t i = 0; i < std::max<std::size_t>(step.effects.size(), 1); ++i) {
+        AuditRecord r;
+        r.actor = actor;
+        r.step = step.id;
+        r.verdict = Verdict::Aborted;
+        r.reason = DenialReason::MissingCapability;
+        r.effects = effects_digest;
+        if (i < step.effects.size()) {
+            const Effect& e = step.effects[i];
+            const ServiceContract* c = contracts_->find(e.contract);
+            r.contract = e.contract;
+            r.contract_version = c != nullptr ? c->version : SemVer{};
+            r.args = Sha256::hash(e.payload);
+            r.args_label = e.argument_label;
+            r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
+        }
+        batch.push_back(std::move(r));
+    }
+    // If the log is exhausted the abort still stands; nothing commits either way.
+    [[maybe_unused]] const auto logged = log_->append_batch(std::move(batch));
+    return false;
+}
+
 std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<StepSpec>& proposal,
                                                                 const CapSet& delegated, const Budget& available,
                                                                 std::optional<UserApproval> approval) {
@@ -121,11 +167,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     // 1. Authority: every effect must be covered by a delegated capability with the contract's rights.
     for (std::size_t i = 0; i < step.effects.size(); ++i) {
         const auto& effect = step.effects[i];
-        const Rights need = contracts[i]->required | primitive_rights(effect.op);
-        const bool held = std::ranges::any_of(delegated.caps(), [&](const Cap& c) {
-            return c.target == effect.target && includes(c.rights, need) && caps_->live(c);
-        });
-        if (!held) {
+        if (!held(effect, *contracts[i], delegated)) {
             return deny(DenialReason::MissingCapability, "no capability for object#" + std::to_string(effect.target.v));
         }
     }

@@ -1,5 +1,7 @@
 #include "aios/core/cap_table.hpp"
 
+#include <type_traits>
+
 #include <doctest/doctest.h>
 
 using namespace aios::core;
@@ -73,3 +75,25 @@ TEST_CASE("the table has a fixed capacity") {
     }
     CHECK_FALSE(t.mint_root(kAlice, kDoc, Rights::Read).has_value());
 }
+
+TEST_CASE("a counterfeit copying an occupied entry's fields is not live") {
+    CapTable t;
+    const auto cap = *t.mint_root(kAlice, kDoc, Rights::Read);
+    // Same id, target, rights and root as the minted entry, but not issued by the table.
+    CHECK_FALSE(t.live(Cap{cap.id, cap.target, cap.rights, cap.delegated_by}));
+}
+
+TEST_CASE("a capability minted by one table is not live in another") {
+    CapTable a;
+    CapTable b;
+    const auto in_a = *a.mint_root(kAlice, kDoc, Rights::Read);
+    (void)b.mint_root(kAlice, kDoc, Rights::Read);  // same slot, same fields
+    CHECK(a.live(in_a));
+    CHECK_FALSE(b.live(in_a));
+}
+
+// Copying or moving the table would let a saved copy undo a revocation.
+static_assert(!std::is_copy_constructible_v<CapTable>);
+static_assert(!std::is_copy_assignable_v<CapTable>);
+static_assert(!std::is_move_constructible_v<CapTable>);
+static_assert(!std::is_move_assignable_v<CapTable>);

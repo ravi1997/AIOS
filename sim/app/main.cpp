@@ -32,7 +32,7 @@ int main() {
     const auto contracts = core::ContractRegistry::builtin();
     core::CapTable cap_table;
     core::Governor governor{core::Policy{}, contracts, cap_table, audit};
-    sim::Executor executor{store, outbox};
+    sim::Executor executor{store, outbox, governor};
 
     const core::ObjectId report{100};
     store.put(report, "Q3 report draft");

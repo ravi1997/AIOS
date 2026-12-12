@@ -15,6 +15,7 @@ std::optional<Cap> CapTable::add(Cap cap, std::size_t parent) noexcept {
         return std::nullopt;
     }
     cap.id = CapId{size_ + 1};
+    cap.issuer_ = this;
     entries_[size_] = Entry{cap, parent, false};
     ++size_;
     return cap;
@@ -41,8 +42,8 @@ void CapTable::revoke(CapId id) noexcept {
 
 bool CapTable::live(const Cap& cap) const noexcept {
     auto i = index_of(cap.id);
-    if (!i || entries_[*i].cap != cap) {
-        return false;  // forged, or altered after minting
+    if (!i || cap.issuer_ != this || entries_[*i].cap != cap) {
+        return false;  // counterfeit, from another table, or altered after minting
     }
     for (std::size_t at = *i; at != kNoParent; at = entries_[at].parent) {
         if (entries_[at].revoked) {
