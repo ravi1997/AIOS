@@ -76,6 +76,17 @@ struct ExecutableAddressRequest {
     ExecutableAddressResponse* response;
 };
 
+struct RsdpResponse {
+    std::uint64_t revision;
+    std::uint64_t address;  // HHDM virtual address in base revision 6
+};
+
+struct RsdpRequest {
+    std::uint64_t id[4];
+    std::uint64_t revision;
+    RsdpResponse* response;
+};
+
 /// What the kernel learned from the bootloader. Filled by `boot::collect()` before anything else runs.
 struct BootInfo {
     std::uint64_t hhdm_offset = 0;
@@ -84,6 +95,7 @@ struct BootInfo {
     const char* cmdline = nullptr;  // null when the bootloader passed none
     std::uint64_t kernel_phys_base = 0;
     std::uint64_t kernel_virt_base = 0;
+    std::uint64_t rsdp_phys = 0;  // 0 when the machine has no ACPI
 };
 
 }  // namespace aios::kernel::limine

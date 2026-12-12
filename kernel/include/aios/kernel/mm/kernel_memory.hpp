@@ -51,6 +51,10 @@ std::expected<void, MmError> copy_from_user(AddressSpace space, std::uint64_t vi
 std::expected<void, MmError> copy_to_user(AddressSpace space, std::uint64_t virt, const void* in,
                                           std::uint64_t size) noexcept;
 
+/// The HHDM bytes of firmware memory [phys, phys + size), or null unless the whole range lies in one
+/// memory map entry that the HHDM covers. For reading ACPI tables, which Limine keeps there.
+const std::byte* firmware_bytes(std::uint64_t phys, std::uint64_t size) noexcept;
+
 /// Loads `space`'s tables into CR3.
 void activate(AddressSpace space) noexcept;
 
