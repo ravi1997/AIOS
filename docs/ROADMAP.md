@@ -61,7 +61,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
     - [x] M1.5c2a Inline, fixed-size `StepName` (refused, never truncated, when too long; the rule planner refuses an over-long verb)
     - [ ] M1.5c2b Fixed-size effect payload: an Effect carries a `ContentRef` (SHA-256 and size), the content lives in a `ContentStore`, so an `Effect` is trivially copyable and object size is not capped (decision in docs/phase-zero.md)
       - [x] M1.5c2b1 `ContentRef` and a content-addressed, deduplicated `ContentStore` (core)
-      - [ ] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
+      - [x] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
       - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
     - [ ] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
 - [x] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
@@ -110,7 +110,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.31 Path context ranks by hop: Claims nearer the path's start rank before farther ones (after relevance tags), so a tight budget keeps the first hops
 - [x] M2.32 Retraction reaches inferences in Knowledge: a promoted inference keeps its source's evidence, `knowledge.dependents` lists believed Claims citing a Claim, and retract refuses (`DependentsLive`) until they are retracted, each its own audited effect, so nothing derived outlives its evidence
 - [x] M2.33 `memory.export`: the owner reads every live record of their space with provenance, as one audited read, for portability
-- [ ] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (sim::run_goal calls ContextService::end_goal)
+- [x] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (`ContextService::end_goal`; `sim::run_goal_in_context` and `sim::release_if_ended`)
 - [ ] M2.35 `memory.import`: an owner records an exported bundle (M2.33) into their space, each record re-checked (citations, labels) and authorised like memory.record
 - [x] M2.36 `knowledge.why`: the evidence chain of a Claim back to its sources (promotions, citations), each link read under the caller's capabilities
 - [x] M2.37 Memory quotas: `open_space` takes a byte quota; `memory.record` refuses with `QuotaExceeded` past it; `memory.list` shows each record's bytes and `usage` the total
@@ -171,7 +171,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.20a Backward passes of softmax, RMSNorm, causal attention and SiLU, canonical reductions, checked against finite differences
   - [x] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
   - [x] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
-- [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
+- [x] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
 - [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
 - [ ] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
 - [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image

@@ -33,7 +33,8 @@ Digest hash_effects(const EffectSet& effects) {
         put_u64(h, e.target.v);
         put_u64(h, e.contract.size());
         h.update(e.contract);
-        h.update(Sha256::hash(e.payload));
+        h.update(e.payload.digest);
+        put_u64(h, e.payload.size);
     }
     return h.finish();
 }
@@ -107,7 +108,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
             const ServiceContract* c = contracts_->find(e.contract);
             r.contract = e.contract;
             r.contract_version = c != nullptr ? c->version : SemVer{};
-            r.args = Sha256::hash(e.payload);
+            r.args = e.payload.digest;
             r.args_label = e.argument_label;
             r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
         }
@@ -163,7 +164,7 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
                 const ServiceContract* c = contract(i);
                 r.contract = e.contract;
                 r.contract_version = c != nullptr ? c->version : SemVer{};
-                r.args = Sha256::hash(e.payload);
+                r.args = e.payload.digest;
                 r.args_label = e.argument_label.join(evidence);
                 r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
             }

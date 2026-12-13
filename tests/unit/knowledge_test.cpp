@@ -61,7 +61,7 @@ struct Harness {
                                                           std::optional<ClaimId> promoted_as = std::nullopt) {
         const std::string payload =
             promoted_as ? KnowledgeService::promote_payload(arg, *promoted_as) : KnowledgeService::payload_for(arg);
-        const Effect e{op, kScope, payload, Reversibility::Reversible, arg_label, contract};
+        const Effect e{op, kScope, ContentRef::of(payload), Reversibility::Reversible, arg_label, contract};
         const StepSpec spec{StepId{1}, StepName{contract.view()}, {e}, Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty, approval);
     }
@@ -243,8 +243,9 @@ TEST_CASE("a retraction keeps the taint of the Claim it retracts") {
 TEST_CASE("one promotion authorization creates exactly the Claim it names") {
     Harness h;
     const Claim remembered = claim(1, EpistemicStatus::UserAsserted);
-    const Effect e{Operation::Create,         kScope,   KnowledgeService::promote_payload(ClaimId{1}, ClaimId{2}),
-                   Reversibility::Reversible, kTrusted, "knowledge.promote"};
+    const Effect e{
+        Operation::Create,         kScope,   ContentRef::of(KnowledgeService::promote_payload(ClaimId{1}, ClaimId{2})),
+        Reversibility::Reversible, kTrusted, "knowledge.promote"};
     auto auth = h.gov.authorize(
         Proposal<StepSpec>{StepSpec{StepId{1}, "promote", {e}, Budget{1, 0, 0}}, {}, {}, kTrusted, {}, JudgeId{1}},
         caps(Rights::Create), kPlenty);
@@ -278,7 +279,7 @@ TEST_CASE("a Claim committed while the index failed is still found by meaning la
     Governor gov{Policy{}, contracts, table(), audit};
     KnowledgeService knowledge{gov, table(), embedder};
     const Claim c = claim(1);
-    const Effect e{Operation::Create,         kScope,   KnowledgeService::payload_for(c.id),
+    const Effect e{Operation::Create,         kScope,   ContentRef::of(KnowledgeService::payload_for(c.id)),
                    Reversibility::Reversible, kTrusted, "knowledge.assert"};
     auto auth = gov.authorize(
         Proposal<StepSpec>{StepSpec{StepId{1}, "assert", {e}, Budget{1, 0, 0}}, {}, {}, kTrusted, {}, JudgeId{1}},

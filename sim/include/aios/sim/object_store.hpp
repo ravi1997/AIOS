@@ -7,6 +7,7 @@
 #include <string>
 #include <string_view>
 
+#include "aios/core/content.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/id.hpp"
 #include "aios/core/sha256.hpp"
@@ -38,10 +39,21 @@ public:
     /// Deterministic digest of the whole store, used by rollback and replay experiments.
     [[nodiscard]] std::uint64_t digest() const;
 
+    /// Where proposers put the content their Effects reference (M1.5c2b2). Putting content
+    /// changes no object: only an authorised Effect that references it does.
+    [[nodiscard]] core::ContentStore& content() noexcept { return content_; }
+    [[nodiscard]] const core::ContentStore& content() const noexcept { return content_; }
+
     /// A staged transaction: effects apply to a private copy until commit.
     class Txn {
     public:
-        enum class Error : std::uint8_t { NoSuchObject, AlreadyExists, NotLocal, Closed };
+        enum class Error : std::uint8_t {
+            NoSuchObject,
+            AlreadyExists,
+            NotLocal,
+            Closed,
+            MissingContent,  ///< the effect references content the ContentStore does not hold
+        };
 
         std::expected<void, Error> apply(const core::Effect& effect);
         void commit();
@@ -56,6 +68,8 @@ public:
         explicit Txn(ObjectStore& store) : store_(&store), staged_(store.objects_) {}
 
         ObjectStore* store_;
+        /// Sets the effect's target to the content its reference names.
+        std::expected<void, Error> write(std::map<ObjectId, core::Digest>& objs, const core::Effect& effect);
         /// Stages `content` (if the store lacks it) and returns its digest.
         core::Digest stage(std::string_view content);
 
@@ -71,6 +85,7 @@ private:
 
     std::map<core::Digest, std::string> blobs_;
     std::map<ObjectId, core::Digest> objects_;
+    core::ContentStore content_;
 };
 
 }  // namespace aios::sim

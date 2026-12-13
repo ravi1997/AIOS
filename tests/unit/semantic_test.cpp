@@ -59,11 +59,11 @@ struct Harness {
 
     void write(const ContractId& contract, Operation op, ClaimId arg, ObjectId scope, Rights r,
                const std::function<void(const Authorized<StepSpec>&)>& apply) {
-        const StepSpec spec{
-            StepId{arg.v},
-            StepName{contract.view()},
-            {Effect{op, scope, KnowledgeService::payload_for(arg), Reversibility::Reversible, kTrusted, contract}},
-            Budget{1, 0, 0}};
+        const StepSpec spec{StepId{arg.v},
+                            StepName{contract.view()},
+                            {Effect{op, scope, ContentRef::of(KnowledgeService::payload_for(arg)),
+                                    Reversibility::Reversible, kTrusted, contract}},
+                            Budget{1, 0, 0}};
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held(scope, r), kPlenty);
         REQUIRE(auth.has_value());
         apply(*auth);
