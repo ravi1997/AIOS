@@ -1,0 +1,295 @@
+#include "aios/nn/slot_tagger.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
+#include <span>
+#include <utility>
+
+#include "aios/nn/tensor.hpp"
+
+namespace aios::nn {
+namespace {
+
+// The v0.1 training set: one sentence per entry, each slot token suffixed "|o", "|d" or "|g".
+// Held-out phrasings live in the tests, never here.
+constexpr std::array<std::string_view, 56> kDataset{
+    "find ~/notes/kernel.md|o",
+    "find my notes.txt|o",
+    "open ~/docs/budget.xlsx|o",
+    "open /etc/hosts|o",
+    "show me ~/photos/trip|o",
+    "where is report.pdf|o",
+    "locate ~/contracts/lease.pdf|o",
+    "search ~/mail|o for invoices",
+    "look for /tmp/session.log|o",
+    "read /var/log/syslog|o",
+    "get me draft.docx|o",
+    "delete ~/old/junk.zip|o",
+    "remove ./tmp/out.bin|o",
+    "show ./src/main.cpp|o",
+    "find the file ~/a/b/c.txt|o please",
+    "where did i put slides.key|o",
+    "archive ~/projects/2019|o",
+    "archive /home/user/old|o now",
+    "rename photo1.jpg|o",
+    "compress ~/videos|o",
+    "move ~/downloads/a.pdf|o into ~/docs|d",
+    "move invoice.pdf|o to ~/finance|d",
+    "move ~/desktop/x.png|o to /srv/pics|d",
+    "copy ~/notes.md|o to ~/backup/notes|d",
+    "copy plan.txt|o into ./archive|d",
+    "put scan.pdf|o in ~/scans|d",
+    "put ~/tmp/a.log|o in /var/old|d",
+    "sort ~/downloads|o into ~/sorted|d",
+    "organize ~/photos|o into ~/albums|d",
+    "file letter.doc|o under ~/letters|d",
+    "send ~/out/report.csv|o to ./share|d",
+    "move all ~/music|o to /mnt/media|d",
+    "cancel goal 42|g",
+    "cancel goal 7|g now",
+    "stop goal 3|g",
+    "stop goal #15|g",
+    "abort goal 1000|g",
+    "explain goal 9|g",
+    "why did goal 21|g fail",
+    "why did you do goal 4|g",
+    "status of goal 77|g",
+    "how is goal 5|g doing",
+    "show goal 64|g",
+    "resume goal 11|g",
+    "pause goal 250|g",
+    "what is the system status",
+    "how much disk space is left",
+    "is anything running right now",
+    "show cpu usage",
+    "how is the machine doing",
+    "list running goals",
+    "what are you working on",
+    "cancel that",
+    "never mind",
+    "explain your plan",
+    "tidy up my desktop",
+};
+
+constexpr std::uint64_t kSeed = 0x5eed'0005'0031ULL;
+constexpr int kSteps = 400;
+constexpr float kLearningRate = 0.5F;
+constexpr std::array<std::size_t, 3> kSizes{kSlotFeatures, 24, kSlotTags};
+
+// Feature layout: [0,64) the token's word and trigrams, [64,96) the previous token,
+// [96,128) the next token, [128,136) shape flags.
+constexpr std::size_t kSelf = 64;
+constexpr std::size_t kNeighbour = 32;
+constexpr std::size_t kPrevAt = kSelf;
+constexpr std::size_t kNextAt = kSelf + kNeighbour;
+constexpr std::size_t kShapeAt = kSelf + (2 * kNeighbour);
+
+std::uint64_t fnv(std::string_view s) {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    for (const char c : s) {
+        h ^= static_cast<unsigned char>(c);
+        h *= 0x100000001b3ULL;
+    }
+    return h;
+}
+
+char lower(char c) {
+    return (c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c;
+}
+
+std::string lowered(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        c = lower(c);
+    }
+    return out;
+}
+
+bool is_digit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+bool all_digits(std::string_view s) {
+    return !s.empty() && std::ranges::all_of(s, is_digit);
+}
+
+void token_features(std::span<const std::string_view> tokens, std::size_t i, std::span<float> f) {
+    const std::string w = lowered(tokens[i]);
+    f[fnv("w:" + w) % kSelf] = 1.0F;
+    const std::string padded = " " + w + " ";
+    for (std::size_t k = 0; k + 3 <= padded.size(); ++k) {
+        f[fnv(std::string_view(padded).substr(k, 3)) % kSelf] = 1.0F;
+    }
+    const std::string prev = i == 0 ? std::string("<s>") : lowered(tokens[i - 1]);
+    const std::string next = i + 1 == tokens.size() ? std::string("</s>") : lowered(tokens[i + 1]);
+    f[kPrevAt + (fnv(prev) % kNeighbour)] = 1.0F;
+    f[kNextAt + (fnv(next) % kNeighbour)] = 1.0F;
+
+    const std::string_view t = tokens[i];
+    const bool has_slash = t.find('/') != std::string_view::npos;
+    const bool has_dot = t.find('.') != std::string_view::npos;
+    bool has_digit = false;
+    for (const char c : t) {
+        has_digit = has_digit || is_digit(c);
+    }
+    const std::array<bool, 8> shape{has_slash,
+                                    has_dot,
+                                    t.front() == '~' || t.front() == '/' || t.starts_with("./"),
+                                    all_digits(t) || (t.front() == '#' && all_digits(t.substr(1))),
+                                    has_digit,
+                                    t.size() > 8,
+                                    i == 0,
+                                    i + 1 == tokens.size()};
+    for (std::size_t k = 0; k < shape.size(); ++k) {
+        f[kShapeAt + k] = shape.at(k) ? 1.0F : 0.0F;
+    }
+}
+
+Tensor features_of(std::span<const std::string_view> tokens) {
+    Tensor x(Shape{tokens.size(), kSlotFeatures});
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        token_features(tokens, i, x.data().subspan(i * kSlotFeatures, kSlotFeatures));
+    }
+    return x;
+}
+
+std::size_t argmax(std::span<const float> v) {
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < v.size(); ++i) {
+        if (v[i] > v[best]) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+/// Splits "word|o" into ("word", Object); unannotated tokens are None.
+std::pair<std::string_view, SlotTag> annotated(std::string_view token) {
+    if (token.size() > 2 && token[token.size() - 2] == '|') {
+        SlotTag tag = SlotTag::Goal;
+        if (token.back() == 'o') {
+            tag = SlotTag::Object;
+        } else if (token.back() == 'd') {
+            tag = SlotTag::Destination;
+        }
+        return {token.substr(0, token.size() - 2), tag};
+    }
+    return {token, SlotTag::None};
+}
+
+}  // namespace
+
+std::vector<std::string_view> slot_tokens(std::string_view text) {
+    std::vector<std::string_view> out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && (text[i] == ' ' || text[i] == '\t' || text[i] == '\n')) {
+            ++i;
+        }
+        const std::size_t start = i;
+        while (i < text.size() && text[i] != ' ' && text[i] != '\t' && text[i] != '\n') {
+            ++i;
+        }
+        std::string_view t = text.substr(start, i - start);
+        while (!t.empty() && std::string_view(",.?!;:").find(t.back()) != std::string_view::npos) {
+            t.remove_suffix(1);
+        }
+        if (!t.empty()) {
+            out.push_back(t);
+        }
+    }
+    return out;
+}
+
+SlotTagger SlotTagger::train_default() {
+    std::vector<float> rows;
+    std::vector<std::size_t> labels;
+    for (const std::string_view sentence : kDataset) {
+        std::vector<std::string_view> tokens;
+        for (const std::string_view raw : slot_tokens(sentence)) {
+            const auto [word, tag] = annotated(raw);
+            tokens.push_back(word);
+            labels.push_back(static_cast<std::size_t>(tag));
+        }
+        const Tensor x = features_of(tokens);
+        rows.insert(rows.end(), x.data().begin(), x.data().end());
+    }
+    Tensor x(Shape{labels.size(), kSlotFeatures});
+    std::ranges::copy(rows, x.data().begin());
+
+    Mlp net(kSizes, Activation::Tanh, kSeed);
+    for (int step = 0; step < kSteps; ++step) {
+        (void)net.train_step(x, labels, kLearningRate);
+    }
+    SlotTagger t(std::move(net));
+    const Tensor logits = t.net_.forward(x);
+    std::size_t correct = 0;
+    for (std::size_t r = 0; r < labels.size(); ++r) {
+        correct += argmax(logits.data().subspan(r * kSlotTags, kSlotTags)) == labels[r] ? 1U : 0U;
+    }
+    t.training_accuracy_ = static_cast<float>(correct) / static_cast<float>(labels.size());
+    return t;
+}
+
+const SlotTagger& SlotTagger::default_model() {
+    static const SlotTagger model = train_default();
+    return model;
+}
+
+std::vector<SlotTag> SlotTagger::tag(std::string_view text) const {
+    const auto tokens = slot_tokens(text);
+    std::vector<SlotTag> tags;
+    if (tokens.empty()) {
+        return tags;
+    }
+    const Tensor logits = net_.forward(features_of(tokens));
+    tags.reserve(tokens.size());
+    for (std::size_t r = 0; r < tokens.size(); ++r) {
+        tags.push_back(static_cast<SlotTag>(argmax(logits.data().subspan(r * kSlotTags, kSlotTags))));
+    }
+    return tags;
+}
+
+IntentSlots SlotTagger::extract(std::string_view text) const {
+    const auto tokens = slot_tokens(text);
+    const auto tags = tag(text);
+    IntentSlots out;
+    bool seen_object = false;
+    bool seen_destination = false;
+    bool seen_goal = false;
+    std::size_t i = 0;
+    while (i < tokens.size()) {
+        const SlotTag t = tags[i];
+        std::size_t j = i + 1;
+        while (j < tokens.size() && tags[j] == t) {
+            ++j;
+        }
+        // The span as written: from the first token's start to the last token's end.
+        const auto begin = static_cast<std::size_t>(tokens[i].data() - text.data());
+        const auto end = static_cast<std::size_t>(tokens[j - 1].data() - text.data()) + tokens[j - 1].size();
+        const std::string_view span = text.substr(begin, end - begin);
+        if (t == SlotTag::Object && !seen_object) {
+            out.object = std::string(span);
+            seen_object = true;
+        } else if (t == SlotTag::Destination && !seen_destination) {
+            out.destination = std::string(span);
+            seen_destination = true;
+        } else if (t == SlotTag::Goal && !seen_goal) {
+            seen_goal = true;
+            std::string_view digits = span;
+            if (digits.starts_with('#')) {
+                digits.remove_prefix(1);
+            }
+            std::uint64_t id = 0;
+            const auto r = std::from_chars(digits.data(), digits.data() + digits.size(), id);
+            if (all_digits(digits) && r.ec == std::errc{} && r.ptr == digits.data() + digits.size()) {
+                out.goal = id;
+            }
+        }
+        i = j;
+    }
+    return out;
+}
+
+}  // namespace aios::nn
