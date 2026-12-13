@@ -26,7 +26,7 @@ TEST_CASE("the default slot tagger learns its training set") {
 TEST_CASE("training is deterministic: two runs give the same model") {
     CHECK(nn::SlotTagger::train_default().model_hash() == nn::SlotTagger::default_model().model_hash());
     // Identical under GCC -O3, Clang -O0 and GCC -march=x86-64-v3; re-pin only if all three agree.
-    CHECK(nn::SlotTagger::default_model().model_hash() == 15064849807911388484ULL);
+    CHECK(nn::SlotTagger::default_model().model_hash() == 4588866943159936053ULL);
 }
 
 TEST_CASE("paths, folders and goal ids are extracted from held-out phrasings") {
@@ -87,6 +87,16 @@ TEST_CASE("held-out token accuracy stays high") {
         }
     }
     CHECK(right * 10 >= total * 9);  // at least 90% of held-out tokens
+}
+
+TEST_CASE("plain-word objects and object#N references are found in held-out phrasings (M5.33)") {
+    const auto& tagger = nn::SlotTagger::default_model();
+    CHECK(tagger.extract("find the budget").object == "budget");
+    CHECK(tagger.extract("archive the report draft").object == "report draft");
+    CHECK(tagger.extract("delete the holiday photo").object == "holiday photo");
+    CHECK(tagger.extract("read object#2").object == "object#2");
+    CHECK(tagger.extract("archive object#4").object == "object#4");
+    CHECK(tagger.extract("show cpu usage").object.empty());
 }
 
 TEST_CASE("a slot spans adjacent tokens with the same tag, and only the first span counts") {
