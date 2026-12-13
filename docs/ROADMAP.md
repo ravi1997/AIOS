@@ -133,8 +133,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.48 Forgetting reaches Knowledge: when a Memory record is forgotten, a sim sweep proposes retracting the Claims promoted from it (M2.47); the user approves each retraction
 - [x] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
 - [x] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
-- [ ] M2.51 Per-space record kinds: `memory.declare_kind` is a Governor-authorised Step (Write on the space), so each owner sets the kinds of their own space; the global `declare_kind` goes
-- [ ] M2.52 Context by kind: `ContextQuery::memory_kinds` limits recalled Memory records to the given kinds before ranking
+- [x] M2.51 Per-space record kinds: `memory.declare_kind` is a Governor-authorised Step (Write on the space), so each owner sets the kinds of their own space; the global `declare_kind` goes
+- [x] M2.52 Context by kind: `ContextQuery::memory_kinds` limits recalled Memory records to the given kinds before ranking
 - [ ] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
 - [ ] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
 - [ ] M2.55 Paged shared recall: a grantee pages through records shared with them (M2.38) with the same cursor as `recall_page`
@@ -198,10 +198,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.22b 8-wide `math::exp` matching the scalar one bit for bit, used by an AVX2 softmax; TinyTransformer picks the AVX2 path when available
   - [x] M5.22c Benchmark harness: tokens per second for forward, cached decode and Q8, reference vs AVX2, written as a CI artifact
 - [x] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
-- [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
+- [x] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
   - [x] M5.24a Header-only freestanding MLP inference (caller-owned buffers, canonical reductions, bit-identical to `Mlp::forward`) and a link check with no C or C++ runtime
   - [x] M5.24b Freestanding intent features (no heap) and the trained classifier's weights as a generated constant blob, checked against `model_hash()`
-  - [ ] M5.24c `aios-user-classify`: a user program in the boot image that classifies a fixed utterance and prints the intent over serial (needs SSE state in user domains, kernel track)
+  - [x] M5.24c `aios-user-classify`: a user program in the boot image that classifies a fixed utterance and prints the intent over serial (needs SSE state in user domains, kernel track)
 - [x] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
   - [x] M5.25a Q8Transformer KV-cached decode (make_cache, step, generate_cached) sharing one step template with TinyTransformer
   - [x] M5.25b AVX2 `q8_matmul` bit-identical to the reference
