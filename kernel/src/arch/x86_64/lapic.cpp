@@ -16,6 +16,9 @@ namespace {
 // Register offsets (Intel SDM vol. 3, table 11-1).
 constexpr std::uint32_t kEoi = 0x0B0;
 constexpr std::uint32_t kSpurious = 0x0F0;
+constexpr std::uint32_t kIcrLow = 0x300;
+constexpr std::uint32_t kIcrHigh = 0x310;
+constexpr std::uint32_t kIcrPending = 1U << 12;
 constexpr std::uint32_t kLvtTimer = 0x320;
 constexpr std::uint32_t kTimerInitial = 0x380;
 constexpr std::uint32_t kTimerCurrent = 0x390;
@@ -112,7 +115,8 @@ std::expected<void, mm::MmError> start_timer(std::uint32_t hz) noexcept {
     g_regs = static_cast<volatile std::uint32_t*>(*regs);
 
     set_interrupt_handler(kTimerVector, on_timer);
-    write(kSpurious, 0x100U | kSpuriousVector);  // software enable
+    set_interrupt_handler(kWakeVector, [](InterruptFrame&) noexcept { eoi(); });  // waking was the point
+    write(kSpurious, 0x100U | kSpuriousVector);                                   // software enable
     g_initial_count = time::timer_initial_count(calibrate(), kCalibrationMs, hz);
     enable_periodic();
     return {};
@@ -124,6 +128,14 @@ bool start_timer_on_this_cpu() noexcept {
     }
     enable_periodic();
     return true;
+}
+
+void send_wake(std::uint32_t apic_id) noexcept {
+    write(kIcrHigh, apic_id << 24U);
+    write(kIcrLow, kWakeVector);  // fixed delivery, physical destination, edge, no shorthand
+    while ((read(kIcrLow) & kIcrPending) != 0) {
+        asm volatile("pause");
+    }
 }
 
 std::uint64_t cpu_ticks(std::uint32_t cpu) noexcept {
