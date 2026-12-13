@@ -4,10 +4,12 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
 #include "aios/core/judge.hpp"
+#include "aios/nn/model_registry.hpp"
 #include "aios/nn/transformer.hpp"
 
 namespace aios::nn {
@@ -62,5 +64,19 @@ private:
     TinyTransformer model_;
     std::uint64_t hash_{0};
 };
+
+/// Why register_completer_file refused a file.
+enum class ModelFileRegistration : std::uint8_t {
+    Malformed,         ///< not a native model file (load_model failed)
+    NotACompleter,     ///< a valid model whose vocabulary or context does not fit CommandCompleter
+    DuplicateId,       ///< the registry already holds this exact file
+    DuplicateVersion,  ///< the name already has this version
+};
+
+/// Loads a native model file (model_file.hpp) as a CommandCompleter and registers it under `name` and
+/// `version`, identified by model_file_hash(file), so every Proposal it makes pins the exact weights
+/// (roadmap M5.28a). Returns that id. Nothing is registered on any error.
+[[nodiscard]] std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(
+    ModelRegistry<std::string>& registry, std::string name, std::uint32_t version, std::span<const std::uint8_t> file);
 
 }  // namespace aios::nn
