@@ -40,7 +40,7 @@ target_link_libraries(aios_nn_judges PUBLIC aios::nn aios::core)
 aios_set_warnings(aios_nn_judges)
 
 # Benchmark harness (M5.22c): hosted only, so it stays out of the engine library.
-add_library(aios_nn_bench src/bench.cpp)
+add_library(aios_nn_bench src/bench.cpp src/eval.cpp)
 add_library(aios::nn_bench ALIAS aios_nn_bench)
 target_link_libraries(aios_nn_bench PUBLIC aios::nn aios::nn_judges)
 aios_set_warnings(aios_nn_bench)
