@@ -229,6 +229,10 @@ public:
     /// knowledge.list_scopes: the created scopes some live capability in `caps` can read, with
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
     [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
+    /// The created scopes below `under` that `caps` can read (M2.53), in tree order: pre-order,
+    /// each scope's children by id. A scope the caller cannot read is left out, but readable
+    /// scopes below it are still listed. `under` itself is not listed.
+    [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps, ObjectId under) const;
 
     /// The payload of the knowledge.move_scope and knowledge.adopt_scope effects of one move.
     [[nodiscard]] static std::string move_payload(ObjectId scope, ObjectId new_parent);

@@ -166,13 +166,17 @@ public:
     /// Records of a kind are erased `ttl` after they were recorded. Kinds without one are kept.
     void set_retention(std::string kind, Instant ttl);
 
-    /// Declares `kind` with its rules, replacing earlier rules for it (M2.50). Once any kind is
-    /// declared, memory.record refuses records of undeclared kinds (UndeclaredKind) and records
-    /// that break their kind's rules (KindViolation). Records already held are kept.
-    /// TODO(roadmap M2.51): per-space kinds, declared through an authorised Step.
-    void declare_kind(std::string kind, MemoryKind rules);
-    /// The rules of a declared kind, or nullopt.
-    [[nodiscard]] std::optional<MemoryKind> kind(std::string_view name) const;
+    /// The payload of a memory.declare_kind effect: binds the kind's name and its exact rules.
+    [[nodiscard]] static std::string kind_payload(std::string_view kind, const MemoryKind& rules);
+
+    /// memory.declare_kind (M2.50, M2.51): declares `kind` in the space the effect targets
+    /// (Write on it), replacing earlier rules for it there. Once a space declares any kind,
+    /// memory.record refuses its records of undeclared kinds (UndeclaredKind) and records that
+    /// break their kind's rules (KindViolation). Records already held are kept.
+    std::expected<void, MemoryError> declare_kind(const core::Authorized<core::StepSpec>& auth, std::string kind,
+                                                  MemoryKind rules);
+    /// The rules of a kind declared in `space`, or nullopt.
+    [[nodiscard]] std::optional<MemoryKind> kind(ObjectId space, std::string_view name) const;
 
     /// memory.record: stores `claim` in the space the authorization targets.
     /// A model inference (e.g. a preference a Judge consolidated from episodes, M2.19) must cite
@@ -183,10 +187,12 @@ public:
 
     /// memory.recall: the space owner's records plus records shared to the owner, matching
     /// `pattern` and valid at `now`, in record order.
-    /// When `only` is non-empty, just those records (filtered before anything is copied).
+    /// When `only` is non-empty, just those records; when `kinds` is non-empty, just records of
+    /// those kinds (M2.52). Both filter before anything is copied.
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now,
-                                                                        std::span<const ClaimId> only = {}) const;
+                                                                        std::span<const ClaimId> only = {},
+                                                                        std::span<const std::string> kinds = {}) const;
 
     /// memory.recall in pages (M2.44): the same records as `recall`, in (record time, id) order,
     /// at most `limit` of them, starting after `after`. The cursor names a position, not a record,
@@ -307,7 +313,8 @@ private:
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
     std::map<std::string, Instant, std::less<>> retention_;
-    std::map<std::string, MemoryKind, std::less<>> kinds_;  ///< Declared kinds (M2.50).
+    /// Declared kinds per space (M2.50, M2.51).
+    std::map<ObjectId, std::map<std::string, MemoryKind, std::less<>>> kinds_;
 };
 
 }  // namespace aios::services

@@ -10,6 +10,7 @@
 
 using namespace aios;
 using planning::Confirmation;
+using planning::GoalCommand;
 using planning::IntentDraft;
 using planning::Question;
 
@@ -98,4 +99,68 @@ TEST_CASE("a confirmation with a bad verb or no user is refused by the log") {
     CHECK(planning::confirm(log, kUser, bad, core::Instant{1}).error() == core::IntentError::EmptyVerb);
     const Confirmation ok{.subject = core::ObjectId{1}, .verb = "read", .question = {}};
     CHECK(planning::confirm(log, core::PrincipalId{0}, ok, core::Instant{1}).error() == core::IntentError::NoPrincipal);
+}
+
+TEST_CASE("a destination slot resolves too, and the confirmation records it for the planner") {
+    const Names n{{{"scan.pdf", core::ObjectId{10}}, {"~/archive", core::ObjectId{20}}}};
+    IntentDraft d = draft("move", "scan.pdf");
+    d.destination = "~/archive";
+    const auto r = planning::resolve(d, n.lookup());
+    REQUIRE(std::holds_alternative<Confirmation>(r));
+    const auto& c = std::get<Confirmation>(r);
+    CHECK(c.destination == core::ObjectId{20});
+    CHECK(c.question.text == "Do you want me to move 'scan.pdf' (object#10) into '~/archive' (object#20)?");
+
+    core::IntentLog log;
+    const auto id = planning::confirm(log, kUser, c, core::Instant{4});
+    REQUIRE(id.has_value());
+    REQUIRE(log.size() == 2);
+    const core::Claim* dest = log.find(core::ClaimId{2});
+    REQUIRE(dest != nullptr);
+    CHECK(dest->predicate == "intent.destination");
+    CHECK(dest->subject == core::ObjectId{20});
+    CHECK(dest->object == std::to_string(id->v));  // NOLINT(bugprone-unchecked-optional-access)
+}
+
+TEST_CASE("an unknown or ambiguous destination asks, never guesses") {
+    const Names n{{{"a", core::ObjectId{1}}, {"d", core::ObjectId{2}}, {"d", core::ObjectId{3}}}};
+    IntentDraft d = draft("move", "a");
+    d.destination = "nowhere";
+    auto r = planning::resolve(d, n.lookup());
+    REQUIRE(std::holds_alternative<Question>(r));
+    CHECK(std::get<Question>(r).text == "I found nothing named 'nowhere'. Which object do you mean?");
+    d.destination = "d";
+    r = planning::resolve(d, n.lookup());
+    REQUIRE(std::holds_alternative<Question>(r));
+    CHECK(std::get<Question>(r).text == "Several objects are named 'd' (object#2, object#3). Which one do you mean?");
+}
+
+TEST_CASE("cancel with a goal id becomes a goal command, applied only to the owner's goal") {
+    const Names n;
+    IntentDraft d = draft("cancel", "");
+    d.goal = 7;
+    const auto r = planning::resolve(d, n.lookup());
+    REQUIRE(std::holds_alternative<GoalCommand>(r));
+    const auto& cmd = std::get<GoalCommand>(r);
+    CHECK(cmd.kind == GoalCommand::Kind::Cancel);
+    CHECK(cmd.goal == core::GoalId{7});
+    CHECK(cmd.question.text == "Do you want me to cancel goal #7?");
+    CHECK(cmd.question.suggested_by == kParser);
+
+    core::Goal mine{core::GoalId{7}, kUser};
+    core::Goal theirs{core::GoalId{7}, core::PrincipalId{2}};
+    core::Goal other{core::GoalId{8}, kUser};
+    CHECK(planning::apply(theirs, kUser, cmd).error() == planning::GoalCommandError::NotOwner);
+    CHECK(theirs.state() == core::GoalState::Received);
+    CHECK(planning::apply(other, kUser, cmd).error() == planning::GoalCommandError::WrongGoal);
+    REQUIRE(planning::apply(mine, kUser, cmd).has_value());
+    CHECK(mine.state() == core::GoalState::Cancelled);
+    CHECK(planning::apply(mine, kUser, cmd).error() == planning::GoalCommandError::NotAllowed);  // already ended
+}
+
+TEST_CASE("a goal id with any verb but cancel is not a goal command") {
+    const Names n{{{"x", core::ObjectId{1}}}};
+    IntentDraft d = draft("read", "x");
+    d.goal = 7;
+    CHECK(std::holds_alternative<Confirmation>(planning::resolve(d, n.lookup())));
 }

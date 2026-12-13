@@ -499,6 +499,35 @@ std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const 
     return chain;
 }
 
+std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps, ObjectId under) const {
+    std::map<ObjectId, std::vector<ObjectId>> children;  // parent_of_ is ordered, so each list is by id
+    for (const auto& [scope, parent] : parent_of_) {
+        children[parent].push_back(scope);
+    }
+    const auto counts = believed_by_scope();
+    std::vector<ScopeEntry> out;
+    // Pre-order walk with an explicit stack; children are pushed in reverse so the lowest id comes first.
+    std::vector<ObjectId> stack;
+    const auto push_children = [&](ObjectId parent) {
+        if (const auto it = children.find(parent); it != children.end()) {
+            stack.insert(stack.end(), it->second.rbegin(), it->second.rend());
+        }
+    };
+    push_children(under);
+    while (!stack.empty()) {
+        const ObjectId scope = stack.back();
+        stack.pop_back();
+        if (grants_live(*caps_, caps, scope, Rights::Read)) {
+            const auto limit = claim_limit_.find(scope);
+            const auto count = counts.find(scope);
+            out.push_back(ScopeEntry{scope, parent_of_.at(scope), count == counts.end() ? 0U : count->second,
+                                     limit == claim_limit_.end() ? std::nullopt : std::optional{limit->second}});
+        }
+        push_children(scope);
+    }
+    return out;
+}
+
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
     std::vector<ScopeEntry> out;
     const auto counts = believed_by_scope();

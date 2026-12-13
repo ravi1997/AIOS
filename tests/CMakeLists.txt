@@ -40,6 +40,7 @@ aios_add_test(unit_tests
   unit/step_name_test.cpp
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
+  unit/sha512_test.cpp
   unit/cap_table_test.cpp
   unit/effect_content_test.cpp
   unit/effect_set_test.cpp
@@ -51,6 +52,7 @@ aios_add_test(unit_tests
   unit/intent_resolver_test.cpp
   unit/planner_destination_test.cpp
   unit/shell_test.cpp
+  unit/shell_say_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
   unit/agent_test.cpp
@@ -96,9 +98,13 @@ aios_add_test(nn_tests
   unit/command_completer_test.cpp
   unit/bench_test.cpp
   unit/freestanding_mlp_test.cpp
-  unit/freestanding_intent_test.cpp)
+  unit/freestanding_intent_test.cpp
+  unit/freestanding_slots_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
+# The baked freestanding slot tagger weights (M5.34) too.
+add_test(NAME nn_slot_blob_current
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> slots | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp")
 # The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
 add_test(NAME nn_intent_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
@@ -165,10 +171,12 @@ aios_add_test(services_tests
   unit/knowledge_scope_quota_test.cpp
   unit/knowledge_promoted_from_test.cpp
   unit/knowledge_move_scope_test.cpp
+  unit/knowledge_scope_tree_test.cpp
   unit/knowledge_export_test.cpp
   unit/context_path_test.cpp
   unit/context_topk_test.cpp
   unit/context_digest_test.cpp
+  unit/context_kind_test.cpp
   unit/context_verify_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp

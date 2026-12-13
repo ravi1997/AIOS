@@ -49,12 +49,13 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id" \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
+  "AIOS user: 'cancel the running job' is a cancel request" "AIOS kernel: domain 14 exited with code 44" \
   "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
   "AIOS user: virtio-blk request completed by its interrupt" \
   "AIOS user: virtio-blk sector 0: AIOS disk: sector 0 read by an unprivileged driver" \
   "AIOS kernel: domain 10 exited with code 0" \
   "AIOS user: block client got sector 1: AIOS disk: sector 1 served over IPC" \
-  "AIOS user: block client: a sector past the end was refused" "AIOS kernel: domain 14 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
+  "AIOS user: block client: a sector past the end was refused" "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
   "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" \
   "AIOS kernel: domain 12 exited with code 0" "AIOS kernel: domain 13 exited with code 0" \
   "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
