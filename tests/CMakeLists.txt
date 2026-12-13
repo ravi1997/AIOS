@@ -145,6 +145,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
   ../kernel/tests/spinlock_test.cpp
+  ../kernel/tests/shared_tables_test.cpp
   ../kernel/tests/timer_math_test.cpp
   ../kernel/tests/cpu_sched_test.cpp
   ../kernel/tests/per_cpu_test.cpp
