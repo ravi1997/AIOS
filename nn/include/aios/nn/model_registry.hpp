@@ -131,6 +131,15 @@ public:
     }
 
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
+    /// Every registered model, in registration order.
+    [[nodiscard]] std::vector<ModelInfo> list() const {
+        std::vector<ModelInfo> out;
+        out.reserve(entries_.size());
+        for (const Entry& e : entries_) {
+            out.push_back(e.info);
+        }
+        return out;
+    }
     [[nodiscard]] const std::vector<ModelSwap>& swaps() const noexcept { return swaps_; }
 
 private:
