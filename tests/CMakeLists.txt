@@ -156,6 +156,7 @@ aios_add_test(services_tests
   unit/knowledge_retract_test.cpp
   unit/knowledge_close_scope_test.cpp
   unit/knowledge_scope_quota_test.cpp
+  unit/knowledge_export_test.cpp
   unit/context_path_test.cpp
   unit/context_topk_test.cpp
   unit/context_digest_test.cpp
