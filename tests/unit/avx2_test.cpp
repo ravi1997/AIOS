@@ -13,6 +13,7 @@
 #include "aios/nn/attention.hpp"
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/math.hpp"
+#include "aios/nn/q8.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
 #include "aios/nn/rng.hpp"
@@ -248,4 +249,30 @@ TEST_CASE("AVX2 softmax matches the reference bit for bit, masked rows included"
         CHECK(bit_equal(avx2::softmax_rows(wild), ref::softmax_rows(wild)));
     }
     CHECK_THROWS_AS((void)avx2::softmax_rows(Tensor(Shape{6})), std::invalid_argument);
+}
+
+TEST_CASE("AVX2 q8_matmul matches the reference bit for bit") {
+    for (const std::size_t m : {1UZ, 3UZ, 7UZ}) {
+        for (const std::size_t k : {32UZ, 64UZ, 96UZ}) {
+            for (const std::size_t n : {1UZ, 5UZ, 40UZ}) {
+                CAPTURE(m);
+                CAPTURE(k);
+                CAPTURE(n);
+                const Q8Matrix w = quantize_q8_0(moderate_tensor(Shape{n, k}, (k * n) + 1));
+                Tensor x = moderate_tensor(Shape{m, k}, m + k + n);
+                const auto fast = avx2::q8_matmul(x, w);
+                REQUIRE(fast.has_value());
+                CHECK(bit_equal(*fast, *q8_matmul(x, w)));  // NOLINT(bugprone-unchecked-optional-access)
+                x.at(m - 1, k - 1) = std::numeric_limits<float>::quiet_NaN();
+                CHECK(
+                    bit_equal(*avx2::q8_matmul(x, w), *q8_matmul(x, w)));  // NOLINT(bugprone-unchecked-optional-access)
+            }
+        }
+    }
+    const Q8Matrix w = quantize_q8_0(moderate_tensor(Shape{4, 32}, 9));
+    CHECK(avx2::q8_matmul(Tensor(Shape{2, 64}), w).error() == TensorError::ShapeMismatch);
+    CHECK(avx2::q8_matmul(Tensor(Shape{64}), w).error() == TensorError::RankMismatch);
+    Q8Matrix broken = w;
+    broken.values.pop_back();
+    CHECK(avx2::q8_matmul(Tensor(Shape{2, 32}), broken).error() == TensorError::ShapeMismatch);
 }
