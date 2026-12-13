@@ -73,6 +73,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
+  - [x] M1.7a In-house SHA-512 (FIPS 180-4 vectors), the hash Ed25519 needs
+  - [ ] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
+  - [ ] M1.7c `UserApproval` carries an Ed25519 signature over the Step (or Plan) digest by a registered user principal key; the Governor denies and audits an approval with a bad or unknown signature
+  - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
@@ -220,11 +224,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.31b the intent judge proposes kind plus slots, and the L0 planner fills step arguments from them (agreed with the core thread 2026-12-13)
     - [x] M5.31b1 `IntentParser` judge: `Proposal<ParsedIntent>` (kind + slots) from the user's raw request, gated by `aios-nn-bench --judges`
     - [x] M5.31b2 planning resolver: slot text to ObjectId through an injected lookup (no sim dependency), zero or many matches become a clarifying Question, the user's confirmation is recorded with `IntentLog::record`
-- [ ] M5.32 Multi-argument intents: destination and goal-id slots reach the plan (move X into Y, cancel goal N); RulePlanner rules today act on one target object (agreed with the core thread 2026-12-13)
+- [x] M5.32 Multi-argument intents: destination and goal-id slots reach the plan (move X into Y, cancel goal N); RulePlanner rules today act on one target object (agreed with the core thread 2026-12-13)
   - [x] M5.32a `IntentLog::record_destination` (owner-only, UserAsserted) and `StepTemplate::Target::Destination`; RulePlanner uses only the owner's one destination for that intent, else the rule does not match
-  - [ ] M5.32b resolver confirms destinations; shell applies a confirmed `GoalCommand{Cancel}` through the existing Goal cancel transition, only for the Goal's owner
+  - [x] M5.32b resolver confirms destinations; shell applies a confirmed `GoalCommand{Cancel}` through the existing Goal cancel transition, only for the Goal's owner
     - [x] M5.32b1 resolver resolves and records destinations; "cancel goal N" becomes a `GoalCommand` that `planning::apply` runs through `Goal::apply(Cancel)` for the owner only
-    - [ ] M5.32b2 shell `say <request>`: IntentParser + resolver, the user answers yes/no, then confirm() or apply()
+    - [x] M5.32b2 shell `say <request>`: IntentParser + resolver, the user answers yes/no, then confirm() or apply()
 - [x] M5.33 SlotTagger learns plain-word objects ("the budget", "the report draft") and the shell's object#N references; hash buckets widened (128 self, 32 per neighbour) to cut collisions. Known limit: two-word objects whose words also appear as non-objects ("meeting notes") still lose their first word; the resolver then asks.
 
 - [x] M5.34 Freestanding slot tagger (`fs::slot_tokens`, `fs::tag_slots`, `fs::extract_slots`; weights baked into `freestanding/slot_model.hpp` by `aios-nn-export-intent slots`, ctest `nn_slot_blob_current`), bit-identical to `SlotTagger`, in the no-runtime link check

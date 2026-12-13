@@ -40,6 +40,7 @@ aios_add_test(unit_tests
   unit/step_name_test.cpp
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
+  unit/sha512_test.cpp
   unit/cap_table_test.cpp
   unit/effect_content_test.cpp
   unit/effect_set_test.cpp
@@ -51,6 +52,7 @@ aios_add_test(unit_tests
   unit/intent_resolver_test.cpp
   unit/planner_destination_test.cpp
   unit/shell_test.cpp
+  unit/shell_say_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
   unit/agent_test.cpp

@@ -5,6 +5,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include "aios/core/audit.hpp"
 #include "aios/core/cap_table.hpp"
@@ -14,6 +15,7 @@
 #include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
 #include "aios/planning/ask_user.hpp"
+#include "aios/planning/intent_resolver.hpp"
 #include "aios/planning/rule_planner.hpp"
 #include "aios/services/context.hpp"
 #include "aios/services/knowledge.hpp"
@@ -27,7 +29,9 @@ namespace aios::shell {
 /// plan, approves what needs approval, and asks why. Every action goes through the same
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
-/// Commands: help, ls, do <verb> <object>, approve, cancel, history, explain, audit, outbox, quit.
+/// Commands: help, ls, do <verb> <object>, say <request>, yes, no, approve, cancel, history, explain,
+/// audit, outbox, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the
+/// resolver turns it into a question, and only the user's `yes` records the intent or runs the command.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -50,6 +54,12 @@ private:
     static std::string help();
     std::string list() const;
     std::string run(std::string_view verb, std::string_view object);
+    /// Plans and runs an intent already recorded in intents_ as the user's own.
+    std::string run_recorded(core::ClaimId recorded);
+    std::string say(std::string_view request);
+    std::string answer(bool yes);
+    /// Objects whose content is `name` or ends with " name" (any case), or "object#N" / "N" if it exists.
+    std::vector<core::ObjectId> lookup(std::string_view name) const;
     std::string approve();
     std::string cancel();
     std::string history() const;
@@ -81,6 +91,8 @@ private:
     core::CapSet caps_;
     planning::RuleTable rules_;
     std::optional<Pending> pending_;
+    /// The reading `say` proposed, waiting for the user's yes or no.
+    std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;
     std::uint64_t next_goal_{1};
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
