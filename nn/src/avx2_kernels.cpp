@@ -107,5 +107,18 @@ void matmul_row8(const float* a_row, const float* b, std::size_t k, std::size_t 
     _mm256_storeu_ps(out, total);
 }
 
+void scale_gain(const float* in, float inv, const float* gain, float* out, std::size_t n) noexcept {
+    const __m256 s = _mm256_set1_ps(inv);
+    std::size_t c = 0;
+    for (; c + 8 <= n; c += 8) {
+        const __m256 scaled = _mm256_mul_ps(_mm256_loadu_ps(in + c), s);
+        _mm256_storeu_ps(out + c, _mm256_mul_ps(scaled, _mm256_loadu_ps(gain + c)));
+    }
+    for (; c < n; ++c) {
+        const float scaled = in[c] * inv;
+        out[c] = scaled * gain[c];
+    }
+}
+
 }  // namespace aios::nn::avx2::kernels
 // NOLINTEND(portability-simd-intrinsics,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)

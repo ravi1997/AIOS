@@ -1,14 +1,18 @@
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <stdexcept>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/attention.hpp"
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
+#include "aios/nn/rng.hpp"
 #include "aios/nn/tensor.hpp"
 
 using namespace aios::nn;
@@ -30,6 +34,16 @@ std::vector<float> adversarial(std::size_t n, std::uint64_t seed) {
 
 Tensor random_tensor(Shape shape, std::uint64_t seed) {
     return *Tensor::from(shape, adversarial(shape.numel(), seed));
+}
+
+/// Values in [-2, 2): realistic activations, so softmax weights are neither all 0 nor all NaN.
+Tensor moderate_tensor(Shape shape, std::uint64_t seed) {
+    SplitMix64 rng(seed);
+    Tensor t(shape);
+    for (float& x : t.data()) {
+        x = (rng.uniform() * 4.0F) - 2.0F;
+    }
+    return t;
 }
 
 std::uint32_t bits(float f) {
@@ -121,4 +135,51 @@ TEST_CASE("AVX2 matmul with an empty inner dimension gives zeros") {
     for (const float v : c->data()) {
         CHECK(bits(v) == 0U);
     }
+}
+
+TEST_CASE("AVX2 RMSNorm and causal attention match the scalar reference bit for bit") {
+    // Without AVX2 these fall back to the reference, so the checks hold on every CPU.
+    const std::array<std::array<std::size_t, 3>, 7> dims{
+        {{1, 1, 1}, {1, 8, 8}, {3, 5, 7}, {6, 16, 9}, {9, 17, 24}, {17, 33, 31}, {40, 64, 64}}};
+    for (const auto& d : dims) {
+        const std::size_t t = d[0];
+        const std::size_t w = d[1];
+        const std::size_t dv = d[2];
+        CAPTURE(t);
+        CAPTURE(w);
+        CAPTURE(dv);
+        for (const bool wild : {false, true}) {
+            CAPTURE(wild);
+            const auto make = [&](Shape s, std::uint64_t seed) {
+                return wild ? random_tensor(s, seed) : moderate_tensor(s, seed);
+            };
+            const Tensor x = make(Shape{t, w}, t + w);
+            const Tensor gain = make(Shape{w}, w + 5);
+            CHECK(bit_equal(avx2::rms_norm_rows(x, gain, 1e-5F), ref::rms_norm_rows(x, gain, 1e-5F)));
+            const Tensor q = make(Shape{t, w}, t + 11);
+            const Tensor k = make(Shape{t, w}, t + 12);
+            const Tensor v = make(Shape{t, dv}, t + 13);
+            CHECK(bit_equal(avx2::causal_attention(q, k, v), ref::causal_attention(q, k, v)));
+        }
+    }
+}
+
+TEST_CASE("AVX2 attention keeps the reference's NaN rules and refuses the same shapes") {
+    Tensor q = moderate_tensor(Shape{4, 8}, 1);
+    const Tensor k = moderate_tensor(Shape{4, 8}, 2);
+    Tensor v = moderate_tensor(Shape{4, 9}, 3);
+    v.at(3, 0) = std::numeric_limits<float>::quiet_NaN();  // a later value never reaches earlier rows
+    v.at(3, 8) = std::numeric_limits<float>::infinity();
+    q.at(2, 1) = std::numeric_limits<float>::infinity();
+    const Tensor r = ref::causal_attention(q, k, v);
+    const Tensor s = avx2::causal_attention(q, k, v);
+    CHECK(bit_equal(r, s));
+    CHECK(bits(s.at(0, 0)) == bits(r.at(0, 0)));
+
+    CHECK_THROWS_AS((void)avx2::causal_attention(Tensor(Shape{2, 3}), Tensor(Shape{3, 3}), Tensor(Shape{2, 3})),
+                    std::invalid_argument);
+    CHECK_THROWS_AS((void)avx2::causal_attention(Tensor(Shape{2, 0}), Tensor(Shape{2, 0}), Tensor(Shape{2, 3})),
+                    std::invalid_argument);
+    CHECK_THROWS_AS((void)avx2::rms_norm_rows(Tensor(Shape{2, 3}), Tensor(Shape{4}), 1e-5F), std::invalid_argument);
+    CHECK_THROWS_AS((void)avx2::rms_norm_rows(Tensor(Shape{6}), Tensor(Shape{6}), 1e-5F), std::invalid_argument);
 }
