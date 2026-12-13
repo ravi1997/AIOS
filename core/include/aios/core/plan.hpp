@@ -25,6 +25,15 @@ struct Plan {
     std::vector<PlanEdge> edges;
 };
 
+/// The most Steps a Plan may have and still be authorised (M1.5c2c3), so its shape check needs no
+/// heap. A larger Plan is denied as malformed; split it into several Goals.
+inline constexpr std::size_t kMaxPlanSteps = 64;
+
+/// True when `plan` has at most kMaxPlanSteps Steps with distinct ids, and its edges name existing,
+/// different Steps and form no cycle. Allocates nothing, so the Governor can check a Plan's shape
+/// on its allocation-free decision path.
+[[nodiscard]] bool well_formed(const Plan& plan) noexcept;
+
 /// A deterministic execution order (Kahn's algorithm, lowest index first), or nullopt when
 /// the Plan is malformed: an edge names a missing Step or itself, two Steps share an id, or
 /// the edges form a cycle.
