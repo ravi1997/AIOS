@@ -48,6 +48,7 @@ aios_add_test(unit_tests
   unit/plan_test.cpp
   unit/resume_test.cpp
   unit/planner_test.cpp
+  unit/planner_destination_test.cpp
   unit/shell_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
