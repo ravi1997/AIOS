@@ -59,6 +59,40 @@ struct ScopeRetraction {
     ClaimId retraction;
 };
 
+/// Why a Claim was retracted (M2.65). Built only through the factories, so a forgotten source
+/// always names the source and the other reasons never do.
+class RetractionReason {
+public:
+    enum class Kind : std::uint8_t {
+        User,             ///< The user (or a Step acting for them) retracted it directly.
+        SourceForgotten,  ///< The Memory record it was promoted from was forgotten.
+        ScopeClosed,      ///< Its scope was closed (set by close_scope only).
+    };
+    [[nodiscard]] static constexpr RetractionReason user() noexcept { return RetractionReason{Kind::User, {}}; }
+    [[nodiscard]] static constexpr RetractionReason forgotten(ClaimId source) noexcept {
+        return RetractionReason{Kind::SourceForgotten, source};
+    }
+    [[nodiscard]] static constexpr RetractionReason scope_closed() noexcept {
+        return RetractionReason{Kind::ScopeClosed, {}};
+    }
+    [[nodiscard]] constexpr Kind kind() const noexcept { return kind_; }
+    /// The forgotten source, for SourceForgotten only.
+    [[nodiscard]] constexpr std::optional<ClaimId> source() const noexcept { return source_; }
+
+    friend constexpr bool operator==(const RetractionReason&, const RetractionReason&) = default;
+
+private:
+    constexpr RetractionReason(Kind kind, std::optional<ClaimId> source) noexcept : kind_(kind), source_(source) {}
+    Kind kind_;
+    std::optional<ClaimId> source_;
+};
+
+/// The retraction of a Claim: the Claim that retracts it, and why.
+struct RetractionNote {
+    ClaimId retraction;
+    RetractionReason reason;
+};
+
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
 struct WhyStep {
     ClaimId id;
@@ -66,6 +100,8 @@ struct WhyStep {
     /// record, a Judgment's output, or a scope the caller cannot read) only the id is shown.
     std::optional<Claim> claim;
     std::vector<ClaimId> cites;  ///< Its evidence, in its own order; empty for a leaf.
+    /// When the Claim is shown and has been retracted: by which Claim and why (M2.65).
+    std::optional<RetractionNote> retracted = std::nullopt;
 };
 
 /// A Claim object that names another object, for path queries: "@<decimal id>".
@@ -232,9 +268,12 @@ public:
     /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval. Refused
     /// with DependentsLive while any believed Claim, in any scope, still cites `target` as
     /// evidence, so nothing derived outlives its evidence: a Step retracts inferences first. It
-    /// repeats the target's content, so it keeps at least the target's taint.
+    /// repeats the target's content, so it keeps at least the target's taint. `reason` is kept
+    /// for knowledge.why (M2.65); it is the authorised caller's account, and the Step's audit
+    /// record says who gave it. ScopeClosed is refused (NotAuthorized): only close_scope sets it.
     std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
-                                                ClaimId retraction_id, Instant now);
+                                                ClaimId retraction_id, Instant now,
+                                                RetractionReason reason = RetractionReason::user());
 
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
     /// keeping its status and label and citing it, then its own evidence, as evidence. The
@@ -348,6 +387,7 @@ private:
     std::set<ObjectId> closed_;                      ///< Closed scopes (M2.40).
     std::map<ObjectId, std::size_t> claim_limit_;    ///< Scopes created with a Claim limit (M2.43).
     std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
+    std::map<ClaimId, RetractionNote> retracted_;    ///< Retracted Claim -> its retraction (M2.65).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
     /// The ids of the believed Claims with a non-empty interval in `scope`.

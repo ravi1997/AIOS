@@ -130,6 +130,14 @@ TEST_CASE("a scope tree closes children first, one approved Step per open scope"
         REQUIRE(t.knowledge.close_scope(*auth, t.table, planned->closings[i].scope, retractions, 20).has_value());
     }
     CHECK(t.knowledge.close_tree_plan(t.caps, kRoot, kGoal, kFirst).error().code == Code::ScopeClosed);
+    // knowledge.why says each Claim went with its scope (M2.65); the history stays readable.
+    CapTable& table = t.table;
+    CapSet reader;
+    reader.add(*table.mint_root(kUser, kB, Rights::Read));
+    const auto why = t.knowledge.why(reader, ClaimId{4});
+    REQUIRE(why.has_value());
+    REQUIRE(why->front().retracted.has_value());
+    CHECK(why->front().retracted->reason == RetractionReason::scope_closed());
 }
 
 TEST_CASE("closed scopes are left out of the plan") {

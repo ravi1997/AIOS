@@ -127,3 +127,26 @@ TEST_CASE("why needs Read on the Claim's scope and a known Claim") {
     CHECK(h.knowledge.why(caps(Rights::Read), ClaimId{999}).error().code == KnowledgeError::Code::UnknownClaim);
     CHECK(h.knowledge.why(caps(Rights::Read), ClaimId{1})->size() == 1);
 }
+
+TEST_CASE("why shows who retracted a Claim and why (M2.65)") {
+    Harness h;
+    h.assert_fact(fact(1, "acme"));
+    h.assert_fact(fact(2, "globex"));
+    const auto retract = [&] {
+        return h.authorize("knowledge.retract", Operation::Write, KnowledgeService::payload_for(ClaimId{1}), kTrusted,
+                           Rights::Write);
+    };
+    // Only close_scope may say a scope was closed.
+    CHECK(h.knowledge.retract(retract(), ClaimId{1}, ClaimId{90}, 30, RetractionReason::scope_closed()).error().code ==
+          KnowledgeError::Code::NotAuthorized);
+    REQUIRE(h.knowledge.retract(retract(), ClaimId{1}, ClaimId{90}, 30).has_value());
+
+    const auto why = h.knowledge.why(caps(Rights::Read), ClaimId{1});
+    REQUIRE(why.has_value());
+    REQUIRE(why->front().retracted.has_value());
+    CHECK(why->front().retracted->retraction == ClaimId{90});
+    CHECK(why->front().retracted->reason == RetractionReason::user());
+    CHECK_FALSE(why->front().retracted->reason.source().has_value());
+    // A believed Claim carries no note.
+    CHECK_FALSE(h.knowledge.why(caps(Rights::Read), ClaimId{2})->front().retracted.has_value());
+}
