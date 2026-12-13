@@ -32,6 +32,7 @@ constexpr const char* kAssert = "knowledge.assert";
 constexpr const char* kRetract = "knowledge.retract";
 constexpr const char* kPromote = "knowledge.promote";
 constexpr const char* kCreateScope = "knowledge.create_scope";
+constexpr const char* kCloseScope = "knowledge.close_scope";
 constexpr const char* kDeclare = "knowledge.declare_single_valued";
 constexpr Rights kAllRights =
     Rights::Read | Rights::Write | Rights::Create | Rights::Delete | Rights::Send | Rights::Export | Rights::Delegate;
@@ -75,7 +76,7 @@ std::optional<ObjectId> parse_object_ref(std::string_view object) {
 
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
-    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare}) {
+    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -92,6 +93,10 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
         contract(kDeclare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Write);
     declare.args = {core::ArgSpec{"predicate", false, core::kTrusted}};
     registry.add(std::move(declare));
+    core::ServiceContract close =
+        contract(kCloseScope, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delegate);
+    close.args = {core::ArgSpec{"scope", false, core::kTrusted}};
+    registry.add(std::move(close));
     return true;
 }
 
@@ -511,10 +516,97 @@ std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Au
         return fail(Code::CapTableFull);
     }
     parent_of_.emplace(scope, e->target);
+    root_of_scope_.emplace(scope, root->id);
     return *root;
 }
 
+std::string KnowledgeService::close_payload(ObjectId scope) {
+    return "close:" + std::to_string(scope.v);
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authorized<StepSpec>& auth,
+                                                                  core::CapTable& table, ObjectId scope,
+                                                                  std::span<const ScopeRetraction> retractions,
+                                                                  Instant now) {
+    if (&table != caps_) {
+        return fail(Code::NotAuthorized);
+    }
+    const auto root = root_of_scope_.find(scope);
+    if (root == root_of_scope_.end()) {
+        return fail(Code::UnknownScope);
+    }
+    if (closed_.contains(scope)) {
+        return fail(Code::ScopeClosed);
+    }
+    // Check everything before marking or changing anything.
+    const core::Effect* close = find_effect(auth, kCloseScope, close_payload(scope));
+    if (close == nullptr || close->target != scope) {
+        return fail(Code::NotAuthorized);
+    }
+    std::set<ClaimId> believed;
+    for (const auto& [id, in] : scope_of_) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        if (in == scope && !empty_interval && !log_.superseded_by(id, kEndOfTime)) {
+            believed.insert(id);
+        }
+    }
+    std::set<ClaimId> targets;
+    std::set<ClaimId> new_ids;
+    std::vector<const core::Effect*> effects;
+    for (const ScopeRetraction& r : retractions) {
+        const core::Effect* e = find_effect(auth, kRetract, payload_for(r.target));
+        if (e == nullptr || e->target != scope) {
+            return fail(Code::NotAuthorized);
+        }
+        if (!targets.insert(r.target).second || !new_ids.insert(r.retraction).second ||
+            scope_of_.contains(r.retraction)) {
+            return fail(Code::RetractionsMismatch);
+        }
+        effects.push_back(e);
+    }
+    if (targets != believed) {
+        return fail(Code::RetractionsMismatch);
+    }
+    for (const ClaimId t : targets) {
+        for (const ClaimId d : live_dependents(t)) {
+            if (!targets.contains(d)) {
+                return std::unexpected(KnowledgeError{Code::DependentsLive, std::nullopt, d});
+            }
+        }
+    }
+    if (auto ok = authorized(auth, kCloseScope, close_payload(scope)); !ok) {
+        return std::unexpected(ok.error());
+    }
+    for (const core::Effect* e : effects) {
+        if (!applied_.mark(auth, e)) {
+            return fail(Code::AlreadyApplied);
+        }
+    }
+    for (std::size_t i = 0; i < retractions.size(); ++i) {
+        const Claim* old = log_.find(retractions[i].target);
+        Claim r = *old;
+        r.id = retractions[i].retraction;
+        r.valid_to = r.valid_from;  // empty interval: never valid
+        r.recorded_at = now;
+        r.status = core::EpistemicStatus::UserAsserted;
+        r.confidence.reset();
+        r.provenance = core::Provenance{auth.value().id, {old->id}, {}};
+        r.label = old->label.join(effects[i]->argument_label);
+        r.supersedes = old->id;
+        if (auto appended = append(std::move(r), scope); !appended) {
+            return appended;  // fail closed: the scope stays open, its root live
+        }
+    }
+    closed_.insert(scope);
+    table.revoke(root->second);
+    return {};
+}
+
 std::expected<void, KnowledgeError> KnowledgeService::append(Claim claim, ObjectId scope) {
+    if (closed_.contains(scope)) {
+        return fail(Code::ScopeClosed);
+    }
     // Record the scope first and undo it on any failure, so the log never holds a Claim
     // without a scope (queries rely on every logged Claim having one).
     const ClaimId id = claim.id;

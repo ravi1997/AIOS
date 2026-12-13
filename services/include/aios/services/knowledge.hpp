@@ -29,19 +29,29 @@ struct KnowledgeError {
         ModelInferredRejected,  ///< knowledge.assert never accepts a model inference.
         LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
         UnknownClaim,
-        LogRejected,       ///< The Claim log refused the append; see `log`.
-        NoEmbedder,        ///< Semantic query on a service built without an Embedder.
-        Contradiction,     ///< A current Claim in the scope gives a single-valued predicate another value.
-        ScopeExists,       ///< create_scope named a scope that was already created or already holds Claims.
-        CapTableFull,      ///< create_scope found no room to mint the scope's root capability.
-        AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
-        AuditUnavailable,  ///< The audit log is exhausted, so no write commits (M2.22).
-        DependentsLive,    ///< retract: a believed Claim still cites the target as evidence (M2.32).
+        LogRejected,          ///< The Claim log refused the append; see `log`.
+        NoEmbedder,           ///< Semantic query on a service built without an Embedder.
+        Contradiction,        ///< A current Claim in the scope gives a single-valued predicate another value.
+        ScopeExists,          ///< create_scope named a scope that was already created or already holds Claims.
+        CapTableFull,         ///< create_scope found no room to mint the scope's root capability.
+        AlreadyApplied,       ///< This effect of this authorisation was already applied (M2.21).
+        AuditUnavailable,     ///< The audit log is exhausted, so no write commits (M2.22).
+        DependentsLive,       ///< retract: a believed Claim still cites the target as evidence (M2.32).
+        ScopeClosed,          ///< The scope was closed (M2.40) and takes no new Claims.
+        RetractionsMismatch,  ///< close_scope: the Step does not retract exactly the scope's believed Claims.
+        UnknownScope,         ///< close_scope: no scope of that id was created here.
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
     /// The contradicted Claim (Contradiction) or the first still-believed dependent (DependentsLive).
     std::optional<ClaimId> conflict = std::nullopt;
+};
+
+/// One retraction of `KnowledgeService::close_scope`: the believed Claim and the id of the
+/// Claim that retracts it.
+struct ScopeRetraction {
+    ClaimId target;
+    ClaimId retraction;
 };
 
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
@@ -203,6 +213,20 @@ public:
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
     [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
 
+    /// The payload of a knowledge.close_scope effect: binds the one scope it closes.
+    [[nodiscard]] static std::string close_payload(ObjectId scope);
+
+    /// knowledge.close_scope (M2.40): retracts every believed Claim in `scope`, then revokes the
+    /// scope's root capability in `table` (the table this service checks), which revokes every
+    /// delegation; the scope then takes no new Claims. The Step carries the close_scope effect
+    /// (Irreversible, so the user approves it) and one knowledge.retract effect per believed
+    /// Claim, so the audit lists each retraction; `retractions` must name exactly those Claims.
+    /// Refused with DependentsLive while a believed Claim outside the retracted set cites one of
+    /// them. Everything is checked before anything changes.
+    std::expected<void, KnowledgeError> close_scope(const core::Authorized<core::StepSpec>& auth, core::CapTable& table,
+                                                    ObjectId scope, std::span<const ScopeRetraction> retractions,
+                                                    Instant now);
+
     /// knowledge.create_scope: creates `scope` under the parent object the authorization targets
     /// and mints, in `table` (which must be the table this service checks), a root capability on
     /// it with every right, held by the principal at the root of the authorising capability.
@@ -228,7 +252,9 @@ private:
     std::set<std::string, std::less<>> single_valued_;
     std::map<ObjectId, std::set<std::string, std::less<>>> scope_single_valued_;
     std::map<ObjectId, ObjectId> parent_of_;
-    AppliedEffects applied_;  ///< Created scopes and the object each was created under.
+    std::map<ObjectId, core::CapId> root_of_scope_;  ///< The root minted by create_scope.
+    std::set<ObjectId> closed_;                      ///< Closed scopes (M2.40).
+    AppliedEffects applied_;                         ///< Created scopes and the object each was created under.
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
     mutable std::optional<VectorIndex> index_;
     mutable bool index_stale_{false};
