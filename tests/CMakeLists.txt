@@ -32,6 +32,7 @@ aios_add_test(unit_tests
   unit/event_queue_test.cpp
   unit/retention_sweeper_test.cpp
   unit/consolidation_sweep_test.cpp
+  unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
@@ -39,6 +40,7 @@ aios_add_test(unit_tests
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
+  unit/effect_content_test.cpp
   unit/executor_test.cpp
   unit/goal_test.cpp
   unit/plan_test.cpp
@@ -81,6 +83,7 @@ aios_add_test(nn_tests
   unit/attention_grad_test.cpp
   unit/transformer_grad_test.cpp
   unit/trainer_test.cpp
+  unit/sampling_test.cpp
   unit/command_completer_test.cpp
   unit/bench_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
@@ -129,11 +132,16 @@ aios_add_test(services_tests
   unit/knowledge_schema_test.cpp
   unit/knowledge_audit_test.cpp
   unit/knowledge_path_test.cpp
+  unit/knowledge_why_test.cpp
   unit/knowledge_retract_test.cpp
   unit/context_path_test.cpp
+  unit/context_topk_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
+  unit/memory_quota_test.cpp
   unit/memory_export_test.cpp
+  unit/memory_import_test.cpp
+  unit/memory_share_until_test.cpp
   unit/memory_semantic_test.cpp
   unit/memory_consolidation_test.cpp
   unit/consolidation_test.cpp

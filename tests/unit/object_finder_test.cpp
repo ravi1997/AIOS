@@ -50,8 +50,8 @@ struct Harness {
              const std::function<void(const Authorized<StepSpec>&)>& apply) {
         const StepSpec spec{StepId{arg.v},
                             StepName{contract.view()},
-                            {Effect{op, kScope, services::KnowledgeService::payload_for(arg), Reversibility::Reversible,
-                                    kTrusted, contract}},
+                            {Effect{op, kScope, ContentRef::of(services::KnowledgeService::payload_for(arg)),
+                                    Reversibility::Reversible, kTrusted, contract}},
                             Budget{1, 0, 0}};
         CapSet held;
         held.add(mint(kScope, r));

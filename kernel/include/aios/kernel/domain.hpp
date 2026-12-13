@@ -41,10 +41,10 @@ std::expected<cap::CapHandle, mm::MmError> create_dma_frame() noexcept;
 /// A root DeviceFrame capability (Read, Write, Delegate) for the MMIO page at `phys`.
 std::expected<cap::CapHandle, cap::CapError> create_device_frame(mm::PhysAddr phys) noexcept;
 
-/// Creates a scheduling context (priority, budget ticks per period) and returns a root capability
-/// for it in the boot root's space.
+/// Creates a scheduling context (priority, budget ticks per period, the CPU its threads run on) and
+/// returns a root capability for it in the boot root's space. A CPU that is not online is refused.
 std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t priority, std::uint64_t budget,
-                                                                  std::uint64_t period) noexcept;
+                                                                  std::uint64_t period, std::uint32_t cpu = 0) noexcept;
 
 /// Makes a thread for `domain` that starts in ring 3 with `arg0` and `arg1` in rdi and rsi, and
 /// runs on the scheduling context named by `sched_context` in the boot root's space. Returns false
@@ -59,6 +59,17 @@ std::uint32_t run_until_idle(std::uint64_t deadline = UINT64_MAX) noexcept;
 /// For the interrupt path: the frame to resume after an interrupt handler ran. When the tick hook
 /// decided to preempt a ring-3 thread, this is a copy of `frame` on that thread's kernel stack.
 arch::InterruptFrame* frame_to_resume(arch::InterruptFrame* frame) noexcept;
+
+/// The CPU the domain with `id` last ran on (0xFFFFFFFF if it never ran).
+std::uint32_t cpu_of(std::uint32_t id) noexcept;
+
+/// The big kernel lock: held by a CPU whenever it touches shared kernel state. Ring 3 runs without
+/// it, and so does a CPU waiting for an interrupt. The interrupt path takes it for every hardware
+/// interrupt and for anything raised in ring 3, and gives it back on the way out.
+/// TODO(roadmap M6.16i): finer locks once IPC crosses CPUs; kmain's setup code outside
+/// run_until_idle still runs without it while no application processor has a thread.
+bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept;
+void lock_kernel() noexcept;
 
 /// How the domain with `id` ended, once run_until_idle has returned.
 DomainExit exit_of(std::uint32_t id) noexcept;

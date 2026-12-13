@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <iterator>
 #include <map>
+#include <optional>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -25,6 +27,29 @@ core::ServiceContract contract(const char* id, core::EffectClass effect, core::R
 
 constexpr std::uint64_t kClaimOverheadBytes = 32;  // ids, times, status, label
 constexpr std::uint64_t kBytesPerToken = 4;
+
+/// Keeps the `k` Claims most similar to `text` (when there is an Embedder and text), then newest,
+/// then lowest id.
+void keep_top_k(std::vector<Claim>& claims, const Embedder* embedder, const std::optional<std::string>& text,
+                std::size_t k) {
+    std::vector<std::pair<float, Claim>> scored;
+    scored.reserve(claims.size());
+    const bool semantic = embedder != nullptr && text.has_value();
+    const Embedding q = semantic ? embedder->embed(*text) : Embedding{};
+    for (Claim& c : claims) {
+        const float sim = semantic ? cosine(q, embedder->embed(claim_text(c))) : 0.0F;
+        scored.emplace_back(sim, std::move(c));
+    }
+    std::ranges::sort(scored, [](const auto& a, const auto& b) {
+        return std::tuple{b.first, b.second.recorded_at, a.second.id} <
+               std::tuple{a.first, a.second.recorded_at, b.second.id};
+    });
+    scored.resize(k);
+    claims.clear();
+    for (auto& [sim, c] : scored) {
+        claims.push_back(std::move(c));
+    }
+}
 
 }  // namespace
 
@@ -84,6 +109,9 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
                                        ? ContextError::UnknownSource
                                        : ContextError::MissingCapability);
         }
+        if (query.memory_top_k && got->size() > *query.memory_top_k) {
+            keep_top_k(*got, embedder_, query.semantic_text, *query.memory_top_k);
+        }
         std::ranges::move(*got, std::back_inserter(pool));
     }
 
@@ -136,7 +164,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     total.tokens += used.tokens;
 
     const ViewId id{next_view_++};
-    views_.emplace(id, Entry{step,
+    views_.emplace(id, Entry{goal, step,
                              core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens},
                                                core::AssemblyKey{}, id},
                              std::move(reasons)});
@@ -159,6 +187,10 @@ bool ContextService::release(ViewId id) {
 
 void ContextService::end_step(core::StepId step) {
     std::erase_if(views_, [&](const auto& entry) { return entry.second.step == step; });
+}
+
+std::size_t ContextService::end_goal(GoalId goal) {
+    return std::erase_if(views_, [&](const auto& entry) { return entry.second.goal == goal; });
 }
 
 ContextCost ContextService::charged(GoalId goal) const {

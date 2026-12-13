@@ -306,6 +306,43 @@ bool run_cxx_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
+// Domain 11 runs the same C++ program on application processor 1: its creator picked that CPU in
+// the scheduling context. A context for a CPU that is not online is refused.
+bool run_ap_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kSpace = 11;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr std::uint64_t kExpectedStatus = 1777;
+    if (aios::kernel::arch::smp::cpus_online() < 2) {
+        serial::write("AIOS kernel: no application processor to run domain 11 on\n");
+        return false;
+    }
+    if (aios::kernel::create_sched_context(1, 10, 10, aios::kernel::arch::kMaxCpus) ||
+        aios::kernel::create_sched_context(1, 10, 10, aios::kernel::arch::smp::cpus_online())) {
+        serial::write("AIOS kernel: a SchedContext for an offline CPU was accepted\n");
+        return false;
+    }
+    serial::write("AIOS kernel: a SchedContext for an offline CPU was refused\n");
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto domain = aios::kernel::create_domain(11, kSpace, aios_hello_image_start,
+                                              image_size(aios_hello_image_start, aios_hello_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto exit = aios::kernel::exit_of(11);
+    const std::uint32_t cpu = aios::kernel::cpu_of(11);
+    serial::write("AIOS kernel: domain 11 ran on CPU ");
+    serial::write_dec(cpu);
+    serial::write("\n");
+    return cpu == 1 && !exit.faulted && exit.status == kExpectedStatus;
+}
+
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t g_virtio_blk_config = 0;
@@ -745,7 +782,8 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_virtio_blk_domain()) {
+        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_virtio_blk_domain() ||
+        !run_ap_domain()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

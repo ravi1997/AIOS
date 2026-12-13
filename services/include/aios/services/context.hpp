@@ -48,6 +48,10 @@ struct ContextQuery {
     /// `pattern`), as believed now, and nearer hops rank first after relevance tags. Memory
     /// spaces are unaffected (their Claims count as hop 0).
     std::optional<ContextPath> path;
+    /// When set, each Memory space contributes at most this many records before ranking: those
+    /// most similar to `semantic_text` (with an Embedder), then newest, then lowest id, the same
+    /// order the ranker falls back to. Knowledge scopes are not capped.
+    std::optional<std::size_t> memory_top_k;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -149,11 +153,15 @@ public:
     /// Releases every view of a Step; called when the Step ends.
     void end_step(core::StepId step);
 
+    /// Releases every view assembled for `goal`; called when the Goal ends (M2.34). Returns how many.
+    std::size_t end_goal(GoalId goal);
+
     [[nodiscard]] ContextCost charged(GoalId goal) const;
     [[nodiscard]] std::size_t live_views() const noexcept { return views_.size(); }
 
 private:
     struct Entry {
+        GoalId goal;
         core::StepId step;
         core::ContextView view;
         std::vector<ContextReason> reasons;
