@@ -55,6 +55,7 @@ aios_add_test(unit_tests
   unit/shell_say_test.cpp
   unit/shell_complete_test.cpp
   unit/shell_model_test.cpp
+  unit/shell_shadow_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
   unit/agent_test.cpp
