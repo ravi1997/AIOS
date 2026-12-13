@@ -32,6 +32,7 @@ aios_add_test(unit_tests
   unit/event_queue_test.cpp
   unit/retention_sweeper_test.cpp
   unit/consolidation_sweep_test.cpp
+  unit/forget_propagation_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
@@ -77,6 +78,7 @@ aios_add_test(nn_tests
   unit/model_registry_test.cpp
   unit/model_file_test.cpp
   unit/governed_tunable_test.cpp
+  unit/governed_registry_test.cpp
   unit/slot_tagger_test.cpp
   unit/intent_parser_test.cpp
   unit/shadow_test.cpp

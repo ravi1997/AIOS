@@ -70,9 +70,9 @@ struct Harness {
         return Effect{op, target, ContentRef::of(payload), rev, kTrusted, contract};
     }
 
-    std::expected<Authorized<StepSpec>, Denial> authorize(std::vector<Effect> effects, const CapSet& caps,
+    std::expected<Authorized<StepSpec>, Denial> authorize(EffectSet effects, const CapSet& caps,
                                                           std::optional<UserApproval> approval = std::nullopt) {
-        const StepSpec spec{StepId{1}, StepName{"step"}, std::move(effects), Budget{1, 0, 0}};
+        const StepSpec spec{StepId{1}, StepName{"step"}, effects, Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, caps, kPlenty, approval);
     }
 

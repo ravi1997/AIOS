@@ -48,6 +48,8 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id" \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
+  "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
+  "AIOS user: virtio-blk request completed by its interrupt" \
   "AIOS user: virtio-blk sector 0: AIOS disk: sector 0 read by an unprivileged driver" \
   "AIOS kernel: domain 10 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
   "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" \

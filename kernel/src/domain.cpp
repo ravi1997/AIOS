@@ -79,7 +79,16 @@ alignas(16) std::uint8_t g_stacks[kMaxThreads][kKernelStack];
 ipc::Ipc<kMaxThreads, kMaxEndpoints, SchedulerReadyQueue> g_ipc;
 SchedContext g_sched_contexts[kMaxSchedContexts];
 std::uint64_t g_deadline = UINT64_MAX;  // run_until_idle's deadline, also enforced from the timer
-bool g_running = false;                 // run_until_idle is running: application processors may pick
+/// Device interrupt vectors kDeviceVectorBase.. and the endpoint each one notifies.
+constexpr std::uint8_t kDeviceVectorBase = 0x40;
+constexpr std::size_t kDeviceVectors = 16;
+struct InterruptBinding {
+    ipc::EndpointId endpoint = 0;
+    std::uint64_t bits = 0;
+    bool used = false;
+};
+InterruptBinding g_interrupts[kDeviceVectors];
+bool g_running = false;  // run_until_idle is running: application processors may pick
 sync::TicketLock g_kernel_lock;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -521,11 +530,16 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
     while (arch::lapic::ticks() < deadline) {
         const ipc::ThreadId t = g_sched.pick(this_cpu_index(), arch::lapic::ticks());
         if (t == ipc::kNoThread) {
-            bool waiting_for_budget = false;
+            // Wait while a thread is runnable (on its next period, or on another CPU) or a thread
+            // waits on an endpoint a device interrupt notifies; otherwise nothing can happen.
+            bool can_progress = false;
             for (ipc::ThreadId i = 0; i < kMaxThreads; ++i) {
-                waiting_for_budget = waiting_for_budget || g_ipc.state(i) == ipc::ThreadState::Ready;
+                can_progress = can_progress || g_ipc.state(i) == ipc::ThreadState::Ready;
             }
-            if (!waiting_for_budget) {
+            for (const InterruptBinding& b : g_interrupts) {
+                can_progress = can_progress || (b.used && g_ipc.has_receivers(b.endpoint));
+            }
+            if (!can_progress) {
                 break;
             }
             idle_unlocked();  // until a period starts again, or another CPU's thread finishes
@@ -591,6 +605,35 @@ DomainExit exit_of(std::uint32_t id) noexcept {
         }
     }
     return DomainExit{.faulted = true, .status = 0};
+}
+
+namespace {
+
+/// Runs with the kernel lock held (every hardware interrupt takes it).
+void on_device_interrupt(arch::InterruptFrame& frame) noexcept {
+    arch::lapic::eoi();
+    const std::size_t i = frame.vector - kDeviceVectorBase;
+    if (i < kDeviceVectors && g_interrupts[i].used) {
+        g_ipc.notify(g_interrupts[i].endpoint, g_interrupts[i].bits);
+    }
+}
+
+}  // namespace
+
+std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::uint64_t bits) noexcept {
+    if (endpoint >= kMaxEndpoints || bits == 0) {
+        return std::nullopt;
+    }
+    const KernelLockGuard lock;
+    for (std::size_t i = 0; i < kDeviceVectors; ++i) {
+        if (!g_interrupts[i].used) {
+            g_interrupts[i] = InterruptBinding{.endpoint = endpoint, .bits = bits, .used = true};
+            const auto vector = static_cast<std::uint8_t>(kDeviceVectorBase + i);
+            arch::set_interrupt_handler(vector, on_device_interrupt);
+            return vector;
+        }
+    }
+    return std::nullopt;
 }
 
 std::uint32_t cpu_of(std::uint32_t id) noexcept {
