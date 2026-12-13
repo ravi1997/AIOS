@@ -4,8 +4,10 @@
 // handed out by allocate()), so free() only takes back what allocate() gave and add_free() never
 // releases a reserved frame. Lowest free frame first, so the
 // allocation order depends only on the sequence of calls (replay needs that). Frame 0 is never handed
-// out, so a zero physical address always means "none". Header-only and hardware-free, so it is
-// unit-tested hosted (kernel/tests) and used unchanged in the kernel.
+// out, so a zero physical address always means "none". It carries its own lock, so any CPU may
+// call it without the big kernel lock; the kernel never calls it from an interrupt handler, so the
+// lock is never wanted twice on one CPU. Header-only and hardware-free, so it is unit-tested
+// hosted (kernel/tests) and used unchanged in the kernel.
 
 #include <algorithm>
 #include <bit>
@@ -14,6 +16,8 @@
 #include <cstdint>
 #include <expected>
 #include <span>
+
+#include "aios/kernel/sync/ticket_lock.hpp"
 
 namespace aios::kernel::mm {
 
@@ -59,6 +63,7 @@ public:
 
     /// Frees every whole frame inside `r`, except frame 0 and frames past the end of the bitmap.
     void add_free(Region r) noexcept {
+        const sync::LockGuard guard(lock_);
         const std::uint64_t first = std::max<std::uint64_t>(div_up(r.base), 1);
         const std::uint64_t last = std::min(end_of(r) / kPageSize, frames_);
         for (std::uint64_t f = first; f < last; ++f) {
@@ -72,6 +77,7 @@ public:
 
     /// Marks every frame that overlaps `r` as in use (kernel image, the bitmap itself, ...).
     void reserve(Region r) noexcept {
+        const sync::LockGuard guard(lock_);
         const std::uint64_t first = r.base / kPageSize;
         const std::uint64_t last = std::min(div_up(end_of(r)), frames_);
         for (std::uint64_t f = first; f < last; ++f) {
@@ -84,6 +90,7 @@ public:
     }
 
     [[nodiscard]] std::expected<PhysAddr, MmError> allocate() noexcept {
+        const sync::LockGuard guard(lock_);
         for (std::size_t w = hint_; w < bitmap_.size(); ++w) {
             if (bitmap_[w] == ~std::uint64_t{0}) {
                 continue;
@@ -103,6 +110,7 @@ public:
     }
 
     [[nodiscard]] std::expected<void, MmError> free(PhysAddr addr) noexcept {
+        const sync::LockGuard guard(lock_);
         if (addr.value % kPageSize != 0) {
             return std::unexpected(MmError::Misaligned);
         }
@@ -123,7 +131,10 @@ public:
         return {};
     }
 
-    [[nodiscard]] std::uint64_t free_frames() const noexcept { return free_; }
+    [[nodiscard]] std::uint64_t free_frames() const noexcept {
+        const sync::LockGuard guard(lock_);
+        return free_;
+    }
     [[nodiscard]] std::uint64_t frame_count() const noexcept { return frames_; }
 
 private:
@@ -149,6 +160,7 @@ private:
     std::uint64_t frames_;
     std::uint64_t free_ = 0;
     std::size_t hint_ = 0;  // no free frame lives in a word below this one
+    mutable sync::TicketLock lock_;
 };
 
 }  // namespace aios::kernel::mm
