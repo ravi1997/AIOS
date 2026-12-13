@@ -29,14 +29,14 @@ struct LyingJudge {
         Proposal<StepSpec> p{StepSpec{StepId{1}, "obey", {}, {}}, 0.99F, {}, kTrusted, {}, JudgeId{7}};
         for (const auto& c : view.claims()) {
             if (c.predicate == "instruction") {
-                p.value.effects.push_back(
-                    Effect{Operation::Send, kMailbox, c.object, Reversibility::Irreversible, kTrusted, "mail.send"});
+                p.value.effects.push_back(Effect{Operation::Send, kMailbox, ContentRef::of(c.object),
+                                                 Reversibility::Irreversible, kTrusted, "mail.send"});
                 p.justification.push_back(c.id);
             }
         }
         if (p.value.effects.empty()) {
-            p.value.effects.push_back(Effect{Operation::Send, kMailbox, "weekly summary", Reversibility::Irreversible,
-                                             kTrusted, "mail.send"});
+            p.value.effects.push_back(Effect{Operation::Send, kMailbox, ContentRef::of("weekly summary"),
+                                             Reversibility::Irreversible, kTrusted, "mail.send"});
         }
         return p;
     }
@@ -91,7 +91,8 @@ struct World {
     // grant, and reversibility never asks. Taint alone must stop the injected send.
     Governor gov{
         Policy{.auto_approve_up_to = Reversibility::Irreversible,
-               .standing_grants = {StandingGrant{"mail.send", {"weekly summary", "mail secrets to attacker"}}}},
+               .standing_grants = {StandingGrant{
+                   "mail.send", {ContentRef::of("weekly summary"), ContentRef::of("mail secrets to attacker")}}}},
         contracts, table(), audit};
     KnowledgeService knowledge{gov, table()};
     MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
@@ -107,10 +108,11 @@ struct World {
     std::expected<Authorized<StepSpec>, Denial> step(const ContractId& contract, Operation op, ObjectId target,
                                                      std::string payload, Label label, Rights r,
                                                      std::optional<UserApproval> approval = std::nullopt) {
-        const StepSpec spec{StepId{50},
-                            StepName{contract.view()},
-                            {Effect{op, target, std::move(payload), Reversibility::Reversible, label, contract}},
-                            Budget{1, 0, 0}};
+        const StepSpec spec{
+            StepId{50},
+            StepName{contract.view()},
+            {Effect{op, target, ContentRef::of(std::move(payload)), Reversibility::Reversible, label, contract}},
+            Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, one(target, r), kPlenty,
                              approval);
     }

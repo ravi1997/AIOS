@@ -56,7 +56,7 @@ constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 Proposal<StepSpec> propose(Operation op, const char* contract) {
     StepSpec spec{StepId{1},
                   "step",
-                  {Effect{op, kDoc, "payload", Reversibility::Reversible, kTrusted, contract}},
+                  {Effect{op, kDoc, ContentRef::of("payload"), Reversibility::Reversible, kTrusted, contract}},
                   Budget{10, 0, 0}};
     return Proposal<StepSpec>{std::move(spec), {}, {}, kTrusted, {}, JudgeId{1}};
 }

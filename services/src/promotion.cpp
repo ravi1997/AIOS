@@ -28,7 +28,7 @@ std::expected<core::Proposal<core::StepSpec>, PromotionError> propose_promotion(
     const bool tainted = record->label.tainted() || record->status == core::EpistemicStatus::ModelInferred;
     const core::Effect effect{core::Operation::Create,
                               req.scope,
-                              KnowledgeService::promote_payload(req.memory_claim, req.new_id),
+                              core::ContentRef::of(KnowledgeService::promote_payload(req.memory_claim, req.new_id)),
                               core::Reversibility::Reversible,
                               tainted ? core::kUntrusted : core::kTrusted,
                               "knowledge.promote"};

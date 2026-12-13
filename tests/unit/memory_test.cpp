@@ -73,7 +73,7 @@ struct Harness {
                                                           std::optional<UserApproval> approval = std::nullopt) {
         StepSpec spec{StepId{1}, StepName{contract.view()}, {}, Budget{1, 0, 0}};
         for (auto& p : payloads) {
-            spec.effects.push_back(Effect{op, space, std::move(p), rev, kTrusted, contract});
+            spec.effects.push_back(Effect{op, space, ContentRef::of(std::move(p)), rev, kTrusted, contract});
         }
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty, approval);
     }
@@ -232,7 +232,7 @@ TEST_CASE("forget fails closed: no tombstone, no erasure") {
 
     const StepSpec rec{StepId{1},
                        "r",
-                       {Effect{Operation::Create, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
+                       {Effect{Operation::Create, kAliceSpace, ContentRef::of(MemoryService::payload_for(ClaimId{1})),
                                Reversibility::Reversible, kTrusted, "memory.record"}},
                        Budget{1, 0, 0}};
     auto r = gov.authorize(Proposal<StepSpec>{rec, {}, {}, kTrusted, {}, JudgeId{1}}, alice(Rights::Create), kPlenty);
@@ -241,7 +241,7 @@ TEST_CASE("forget fails closed: no tombstone, no erasure") {
 
     const StepSpec fgt{StepId{2},
                        "f",
-                       {Effect{Operation::Delete, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
+                       {Effect{Operation::Delete, kAliceSpace, ContentRef::of(MemoryService::payload_for(ClaimId{1})),
                                Reversibility::Irreversible, kTrusted, "memory.forget"}},
                        Budget{1, 0, 0}};
     auto f = gov.authorize(Proposal<StepSpec>{fgt, {}, {}, kTrusted, {}, JudgeId{1}}, alice(Rights::Delete), kPlenty,
@@ -333,7 +333,7 @@ TEST_CASE("no write happens once the audit log is exhausted") {
     REQUIRE(memory.open_space(kAliceSpace, kAlice));
     const StepSpec rec{StepId{1},
                        "r",
-                       {Effect{Operation::Create, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
+                       {Effect{Operation::Create, kAliceSpace, ContentRef::of(MemoryService::payload_for(ClaimId{1})),
                                Reversibility::Reversible, kTrusted, "memory.record"}},
                        Budget{1, 0, 0}};
     auto r = gov.authorize(Proposal<StepSpec>{rec, {}, {}, kTrusted, {}, JudgeId{1}}, alice(Rights::Create), kPlenty);

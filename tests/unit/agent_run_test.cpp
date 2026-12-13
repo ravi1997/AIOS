@@ -47,9 +47,9 @@ struct World {
                 user_caps.add(*cap);
             }
         }
-        rules.add(
-            {"archive",
-             {{core::Operation::Read, "object.read", ""}, {core::Operation::Write, "object.write", "[archived]"}}});
+        rules.add({"archive",
+                   {{core::Operation::Read, "object.read", {}},
+                    {core::Operation::Write, "object.write", store.content().put("[archived]")}}});
     }
 
     static core::ContextView intent(std::uint64_t object) {

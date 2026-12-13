@@ -31,7 +31,7 @@ struct Harness {
                                                           const std::string& payload, Rights r) {
         CapSet caps;
         caps.add(*table.mint_root(kUser, scope, r));
-        const Effect e{op, scope, payload, Reversibility::Reversible, kTrusted, contract};
+        const Effect e{op, scope, ContentRef::of(payload), Reversibility::Reversible, kTrusted, contract};
         return gov.authorize(
             Proposal<StepSpec>{StepSpec{StepId{1}, contract, {e}, Budget{1, 0, 0}}, {}, {}, kTrusted, {}, JudgeId{1}},
             caps, kPlenty);

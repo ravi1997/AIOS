@@ -17,7 +17,10 @@ constexpr GoalId kGoal{1};
 constexpr PrincipalId kUser{1};
 
 StepSpec step(std::uint64_t id, Operation op = Operation::Read, const char* contract = "object.read") {
-    return StepSpec{StepId{id}, "s", {Effect{op, ObjectId{1}, "p", Reversibility::Pure, kTrusted, contract}}, Budget{}};
+    return StepSpec{StepId{id},
+                    "s",
+                    {Effect{op, ObjectId{1}, ContentRef::of("p"), Reversibility::Pure, kTrusted, contract}},
+                    Budget{}};
 }
 
 struct Harness {
@@ -153,7 +156,7 @@ TEST_CASE("the checkpoint belongs to the plan it was made under") {
     CHECK(same.committed(StepId{1}));
 
     // A different plan that reuses Step id 1 for other work starts with an empty checkpoint.
-    h.plan.steps[0].effects[0].payload = "different work";
+    h.plan.steps[0].effects[0].payload = ContentRef::of("different work");
     REQUIRE(g.authorize(h.authorized()));
     CHECK_FALSE(g.committed(StepId{1}));
     CHECK(remaining_steps(h.plan, g) == std::vector<std::size_t>{0, 1, 2});
