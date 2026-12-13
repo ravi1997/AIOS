@@ -150,3 +150,44 @@ TEST_CASE("stale lists the sources of a view that are no longer believed or no l
     REQUIRE(h.context.release(*view));
     CHECK_FALSE(h.context.stale(caps, *view).has_value());
 }
+
+TEST_CASE("refresh rebuilds a view only when it went stale, for the same Goal and Step, and audits it") {
+    Harness h;
+    h.context.record_to(h.audit);
+    h.know(claim(1, "kitchen is red", 1));
+    h.know(claim(2, "hall is blue", 2));
+    h.remember(claim(11, "said tea", 3));
+    CapSet caps = held(kSpace, Rights::Read);
+    caps.add(held(kScope, Rights::Read).caps().front());
+    ContextQuery q;
+    q.knowledge_scopes = {kScope};
+    q.memory_spaces = {kSpace};
+    q.now = 10;
+    q.budget = kPlenty;
+    auto first = h.context.assemble(caps, GoalId{4}, StepId{9}, q);
+    REQUIRE(first.has_value());
+
+    const std::size_t audited = h.audit.entries().size();
+    auto same = h.context.refresh(caps, *first, q);
+    REQUIRE(same.has_value());
+    CHECK(*same == *first);  // nothing stale: the view is kept, nothing audited
+    CHECK(h.audit.entries().size() == audited);
+
+    h.retract(2, 90);
+    const std::size_t before = h.audit.entries().size();
+    auto rebuilt = h.context.refresh(caps, *first, q);
+    REQUIRE(rebuilt.has_value());
+    CHECK(*rebuilt != *first);
+    CHECK(h.context.view(*first) == nullptr);  // the stale view is released
+    REQUIRE(h.context.view(*rebuilt) != nullptr);
+    CHECK(h.context.view(*rebuilt)->claims().size() == 2);
+    CHECK(h.context.stale(caps, *rebuilt)->empty());
+    CHECK(h.context.live_views() == 1);
+    REQUIRE(h.audit.entries().size() == before + 1);
+    const AuditRecord& r = h.audit.entries().back();
+    CHECK(r.contract.view() == "context.assemble");
+    CHECK(r.step == StepId{9});
+    CHECK(r.args == h.context.digest(*rebuilt));
+
+    CHECK(h.context.refresh(caps, *first, q).error() == ContextError::UnknownView);
+}

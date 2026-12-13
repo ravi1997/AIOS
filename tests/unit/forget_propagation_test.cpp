@@ -396,3 +396,37 @@ TEST_CASE("history records every proposal's outcome and when, so the user can re
     REQUIRE(sweep.pending().size() == 1);
     CHECK(sweep.pending()[0].target == ClaimId{22});
 }
+
+TEST_CASE("a declined retraction can be reconsidered: the next sweep proposes it again") {
+    using Outcome = ForgetPropagation::Outcome;
+    Harness h;
+    h.remember_and_promote(1, 20);
+    h.remember_and_promote(2, 21);
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.forget(2);
+    h.queue.run(10);
+    REQUIRE(sweep.decline(ClaimId{21}));
+    REQUIRE(sweep.decline(ClaimId{20}));
+    CHECK(sweep.declined() == std::vector<ClaimId>{ClaimId{20}, ClaimId{21}});
+    h.queue.run(20);
+    CHECK(sweep.pending().empty());
+
+    CHECK_FALSE(sweep.reconsider(ClaimId{99}));
+    REQUIRE(sweep.reconsider(ClaimId{20}));
+    CHECK_FALSE(sweep.reconsider(ClaimId{20}));
+    CHECK(sweep.declined() == std::vector<ClaimId>{ClaimId{21}});
+    CHECK(sweep.pending().empty());  // proposed again at the next sweep, not before
+    h.queue.run(30);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].target == ClaimId{20});
+    CHECK(sweep.pending()[0].source == ClaimId{1});
+
+    const auto& log = sweep.history();
+    REQUIRE(log.size() == 3);
+    CHECK(log[2].target == ClaimId{20});
+    CHECK(log[2].source == ClaimId{1});
+    CHECK(log[2].outcome == Outcome::Reconsidered);
+    CHECK(log[2].at == 20);
+}

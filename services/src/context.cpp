@@ -262,6 +262,24 @@ std::optional<std::vector<ClaimId>> ContextService::stale(const core::CapSet& ca
     return out;
 }
 
+std::expected<ViewId, ContextError> ContextService::refresh(const core::CapSet& caps, ViewId id,
+                                                            const ContextQuery& query) {
+    const auto it = views_.find(id);
+    if (it == views_.end()) {
+        return std::unexpected(ContextError::UnknownView);
+    }
+    if (const auto gone = stale(caps, id); !gone || gone->empty()) {
+        return id;
+    }
+    const GoalId goal = it->second.goal;
+    const core::StepId step = it->second.step;
+    auto fresh = assemble(caps, goal, step, query);
+    if (fresh) {
+        release(id);
+    }
+    return fresh;
+}
+
 const std::vector<ContextReason>* ContextService::explain(ViewId id) const {
     const auto it = views_.find(id);
     return it == views_.end() ? nullptr : &it->second.reasons;

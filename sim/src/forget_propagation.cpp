@@ -176,10 +176,29 @@ bool ForgetPropagation::decline(core::ClaimId target) {
     if (it == pending_.end()) {
         return false;
     }
-    declined_.insert(target);
+    declined_.emplace(target, it->source);
     note(*it, Outcome::Declined);
     pending_.erase(it);
     refresh_cascades();
+    return true;
+}
+
+std::vector<core::ClaimId> ForgetPropagation::declined() const {
+    std::vector<core::ClaimId> out;
+    out.reserve(declined_.size());
+    for (const auto& [target, source] : declined_) {
+        out.push_back(target);
+    }
+    return out;
+}
+
+bool ForgetPropagation::reconsider(core::ClaimId target) {
+    const auto it = declined_.find(target);
+    if (it == declined_.end()) {
+        return false;
+    }
+    history_.push_back(HistoryEntry{it->second, target, Outcome::Reconsidered, queue_->now()});
+    declined_.erase(it);
     return true;
 }
 
