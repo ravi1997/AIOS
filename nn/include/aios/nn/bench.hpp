@@ -1,0 +1,48 @@
+#pragma once
+
+#include <cstddef>
+#include <string>
+#include <vector>
+
+#include "aios/nn/transformer.hpp"
+
+/// Inference benchmark harness (roadmap M5.22c): tokens per second for a full-context forward pass,
+/// KV-cached greedy decoding and Q8_0 decoding, on the scalar reference and (when the CPU has it) the
+/// AVX2 backend. Timings are wall-clock and only reported; they never feed back into any result. The
+/// backends must produce identical bits, so the report also says whether every output matched.
+/// Hosted only (std::chrono); it lives in aios::nn_bench, outside the engine library.
+namespace aios::nn {
+
+struct BenchConfig {
+    TransformerConfig model{.vocab = 256, .d_model = 64, .n_heads = 4, .d_ff = 256, .n_layers = 2, .max_seq = 64};
+    std::size_t prompt_tokens = 8;
+    std::size_t decode_tokens = 48;
+    std::size_t repeats = 5;
+};
+
+struct BenchResult {
+    std::string workload;  ///< "forward", "decode_cached" or "decode_q8"
+    std::string backend;   ///< "reference" or "avx2"
+    std::size_t tokens{0};
+    double seconds{0.0};
+    [[nodiscard]] double tokens_per_second() const noexcept {
+        return seconds > 0.0 ? static_cast<double>(tokens) / seconds : 0.0;
+    }
+};
+
+struct BenchReport {
+    BenchConfig config;
+    std::vector<BenchResult> results;  ///< per backend: forward, decode_cached, decode_q8
+    bool outputs_match{true};          ///< every backend gave bit-identical logits and the same tokens
+};
+
+/// Runs every workload `repeats` times per backend on a model built from a fixed seed. Throws
+/// std::invalid_argument unless repeats >= 1, prompt_tokens >= 1, decode_tokens >= 1 and
+/// prompt_tokens + decode_tokens <= max_seq, and the model is valid with d_model and d_ff multiples of
+/// 32 (whole Q8_0 blocks).
+[[nodiscard]] BenchReport run_bench(const BenchConfig& config);
+
+/// One JSON object: the configuration, outputs_match and each result with its tokens_per_second.
+[[nodiscard]] std::string to_json(const BenchReport& report);
+
+}  // namespace aios::nn

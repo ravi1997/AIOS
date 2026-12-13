@@ -184,6 +184,13 @@ public:
     /// Governor audits the decision, and each authorisation exports once.
     std::expected<std::vector<ExportedRecord>, MemoryError> export_space(const core::Authorized<core::StepSpec>& auth,
                                                                          ObjectId space);
+    /// memory.import: records an exported bundle (M2.33) into `space`. `auth` must hold one
+    /// memory.record effect on `space` per record. Everything is checked before anything is
+    /// recorded (authorisation, ids, citations); then plain records go in bundle order and
+    /// inferences after the evidence they cite, each through `record`, so labels and owner are
+    /// set exactly as for memory.record. Returns how many were recorded.
+    std::expected<std::size_t, MemoryError> import_bundle(const core::Authorized<core::StepSpec>& auth, ObjectId space,
+                                                          std::span<const ExportedRecord> bundle);
 
     /// memory.forget: erases one record and writes its tombstone. Inferences that cite it (and
     /// inferences citing those) are forgotten with it, so nothing derived outlives its evidence.

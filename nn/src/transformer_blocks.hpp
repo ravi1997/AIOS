@@ -2,8 +2,9 @@
 
 // Private to aios::nn: the transformer blocks shared by TinyTransformer (F32 weights) and Q8Transformer
 // (Q8_0 weights). Templates over the layer type, so both run the very same arithmetic; mm() overloads
-// pick ref::matmul for an [in, out] Tensor and q8_matmul for a one-output-per-row Q8Matrix, which
-// produce identical bits for the same (dequantised) weights.
+// pick avx2::matmul for an [in, out] Tensor and q8_matmul for a one-output-per-row Q8Matrix, which
+// produce identical bits for the same (dequantised) weights. The avx2:: ops (roadmap M5.22) fall back to
+// the reference without AVX2 and match it bit for bit, so the pinned model hashes hold on every CPU.
 
 #include <cstddef>
 #include <cstdint>
@@ -12,6 +13,7 @@
 #include <utility>
 
 #include "aios/nn/attention.hpp"
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/math.hpp"
 #include "aios/nn/q8.hpp"
 #include "aios/nn/reference_ops.hpp"
@@ -22,7 +24,7 @@ namespace aios::nn::detail {
 inline constexpr float kNormEps = 1e-5F;
 
 inline Tensor mm(const Tensor& a, const Tensor& b) {
-    auto r = ref::matmul(a, b);
+    auto r = avx2::matmul(a, b);
     if (!r) {
         throw std::logic_error("aios::nn::TinyTransformer: internal shape mismatch");
     }
@@ -56,7 +58,7 @@ inline Tensor columns(const Tensor& x, std::size_t first, std::size_t n) {
 
 template <class Layer>
 Tensor attention_block(const Tensor& x, const Layer& layer, std::size_t n_heads) {
-    const Tensor h = ref::rms_norm_rows(x, layer.attn_gain, kNormEps);
+    const Tensor h = avx2::rms_norm_rows(x, layer.attn_gain, kNormEps);
     const Tensor q = mm(h, layer.wq);
     const Tensor k = mm(h, layer.wk);
     const Tensor v = mm(h, layer.wv);
@@ -65,7 +67,7 @@ Tensor attention_block(const Tensor& x, const Layer& layer, std::size_t n_heads)
     Tensor heads(x.shape());
     for (std::size_t head = 0; head < n_heads; ++head) {
         const std::size_t first = head * dh;
-        const Tensor o = ref::causal_attention(columns(q, first, dh), columns(k, first, dh), columns(v, first, dh));
+        const Tensor o = avx2::causal_attention(columns(q, first, dh), columns(k, first, dh), columns(v, first, dh));
         for (std::size_t r = 0; r < o.shape()[0]; ++r) {
             for (std::size_t c = 0; c < dh; ++c) {
                 heads.at(r, first + c) = o.at(r, c);
@@ -77,7 +79,7 @@ Tensor attention_block(const Tensor& x, const Layer& layer, std::size_t n_heads)
 
 template <class Layer>
 Tensor mlp_block(const Tensor& x, const Layer& layer) {
-    Tensor a = mm(ref::rms_norm_rows(x, layer.mlp_gain, kNormEps), layer.w1);
+    Tensor a = mm(avx2::rms_norm_rows(x, layer.mlp_gain, kNormEps), layer.w1);
     for (float& v : a.data()) {
         v = v * math::sigmoid(v);  // SiLU
     }
@@ -111,7 +113,7 @@ Tensor forward_pass(std::span<const std::uint32_t> tokens, const Tensor& tok_emb
         add_in_place(x, attention_block(x, layer, n_heads));
         add_in_place(x, mlp_block(x, layer));
     }
-    return mm(ref::rms_norm_rows(x, final_gain, kNormEps), w_out);
+    return mm(avx2::rms_norm_rows(x, final_gain, kNormEps), w_out);
 }
 
 }  // namespace aios::nn::detail

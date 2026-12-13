@@ -1,11 +1,13 @@
 #include "aios/nn/avx2_ops.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
 
 #include "aios/nn/attention.hpp"
+#include "aios/nn/math.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
 
@@ -14,6 +16,20 @@
 #endif
 
 namespace aios::nn::avx2 {
+
+namespace {
+std::atomic<int>& force_reference_count() noexcept {
+    static std::atomic<int> count{0};
+    return count;
+}
+}  // namespace
+
+ForceReference::ForceReference() noexcept {
+    force_reference_count().fetch_add(1);
+}
+ForceReference::~ForceReference() {
+    force_reference_count().fetch_sub(1);
+}
 
 #ifdef AIOS_NN_HAVE_AVX2
 
@@ -31,7 +47,7 @@ void require(bool ok, const char* what) {
 
 bool available() noexcept {
     // GCC returns int and Clang returns bool, so let the return convert.
-    return __builtin_cpu_supports("avx2");
+    return force_reference_count().load() == 0 && __builtin_cpu_supports("avx2");
 }
 
 float sum(std::span<const float> x) noexcept {
@@ -102,6 +118,51 @@ Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps) {
     return y;
 }
 
+void exp(std::span<const float> x, std::span<float> out) {
+    if (x.size() != out.size()) {
+        throw std::invalid_argument("aios::nn::avx2::exp: length mismatch");
+    }
+    if (!available()) {
+        for (std::size_t i = 0; i < x.size(); ++i) {
+            out[i] = math::exp(x[i]);
+        }
+        return;
+    }
+    if (!x.empty()) {
+        kernels::exp(x.data(), out.data(), x.size());
+    }
+}
+
+Tensor softmax_rows(const Tensor& x) {
+    if (!available()) {
+        return ref::softmax_rows(x);
+    }
+    require(x.shape().rank() == 2, "aios::nn::avx2::softmax_rows: need [rows, cols]");
+    const std::size_t rows = x.shape()[0];
+    const std::size_t cols = x.shape()[1];
+    Tensor p(x.shape());
+    for (std::size_t r = 0; r < rows; ++r) {
+        const auto in = x.data().subspan(r * cols, cols);
+        const auto out = p.data().subspan(r * cols, cols);
+        float m = -std::numeric_limits<float>::infinity();
+        for (const float v : in) {
+            m = v > m ? v : m;
+        }
+        if (m == -std::numeric_limits<float>::infinity()) {
+            continue;  // fully masked row: all weights stay +0, as in the reference
+        }
+        for (std::size_t c = 0; c < cols; ++c) {
+            out[c] = in[c] - m;
+        }
+        kernels::exp(out.data(), out.data(), cols);
+        const float s = canonical_nan(kernels::sum(out.data(), cols, kReduceBlock));
+        for (std::size_t c = 0; c < cols; ++c) {
+            out[c] = out[c] / s;
+        }
+    }
+    return p;
+}
+
 Tensor causal_attention(const Tensor& q, const Tensor& k, const Tensor& v) {
     if (!available()) {
         return ref::causal_attention(q, k, v);
@@ -128,7 +189,7 @@ Tensor causal_attention(const Tensor& q, const Tensor& k, const Tensor& v) {
         }
     }
     // As in the reference, row i reduces over the visible prefix j <= i only.
-    const Tensor p = ref::softmax_rows(scores);
+    const Tensor p = softmax_rows(scores);
     const float* pp = p.data().data();
     const float* vp = v.data().data();
     float* o = out.data().data();
@@ -167,6 +228,17 @@ Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps) {
 }
 Tensor causal_attention(const Tensor& q, const Tensor& k, const Tensor& v) {
     return ref::causal_attention(q, k, v);
+}
+void exp(std::span<const float> x, std::span<float> out) {
+    if (x.size() != out.size()) {
+        throw std::invalid_argument("aios::nn::avx2::exp: length mismatch");
+    }
+    for (std::size_t i = 0; i < x.size(); ++i) {
+        out[i] = math::exp(x[i]);
+    }
+}
+Tensor softmax_rows(const Tensor& x) {
+    return ref::softmax_rows(x);
 }
 
 #endif

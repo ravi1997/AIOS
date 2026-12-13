@@ -105,6 +105,7 @@ aios_isr_common:
     movq %rsp, %rdi
     call aios_isr_dispatch
     movq %rax, %rsp
+    movq %rsp, %rdi
     call aios_interrupt_exit
     testb $3, 144(%rsp)
     jz 1f

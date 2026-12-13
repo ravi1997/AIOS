@@ -48,6 +48,10 @@ struct ContextQuery {
     /// `pattern`), as believed now, and nearer hops rank first after relevance tags. Memory
     /// spaces are unaffected (their Claims count as hop 0).
     std::optional<ContextPath> path;
+    /// When set, each Memory space contributes at most this many records before ranking: those
+    /// most similar to `semantic_text` (with an Embedder), then newest, then lowest id, the same
+    /// order the ranker falls back to. Knowledge scopes are not capped.
+    std::optional<std::size_t> memory_top_k;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
