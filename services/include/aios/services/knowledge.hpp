@@ -15,6 +15,7 @@
 #include "aios/core/claim.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/governor.hpp"
+#include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
 #include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
@@ -43,6 +44,7 @@ struct KnowledgeError {
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
         ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
         ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
+        PlanTooLarge,         ///< close_tree_plan: more than kMaxPlanSteps Steps, or a Step over EffectSet's capacity.
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -78,6 +80,19 @@ struct ScopeEntry {
     ObjectId parent;                   ///< The object it was created under.
     std::size_t claims{0};             ///< Believed Claims in it now (M2.43).
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
+};
+
+/// One Step of `KnowledgeService::close_tree_plan`: the scope it closes and the believed Claims
+/// it retracts (ascending), in the order of the Step's knowledge.retract effects.
+struct TreeClosing {
+    ObjectId scope;
+    std::vector<ClaimId> targets;
+};
+
+/// A proposed close of a whole scope tree (M2.64): `closings[i]` says what `plan.steps[i]` does.
+struct CloseTreePlan {
+    core::Plan plan;
+    std::vector<TreeClosing> closings;
 };
 
 /// A Claim and the scope it lives in.
@@ -286,6 +301,20 @@ public:
                                                     ObjectId scope, std::span<const ScopeRetraction> retractions,
                                                     Instant now);
 
+    /// knowledge.close_scope over a tree (M2.64): a Plan for `goal` with one close_scope Step per
+    /// open scope in the tree rooted at `scope` (the root included), children before parents
+    /// (post-order, children by id), Step ids counting up from `first`, and an edge from each
+    /// child's Step to its parent's. Each Step carries the Irreversible close_scope effect and one
+    /// knowledge.retract effect per believed Claim, exactly what close_scope checks, so the user
+    /// approves each. It only proposes: nothing changes until the Governor authorises the Steps.
+    /// Refused with UnknownScope or ScopeClosed for the root; NotAuthorized when `caps` cannot read
+    /// some open scope of the tree; DependentsLive (naming the Claim) when a believed Claim would
+    /// still be cited when its Step runs by one neither in that scope nor in a scope closed before;
+    /// PlanTooLarge above kMaxPlanSteps Steps or when one scope needs more effects than a Step holds.
+    [[nodiscard]] std::expected<CloseTreePlan, KnowledgeError> close_tree_plan(const core::CapSet& caps, ObjectId scope,
+                                                                               core::GoalId goal,
+                                                                               core::StepId first) const;
+
     /// With `claim_limit` (M2.43), knowledge.assert and knowledge.promote refuse with QuotaExceeded
     /// a new Claim once the scope holds that many believed Claims; retracting frees room, and
     /// retraction itself is never refused.
@@ -321,6 +350,8 @@ private:
     std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
+    /// The ids of the believed Claims with a non-empty interval in `scope`.
+    [[nodiscard]] std::set<ClaimId> believed_ids(ObjectId scope) const;
     /// Believed Claims per scope, counted in one pass over the log.
     [[nodiscard]] std::map<ObjectId, std::size_t> believed_by_scope() const;
     [[nodiscard]] bool at_limit(ObjectId scope) const;
