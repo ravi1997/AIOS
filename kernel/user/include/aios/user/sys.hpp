@@ -49,6 +49,11 @@ inline SysError recv(std::uint64_t endpoint, Message& out) noexcept {
     return static_cast<SysError>(syscall(Number::Recv, endpoint, reinterpret_cast<std::uint64_t>(&out)));
 }
 
+/// Waits for notifications on `endpoint` (needs Receive), even while a reply is owed.
+inline SysError wait(std::uint64_t endpoint, Message& out) noexcept {
+    return static_cast<SysError>(syscall(Number::Wait, endpoint, reinterpret_cast<std::uint64_t>(&out)));
+}
+
 /// Sends `m` on `endpoint` (needs Send) and waits for the reply.
 inline SysError call(std::uint64_t endpoint, const Message& m, Message& reply) noexcept {
     return static_cast<SysError>(
