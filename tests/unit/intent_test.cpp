@@ -2,6 +2,7 @@
 
 #include "aios/core/intent.hpp"
 
+#include <string>
 #include <type_traits>
 
 #include <doctest/doctest.h>
@@ -66,4 +67,34 @@ TEST_CASE("an unknown id finds nothing") {
     IntentLog log;
     CHECK(log.find(ClaimId{1}) == nullptr);
     CHECK(log.find(ClaimId{0}) == nullptr);
+}
+
+TEST_CASE("a destination is a UserAsserted Claim pointing at its intent, by the intent's owner") {
+    IntentLog log;
+    const auto move = log.record(PrincipalId{7}, ObjectId{3}, "move", 10);
+    REQUIRE(move.has_value());
+    const auto dest = log.record_destination(PrincipalId{7}, *move, ObjectId{9}, 11);
+    REQUIRE(dest.has_value());
+    const Claim* c = log.find(*dest);
+    REQUIRE(c != nullptr);
+    CHECK(c->subject == ObjectId{9});
+    CHECK(c->predicate == "intent.destination");
+    CHECK(c->object == std::to_string(move->v));
+    CHECK(c->status == EpistemicStatus::UserAsserted);
+    CHECK(c->owner == PrincipalId{7});
+    CHECK(c->recorded_at == 11);
+}
+
+TEST_CASE("a destination for an unknown intent, another user's intent, or back in time is refused") {
+    IntentLog log;
+    const auto move = log.record(PrincipalId{7}, ObjectId{3}, "move", 10);
+    REQUIRE(move.has_value());
+    CHECK(log.record_destination(PrincipalId{7}, ClaimId{99}, ObjectId{9}, 11).error() == IntentError::UnknownIntent);
+    CHECK(log.record_destination(PrincipalId{8}, *move, ObjectId{9}, 11).error() == IntentError::NotOwner);
+    CHECK(log.record_destination(PrincipalId{7}, *move, ObjectId{9}, 9).error() == IntentError::TimeWentBackwards);
+    // A destination is not an intent: it cannot itself have a destination.
+    const auto dest = log.record_destination(PrincipalId{7}, *move, ObjectId{9}, 11);
+    REQUIRE(dest.has_value());
+    CHECK(log.record_destination(PrincipalId{7}, *dest, ObjectId{5}, 12).error() == IntentError::UnknownIntent);
+    CHECK(log.size() == 2);
 }
