@@ -21,7 +21,7 @@ namespace aios::kernel {
 namespace {
 
 constexpr std::uint64_t kUserCode = 0x400000;
-constexpr std::uint64_t kMaxCodePages = 8;  // matches kernel/user/link.ld
+constexpr std::uint64_t kMaxCodePages = 16;  // matches kernel/user/link.ld
 constexpr std::uint64_t kUserStackPage = 0x7fffffffe000;
 constexpr std::size_t kMaxThreads = 16;
 constexpr std::size_t kMaxEndpoints = 16;
