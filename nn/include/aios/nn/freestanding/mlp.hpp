@@ -1,0 +1,108 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+
+#include "aios/nn/math.hpp"
+
+/// Freestanding MLP inference (roadmap M5.24a): no heap, no exceptions thrown, no libstdc++ beyond the
+/// freestanding headers <cstddef>, <cstdint>, <bit> and <limits> (via math.hpp). The caller owns every
+/// buffer. Results are bit-identical to Mlp::forward on the hosted engine: the same canonical reduction
+/// order (reduce.hpp) and the same in-house tanh, written out here so nothing hosted is pulled in.
+/// Built for the kernel's user programs (-ffreestanding, -nostdlib); a link check in tests/ keeps it so.
+namespace aios::nn::fs {
+
+inline constexpr std::size_t kLanes = 16;    // must equal kReduceLanes (checked in the hosted test)
+inline constexpr std::size_t kBlock = 4096;  // must equal kReduceBlock
+
+/// One dense layer: w row-major [in, out] (Mlp's layout), b [out].
+struct DenseRef {
+    const float* w;
+    const float* b;
+    std::size_t in;
+    std::size_t out;
+};
+
+enum class Act : std::uint8_t { Relu, Tanh };
+
+/// x, or the canonical quiet NaN 0x7fc00000 when x is any NaN (reduce.hpp's policy).
+[[nodiscard]] constexpr float canonical_nan(float x) noexcept {
+    return x != x ? __builtin_bit_cast(float, 0x7fc00000U) : x;
+}
+
+/// Canonical dot of n terms a[i * sa] * b[i * sb] (ref::dot_strided).
+[[nodiscard]] inline float dot_strided(const float* a, std::size_t sa, const float* b, std::size_t sb,
+                                       std::size_t n) noexcept {
+    float total = 0.0F;
+    for (std::size_t begin = 0; begin < n; begin += kBlock) {
+        const std::size_t end = n - begin < kBlock ? n : begin + kBlock;
+        float lane[kLanes] = {};  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+        for (std::size_t i = begin; i < end; ++i) {
+            const float t = a[i * sa] * b[i * sb];
+            lane[(i - begin) % kLanes] = lane[(i - begin) % kLanes] + t;
+        }
+        for (std::size_t h = kLanes / 2; h >= 1; h /= 2) {
+            for (std::size_t l = 0; l < h; ++l) {
+                lane[l] = lane[l] + lane[l + h];
+            }
+        }
+        total = total + lane[0];
+    }
+    return canonical_nan(total);
+}
+
+/// Floats of scratch mlp_forward needs: two buffers of the widest hidden layer.
+[[nodiscard]] constexpr std::size_t mlp_scratch_floats(const DenseRef* layers, std::size_t n) noexcept {
+    std::size_t widest = 0;
+    for (std::size_t l = 0; l + 1 < n; ++l) {
+        widest = layers[l].out > widest ? layers[l].out : widest;
+    }
+    return 2 * widest;
+}
+
+/// Logits of one input row x (layers[0].in floats) into logits (layers[n-1].out floats), like
+/// Mlp::forward on a batch of one: hidden layers z = x w + b then act(z); the last layer is linear.
+/// Returns false, writing nothing, when n == 0, consecutive widths disagree or scratch is too small.
+[[nodiscard]] inline bool mlp_forward(const DenseRef* layers, std::size_t n, Act act, const float* x, float* scratch,
+                                      std::size_t scratch_floats, float* logits) noexcept {
+    if (n == 0 || scratch_floats < mlp_scratch_floats(layers, n)) {
+        return false;
+    }
+    for (std::size_t l = 1; l < n; ++l) {
+        if (layers[l].in != layers[l - 1].out) {
+            return false;
+        }
+    }
+    const std::size_t half = scratch_floats / 2;
+    const float* in = x;
+    for (std::size_t l = 0; l < n; ++l) {
+        const DenseRef& d = layers[l];
+        const bool last = l + 1 == n;
+        float* out = last ? logits : scratch + ((l % 2) * half);
+        for (std::size_t j = 0; j < d.out; ++j) {
+            const float z = (d.in == 0 ? 0.0F : dot_strided(in, 1, d.w + j, d.out, d.in)) + d.b[j];
+            if (last) {
+                out[j] = z;
+            } else if (act == Act::Relu) {
+                out[j] = z > 0.0F ? z : 0.0F;
+            } else {
+                out[j] = math::tanh(z);
+            }
+        }
+        in = out;
+    }
+    return true;
+}
+
+/// Index of the largest value, lowest index on ties (NaN never wins). n must be at least 1.
+[[nodiscard]] inline std::size_t argmax(const float* v, std::size_t n) noexcept {
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < n; ++i) {
+        if (v[i] > v[best]) {
+            best = i;
+        }
+    }
+    return best;
+}
+
+}  // namespace aios::nn::fs

@@ -33,7 +33,7 @@ inline Tensor mm(const Tensor& a, const Tensor& b) {
 }
 
 inline Tensor mm(const Tensor& a, const Q8Matrix& w_t) {
-    auto r = q8_matmul(a, w_t);
+    auto r = avx2::q8_matmul(a, w_t);
     if (!r) {
         throw std::logic_error("aios::nn::Q8Transformer: internal shape mismatch");
     }
