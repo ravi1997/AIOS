@@ -252,6 +252,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.41a The shell holds a ModelRegistry; the built-in completer is "completer" v1 and `complete` runs the active version through it, naming hash and version; `Shell::add_completer_file` registers a file as a candidate only (never activates it)
   - [ ] M5.41b Shell `model use completer <version>` activates a candidate through GovernedModelRegistry (a Governor-authorised, audited Step with the model.active Claim); `models` lists versions and hashes
 - [ ] M5.42 Freestanding command completer (`fs::complete`): the TinyTransformer forward pass without std or heap, weights baked by `aios-nn-export-intent completer`, bit-identical to CommandCompleter, in the no-runtime link check
+  - [x] M5.42a `freestanding/transformer.hpp`: `fs::step` (one TinyTransformer decoding step into a caller-owned KV cache) and `fs::complete` (greedy completion with confidence), bit-identical to TinyTransformer::step and CommandCompleter::complete; correctly rounded sqrt via sqrtss, no libm
+  - [ ] M5.42b `aios-nn-export-intent completer` bakes the default completer's weights into `freestanding/completer_model.hpp` (ctest checks it is current); the no-runtime link check completes a fixed prefix
 - [ ] M5.43 `aios-user-complete` kernel user program (domain 17+): completes a fixed prefix on the serial console; ask the kernel thread first if the image needs more than 16 pages
 - [ ] M5.44 Shadow evaluation in the shell: when a candidate model file is registered, `say` also runs it in shadow mode and `audit` lists disagreements, never acting on the candidate
 
