@@ -89,3 +89,26 @@ TEST_CASE("status and explain requests point at the commands that answer them") 
     CHECK(has(sh.handle("say why did you do that"), "explain"));
     CHECK(has(sh.handle("say"), "usage: say"));
 }
+
+TEST_CASE("explain after a confirmed say shows what the model proposed and that the user confirmed it") {
+    Shell sh;
+    CHECK(has(sh.handle("say find the budget"), "yes/no"));
+    CHECK(has(sh.handle("yes"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "proposed by model "));
+    CHECK(has(why, "read 'budget' (object#3)"));
+    CHECK(has(why, "you confirmed"));
+    CHECK(has(why, "object.read"));  // the Governor's decisions are still listed
+
+    // A typed `do` has no model behind it, so its explanation names none.
+    CHECK(has(sh.handle("do read 2"), "completed"));
+    CHECK_FALSE(has(sh.handle("explain"), "proposed by model"));
+}
+
+TEST_CASE("a confirmed say that a waiting goal blocks does not change what explain attributes") {
+    Shell sh;
+    CHECK(has(sh.handle("do mail 1"), "approve"));
+    CHECK(has(sh.handle("say find the budget"), "yes/no"));
+    CHECK(has(sh.handle("yes"), "waiting for approval"));
+    CHECK_FALSE(has(sh.handle("explain"), "proposed by model"));  // explain still shows the mail goal
+}
