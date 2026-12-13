@@ -201,10 +201,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.27 Measure IntentClassifier and CommandCompleter judgment cost with the bench harness and tighten their `kCost` (closes the M5.6 and M5.22 TODOs)
 - [ ] M5.28 ModelRegistry loads native/GGUF model files keyed by file hash, and records each swap as an audited Claim through the Governor (closes the M5.8 and M5.18 TODOs)
 - [x] M5.29 Graph liveness planning: intermediate buffers reused from one arena, bit-identical results (closes the M5.13 TODO)
-- [ ] M5.30 GGUF Q4_0 weights: load, dequantise and an AVX2 q4 matmul bit-identical to the reference
+- [x] M5.30 GGUF Q4_0 weights: load, dequantise and an AVX2 q4 matmul bit-identical to the reference
   - [x] M5.30a `Q4Matrix`: ggml's reference Q4_0 quantiser, dequantise, and `q4_matmul` bit-identical to dequantise-then-matmul
-  - [ ] M5.30b GGUF Q4_0: read Q4_0 tensors, `save_gguf(model, GgufWeights::Q4_0)`, and a Q4 transformer (or a weight-type parameter on Q8Transformer)
-  - [ ] M5.30c AVX2 `q4_matmul` bit-identical to the reference, in the benchmark
+  - [x] M5.30b GGUF Q4_0: read Q4_0 tensors, `save_gguf(model, GgufWeights::Q4_0)`, and a Q4 transformer (or a weight-type parameter on Q8Transformer)
+  - [x] M5.30c AVX2 `q4_matmul` bit-identical to the reference, in the benchmark
 - [ ] M5.31 Intent slots: extract the object of an intent (file, folder, goal id) alongside its kind, so the L0 planner gets arguments, not only a template
 
 ## M6. Deterministic microkernel and HAL
@@ -243,7 +243,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16f Per-CPU block behind GS (SWAPGS on every ring 3 entry and exit): per-CPU SYSCALL stack and a CPU index ring 3 cannot touch
   - [x] M6.16g Per-CPU ring-0 stack in each CPU's TSS and per-CPU kernel TLS (FS base kept in the CPU block), checked across CPUs in QEMU
   - [x] M6.16h Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state
-  - [ ] M6.16i IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
+  - [x] M6.16i IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
+  - [ ] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
 
 ## M7. System services on the kernel (System Services, HAL)
 

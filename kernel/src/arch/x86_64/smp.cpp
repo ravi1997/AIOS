@@ -34,7 +34,8 @@ struct ControlState {
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
 ControlState g_control{};
 std::atomic<std::uint32_t> g_online{1};
-std::uint32_t g_index_by_apic[256];  // filled before any processor is released; read-only after
+std::uint32_t g_index_by_apic[256];       // filled before any processor is released; read-only after
+std::uint32_t g_apic_by_index[kMaxCpus];  // the reverse, for processors the kernel indexes
 bool g_index_ready = false;
 std::atomic<bool> g_lock_go{false};
 std::atomic<std::uint32_t> g_lock_finished{0};
@@ -146,6 +147,9 @@ StartReport start_application_processors(const limine::BootInfo& boot) noexcept 
         if (ids[i] < 256) {
             g_index_by_apic[ids[i]] = index[i];
         }
+        if (index[i] < kMaxCpus) {
+            g_apic_by_index[index[i]] = ids[i];
+        }
     }
     g_index_ready = true;
     g_control = read_control();
@@ -173,6 +177,14 @@ std::uint32_t current_cpu() noexcept {
     std::uint32_t edx = 0;
     asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
     return g_index_ready ? g_index_by_apic[ebx >> 24] : aios::kernel::smp::kNotStarted;
+}
+
+bool wake(std::uint32_t cpu) noexcept {
+    if (cpu >= cpus_online() || cpu >= kMaxCpus || !g_index_ready) {
+        return false;
+    }
+    lapic::send_wake(g_apic_by_index[cpu]);
+    return true;
 }
 
 void set_scheduler_hook(void (*hook)() noexcept) noexcept {

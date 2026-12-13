@@ -34,6 +34,8 @@ extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
+extern "C" const std::byte aios_pingpong_image_start[];
+extern "C" const std::byte aios_pingpong_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
 extern "C" const std::byte aios_dma_image_end[];
 extern "C" const std::byte aios_waiter_image_start[];
@@ -341,6 +343,47 @@ bool run_ap_domain() noexcept {
     serial::write_dec(cpu);
     serial::write("\n");
     return cpu == 1 && !exit.faulted && exit.status == kExpectedStatus;
+}
+
+// Domains 12 (server, CPU 1) and 13 (client, CPU 0) play 200 rounds of IPC ping-pong. Every wake-up
+// crosses CPUs, so without a wake-up interrupt each round would wait for the woken CPU's next timer
+// tick (1 ms); the rounds must finish in fewer ticks than half their number.
+bool run_cross_cpu_ipc() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr std::uint64_t kRounds = 200;  // as in kernel/user/pingpong.cpp
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 2};
+    auto& t = cap::tables();
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 12, cap::KRights::Receive) : ep;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 13, cap::KRights::Send) : ep;
+    const auto size = image_size(aios_pingpong_image_start, aios_pingpong_image_end);
+    auto server = aios::kernel::create_domain(12, 12, aios_pingpong_image_start, size);
+    auto client = aios::kernel::create_domain(13, 13, aios_pingpong_image_start, size);
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
+    if (!server_ep || !client_ep || !server || !client || !server_sc || !client_sc ||
+        !aios::kernel::spawn(*server, *server_ep, 0, *server_sc) ||
+        !aios::kernel::spawn(*client, *client_ep, 1, *client_sc)) {
+        serial::write("AIOS kernel: could not create the ping-pong domains\n");
+        return false;
+    }
+    const std::uint64_t start = aios::kernel::arch::lapic::ticks();
+    const std::uint32_t blocked = aios::kernel::run_until_idle(start + 5000);
+    const std::uint64_t elapsed = aios::kernel::arch::lapic::ticks() - start;
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    serial::write("AIOS kernel: 200 IPC round trips between CPU 0 and CPU 1 took ");
+    serial::write_dec(elapsed);
+    serial::write(" ticks\n");
+    const auto s = aios::kernel::exit_of(12);
+    const auto c = aios::kernel::exit_of(13);
+    if (blocked != 0 || s.faulted || s.status != 0 || c.faulted || c.status != 0 || aios::kernel::cpu_of(12) != 1 ||
+        aios::kernel::cpu_of(13) != 0 || elapsed >= kRounds / 2) {
+        return false;
+    }
+    serial::write("AIOS kernel: IPC across CPUs wakes the other CPU at once\n");
+    return true;
 }
 
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
@@ -783,7 +826,7 @@ extern "C" [[noreturn]] void kmain() {
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_virtio_blk_domain() ||
-        !run_ap_domain()) {
+        !run_ap_domain() || !run_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

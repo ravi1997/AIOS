@@ -3,6 +3,7 @@
 #include <expected>
 #include <span>
 
+#include "aios/nn/q4.hpp"
 #include "aios/nn/q8.hpp"
 #include "aios/nn/tensor.hpp"
 
@@ -44,6 +45,8 @@ void exp(std::span<const float> x, std::span<float> out);
 /// nn::q8_matmul with each weight row dequantised eight lanes at a time and the AVX2 canonical dot; same
 /// bits and the same errors.
 [[nodiscard]] std::expected<Tensor, TensorError> q8_matmul(const Tensor& x, const Q8Matrix& w_t);
+/// nn::q4_matmul likewise (roadmap M5.30c): nibbles widened eight lanes at a time; same bits, same errors.
+[[nodiscard]] std::expected<Tensor, TensorError> q4_matmul(const Tensor& x, const Q4Matrix& w_t);
 /// ref::softmax_rows with the 8-wide exp and the AVX2 canonical sum; same bits, same rules.
 [[nodiscard]] Tensor softmax_rows(const Tensor& x);
 
