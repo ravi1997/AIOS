@@ -109,7 +109,7 @@ std::vector<EvalScore> evaluate_default_models() {
     // Pinned from the deterministic scores (M5.39): raise these when a training change improves them.
     constexpr std::size_t kIntentFloor = 32;
     constexpr std::size_t kSlotFloor = 62;
-    constexpr std::size_t kCompleterFloor = 12;  // M5.40: unseen ids like 5, 7, 9 still run on
+    constexpr std::size_t kCompleterFloor = 20;  // M5.40b: the corpus has varied ids (was 12)
 
     const IntentClassifier classifier = IntentClassifier::train_default();
     EvalScore intent{.model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentFloor};

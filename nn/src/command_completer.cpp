@@ -23,7 +23,11 @@ namespace {
 constexpr std::string_view kCorpus =
     "help\nls\ndo read 1\napprove\nhistory\nexplain\naudit\noutbox\ndo archive 2\ncancel\n"
     "say find the budget\ndo delete 3\ndo mail 4\nquit\nhistory\nexplain\napprove\nsay organize notes\n"
-    "outbox\naudit\ndo read 1\nls\nhelp\nsay cancel goal 1\n";
+    "outbox\naudit\ndo read 1\nls\nhelp\nsay cancel goal 1\n"
+    // Other ids and goals (M5.40b), so a number ends the line whatever its digits. None of these is
+    // in eval.cpp's held-out lines.
+    "do read 6\ndo archive 3\ndo mail 5\ndo delete 4\ndo read 8\ndo archive 9\ndo mail 7\ndo delete 11\n"
+    "say cancel goal 3\ndo read 1\ndo archive 5\ndo mail 2\ndo delete 9\ndo read 11\nsay cancel goal 8\n";
 
 constexpr TransformerConfig kConfig{
     .vocab = kCommandAlphabet.size(), .d_model = 24, .n_heads = 2, .d_ff = 48, .n_layers = 1, .max_seq = 24};
@@ -146,9 +150,7 @@ std::expected<core::Proposal<std::string>, core::JudgeError> CommandCompleter::j
         core::JudgeError{.code = core::JudgeErrorCode::NoAnswer, .detail = "no command prefix claim"});
 }
 
-std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(ModelRegistry<std::string>& registry,
-                                                                            std::string name, std::uint32_t version,
-                                                                            std::span<const std::uint8_t> file) {
+std::expected<CompleterFile, ModelFileRegistration> load_completer_file(std::span<const std::uint8_t> file) {
     auto model = load_model(file);
     if (!model) {
         return std::unexpected(ModelFileRegistration::Malformed);
@@ -159,15 +161,25 @@ std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(Mode
     }
     // std::function needs a copyable callable; the completer is shared, never copied per call.
     auto completer = std::make_shared<const CommandCompleter>(std::move(*model));
-    const core::JudgeId id{model_file_hash(file)};
-    auto added = registry.add(
-        std::move(name), version, id,
-        [completer](const core::ContextView& view, core::Budget budget) { return completer->judge(view, budget); });
+    return CompleterFile{.id = core::JudgeId{model_file_hash(file)},
+                         .judge = [completer](const core::ContextView& view, core::Budget budget) {
+                             return completer->judge(view, budget);
+                         }};
+}
+
+std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(ModelRegistry<std::string>& registry,
+                                                                            std::string name, std::uint32_t version,
+                                                                            std::span<const std::uint8_t> file) {
+    auto loaded = load_completer_file(file);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    auto added = registry.add(std::move(name), version, loaded->id, std::move(loaded->judge));
     if (!added) {
         return std::unexpected(added.error() == RegistryError::DuplicateId ? ModelFileRegistration::DuplicateId
                                                                            : ModelFileRegistration::DuplicateVersion);
     }
-    return id;
+    return loaded->id;
 }
 
 }  // namespace aios::nn
