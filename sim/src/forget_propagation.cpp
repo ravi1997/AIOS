@@ -1,6 +1,9 @@
 #include "aios/sim/forget_propagation.hpp"
 
 #include <algorithm>
+#include <set>
+#include <utility>
+#include <vector>
 
 namespace aios::sim {
 
@@ -17,23 +20,51 @@ void ForgetPropagation::arm() {
 void ForgetPropagation::sweep() {
     ++sweeps_;
     // Drop proposals that no longer apply (someone else retracted the Claim).
-    std::erase_if(pending_, [&](const Pending& p) {
-        const auto live = knowledge_->promoted_from(config_.caps, p.source);
-        return !std::ranges::any_of(live, [&](const services::Promotion& q) { return q.claim.id == p.target; });
-    });
+    std::erase_if(pending_, [&](const Pending& p) { return !knowledge_->believed(config_.caps, p.target); });
     for (const core::ClaimId source : knowledge_->promotion_sources(config_.caps)) {
         if (!memory_->erased(source)) {
             continue;
         }
         for (const services::Promotion& p : knowledge_->promoted_from(config_.caps, source)) {
-            const bool known = declined_.contains(p.claim.id) ||
-                               std::ranges::any_of(pending_, [&](const Pending& q) { return q.target == p.claim.id; });
-            if (!known) {
-                pending_.push_back(Pending{source, p.claim.id, p.scope, core::StepId{next_step_++}});
-            }
+            propose_leaves_first(source, p.claim.id);
         }
     }
     arm();
+}
+
+void ForgetPropagation::propose_leaves_first(core::ClaimId source, core::ClaimId root) {
+    // Iterative post-order over the readable believed dependents of `root`: every Claim is
+    // proposed after all the Claims that cite it, so approving in order never hits DependentsLive.
+    struct Frame {
+        core::ClaimId id;
+        std::vector<core::ClaimId> children;
+        std::size_t next{0};
+    };
+    std::set<core::ClaimId> seen{root};
+    const auto children_of = [&](core::ClaimId id) {
+        auto deps = knowledge_->dependents(config_.caps, id);
+        return deps ? std::move(*deps) : std::vector<core::ClaimId>{};
+    };
+    std::vector<Frame> stack;
+    stack.push_back(Frame{root, children_of(root)});
+    while (!stack.empty()) {
+        Frame& top = stack.back();
+        if (top.next < top.children.size()) {
+            const core::ClaimId child = top.children[top.next++];
+            if (seen.insert(child).second) {
+                stack.push_back(Frame{child, children_of(child)});
+            }
+            continue;
+        }
+        const core::ClaimId id = top.id;
+        stack.pop_back();
+        const auto claim = knowledge_->believed(config_.caps, id);
+        const bool known =
+            declined_.contains(id) || std::ranges::any_of(pending_, [&](const Pending& q) { return q.target == id; });
+        if (claim && !known) {
+            pending_.push_back(Pending{source, id, claim->scope, core::StepId{next_step_++}});
+        }
+    }
 }
 
 std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::approve(core::ClaimId target,

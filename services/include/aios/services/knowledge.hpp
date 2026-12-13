@@ -79,11 +79,14 @@ struct ScopeEntry {
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
 };
 
-/// A Claim that knowledge.promote created, and the scope it lives in (M2.47).
-struct Promotion {
+/// A Claim and the scope it lives in.
+struct ScopedClaim {
     Claim claim;
     ObjectId scope;
 };
+
+/// A Claim that knowledge.promote created, and the scope it lives in (M2.47).
+using Promotion = ScopedClaim;
 
 /// The Knowledge service: what the system holds true about objects and the world.
 ///
@@ -190,6 +193,10 @@ public:
     [[nodiscard]] std::expected<std::vector<ClaimId>, KnowledgeError> dependents(const core::CapSet& caps,
                                                                                  ClaimId id) const;
 
+    /// `id` and its scope if it is believed now (neither retracted nor superseded) and the caller
+    /// can read its scope; nothing otherwise (M2.54).
+    [[nodiscard]] std::optional<ScopedClaim> believed(const core::CapSet& caps, ClaimId id) const;
+
     /// knowledge.why: the evidence chain of `id` back to its sources, breadth first from `id`,
     /// each Claim once. Needs Read on `id`'s scope; links in other scopes show content only where
     /// the caller can read them (M2.36).
@@ -229,6 +236,10 @@ public:
     /// knowledge.list_scopes: the created scopes some live capability in `caps` can read, with
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
     [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
+    /// The created scopes below `under` that `caps` can read (M2.53), in tree order: pre-order,
+    /// each scope's children by id. A scope the caller cannot read is left out, but readable
+    /// scopes below it are still listed. `under` itself is not listed.
+    [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps, ObjectId under) const;
 
     /// The payload of the knowledge.move_scope and knowledge.adopt_scope effects of one move.
     [[nodiscard]] static std::string move_payload(ObjectId scope, ObjectId new_parent);
