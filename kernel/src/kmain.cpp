@@ -336,18 +336,26 @@ bool run_classify_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
-// Domain 15 reads a whole request natively (kernel/user/intent.cpp, roadmap M5.35): the intent
+// Domain 16 reads a whole request natively (kernel/user/intent.cpp, roadmap M5.35): the intent
 // classifier and the slot tagger find "cancel" and goal 42 in "cancel goal 42". It exits with
-// 1000 * kind + goal, so 4042.
+// 1000 * kind + goal, so 4042. Its image is 9 pages; user images may have up to 16, and a 17-page
+// image is refused before anything is allocated.
 bool run_intent_domain() noexcept {
     namespace cap = aios::kernel::cap;
-    constexpr cap::SpaceId kSpace = 15;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::SpaceId kSpace = 16;
+    constexpr std::uint64_t kTooBig = 17 * 4096;
+    if (aios::kernel::create_domain(16, kSpace, aios_intent_image_start, kTooBig)) {
+        serial::write("AIOS kernel: a 17-page user image was accepted\n");
+        return false;
+    }
+    serial::write("AIOS kernel: a 17-page user image was refused\n");
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     constexpr std::uint64_t kExpectedStatus = 4042;
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
     auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto domain = aios::kernel::create_domain(15, kSpace, aios_intent_image_start,
+    auto domain = aios::kernel::create_domain(16, kSpace, aios_intent_image_start,
                                               image_size(aios_intent_image_start, aios_intent_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
     if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
@@ -355,7 +363,7 @@ bool run_intent_domain() noexcept {
         return false;
     }
     (void)t.remove(cap::kBootRootSpace, *console);
-    const auto exit = aios::kernel::exit_of(15);
+    const auto exit = aios::kernel::exit_of(16);
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
