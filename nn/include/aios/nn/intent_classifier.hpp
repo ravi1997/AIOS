@@ -54,7 +54,8 @@ public:
 
     /// Conservative cost charged per judgment, for inputs up to kMaxTextBytes: the feature vector, a
     /// word buffer and padded copy (each at most kMaxTextBytes), and the MLP activations, rounded up.
-    // TODO(roadmap M5.6): measure cost per level once the judge router exists.
+    /// cpu_ns is about 4x the kMaxTextBytes judgment measured by `aios-nn-bench --judges` (M5.27:
+    /// ~24 us on a desktop x86-64 Release build); CI fails if a measured judgment exceeds it.
     static constexpr core::Budget kCost{.cpu_ns = 100'000, .memory_bytes = 64 * 1024, .tokens = 0};
 
 private:
