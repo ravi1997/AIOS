@@ -110,6 +110,9 @@ add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # The baked freestanding slot tagger weights (M5.34) too.
 add_test(NAME nn_slot_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> slots | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp")
+# The baked freestanding command completer (M5.42b) too.
+add_test(NAME nn_completer_blob_current
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp")
 # The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
 add_test(NAME nn_intent_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
