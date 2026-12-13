@@ -144,6 +144,11 @@ public:
                                                                               std::span<const std::string> path,
                                                                               AsOf t) const;
 
+    /// `path_claims`, grouped by hop: element `i` holds the Claims walked for `path[i]`. Stops
+    /// (with fewer groups than predicates) where the walk reaches no object.
+    [[nodiscard]] std::expected<std::vector<std::vector<Claim>>, KnowledgeError> path_hops(
+        const core::CapSet& caps, ObjectId scope, ObjectId start, std::span<const std::string> path, AsOf t) const;
+
     /// knowledge.query along a path, as Claims: each Claim `follow` walks (one whose object is an
     /// object_ref), hop by hop in path order, each hop in query order. An empty path walks none.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> path_claims(const core::CapSet& caps,

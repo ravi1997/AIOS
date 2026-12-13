@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <set>
@@ -329,17 +330,16 @@ std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::follow(co
     return std::vector<ObjectId>(frontier.begin(), frontier.end());
 }
 
-std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(const core::CapSet& caps,
-                                                                                ObjectId scope, ObjectId start,
-                                                                                std::span<const std::string> path,
-                                                                                AsOf t) const {
+std::expected<std::vector<std::vector<Claim>>, KnowledgeError> KnowledgeService::path_hops(
+    const core::CapSet& caps, ObjectId scope, ObjectId start, std::span<const std::string> path, AsOf t) const {
     if (!grants_live(*caps_, caps, scope, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
-    std::vector<Claim> walked;
+    std::vector<std::vector<Claim>> hops;
     std::set<ClaimId> seen;
     std::set<ObjectId> frontier{start};
     for (const std::string& predicate : path) {
+        std::vector<Claim>& walked = hops.emplace_back();
         std::set<ObjectId> next;
         for (const ObjectId subject : frontier) {
             auto got = query(caps, scope, Pattern{subject, predicate, std::nullopt}, t);
@@ -361,6 +361,21 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(
         if (frontier.empty()) {
             break;
         }
+    }
+    return hops;
+}
+
+std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(const core::CapSet& caps,
+                                                                                ObjectId scope, ObjectId start,
+                                                                                std::span<const std::string> path,
+                                                                                AsOf t) const {
+    auto hops = path_hops(caps, scope, start, path, t);
+    if (!hops) {
+        return std::unexpected(hops.error());
+    }
+    std::vector<Claim> walked;
+    for (std::vector<Claim>& hop : *hops) {
+        std::ranges::move(hop, std::back_inserter(walked));
     }
     return walked;
 }
