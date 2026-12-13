@@ -195,6 +195,7 @@ aios_add_test(services_tests
   unit/memory_kind_test.cpp
   unit/memory_export_test.cpp
   unit/memory_import_test.cpp
+  unit/memory_import_shares_test.cpp
   unit/memory_share_until_test.cpp
   unit/memory_page_test.cpp
   unit/memory_close_test.cpp
