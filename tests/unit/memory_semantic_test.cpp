@@ -64,7 +64,7 @@ struct Harness {
                                                           std::optional<UserApproval> approval = std::nullopt) {
         const StepSpec spec{StepId{1},
                             StepName{contract.view()},
-                            {Effect{op, space, std::move(payload), rev, kTrusted, contract}},
+                            {Effect{op, space, ContentRef::of(std::move(payload)), rev, kTrusted, contract}},
                             Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty, approval);
     }

@@ -6,6 +6,14 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
     if (!governor_->revalidate(step)) {
         return std::unexpected(ExecError::Revoked);
     }
+    // Every content reference must resolve before anything commits, outbound effects included.
+    // Read and Delete carry no content.
+    for (const auto& effect : step.value().effects) {
+        const bool carries = effect.op != core::Operation::Read && effect.op != core::Operation::Delete;
+        if (carries && !store_->content().contains(effect.payload)) {
+            return std::unexpected(ExecError::MissingContent);
+        }
+    }
     auto txn = store_->begin();
     std::vector<core::Effect> outbound;
     for (const auto& effect : step.value().effects) {
@@ -19,8 +27,8 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
         }
     }
     txn.commit();
-    for (auto& e : outbound) {
-        outbox_->sent.push_back(std::move(e));
+    for (const auto& e : outbound) {
+        outbox_->sent.push_back(e);
     }
     committed_ += step.value().effects.size();
     return {};

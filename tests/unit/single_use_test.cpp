@@ -47,7 +47,7 @@ struct Harness {
 };
 
 Effect effect(const char* contract, Operation op, ObjectId target, std::string payload) {
-    return Effect{op, target, std::move(payload), Reversibility::Reversible, kTrusted, contract};
+    return Effect{op, target, ContentRef::of(std::move(payload)), Reversibility::Reversible, kTrusted, contract};
 }
 
 Claim claim(std::uint64_t id) {

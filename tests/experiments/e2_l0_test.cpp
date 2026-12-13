@@ -18,12 +18,13 @@ namespace {
 
 constexpr core::PrincipalId kUser{1};
 
-planning::RuleTable rules() {
+planning::RuleTable rules(core::ContentStore& content) {
     planning::RuleTable t;
     t.add({"archive",
-           {{core::Operation::Read, "object.read", ""}, {core::Operation::Write, "object.write", "[archived]"}}});
-    t.add({"delete", {{core::Operation::Delete, "object.delete", ""}}});
-    t.add({"mail", {{core::Operation::Send, "mail.send", "report"}}});
+           {{core::Operation::Read, "object.read", {}},
+            {core::Operation::Write, "object.write", content.put("[archived]")}}});
+    t.add({"delete", {{core::Operation::Delete, "object.delete", {}}}});
+    t.add({"mail", {{core::Operation::Send, "mail.send", content.put("report")}}});
     return t;
 }
 
@@ -69,7 +70,7 @@ TEST_CASE("E2: every scenario completes or asks the user, with L0 judges only") 
         core::CapSet caps;
         caps.add(*table.mint_root(kUser, target, rights));
 
-        planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+        planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules(store.content())};
         planning::AskUserJudge ask{core::JudgeId{2}};
         core::Goal goal{core::GoalId{1}, kUser};
         const core::ContextView view = test::assembled({intent(1, target.v, verb)});
@@ -116,7 +117,7 @@ TEST_CASE("E2 liveness: an intent with a rule and enough authority always comple
     sim::Executor executor{store, outbox, gov};
     core::CapSet caps;
     caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Read | core::Rights::Write));
-    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules(store.content())};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
     const auto result = sim::run_goal(goal, planner, ask, test::assembled({intent(1, 1, "archive")}), gov, executor,
@@ -137,7 +138,7 @@ TEST_CASE("E2: an approval request resumes and completes once the user approves"
     sim::Executor executor{store, outbox, gov};
     core::CapSet caps;
     caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Send));
-    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules(store.content())};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
     const core::ContextView view = test::assembled({intent(1, 1, "mail")});
@@ -165,7 +166,7 @@ TEST_CASE("E2: a goal denied for missing authority recovers once the user grants
     sim::Executor executor{store, outbox, gov};
     core::CapSet caps;
     caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Read));
-    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules(store.content())};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
     const core::ContextView view = test::assembled({intent(1, 1, "archive")});
@@ -189,7 +190,7 @@ TEST_CASE("E2: a committed send is recorded, so a failed later Step cannot resen
     core::CapSet caps;
     caps.add(*table.mint_root(kUser, core::ObjectId{1}, core::Rights::Send));
     caps.add(*table.mint_root(kUser, core::ObjectId{2}, core::Rights::Delete));
-    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules(store.content())};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::Goal goal{core::GoalId{1}, kUser};
     const core::ContextView view = test::assembled({intent(1, 1, "mail"), intent(2, 2, "delete")});

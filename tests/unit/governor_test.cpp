@@ -28,7 +28,8 @@ ContractId contract_for(Operation op) {
 }
 
 Proposal<StepSpec> propose(Operation op, Reversibility rev, Label arg = kTrusted, Label evidence = kTrusted) {
-    StepSpec spec{StepId{1}, "test", {Effect{op, kDoc, "payload", rev, arg, contract_for(op)}}, Budget{10, 0, 0}};
+    StepSpec spec{
+        StepId{1}, "test", {Effect{op, kDoc, ContentRef::of("payload"), rev, arg, contract_for(op)}}, Budget{10, 0, 0}};
     return Proposal<StepSpec>{spec, {}, {}, evidence, {}, JudgeId{1}};
 }
 
@@ -66,8 +67,8 @@ TEST_CASE("an authorised Step is a private copy the proposer can no longer chang
     Effect& kept = proposal.value.effects.front();  // a reference the proposer holds on to
     auto result = gov.authorize(std::move(proposal), caps(Rights::Write), kPlenty);
     REQUIRE(result.has_value());
-    kept.payload = "swapped after approval";  // NOLINT(bugprone-use-after-move): the attack under test
-    CHECK(result->value().effects.front().payload == "payload");
+    kept.payload = ContentRef::of("swapped after approval");  // NOLINT(bugprone-use-after-move): the attack under test
+    CHECK(result->value().effects.front().payload == ContentRef::of("payload"));
 }
 
 TEST_CASE("governor denies an effect without a capability") {
@@ -117,7 +118,7 @@ TEST_CASE("tainted arguments or evidence reaching a sink require approval") {
     Policy policy;
     policy.auto_approve_up_to = Reversibility::Irreversible;  // only taint can stop these
     Governor gov{policy, kContracts, test_table(), log};
-    policy.standing_grants.push_back(StandingGrant{"mail.send", {"payload"}});
+    policy.standing_grants.push_back(StandingGrant{"mail.send", {ContentRef::of("payload")}});
     Governor granted{policy, kContracts, test_table(), log};
     CHECK(granted.authorize(propose(Operation::Send, Reversibility::Irreversible), caps(Rights::Send), kPlenty)
               .has_value());
