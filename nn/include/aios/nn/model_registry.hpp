@@ -130,6 +130,31 @@ public:
         return r;
     }
 
+    /// One inactive version's answer, run beside the active one (M5.44 shadow evaluation).
+    struct Shadow {
+        ModelInfo model;
+        Result result;
+    };
+
+    /// Runs every inactive version of `name`, in registration order, each Proposal stamped with that
+    /// version's registered id. Read-only: nothing is activated and no swap is recorded, so a caller
+    /// can compare candidates with the active model without ever acting on them.
+    [[nodiscard]] std::vector<Shadow> shadow(std::string_view name, const core::ContextView& view,
+                                             core::Budget budget) const {
+        std::vector<Shadow> out;
+        for (const Entry& e : entries_) {
+            if (e.active || e.info.name != name) {
+                continue;
+            }
+            Result r = e.judge(view, budget);
+            if (r) {
+                r->judge = e.info.id;
+            }
+            out.push_back(Shadow{.model = e.info, .result = std::move(r)});
+        }
+        return out;
+    }
+
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }
     /// Every registered model, in registration order.
     [[nodiscard]] std::vector<ModelInfo> list() const {
