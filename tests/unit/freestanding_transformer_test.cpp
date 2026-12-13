@@ -1,0 +1,113 @@
+// M5.42a: the freestanding transformer step and greedy completion are bit-identical to the hosted
+// TinyTransformer::step and CommandCompleter::complete.
+
+#include <bit>
+#include <cstdint>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/transformer.hpp"
+#include "aios/nn/transformer.hpp"
+
+namespace nn = aios::nn;
+namespace fs = aios::nn::fs;
+
+namespace {
+
+const nn::CommandCompleter& completer() {
+    static const nn::CommandCompleter c = nn::CommandCompleter::train_default();
+    return c;
+}
+
+/// Views a hosted model's parameters (TinyTransformer::parameters() order) as a TransformerRef.
+struct Ref {
+    std::vector<fs::LayerRef> layers;
+    fs::TransformerRef model{};
+
+    explicit Ref(const nn::TinyTransformer& t) {
+        const auto p = t.parameters();
+        const auto& c = t.config();
+        for (std::size_t l = 0; l < c.n_layers; ++l) {
+            const std::size_t b = 2 + (8 * l);
+            layers.push_back(fs::LayerRef{p[b]->data().data(), p[b + 1]->data().data(), p[b + 2]->data().data(),
+                                          p[b + 3]->data().data(), p[b + 4]->data().data(), p[b + 5]->data().data(),
+                                          p[b + 6]->data().data(), p[b + 7]->data().data()});
+        }
+        const std::size_t tail = 2 + (8 * c.n_layers);
+        model = fs::TransformerRef{c.vocab,
+                                   c.d_model,
+                                   c.n_heads,
+                                   c.d_ff,
+                                   c.n_layers,
+                                   c.max_seq,
+                                   p[0]->data().data(),
+                                   p[1]->data().data(),
+                                   layers.data(),
+                                   p[tail]->data().data(),
+                                   p[tail + 1]->data().data()};
+    }
+};
+
+}  // namespace
+
+TEST_CASE("every freestanding step's logits are the hosted step's, bit for bit") {
+    const nn::TinyTransformer& t = completer().model();
+    const Ref ref(t);
+    std::vector<float> kv(fs::kv_floats(ref.model));
+    std::vector<float> work(fs::step_floats(ref.model));
+    std::vector<float> logits(ref.model.vocab);
+    nn::KvCache cache = t.make_cache();
+    const std::vector<std::uint32_t> tokens{0, 5, 12, 3, 30, 1, 0, 7};
+    for (std::size_t pos = 0; pos < tokens.size(); ++pos) {
+        const nn::Tensor hosted = t.step(cache, tokens[pos]);
+        fs::step(ref.model, kv.data(), pos, tokens[pos], work.data(), logits.data());
+        for (std::size_t j = 0; j < ref.model.vocab; ++j) {
+            CAPTURE(pos);
+            CAPTURE(j);
+            CHECK(std::bit_cast<std::uint32_t>(logits[j]) == std::bit_cast<std::uint32_t>(hosted.at(0, j)));
+        }
+    }
+}
+
+TEST_CASE("freestanding completion matches the hosted completer, text and confidence bits") {
+    const Ref ref(completer().model());
+    std::vector<float> kv(fs::kv_floats(ref.model));
+    std::vector<float> work(fs::complete_floats(ref.model));
+    for (const std::string_view prefix :
+         {"hist", "appr", "do r", "say f", "a", "do archive 7", "", "say cancel goal", "q", "explain"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete(prefix);
+        REQUIRE(hosted.has_value());
+        std::string out(32, '?');
+        float confidence = 0.0F;
+        const long n = fs::complete(ref.model, nn::kCommandAlphabet.data(), nn::kCommandAlphabet.size(), prefix.data(),
+                                    prefix.size(), kv.data(), work.data(), out.data(), out.size(), &confidence);
+        REQUIRE(n >= 0);
+        out.resize(static_cast<std::size_t>(n));
+        CHECK(out == hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+        CHECK(std::bit_cast<std::uint32_t>(confidence) ==
+              std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+    }
+}
+
+TEST_CASE("freestanding completion refuses what the hosted completer refuses") {
+    const Ref ref(completer().model());
+    std::vector<float> kv(fs::kv_floats(ref.model));
+    std::vector<float> work(fs::complete_floats(ref.model));
+    std::string out(32, '?');
+    float confidence = 0.0F;
+    const auto run = [&](std::string_view prefix, std::size_t cap) {
+        return fs::complete(ref.model, nn::kCommandAlphabet.data(), nn::kCommandAlphabet.size(), prefix.data(),
+                            prefix.size(), kv.data(), work.data(), out.data(), cap, &confidence);
+    };
+    CHECK(run("DO", out.size()) == -1);  // outside the alphabet, like the hosted nullopt
+    CHECK_FALSE(completer().complete("DO").has_value());
+    CHECK(run("a\nb", out.size()) == -1);
+    const std::string too_long(completer().max_prefix() + 1, 'a');
+    CHECK(run(too_long, out.size()) == -1);
+    CHECK(run("hist", 1) == -1);  // "ory" does not fit in one char
+}
