@@ -139,8 +139,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
 - [x] M2.51 Per-space record kinds: `memory.declare_kind` is a Governor-authorised Step (Write on the space), so each owner sets the kinds of their own space; the global `declare_kind` goes
 - [x] M2.52 Context by kind: `ContextQuery::memory_kinds` limits recalled Memory records to the given kinds before ranking
-- [ ] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
-- [ ] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
+- [x] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
+- [x] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
 - [ ] M2.55 Paged shared recall: a grantee pages through records shared with them (M2.38) with the same cursor as `recall_page`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
