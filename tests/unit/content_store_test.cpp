@@ -57,3 +57,66 @@ TEST_CASE("a reference survives copying the store's content out") {
     const std::string copy{*store.get(ref)};
     CHECK(ContentRef::of(copy) == ref);  // content always re-hashes to its reference
 }
+
+// M1.5c2b3a: reference counts and forgetting.
+
+TEST_CASE("every put is a hold, and content stays until its last hold is released") {
+    ContentStore store;
+    const auto ref = store.put("shared");
+    (void)store.put("shared");  // a second holder of the same bytes
+    CHECK(store.holds(ref) == 2);
+    CHECK(store.size() == 1);
+
+    REQUIRE(store.release(ref).has_value());
+    CHECK(store.contains(ref));  // the other holder still needs it
+    CHECK(store.holds(ref) == 1);
+
+    const auto dropped = store.release(ref);
+    REQUIRE(dropped.has_value());
+    CHECK(*dropped == ContentStore::Released::Dropped);
+    CHECK_FALSE(store.contains(ref));
+    CHECK(store.holds(ref) == 0);
+    CHECK(store.get(ref).error() == ContentError::NotFound);
+    CHECK(store.size() == 0);
+}
+
+TEST_CASE("releasing a hold that still has company reports Kept") {
+    ContentStore store;
+    const auto ref = store.put("x");
+    (void)store.put("x");
+    CHECK(store.release(ref).value() == ContentStore::Released::Kept);
+}
+
+TEST_CASE("releasing unknown or already-dropped content is NotFound, never a negative count") {
+    ContentStore store;
+    CHECK(store.release(ContentRef::of("never")).error() == ContentError::NotFound);
+    const auto ref = store.put("once");
+    REQUIRE(store.release(ref).has_value());
+    CHECK(store.release(ref).error() == ContentError::NotFound);
+    // Putting the same bytes again starts a fresh single hold.
+    (void)store.put("once");
+    CHECK(store.holds(ref) == 1);
+}
+
+TEST_CASE("one holder forgetting its content does not break another holder's reference") {
+    ContentStore store;
+    const auto mine = store.put("same words");
+    const auto theirs = store.put("same words");
+    REQUIRE(mine == theirs);
+    REQUIRE(store.release(mine).has_value());
+    REQUIRE(store.get(theirs).has_value());
+    CHECK(*store.get(theirs) == "same words");
+}
+
+TEST_CASE("bytes in use total the distinct content held, each counted once") {
+    ContentStore store;
+    CHECK(store.bytes() == 0);
+    const auto a = store.put("abcd");
+    (void)store.put("abcd");
+    (void)store.put("xy");
+    CHECK(store.bytes() == 6);
+    REQUIRE(store.release(a).has_value());
+    CHECK(store.bytes() == 6);
+    REQUIRE(store.release(a).has_value());
+    CHECK(store.bytes() == 2);
+}
