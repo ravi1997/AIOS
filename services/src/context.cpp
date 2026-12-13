@@ -245,6 +245,23 @@ const core::ContextView* ContextService::view(ViewId id) const {
     return it == views_.end() ? nullptr : &it->second.view;
 }
 
+std::optional<std::vector<ClaimId>> ContextService::stale(const core::CapSet& caps, ViewId id) const {
+    const core::ContextView* live = view(id);
+    if (live == nullptr) {
+        return std::nullopt;
+    }
+    std::vector<ClaimId> out;
+    for (const Claim& c : live->claims()) {
+        // A Memory record is stale once erased; any other source is a Knowledge Claim.
+        const bool gone = memory_->erased(c.id) || (!memory_->owner_of(c.id) && !knowledge_->believed(caps, c.id));
+        if (gone) {
+            out.push_back(c.id);
+        }
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
 const std::vector<ContextReason>* ContextService::explain(ViewId id) const {
     const auto it = views_.find(id);
     return it == views_.end() ? nullptr : &it->second.reasons;

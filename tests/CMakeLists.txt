@@ -41,6 +41,7 @@ aios_add_test(unit_tests
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/sha512_test.cpp
+  unit/ed25519_test.cpp
   unit/cap_table_test.cpp
   unit/effect_content_test.cpp
   unit/effect_set_test.cpp
@@ -148,6 +149,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
   ../kernel/tests/spinlock_test.cpp
+  ../kernel/tests/shared_tables_test.cpp
   ../kernel/tests/timer_math_test.cpp
   ../kernel/tests/cpu_sched_test.cpp
   ../kernel/tests/per_cpu_test.cpp
@@ -187,6 +189,7 @@ aios_add_test(services_tests
   unit/context_digest_test.cpp
   unit/context_kind_test.cpp
   unit/context_verify_test.cpp
+  unit/context_stale_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_quota_test.cpp

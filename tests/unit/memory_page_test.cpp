@@ -190,3 +190,43 @@ TEST_CASE("paged recall filters by kind before paging, like recall") {
     CHECK(ids(rest->claims) == std::vector<std::uint64_t>{4});
     CHECK_FALSE(rest->next.has_value());
 }
+
+TEST_CASE("shared_into lists what others share into a space, with owner and end, never content") {
+    Harness h;
+    h.record(episode(1, "alice a", 1));
+    h.record(episode(2, "alice b", 3), kAliceSpace, kAlice, "preference");
+    h.record(episode(3, "alice private", 4));
+    h.record(episode(11, "bob a", 2), kBobSpace, kBob);
+    h.share_with_bob(2, Instant{50});
+    h.share_with_bob(1);
+    const CapSet bob = caps(kBobSpace, Rights::Read, kBob);
+
+    auto in = h.memory.shared_into(bob, kBobSpace, 10);
+    REQUIRE(in.has_value());
+    REQUIRE(in->size() == 2);  // by id; Bob's own record and Alice's unshared one are not listed
+    CHECK((*in)[0].id == ClaimId{1});
+    CHECK((*in)[0].owner == kAlice);
+    CHECK((*in)[0].kind == "episode");
+    CHECK((*in)[0].recorded_at == 1);
+    CHECK_FALSE((*in)[0].until.has_value());
+    CHECK((*in)[1].id == ClaimId{2});
+    CHECK((*in)[1].kind == "preference");
+    CHECK((*in)[1].until == std::optional<Instant>{50});
+
+    // A share that has ended is no longer listed.
+    auto later = h.memory.shared_into(bob, kBobSpace, 50);
+    REQUIRE(later.has_value());
+    REQUIRE(later->size() == 1);
+    CHECK((*later)[0].id == ClaimId{1});
+
+    // Alice's space has nothing shared into it; reading needs Read on the space.
+    auto alice = h.memory.shared_into(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace, 10);
+    REQUIRE(alice.has_value());
+    CHECK(alice->empty());
+    auto denied = h.memory.shared_into(caps(kAliceSpace, Rights::Read, kAlice), kBobSpace, 10);
+    REQUIRE_FALSE(denied.has_value());
+    CHECK(denied.error().code == MemoryError::Code::MissingCapability);
+    auto unknown = h.memory.shared_into(bob, ObjectId{999}, 10);
+    REQUIRE_FALSE(unknown.has_value());
+    CHECK(unknown.error().code == MemoryError::Code::UnknownSpace);
+}

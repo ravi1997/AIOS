@@ -1,13 +1,16 @@
 // Counts heap allocations around Governor operations. Built as its own executable (and not
 // under sanitizers) because it replaces the global operator new.
 
+#include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstdlib>
 #include <new>
 
 #include <doctest/doctest.h>
 
 #include "aios/core/capability.hpp"
+#include "aios/core/ed25519.hpp"
 #include "aios/core/governor.hpp"
 
 namespace {
@@ -225,4 +228,16 @@ TEST_CASE("a windowed audit log appends far past its window without allocating")
     CHECK(sink.written == 1000);
     CHECK(log.count() == 1000);
     CHECK(log.entries().size() <= 16);
+}
+
+TEST_CASE("ed25519 key derivation, signing and verifying never allocate") {
+    namespace ed = aios::core::ed25519;
+    const ed::Seed seed{{0x4c, 0xcd, 0x08, 0x9b}};
+    const std::array<std::uint8_t, 3> message{1, 2, 3};
+    const auto before = g_allocations.load();
+    const auto key = ed::public_key(seed);
+    const auto sig = ed::sign(seed, message);
+    const bool ok = ed::verify(key, message, sig);
+    CHECK(g_allocations.load() == before);
+    CHECK(ok);
 }
