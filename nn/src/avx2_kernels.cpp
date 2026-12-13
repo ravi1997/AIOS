@@ -200,5 +200,23 @@ void dequantize_q8(const std::int8_t* q, const float* scales, std::size_t blocks
     }
 }
 
+void dequantize_q4(const std::uint8_t* qs, const float* scales, std::size_t blocks, float* out) noexcept {
+    const __m128i low_nibble = _mm_set1_epi8(0x0F);
+    const __m256i eight = _mm256_set1_epi32(8);
+    for (std::size_t b = 0; b < blocks; ++b) {
+        const __m256 d = _mm256_set1_ps(scales[b]);
+        const __m128i bytes = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(qs + (b * 16)));  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+        const __m128i lo = _mm_and_si128(bytes, low_nibble);   // elements 0..15
+        const __m128i hi = _mm_and_si128(_mm_srli_epi16(bytes, 4), low_nibble);  // elements 16..31
+        const __m128i parts[4] = {lo, _mm_srli_si128(lo, 8), hi, _mm_srli_si128(hi, 8)};
+        for (std::size_t p = 0; p < 4; ++p) {
+            // Eight codes -> int32 - 8 -> float (exact), then one multiply: the scalar float(q - 8) * d.
+            const __m256i q = _mm256_sub_epi32(_mm256_cvtepu8_epi32(parts[p]), eight);
+            _mm256_storeu_ps(out + (b * 32) + (p * 8), _mm256_mul_ps(_mm256_cvtepi32_ps(q), d));
+        }
+    }
+}
+
 }  // namespace aios::nn::avx2::kernels
 // NOLINTEND(portability-simd-intrinsics,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)

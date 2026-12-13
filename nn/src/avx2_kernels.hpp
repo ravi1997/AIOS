@@ -20,5 +20,7 @@ void exp(const float* x, float* out, std::size_t n) noexcept;
 
 /// out[b * 32 + j] = scales[b] * float(q[b * 32 + j]) for each of `blocks` Q8_0 blocks of 32.
 void dequantize_q8(const std::int8_t* q, const float* scales, std::size_t blocks, float* out) noexcept;
+/// Q4_0 blocks (16 code bytes each, ggml nibble layout) into 32 floats each: float(q - 8) * scale.
+void dequantize_q4(const std::uint8_t* qs, const float* scales, std::size_t blocks, float* out) noexcept;
 
 }  // namespace aios::nn::avx2::kernels

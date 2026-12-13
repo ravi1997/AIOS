@@ -31,9 +31,15 @@ struct Outputs {
     Tensor logits{Shape{}};
     std::vector<std::uint32_t> cached;
     std::vector<std::uint32_t> q8;
+    std::vector<std::uint32_t> q4;
 };
 
-Outputs run_backend(const BenchConfig& c, const TinyTransformer& model, const Q8Transformer& q8,
+struct Quantized {
+    const Q8Transformer* q8;
+    const Q4Transformer* q4;
+};
+
+Outputs run_backend(const BenchConfig& c, const TinyTransformer& model, Quantized q,
                     const std::vector<std::uint32_t>& full, const std::string& backend,
                     std::vector<BenchResult>& results) {
     Outputs out;
@@ -57,10 +63,17 @@ Outputs run_backend(const BenchConfig& c, const TinyTransformer& model, const Q8
 
     start = Clock::now();
     for (std::size_t r = 0; r < c.repeats; ++r) {
-        out.q8 = q8.generate_cached(prompt, c.decode_tokens);
+        out.q8 = q.q8->generate_cached(prompt, c.decode_tokens);
     }
     results.push_back(
         {.workload = "decode_q8", .backend = backend, .tokens = c.repeats * c.decode_tokens, .seconds = since(start)});
+
+    start = Clock::now();
+    for (std::size_t r = 0; r < c.repeats; ++r) {
+        out.q4 = q.q4->generate_cached(prompt, c.decode_tokens);
+    }
+    results.push_back(
+        {.workload = "decode_q4", .backend = backend, .tokens = c.repeats * c.decode_tokens, .seconds = since(start)});
     return out;
 }
 
@@ -77,6 +90,11 @@ BenchReport run_bench(const BenchConfig& config) {
     if (!q8) {
         throw std::logic_error("aios::nn::run_bench: Q8_0 round trip failed");
     }
+    auto q4 = load_gguf_q4_transformer(save_gguf(model, GgufWeights::Q4_0));
+    if (!q4) {
+        throw std::logic_error("aios::nn::run_bench: Q4_0 round trip failed");
+    }
+    const Quantized quantized{.q8 = &*q8, .q4 = &*q4};
     std::vector<std::uint32_t> full(max_seq);
     for (std::size_t i = 0; i < full.size(); ++i) {
         full[i] = static_cast<std::uint32_t>(((i * 7) + 3) % config.model.vocab);
@@ -86,12 +104,12 @@ BenchReport run_bench(const BenchConfig& config) {
     Outputs reference;
     {
         const avx2::ForceReference force;
-        reference = run_backend(config, model, *q8, full, "reference", report.results);
+        reference = run_backend(config, model, quantized, full, "reference", report.results);
     }
     if (avx2::available()) {
-        const Outputs fast = run_backend(config, model, *q8, full, "avx2", report.results);
-        report.outputs_match =
-            bit_equal(fast.logits, reference.logits) && fast.cached == reference.cached && fast.q8 == reference.q8;
+        const Outputs fast = run_backend(config, model, quantized, full, "avx2", report.results);
+        report.outputs_match = bit_equal(fast.logits, reference.logits) && fast.cached == reference.cached &&
+                               fast.q8 == reference.q8 && fast.q4 == reference.q4;
     }
     return report;
 }

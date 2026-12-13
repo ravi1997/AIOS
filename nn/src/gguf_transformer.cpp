@@ -5,10 +5,12 @@
 #include <cstddef>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
 #include "aios/nn/gguf.hpp"
+#include "aios/nn/q4.hpp"
 #include "aios/nn/q8.hpp"
 #include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/reference_ops.hpp"
@@ -128,6 +130,16 @@ std::vector<std::uint8_t> save_gguf(const TinyTransformer& model, GgufWeights we
                     d.num(q.scales[b]);
                     for (std::size_t j = 0; j < kQ8Block; ++j) {
                         d.num(static_cast<std::uint8_t>(q.values[(b * kQ8Block) + j]));
+                    }
+                }
+            } else if (weights == GgufWeights::Q4_0) {
+                type = GgmlType::Q4_0;
+                const Q4Matrix q = quantize_q4_0(t);  // throws on partial blocks
+                constexpr std::size_t kBytes = kQ4Block / 2;
+                for (std::size_t b = 0; b < q.scales.size(); ++b) {
+                    d.num(q.scales[b]);
+                    for (std::size_t j = 0; j < kBytes; ++j) {
+                        d.num(q.quants[(b * kBytes) + j]);
                     }
                 }
             } else {
@@ -257,52 +269,78 @@ std::expected<TinyTransformer, GgufModelError> load_gguf_transformer(std::span<c
     return model;
 }
 
+namespace detail {
+
+struct QuantizedLoader {
+    static std::expected<Q8Matrix, GgufError> read(const GgufFile& f, std::span<const std::uint8_t> b,
+                                                   std::string_view name, const Q8Matrix* /*tag*/) {
+        return read_q8_0_tensor(f, b, name);
+    }
+    static std::expected<Q4Matrix, GgufError> read(const GgufFile& f, std::span<const std::uint8_t> b,
+                                                   std::string_view name, const Q4Matrix* /*tag*/) {
+        return read_q4_0_tensor(f, b, name);
+    }
+
+    template <typename M>
+    static std::expected<QuantizedTransformer<M>, GgufModelError> load(std::span<const std::uint8_t> bytes,
+                                                                       GgmlType type) {
+        const auto file = parse_gguf(bytes);
+        if (!file) {
+            return std::unexpected(GgufModelError::Malformed);
+        }
+        const auto config = checked_config(*file);
+        if (!config) {
+            return std::unexpected(config.error());
+        }
+        const std::vector<Slot> names = slots(config->n_layers);
+        for (const Slot& slot : names) {
+            if (slot.transposed && file->tensor(slot.name)->type != type) {
+                return std::unexpected(GgufModelError::WrongTensorType);
+            }
+        }
+        const auto dense = [&](std::size_t i) -> std::expected<Tensor, GgufModelError> {
+            auto t = read_f32_tensor(*file, bytes, names[i].name);
+            return t ? std::expected<Tensor, GgufModelError>(std::move(*t))
+                     : std::unexpected(GgufModelError::Malformed);
+        };
+        const auto quantised = [&](std::size_t i) -> std::expected<M, GgufModelError> {
+            auto q = read(*file, bytes, names[i].name, static_cast<const M*>(nullptr));
+            return q ? std::expected<M, GgufModelError>(std::move(*q)) : std::unexpected(GgufModelError::Malformed);
+        };
+        QuantizedTransformer<M> m;
+        m.config_ = *config;
+        // A Malformed result below cannot happen for a buffer parse_gguf accepted; checked anyway.
+        try {
+            m.tok_emb_ = dense(0).value();
+            m.pos_emb_ = dense(1).value();
+            for (std::size_t l = 0; l < config->n_layers; ++l) {
+                const std::size_t at = 2 + (8 * l);
+                m.layers_.push_back(QuantizedLayer<M>{.attn_gain = dense(at).value(),
+                                                      .wq = quantised(at + 1).value(),
+                                                      .wk = quantised(at + 2).value(),
+                                                      .wv = quantised(at + 3).value(),
+                                                      .wo = quantised(at + 4).value(),
+                                                      .mlp_gain = dense(at + 5).value(),
+                                                      .w1 = quantised(at + 6).value(),
+                                                      .w2 = quantised(at + 7).value()});
+            }
+            m.final_gain_ = dense(names.size() - 2).value();
+            m.w_out_ = quantised(names.size() - 1).value();
+        } catch (const std::bad_expected_access<GgufModelError>& e) {
+            return std::unexpected(e.error());
+        }
+        return m;
+    }
+};
+
+}  // namespace detail
+
 std::expected<Q8Transformer, GgufModelError> load_gguf_q8_transformer(std::span<const std::uint8_t> bytes) {
-    const auto file = parse_gguf(bytes);
-    if (!file) {
-        return std::unexpected(GgufModelError::Malformed);
-    }
-    const auto config = checked_config(*file);
-    if (!config) {
-        return std::unexpected(config.error());
-    }
-    const std::vector<Slot> names = slots(config->n_layers);
-    for (const Slot& slot : names) {
-        if (slot.transposed && file->tensor(slot.name)->type != GgmlType::Q8_0) {
-            return std::unexpected(GgufModelError::WrongTensorType);
-        }
-    }
-    const auto dense = [&](std::size_t i) -> std::expected<Tensor, GgufModelError> {
-        auto t = read_f32_tensor(*file, bytes, names[i].name);
-        return t ? std::expected<Tensor, GgufModelError>(std::move(*t)) : std::unexpected(GgufModelError::Malformed);
-    };
-    const auto quantised = [&](std::size_t i) -> std::expected<Q8Matrix, GgufModelError> {
-        auto q = read_q8_0_tensor(*file, bytes, names[i].name);
-        return q ? std::expected<Q8Matrix, GgufModelError>(std::move(*q)) : std::unexpected(GgufModelError::Malformed);
-    };
-    Q8Transformer m;
-    m.config_ = *config;
-    // A Malformed result below cannot happen for a buffer parse_gguf accepted; checked anyway.
-    try {
-        m.tok_emb_ = dense(0).value();
-        m.pos_emb_ = dense(1).value();
-        for (std::size_t l = 0; l < config->n_layers; ++l) {
-            const std::size_t at = 2 + (8 * l);
-            m.layers_.push_back(Q8TransformerLayer{.attn_gain = dense(at).value(),
-                                                   .wq = quantised(at + 1).value(),
-                                                   .wk = quantised(at + 2).value(),
-                                                   .wv = quantised(at + 3).value(),
-                                                   .wo = quantised(at + 4).value(),
-                                                   .mlp_gain = dense(at + 5).value(),
-                                                   .w1 = quantised(at + 6).value(),
-                                                   .w2 = quantised(at + 7).value()});
-        }
-        m.final_gain_ = dense(names.size() - 2).value();
-        m.w_out_ = quantised(names.size() - 1).value();
-    } catch (const std::bad_expected_access<GgufModelError>& e) {
-        return std::unexpected(e.error());
-    }
-    return m;
+    return detail::QuantizedLoader::load<Q8Matrix>(bytes, GgmlType::Q8_0);
+}
+
+std::expected<Q4Transformer, GgufModelError> load_gguf_q4_transformer(std::span<const std::uint8_t> bytes) {
+    return detail::QuantizedLoader::load<Q4Matrix>(bytes, GgmlType::Q4_0);
 }
 
 }  // namespace aios::nn
