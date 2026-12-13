@@ -108,7 +108,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
 - [x] M2.30 Consolidation sweeps every open memory space, each with the capabilities its own owner delegated
 - [x] M2.31 Path context ranks by hop: Claims nearer the path's start rank before farther ones (after relevance tags), so a tight budget keeps the first hops
-- [ ] M2.32 Retraction reaches inferences in Knowledge: retracting a Claim retracts the promoted inferences that cite it, each audited, so nothing derived outlives its evidence
+- [x] M2.32 Retraction reaches inferences in Knowledge: a promoted inference keeps its source's evidence, `knowledge.dependents` lists believed Claims citing a Claim, and retract refuses (`DependentsLive`) until they are retracted, each its own audited effect, so nothing derived outlives its evidence
 - [x] M2.33 `memory.export`: the owner reads every live record of their space with provenance, as one audited read, for portability
 - [ ] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (sim::run_goal calls ContextService::end_goal)
 - [x] M2.35 `memory.import`: an owner records an exported bundle (M2.33) into their space, each record re-checked (citations, labels) and authorised like memory.record
