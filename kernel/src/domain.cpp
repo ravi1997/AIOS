@@ -22,8 +22,12 @@ namespace {
 
 constexpr std::uint64_t kUserCode = 0x400000;
 constexpr std::uint64_t kMaxCodePages = 16;  // matches kernel/user/link.ld
-constexpr std::uint64_t kUserStackPage = 0x7fffffffe000;
-constexpr std::size_t kMaxThreads = 16;
+constexpr std::uint64_t kUserStackTop = 0x7ffffffff000;
+// Four stack pages below kUserStackTop; the page under them stays unmapped as a guard, so an
+// overflow faults instead of reaching anything else.
+constexpr std::uint64_t kUserStackPages = 4;
+constexpr std::uint64_t kUserStackBottom = kUserStackTop - kUserStackPages * 4096;
+constexpr std::size_t kMaxThreads = 32;  // slots are not reused yet (TODO(roadmap M6.18))
 constexpr std::size_t kMaxEndpoints = 16;
 constexpr std::size_t kKernelStack = 16 * 1024;
 
@@ -39,7 +43,7 @@ struct Thread {
     std::uint32_t cpu = 0xFFFFFFFF;  // the CPU it last ran on
 };
 
-constexpr std::size_t kMaxSchedContexts = 16;
+constexpr std::size_t kMaxSchedContexts = 32;  // one per thread at most in the boot tests
 
 struct SchedContext {
     std::uint8_t priority = 0;
@@ -429,13 +433,13 @@ std::expected<Domain, mm::MmError> create_domain(std::uint32_t id, cap::SpaceId 
             return std::unexpected(r.error());
         }
     }
-    if (auto r =
-            mm::map_user_page(*memory, kUserStackPage, mm::PageFlags::Writable | mm::PageFlags::NoExecute, nullptr, 0);
-        !r) {
-        return std::unexpected(r.error());
+    for (std::uint64_t page = kUserStackBottom; page < kUserStackTop; page += mm::kPageSize) {
+        if (auto r = mm::map_user_page(*memory, page, mm::PageFlags::Writable | mm::PageFlags::NoExecute, nullptr, 0);
+            !r) {
+            return std::unexpected(r.error());
+        }
     }
-    return Domain{
-        .id = id, .space = space, .memory = *memory, .entry = kUserCode, .stack_top = kUserStackPage + mm::kPageSize};
+    return Domain{.id = id, .space = space, .memory = *memory, .entry = kUserCode, .stack_top = kUserStackTop};
 }
 
 std::expected<cap::CapHandle, mm::MmError> create_dma_frame() noexcept {
