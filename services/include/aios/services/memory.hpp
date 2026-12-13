@@ -47,6 +47,8 @@ struct RecordEntry {
     Instant recorded_at{0};
     std::optional<Instant> expires_at;     ///< When retention erases it; nullopt if kept.
     std::vector<PrincipalId> shared_with;  ///< Ascending.
+    /// When each grant in `shared_with` ends (same order); nullopt if it lasts until unshare.
+    std::vector<std::optional<Instant>> shared_until;
 };
 
 /// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, and
@@ -61,7 +63,8 @@ struct ExportedRecord {
 ///
 /// Each principal has one memory space (an ObjectId). A record belongs to exactly the
 /// principal whose space it was recorded into, and only capabilities on that space reach it.
-/// Nothing is shared by default; `share` exposes one record to one principal until `unshare`.
+/// Nothing is shared by default; `share` exposes one record to one principal until `unshare`
+/// or, for a timed share, until its end time (M2.38).
 ///
 /// Unlike Knowledge, Memory can erase: `forget` (user-approved, because its contract is
 /// Irreversible) and retention expiry remove the content, and each erasure appends a tombstone
@@ -96,7 +99,10 @@ public:
     static bool register_contracts(core::ContractRegistry& registry);
 
     [[nodiscard]] static std::string payload_for(ClaimId id);
-    [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with);
+    /// The end time is part of the payload, so an authorisation for a timed share cannot be used
+    /// for a longer or open-ended one. memory.unshare uses the open-ended form.
+    [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with,
+                                                   std::optional<Instant> until = std::nullopt);
     /// The payload of a memory.export effect: names the one space it exports.
     [[nodiscard]] static std::string export_payload(ObjectId space);
     /// SHA-256 over the salt and a fixed encoding of the record's content (what the tombstone keeps).
@@ -165,16 +171,20 @@ public:
     /// inferences citing those) are forgotten with it, so nothing derived outlives its evidence.
     std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id);
 
-    /// memory.share / memory.unshare: one record, one principal.
-    std::expected<void, MemoryError> share(const core::Authorized<core::StepSpec>& auth, ClaimId id, PrincipalId with);
+    /// memory.share / memory.unshare: one record, one principal. With `until`, the record is
+    /// visible to `with` only at times before it, and `expire` drops the grant once it passes.
+    /// Sharing again replaces the end time.
+    std::expected<void, MemoryError> share(const core::Authorized<core::StepSpec>& auth, ClaimId id, PrincipalId with,
+                                           std::optional<Instant> until = std::nullopt);
     std::expected<void, MemoryError> unshare(const core::Authorized<core::StepSpec>& auth, ClaimId id,
                                              PrincipalId with);
 
-    /// Erases every record past its kind's retention at `now`. Returns how many.
+    /// Erases every record past its kind's retention at `now` and drops every share whose end
+    /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
 
     /// The earliest instant at which `expire` would erase a live record (recorded time plus its
-    /// kind's retention, saturating), or nullopt when no record has a retention.
+    /// kind's retention, saturating) or drop a timed share, or nullopt when there is neither.
     [[nodiscard]] std::optional<Instant> next_expiry() const;
 
     [[nodiscard]] std::optional<PrincipalId> owner_of(ClaimId id) const;
@@ -185,7 +195,7 @@ private:
         Claim claim;
         ObjectId space;
         std::string kind;
-        std::set<PrincipalId> shared_with;
+        std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
     };
 

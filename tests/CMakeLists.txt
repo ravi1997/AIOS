@@ -135,6 +135,7 @@ aios_add_test(services_tests
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_export_test.cpp
+  unit/memory_share_until_test.cpp
   unit/memory_semantic_test.cpp
   unit/memory_consolidation_test.cpp
   unit/consolidation_test.cpp
