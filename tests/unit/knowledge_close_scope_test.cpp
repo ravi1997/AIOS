@@ -16,6 +16,7 @@ namespace {
 constexpr ObjectId kParent{7};
 constexpr ObjectId kScope{70};
 constexpr ObjectId kOther{71};
+constexpr ObjectId kChild{72};
 constexpr PrincipalId kUser{1};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 constexpr AsOf kNow{.valid_at = 20, .known_at = 20};
@@ -56,9 +57,9 @@ struct Harness {
         other_root = create(kOther, parent);
     }
 
-    Cap create(ObjectId scope, const CapSet& parent) {
+    Cap create(ObjectId scope, const CapSet& parent, ObjectId under = kParent) {
         auto auth = authorize(
-            {effect("knowledge.create_scope", Operation::Create, kParent, KnowledgeService::scope_payload(scope))},
+            {effect("knowledge.create_scope", Operation::Create, under, KnowledgeService::scope_payload(scope))},
             parent);
         REQUIRE(auth.has_value());
         auto cap = knowledge.create_scope(*auth, table, scope);
@@ -91,22 +92,23 @@ struct Harness {
         REQUIRE(knowledge.assert_claim(*auth, c).has_value());
     }
 
-    /// A Step closing kScope that retracts `targets`, the retractions numbered from 900.
-    std::expected<void, KnowledgeError> close(const std::vector<std::uint64_t>& targets, bool approve = true) {
-        EffectSet effects{effect("knowledge.close_scope", Operation::Write, kScope,
-                                 KnowledgeService::close_payload(kScope), Reversibility::Irreversible)};
+    /// A Step closing `scope` that retracts `targets`, the retractions numbered from 900.
+    std::expected<void, KnowledgeError> close(const std::vector<std::uint64_t>& targets, bool approve = true,
+                                              ObjectId scope = kScope, std::optional<Cap> held = std::nullopt) {
+        EffectSet effects{effect("knowledge.close_scope", Operation::Write, scope,
+                                 KnowledgeService::close_payload(scope), Reversibility::Irreversible)};
         std::vector<ScopeRetraction> plan;
         for (const std::uint64_t t : targets) {
             effects.push_back(
-                effect("knowledge.retract", Operation::Write, kScope, KnowledgeService::payload_for(ClaimId{t})));
+                effect("knowledge.retract", Operation::Write, scope, KnowledgeService::payload_for(ClaimId{t})));
             plan.push_back(ScopeRetraction{ClaimId{t}, ClaimId{900 + t}});
         }
-        auto auth = authorize(std::move(effects), mine(root),
+        auto auth = authorize(std::move(effects), mine(held.value_or(root)),
                               approve ? std::optional{UserApproval{StepId{1}, kUser}} : std::nullopt);
         if (!auth) {
             return std::unexpected(KnowledgeError{Code::NotAuthorized, std::nullopt});
         }
-        return knowledge.close_scope(*auth, table, kScope, plan, 20);
+        return knowledge.close_scope(*auth, table, scope, plan, 20);
     }
 };
 
@@ -182,4 +184,19 @@ TEST_CASE("an empty scope closes with no retractions; a scope closes once") {
     CHECK_FALSE(h.table.live(h.root));
     auto again = h.close({});
     CHECK_FALSE(again.has_value());
+}
+
+TEST_CASE("a scope with open child scopes cannot be closed until they are closed") {
+    Harness h;
+    h.know(claim(1));
+    const Cap child = h.create(kChild, h.mine(h.root), kScope);
+    auto refused = h.close({1});
+    REQUIRE_FALSE(refused.has_value());
+    CHECK(refused.error().code == Code::ScopeHasChildren);
+    // Nothing changed: the Claim is still believed and the scope still takes Claims.
+    CHECK(h.knowledge.query(h.mine(h.root), kScope, Pattern{}, kNow)->size() == 1);
+    h.know(claim(2));
+
+    REQUIRE(h.close({}, true, kChild, child).has_value());
+    CHECK(h.close({1, 2}).has_value());
 }

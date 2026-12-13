@@ -42,6 +42,7 @@ struct KnowledgeError {
         UnknownScope,         ///< close_scope/move_scope: no scope of that id was created here.
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
         ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
+        ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -279,7 +280,8 @@ public:
     /// (Irreversible, so the user approves it) and one knowledge.retract effect per believed
     /// Claim, so the audit lists each retraction; `retractions` must name exactly those Claims.
     /// Refused with DependentsLive while a believed Claim outside the retracted set cites one of
-    /// them. Everything is checked before anything changes.
+    /// them, and with ScopeHasChildren while an open scope still has `scope` as its parent
+    /// (M2.57; move or close it first). Everything is checked before anything changes.
     std::expected<void, KnowledgeError> close_scope(const core::Authorized<core::StepSpec>& auth, core::CapTable& table,
                                                     ObjectId scope, std::span<const ScopeRetraction> retractions,
                                                     Instant now);
