@@ -1,11 +1,11 @@
 #include "aios/nn/q4.hpp"
 
 #include <bit>
-#include <span>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <stdexcept>
 
 #include <doctest/doctest.h>
