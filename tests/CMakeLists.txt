@@ -42,6 +42,7 @@ aios_add_test(unit_tests
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
   unit/effect_content_test.cpp
+  unit/effect_set_test.cpp
   unit/executor_test.cpp
   unit/goal_test.cpp
   unit/plan_test.cpp
@@ -77,6 +78,7 @@ aios_add_test(nn_tests
   unit/model_file_test.cpp
   unit/governed_tunable_test.cpp
   unit/slot_tagger_test.cpp
+  unit/intent_parser_test.cpp
   unit/shadow_test.cpp
   unit/gguf_test.cpp
   unit/gguf_transformer_test.cpp

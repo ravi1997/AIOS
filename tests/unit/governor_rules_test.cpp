@@ -17,7 +17,7 @@ Effect effect(Operation op, const char* contract, Label arg = kTrusted, std::str
     return Effect{op, kDoc, ContentRef::of(std::move(payload)), declared, arg, contract};
 }
 
-Proposal<StepSpec> propose(std::vector<Effect> effects, Label evidence = kTrusted) {
+Proposal<StepSpec> propose(EffectSet effects, Label evidence = kTrusted) {
     return Proposal<StepSpec>{StepSpec{StepId{1}, "t", std::move(effects), Budget{}}, {}, {}, evidence, {}, JudgeId{1}};
 }
 

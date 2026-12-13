@@ -28,8 +28,13 @@ public:
         }
         for (const auto& claim : view.claims()) {
             if (claim.predicate == "status" && claim.object == "stale") {
-                p.value.effects.push_back(core::Effect{core::Operation::Write, claim.subject, archived_,
-                                                       core::Reversibility::Reversible, claim.label, "object.write"});
+                // A Step holds at most EffectSet::kCapacity effects; the rest stay stale until the
+                // next proposal, so nothing is archived without its justification.
+                if (!p.value.effects.try_push_back(core::Effect{core::Operation::Write, claim.subject, archived_,
+                                                                core::Reversibility::Reversible, claim.label,
+                                                                "object.write"})) {
+                    break;
+                }
                 p.justification.push_back(claim.id);
             }
         }
