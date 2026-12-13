@@ -71,7 +71,7 @@ struct Harness {
         return Effect{op, target, ContentRef::of(payload), rev, kTrusted, contract};
     }
 
-    std::expected<Authorized<StepSpec>, Denial> authorize(std::vector<Effect> effects, const CapSet& caps,
+    std::expected<Authorized<StepSpec>, Denial> authorize(EffectSet effects, const CapSet& caps,
                                                           std::optional<UserApproval> approval = std::nullopt) {
         const StepSpec spec{StepId{1}, StepName{"step"}, std::move(effects), Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, caps, kPlenty, approval);
@@ -93,8 +93,8 @@ struct Harness {
 
     /// A Step closing kScope that retracts `targets`, the retractions numbered from 900.
     std::expected<void, KnowledgeError> close(const std::vector<std::uint64_t>& targets, bool approve = true) {
-        std::vector<Effect> effects{effect("knowledge.close_scope", Operation::Write, kScope,
-                                           KnowledgeService::close_payload(kScope), Reversibility::Irreversible)};
+        EffectSet effects{effect("knowledge.close_scope", Operation::Write, kScope,
+                                 KnowledgeService::close_payload(kScope), Reversibility::Irreversible)};
         std::vector<ScopeRetraction> plan;
         for (const std::uint64_t t : targets) {
             effects.push_back(

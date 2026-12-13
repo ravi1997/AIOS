@@ -82,6 +82,7 @@ enum class ContextError : std::uint8_t {
     MissingCapability,
     UnknownSource,
     AuditUnavailable,  ///< record_to's audit log refused the view's record, so no view was made (M2.42).
+    NotAViewRecord,    ///< verify was given a record that is not a Committed context.assemble record (M2.46).
 };
 
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
@@ -128,6 +129,12 @@ public:
     /// context.assemble.
     std::expected<ViewId, ContextError> assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
                                                  const ContextQuery& query);
+
+    /// The replay check (M2.46): selects what `assemble` would for `query` under `caps` and
+    /// reports whether its digest equals the one `record` audited. Makes no view, charges no Goal
+    /// and appends nothing. The query, including `now`, must be the one the view was built from.
+    [[nodiscard]] std::expected<bool, ContextError> verify(const core::CapSet& caps, const core::AuditRecord& record,
+                                                           const ContextQuery& query) const;
 
     [[nodiscard]] const core::ContextView* view(ViewId id) const;
     /// Every candidate the requester could read, in rank order, with why it was kept or cut.
@@ -178,6 +185,16 @@ public:
     [[nodiscard]] std::size_t live_views() const noexcept { return views_.size(); }
 
 private:
+    /// What `assemble` chose for a query, before anything is recorded or charged.
+    struct Selection {
+        std::vector<Claim> chosen;
+        std::vector<ContextCost> costs;
+        std::vector<ContextReason> reasons;
+        ContextCost used;
+    };
+    [[nodiscard]] std::expected<Selection, ContextError> select(const core::CapSet& caps,
+                                                                const ContextQuery& query) const;
+
     struct Entry {
         GoalId goal;
         core::StepId step;

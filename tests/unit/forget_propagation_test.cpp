@@ -1,0 +1,189 @@
+#include "aios/sim/forget_propagation.hpp"
+
+#include <string>
+
+#include <doctest/doctest.h>
+
+#include "../support/fixtures.hpp"
+#include "aios/core/governor.hpp"
+#include "aios/services/knowledge.hpp"
+#include "aios/services/memory.hpp"
+#include "aios/sim/event_queue.hpp"
+
+using namespace aios::core;
+using namespace aios::services;
+using aios::sim::EventQueue;
+using aios::sim::ForgetPropagation;
+using RetractionError = ForgetPropagation::RetractionError;
+
+namespace {
+
+constexpr PrincipalId kAlice{1};
+constexpr ObjectId kSpace{100};
+constexpr ObjectId kScope{7};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+
+struct Harness {
+    CapTable table;
+    ContractRegistry contracts = [] {
+        ContractRegistry r = ContractRegistry::builtin();
+        REQUIRE(MemoryService::register_contracts(r));
+        REQUIRE(KnowledgeService::register_contracts(r));
+        return r;
+    }();
+    AuditLog audit;
+    Governor gov{Policy{}, contracts, table, audit};
+    KnowledgeService knowledge{gov, table};
+    MemoryService memory{audit, gov, table, aios::test::kMemorySecret};
+    EventQueue queue;
+    CapSet space_caps = mint(kSpace, Rights::Read | Rights::Create | Rights::Delete);
+    CapSet scope_caps = mint(kScope, Rights::Read | Rights::Create | Rights::Write);
+    std::uint64_t next_step{1000};
+
+    Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }
+
+    CapSet mint(ObjectId target, Rights r) {
+        CapSet s;
+        s.add(*table.mint_root(kAlice, target, r));
+        return s;
+    }
+
+    Authorized<StepSpec> auth(const ContractId& contract, Operation op, ObjectId target, const std::string& payload,
+                              const CapSet& caps, Reversibility rev = Reversibility::Reversible) {
+        const StepId step{next_step++};
+        const Effect e{op, target, ContentRef::of(payload), rev, kTrusted, contract};
+        auto a = gov.authorize(
+            Proposal<StepSpec>{StepSpec{step, "step", {e}, Budget{1, 0, 0}}, {}, {}, kTrusted, {}, JudgeId{1}}, caps,
+            kPlenty, UserApproval{step, kAlice});
+        REQUIRE(a.has_value());
+        return *a;
+    }
+
+    static Claim fact(std::uint64_t id, std::vector<ClaimId> evidence = {}) {
+        Claim c{};
+        c.id = ClaimId{id};
+        c.subject = ObjectId{1};
+        c.predicate = "likes";
+        c.object = "tea " + std::to_string(id);
+        c.status = EpistemicStatus::UserAsserted;
+        c.label = kTrusted;
+        c.provenance.evidence_claims = std::move(evidence);
+        return c;
+    }
+
+    /// Records `id` in Memory and promotes it into Knowledge as `promoted`.
+    void remember_and_promote(std::uint64_t id, std::uint64_t promoted) {
+        const Claim c = fact(id);
+        REQUIRE(
+            memory
+                .record(auth("memory.record", Operation::Create, kSpace, MemoryService::payload_for(c.id), space_caps),
+                        c, "episode")
+                .has_value());
+        REQUIRE(knowledge
+                    .promote(auth("knowledge.promote", Operation::Create, kScope,
+                                  KnowledgeService::promote_payload(c.id, ClaimId{promoted}), scope_caps),
+                             c, ClaimId{promoted}, queue.now())
+                    .has_value());
+    }
+
+    void forget(std::uint64_t id) {
+        REQUIRE(memory
+                    .forget(auth("memory.forget", Operation::Delete, kSpace, MemoryService::payload_for(ClaimId{id}),
+                                 space_caps, Reversibility::Irreversible),
+                            ClaimId{id})
+                    .has_value());
+    }
+
+    ForgetPropagation::Config config() { return ForgetPropagation::Config{scope_caps, ClaimId{900}, 10}; }
+};
+
+}  // namespace
+
+TEST_CASE("forgetting a Memory record proposes retracting what was promoted from it, and nothing else") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    h.remember_and_promote(2, 21);
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.queue.run(10);
+    CHECK(sweep.pending().empty());  // nothing forgotten yet
+
+    h.forget(1);
+    h.queue.run(20);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].source == ClaimId{1});
+    CHECK(sweep.pending()[0].target == ClaimId{20});
+    CHECK(sweep.pending()[0].scope == kScope);
+    h.queue.run(30);
+    CHECK(sweep.pending().size() == 1);                                      // proposed once, however many sweeps run
+    CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).size() == 1);  // nothing retracted yet
+}
+
+TEST_CASE("a proposed retraction runs only with the user's approval for its own Step, and is audited as approved") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 1);
+    const StepId step = sweep.pending()[0].step;
+
+    CHECK(sweep.approve(ClaimId{20}, UserApproval{StepId{step.v + 1}, kAlice}).error() == RetractionError::Denied);
+    CHECK(sweep.pending().size() == 1);
+    CHECK(sweep.approve(ClaimId{99}, UserApproval{step, kAlice}).error() == RetractionError::NotPending);
+
+    REQUIRE(sweep.approve(ClaimId{20}, UserApproval{step, kAlice}).has_value());
+    CHECK(sweep.pending().empty());
+    CHECK(sweep.retracted() == 1);
+    CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).empty());
+    const AuditRecord& r = h.audit.entries().back();
+    CHECK(r.contract.view() == "knowledge.retract");
+    CHECK(r.verdict == Verdict::Approved);
+    CHECK(r.approved_by == std::optional<PrincipalId>{kAlice});
+
+    h.queue.run(30);
+    CHECK(sweep.pending().empty());
+}
+
+TEST_CASE("a declined retraction is not proposed again") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.queue.run(10);
+    REQUIRE(sweep.decline(ClaimId{20}));
+    CHECK_FALSE(sweep.decline(ClaimId{20}));
+    h.queue.run(30);
+    CHECK(sweep.pending().empty());
+    CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).size() == 1);
+}
+
+TEST_CASE("a retraction Knowledge refuses stays pending; scopes the sweep cannot read are not watched") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    // A Claim derived from the promotion keeps it alive until it is retracted first.
+    REQUIRE(h.knowledge
+                .assert_claim(h.auth("knowledge.assert", Operation::Create, kScope,
+                                     KnowledgeService::payload_for(ClaimId{30}), h.scope_caps),
+                              Harness::fact(30, {ClaimId{20}}))
+                .has_value());
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.approve(ClaimId{20}, UserApproval{sweep.pending()[0].step, kAlice}).error() ==
+          RetractionError::Refused);
+    CHECK(sweep.pending().size() == 1);
+
+    Harness blind;
+    blind.remember_and_promote(1, 20);
+    ForgetPropagation unseen{blind.queue, blind.memory, blind.knowledge, blind.gov,
+                             ForgetPropagation::Config{blind.space_caps, ClaimId{900}, 10}};
+    unseen.arm();
+    blind.forget(1);
+    blind.queue.run(10);
+    CHECK(unseen.pending().empty());
+}

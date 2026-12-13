@@ -1,13 +1,14 @@
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <initializer_list>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "aios/core/budget.hpp"
 #include "aios/core/capability.hpp"
@@ -61,9 +62,74 @@ struct Effect {
     Reversibility reversibility{Reversibility::Reversible};
     Label argument_label;  ///< Taint of the data flowing into this effect.
     ContractId contract;   ///< The service operation invoked, e.g. "mail.send".
+
+    friend bool operator==(const Effect&, const Effect&) = default;
 };
 
-using EffectSet = std::vector<Effect>;
+/// The effects of one Step, stored inline (M1.5c2c), so a StepSpec is trivially copyable and the
+/// Governor's private copy of an authorised Step needs no heap.
+///
+/// A Step that would need more than kCapacity effects is refused, never truncated: try_push_back
+/// reports it and leaves the set unchanged, and push_back and a too-long braced list (effects
+/// written in code) throw. Split larger work into more Steps of a Plan.
+class EffectSet {
+public:
+    static constexpr std::size_t kCapacity = 16;
+
+    constexpr EffectSet() = default;
+    // Implicit, so `StepSpec{id, name, {effect, ...}, budget}` reads naturally.
+    constexpr EffectSet(std::initializer_list<Effect> effects) {  // NOLINT(google-explicit-constructor)
+        for (const Effect& e : effects) {
+            push_back(e);
+        }
+    }
+
+    /// Appends `e`, or returns false and changes nothing when the set is full.
+    [[nodiscard]] constexpr bool try_push_back(const Effect& e) noexcept {
+        if (full()) {
+            return false;
+        }
+        items_[size_++] = e;
+        return true;
+    }
+    /// Appends `e`; throws std::length_error when the set is full (use try_push_back for
+    /// effects that come from outside the code).
+    constexpr void push_back(const Effect& e) {
+        if (!try_push_back(e)) {
+            throw std::length_error("EffectSet holds at most EffectSet::kCapacity effects");
+        }
+    }
+    constexpr void pop_back() noexcept {
+        if (size_ > 0) {
+            items_[--size_] = Effect{};
+        }
+    }
+
+    [[nodiscard]] constexpr std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] constexpr bool empty() const noexcept { return size_ == 0; }
+    [[nodiscard]] constexpr bool full() const noexcept { return size_ == kCapacity; }
+
+    [[nodiscard]] constexpr Effect& operator[](std::size_t i) noexcept { return items_[i]; }
+    [[nodiscard]] constexpr const Effect& operator[](std::size_t i) const noexcept { return items_[i]; }
+    [[nodiscard]] constexpr Effect& front() noexcept { return items_[0]; }
+    [[nodiscard]] constexpr const Effect& front() const noexcept { return items_[0]; }
+    [[nodiscard]] constexpr Effect& back() noexcept { return items_[size_ - 1]; }
+    [[nodiscard]] constexpr const Effect& back() const noexcept { return items_[size_ - 1]; }
+
+    [[nodiscard]] constexpr Effect* data() noexcept { return items_.data(); }
+    [[nodiscard]] constexpr const Effect* data() const noexcept { return items_.data(); }
+    [[nodiscard]] constexpr Effect* begin() noexcept { return items_.data(); }
+    [[nodiscard]] constexpr const Effect* begin() const noexcept { return items_.data(); }
+    [[nodiscard]] constexpr Effect* end() noexcept { return items_.data() + size_; }
+    [[nodiscard]] constexpr const Effect* end() const noexcept { return items_.data() + size_; }
+
+    /// Equal when they hold the same effects in the same order; unused slots do not count.
+    friend bool operator==(const EffectSet& a, const EffectSet& b) noexcept { return std::ranges::equal(a, b); }
+
+private:
+    std::array<Effect, kCapacity> items_{};
+    std::size_t size_{0};
+};
 
 enum class StepNameError : std::uint8_t { Empty, TooLong };
 
