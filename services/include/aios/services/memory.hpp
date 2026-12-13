@@ -47,6 +47,14 @@ struct RecordEntry {
     std::vector<PrincipalId> shared_with;  ///< Ascending.
 };
 
+/// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, and
+/// when retention would erase it.
+struct ExportedRecord {
+    Claim claim;
+    std::string kind;
+    std::optional<Instant> expires_at;
+};
+
 /// The Memory service: episodes, preferences, conversations and agent histories.
 ///
 /// Each principal has one memory space (an ObjectId). A record belongs to exactly the
@@ -81,11 +89,14 @@ public:
     MemoryService& operator=(MemoryService&&) = delete;
     ~MemoryService() = default;
 
-    /// Adds memory.record, memory.recall, memory.list, memory.forget, memory.share and memory.unshare.
+    /// Adds memory.record, memory.recall, memory.list, memory.forget, memory.share, memory.unshare
+    /// and memory.export.
     static bool register_contracts(core::ContractRegistry& registry);
 
     [[nodiscard]] static std::string payload_for(ClaimId id);
     [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with);
+    /// The payload of a memory.export effect: names the one space it exports.
+    [[nodiscard]] static std::string export_payload(ObjectId space);
     /// SHA-256 over the salt and a fixed encoding of the record's content (what the tombstone keeps).
     [[nodiscard]] static core::Digest content_hash(const Claim& claim, const core::Digest& salt);
     /// The `effects` digest of a tombstone: which record was erased and whose it was. Both are
@@ -130,6 +141,12 @@ public:
     /// shared into the space from other principals are not listed.
     [[nodiscard]] std::expected<std::vector<RecordEntry>, MemoryError> list(const core::CapSet& caps,
                                                                             ObjectId space) const;
+
+    /// memory.export: every record of the space's own owner (none shared into it), by id, with
+    /// content, provenance, kind and expiry, for portability. Unlike recall it is a Step: the
+    /// Governor audits the decision, and each authorisation exports once.
+    std::expected<std::vector<ExportedRecord>, MemoryError> export_space(const core::Authorized<core::StepSpec>& auth,
+                                                                         ObjectId space);
 
     /// memory.forget: erases one record and writes its tombstone. Inferences that cite it (and
     /// inferences citing those) are forgotten with it, so nothing derived outlives its evidence.
