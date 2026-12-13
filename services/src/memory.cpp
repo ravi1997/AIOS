@@ -28,6 +28,7 @@ constexpr const char* kRecall = "memory.recall";
 constexpr const char* kList = "memory.list";
 constexpr const char* kForget = "memory.forget";
 constexpr const char* kShare = "memory.share";
+constexpr const char* kExport = "memory.export";
 constexpr const char* kUnshare = "memory.unshare";
 
 core::ServiceContract contract(const char* id, EffectClass effect, Reversibility floor, Rights required) {
@@ -53,7 +54,7 @@ std::unexpected<MemoryError> fail(Code code) {
 }  // namespace
 
 bool MemoryService::register_contracts(core::ContractRegistry& registry) {
-    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare}) {
+    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare, kExport}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -66,6 +67,7 @@ bool MemoryService::register_contracts(core::ContractRegistry& registry) {
     share.inverse = kUnshare;
     registry.add(std::move(share));
     registry.add(contract(kUnshare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate));
+    registry.add(contract(kExport, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
     return true;
 }
 
@@ -285,6 +287,32 @@ std::expected<const core::Effect*, MemoryError> MemoryService::authorized(const 
         return fail(Code::AlreadyApplied);
     }
     return e;
+}
+
+std::string MemoryService::export_payload(ObjectId space) {
+    return "export:" + std::to_string(space.v);
+}
+
+std::expected<std::vector<ExportedRecord>, MemoryError> MemoryService::export_space(const Authorized<StepSpec>& auth,
+                                                                                    ObjectId space) {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    const core::Effect* named = find_effect(auth, kExport, export_payload(space));
+    if (named == nullptr || named->target != space) {
+        return fail(Code::NotAuthorized);
+    }
+    auto found = authorized(auth, kExport, export_payload(space));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    std::vector<ExportedRecord> out;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space) {
+            out.push_back(ExportedRecord{r.claim, r.kind, deadline(r)});
+        }
+    }
+    return out;
 }
 
 std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec>& auth, ClaimId id) {
