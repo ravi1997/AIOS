@@ -1,7 +1,9 @@
 // M5.44b: `complete` runs registered candidate completers in shadow and `shadow` lists where they
 // disagree with the active one. A candidate never answers the user and never acts.
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -22,6 +24,18 @@ bool has(const std::string& text, const std::string& part) {
 std::vector<std::uint8_t> untrained_completer() {
     return aios::nn::save_model(
         aios::nn::TinyTransformer(aios::nn::CommandCompleter::train_default().model().config(), 99));
+}
+
+/// The built-in completer with one output weight's lowest bit flipped: another model file that
+/// completes like the built-in, so it passes the eval gate on `model use` (M5.47b).
+std::vector<std::uint8_t> nudged_completer() {
+    auto file = aios::nn::save_model(aios::nn::CommandCompleter::train_default().model());
+    file[file.size() - 12] ^= 1U;  // w_out's last weight sits just before the 8-byte checksum
+    std::uint64_t sum = aios::nn::fnv1a64(std::span(file).first(file.size() - 8));
+    for (std::size_t i = file.size() - 8; i < file.size(); ++i, sum >>= 8U) {
+        file[i] = static_cast<std::uint8_t>(sum & 0xffU);
+    }
+    return file;
 }
 }  // namespace
 
@@ -47,14 +61,15 @@ TEST_CASE("a disagreeing candidate is recorded but the suggestion is still the a
     CHECK(sh.models().active("completer")->version == 1);  // NOLINT(bugprone-unchecked-optional-access)
 }
 
-TEST_CASE("after a swap the old active model becomes the shadow") {
+TEST_CASE("after a swap the shadows are compared with the new active model") {
     Shell sh;
-    REQUIRE(sh.add_completer_file(2, untrained_completer()).has_value());
+    REQUIRE(sh.add_completer_file(2, nudged_completer()).has_value());
+    REQUIRE(sh.add_completer_file(3, untrained_completer()).has_value());
     REQUIRE(has(sh.handle("model use completer 2"), "completer v2 is active"));
     CHECK(has(sh.handle("complete hist"), "completer v2"));
     const auto log = sh.handle("shadow");
-    CHECK(has(log, "1 shadow disagreement"));
-    CHECK(has(log, "completer v1 'history'"));
+    CHECK(has(log, "1 shadow disagreement"));  // v1, now a shadow, agrees; untrained v3 does not
+    CHECK(has(log, "completer v2 'history' but completer v3"));
 }
 
 TEST_CASE("every complete adds its disagreements, in order, and help names the command") {
@@ -68,15 +83,16 @@ TEST_CASE("every complete adds its disagreements, in order, and help names the c
     CHECK(has(sh.handle("help"), "shadow"));
 }
 
-TEST_CASE("candidates still run in shadow when the active model refuses the prefix") {
+TEST_CASE("a candidate that refuses the prefix is logged as giving no answer") {
+    // Since M5.47b `model use` only activates a completer that passes the held-out lines, so a model
+    // this small can no longer become active; as a candidate its refusal is still a disagreement.
     Shell sh;
     auto config = aios::nn::CommandCompleter::train_default().model().config();
     config.max_seq = 3;  // takes prefixes of at most one character
     REQUIRE(sh.add_completer_file(2, aios::nn::save_model(aios::nn::TinyTransformer(config, 7))).has_value());
-    REQUIRE(has(sh.handle("model use completer 2"), "completer v2 is active"));
-    CHECK(sh.handle("complete hist") == "no suggestion for that prefix\n");
+    CHECK(has(sh.handle("model use completer 2"), "not activated"));
+    CHECK(has(sh.handle("complete hist"), "suggestion: history"));
     const auto log = sh.handle("shadow");
     CHECK(has(log, "1 shadow disagreement"));
-    CHECK(has(log, "completer v2 '(no answer)'"));
-    CHECK(has(log, "completer v1 'history'"));
+    CHECK(has(log, "completer v1 'history' but completer v2 '(no answer)'"));
 }
