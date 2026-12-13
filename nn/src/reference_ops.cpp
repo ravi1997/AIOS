@@ -70,15 +70,15 @@ std::expected<Tensor, TensorError> into_new(Shape shape, K kernel) {
 }  // namespace
 
 std::expected<void, TensorError> add_into(ConstTensorView a, ConstTensorView b, TensorView out) {
-    return zip_into(a, b, out, [](float x, float y) { return x + y; });
+    return zip_into(a, b, out, [](float x, float y) { return canonical_nan(x + y); });
 }
 
 std::expected<void, TensorError> mul_into(ConstTensorView a, ConstTensorView b, TensorView out) {
-    return zip_into(a, b, out, [](float x, float y) { return x * y; });
+    return zip_into(a, b, out, [](float x, float y) { return canonical_nan(x * y); });
 }
 
 std::expected<void, TensorError> scale_into(ConstTensorView a, float s, TensorView out) {
-    return map_into(a, out, [s](float x) { return x * s; });
+    return map_into(a, out, [s](float x) { return canonical_nan(x * s); });
 }
 
 std::expected<void, TensorError> relu_into(ConstTensorView a, TensorView out) {
