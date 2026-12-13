@@ -85,9 +85,23 @@ aios_add_test(nn_tests
   unit/trainer_test.cpp
   unit/sampling_test.cpp
   unit/command_completer_test.cpp
-  unit/bench_test.cpp)
+  unit/bench_test.cpp
+  unit/freestanding_mlp_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
+
+# Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
+# Sanitizers need a runtime, so the ASan build skips it.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT AIOS_ENABLE_SANITIZERS)
+  add_executable(nn_freestanding_link_check freestanding/nn_link_check.cpp)
+  target_include_directories(nn_freestanding_link_check PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+  target_compile_options(nn_freestanding_link_check PRIVATE -ffreestanding -fno-stack-protector -fno-pic -fno-pie -O2
+                         $<$<CXX_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns>)
+  target_link_options(nn_freestanding_link_check PRIVATE -nostdlib -static -no-pie)
+  aios_set_warnings(nn_freestanding_link_check)
+  add_test(NAME nn_freestanding_link_check
+           COMMAND sh -c "$<TARGET_FILE:nn_freestanding_link_check>; test $? -eq 10")
+endif()
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
 target_link_libraries(nn_experiments PRIVATE aios::nn_judges)
@@ -143,6 +157,7 @@ aios_add_test(services_tests
   unit/memory_export_test.cpp
   unit/memory_import_test.cpp
   unit/memory_share_until_test.cpp
+  unit/memory_close_test.cpp
   unit/memory_semantic_test.cpp
   unit/memory_consolidation_test.cpp
   unit/consolidation_test.cpp
