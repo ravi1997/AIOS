@@ -38,39 +38,20 @@ Tensor ones(std::size_t n) {
     return t;
 }
 
-using detail::add_in_place;
 using detail::argmax_row;
-using detail::kNormEps;
-using detail::mlp_block;
-using detail::mm;
-
-/// One query row against cached keys/values 0..n-1 of one head. Uses the same dot, scale, softmax and
-/// matmul as ref::causal_attention, whose masked entries only add exact zeros, so the bits match.
-Tensor attend_one(std::span<const float> q, const Tensor& k, const Tensor& v, std::size_t first, std::size_t dh,
-                  std::size_t n) {
-    const float scale = 1.0F / std::sqrt(static_cast<float>(dh));
-    Tensor scores(Shape{1, n});
-    Tensor vh(Shape{n, dh});
-    for (std::size_t j = 0; j < n; ++j) {
-        scores.at(0, j) = avx2::dot(q, k.data().subspan((j * k.shape()[1]) + first, dh)) * scale;
-        for (std::size_t c = 0; c < dh; ++c) {
-            vh.at(j, c) = v.at(j, first + c);
-        }
-    }
-    return mm(avx2::softmax_rows(scores), vh);
-}
 
 }  // namespace
 
-namespace {
+namespace detail {
 
-/// Process-unique ids for freshly built weights. Never part of any output, so replay is unaffected.
 std::uint64_t next_weights_id() {
     static std::atomic<std::uint64_t> counter{0};
     return counter.fetch_add(1, std::memory_order_relaxed) + 1;
 }
 
-}  // namespace
+}  // namespace detail
+
+using detail::next_weights_id;
 
 KvCache::KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model, std::uint64_t owner)
     : capacity_(capacity), bytes_(2 * layers * capacity * d_model * sizeof(float)), owner_(owner) {
@@ -116,34 +97,11 @@ Tensor TinyTransformer::step(KvCache& cache, std::uint32_t token) const {
     if (pos >= cache.capacity_) {
         throw std::length_error("aios::nn::TinyTransformer: KV cache is full");
     }
-    Tensor x(Shape{1, d});
-    for (std::size_t c = 0; c < d; ++c) {
-        x.at(0, c) = tok_emb_.at(token, c) + pos_emb_.at(pos, c);
-    }
-    const std::size_t dh = d / config_.n_heads;
-    for (std::size_t l = 0; l < layers_.size(); ++l) {
-        const TransformerLayer& layer = layers_[l];
-        const Tensor h = avx2::rms_norm_rows(x, layer.attn_gain, kNormEps);
-        const Tensor q = mm(h, layer.wq);
-        const Tensor k = mm(h, layer.wk);
-        const Tensor v = mm(h, layer.wv);
-        for (std::size_t c = 0; c < d; ++c) {
-            cache.k_[l].at(pos, c) = k.at(0, c);
-            cache.v_[l].at(pos, c) = v.at(0, c);
-        }
-        Tensor heads(Shape{1, d});
-        for (std::size_t head = 0; head < config_.n_heads; ++head) {
-            const std::size_t first = head * dh;
-            const Tensor o = attend_one(q.data().subspan(first, dh), cache.k_[l], cache.v_[l], first, dh, pos + 1);
-            for (std::size_t c = 0; c < dh; ++c) {
-                heads.at(0, first + c) = o.at(0, c);
-            }
-        }
-        add_in_place(x, mm(heads, layer.wo));
-        add_in_place(x, mlp_block(x, layer));
-    }
+    Tensor logits =
+        detail::step_pass(std::span<Tensor>(cache.k_), std::span<Tensor>(cache.v_), pos, token, tok_emb_, pos_emb_,
+                          std::span<const TransformerLayer>(layers_), final_gain_, w_out_, config_.n_heads);
     cache.len_ = pos + 1;
-    return mm(avx2::rms_norm_rows(x, final_gain_, kNormEps), w_out_);
+    return logits;
 }
 
 std::vector<std::uint32_t> TinyTransformer::generate_cached(std::span<const std::uint32_t> prompt,
