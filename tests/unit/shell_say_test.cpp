@@ -50,10 +50,29 @@ TEST_CASE("yes answers only the question just asked") {
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
 }
 
-TEST_CASE("a request with a destination is not offered until a rule can use it") {
+TEST_CASE("say move X into Y asks, and yes moves the object into the destination (M5.36b)") {
+    Shell sh;
+    const auto asked = sh.handle("say move the budget into the holiday photo");
+    CHECK(has(asked, "move 'budget' (object#3) into 'holiday photo' (object#4)?"));
+    CHECK(has(sh.handle("history"), "no intents yet"));
+    const auto done = sh.handle("yes");
+    CHECK(has(done, "object.read object#3"));
+    CHECK(has(done, "object.write object#4"));
+    CHECK(has(done, "object.delete object#3"));
+    CHECK(has(done, "completed"));
+    const auto listing = sh.handle("ls");
+    CHECK(has(listing, "object#3  (deleted)"));
+    CHECK(has(listing, "[moved here]"));
+    // The destination is part of the intent, not an intent of its own.
+    const auto hist = sh.handle("history");
+    CHECK(has(hist, "move object#3 into object#4"));
+    CHECK(hist.find("#2") == std::string::npos);
+}
+
+TEST_CASE("a destination that names nothing becomes a question, and nothing moves") {
     Shell sh;
     const auto out = sh.handle("say move the receipts into the finance folder");
-    CHECK(has(out, "can't put one object into another"));
+    CHECK(has(out, "nothing named"));
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
     CHECK(has(sh.handle("history"), "no intents yet"));
 }
