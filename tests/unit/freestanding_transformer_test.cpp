@@ -10,6 +10,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 #include "aios/nn/transformer.hpp"
 
@@ -110,4 +111,27 @@ TEST_CASE("freestanding completion refuses what the hosted completer refuses") {
     const std::string too_long(completer().max_prefix() + 1, 'a');
     CHECK(run(too_long, out.size()) == -1);
     CHECK(run("hist", 1) == -1);  // "ory" does not fit in one char
+}
+
+TEST_CASE("the baked completer (completer_model.hpp) is the trained default, bit for bit (M5.42b)") {
+    CHECK(fs::kCompleterModelHash == completer().model_hash());
+    CHECK(std::string_view(static_cast<const char*>(fs::kCompleterAlphabet)) == nn::kCommandAlphabet);
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    for (const std::string_view prefix : {"hist", "do r", "say f", "outb", "c"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete(prefix);
+        REQUIRE(hosted.has_value());
+        std::string out(32, '?');
+        float confidence = 0.0F;
+        const long n =
+            fs::complete(baked, static_cast<const char*>(fs::kCompleterAlphabet), sizeof fs::kCompleterAlphabet - 1,
+                         prefix.data(), prefix.size(), kv.data(), work.data(), out.data(), out.size(), &confidence);
+        REQUIRE(n >= 0);
+        out.resize(static_cast<std::size_t>(n));
+        CHECK(out == hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+        CHECK(std::bit_cast<std::uint32_t>(confidence) ==
+              std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+    }
 }
