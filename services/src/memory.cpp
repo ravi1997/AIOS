@@ -27,6 +27,7 @@ constexpr const char* kRecord = "memory.record";
 constexpr const char* kRecall = "memory.recall";
 constexpr const char* kList = "memory.list";
 constexpr const char* kForget = "memory.forget";
+constexpr const char* kCloseSpace = "memory.close_space";
 constexpr const char* kShare = "memory.share";
 constexpr const char* kExport = "memory.export";
 constexpr const char* kUnshare = "memory.unshare";
@@ -54,7 +55,7 @@ std::unexpected<MemoryError> fail(Code code) {
 }  // namespace
 
 bool MemoryService::register_contracts(core::ContractRegistry& registry) {
-    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare, kExport}) {
+    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare, kExport, kCloseSpace}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -68,6 +69,7 @@ bool MemoryService::register_contracts(core::ContractRegistry& registry) {
     registry.add(std::move(share));
     registry.add(contract(kUnshare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate));
     registry.add(contract(kExport, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
+    registry.add(contract(kCloseSpace, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delete));
     return true;
 }
 
@@ -177,6 +179,9 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     const auto space = owner_of_space_.find(e->target);
     if (space == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
+    }
+    if (closed_.contains(e->target)) {
+        return fail(Code::SpaceClosed);
     }
     if (records_.contains(claim.id) || retired_.contains(claim.id)) {
         return fail(Code::DuplicateId);
@@ -422,6 +427,40 @@ std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec
     if (!erase_with_dependents(id, auth.actor(), auth.value().id)) {
         return fail(Code::AuditUnavailable);
     }
+    return {};
+}
+
+std::string MemoryService::close_payload(ObjectId space) {
+    return "close:" + std::to_string(space.v);
+}
+
+std::expected<void, MemoryError> MemoryService::close_space(const Authorized<StepSpec>& auth, ObjectId space) {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    const core::Effect* named = find_effect(auth, kCloseSpace, close_payload(space));
+    if (named == nullptr || named->target != space) {
+        return fail(Code::NotAuthorized);
+    }
+    if (closed_.contains(space)) {
+        return fail(Code::SpaceClosed);
+    }
+    auto found = authorized(auth, kCloseSpace, close_payload(space));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    std::vector<ClaimId> ids;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space) {
+            ids.push_back(id);
+        }
+    }
+    for (const ClaimId id : ids) {
+        if (records_.contains(id) && !erase_with_dependents(id, auth.actor(), auth.value().id)) {
+            return fail(Code::AuditUnavailable);
+        }
+    }
+    closed_.insert(space);
     return {};
 }
 
