@@ -45,6 +45,7 @@ public:
 
 private:
     friend class TinyTransformer;
+    friend class Q8Transformer;
     KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model, std::uint64_t owner);
 
     std::vector<Tensor> k_;  ///< per layer, [capacity, d_model]

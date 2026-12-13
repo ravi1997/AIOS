@@ -54,7 +54,7 @@ Outputs run_backend(const BenchConfig& c, const TinyTransformer& model, const Q8
 
     start = Clock::now();
     for (std::size_t r = 0; r < c.repeats; ++r) {
-        out.q8 = q8.generate(prompt, c.decode_tokens);
+        out.q8 = q8.generate_cached(prompt, c.decode_tokens);
     }
     results.push_back(
         {.workload = "decode_q8", .backend = backend, .tokens = c.repeats * c.decode_tokens, .seconds = since(start)});
