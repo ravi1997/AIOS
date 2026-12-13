@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/eval.hpp"
 #include "aios/nn/intent_parser.hpp"
 #include "aios/sim/goal_runner.hpp"
 
@@ -322,14 +323,43 @@ std::string Shell::list_models() const {
     for (const core::Claim& c : models_.history()) {
         const auto name = std::string_view(c.predicate).substr(std::string_view("model.active:").size());
         const auto space = c.object.find(' ');
-        out += std::format("  {} v{} activated by step {}\n", name, c.object.substr(0, space), c.provenance.step.v);
+        const auto hash_end = c.object.find(' ', space + 1);
+        out += std::format("  {} v{} activated by step {}{}\n", name, c.object.substr(0, space), c.provenance.step.v,
+                           hash_end == std::string::npos ? std::string() : " (" + c.object.substr(hash_end + 1) + ")");
     }
     return out;
 }
 
 std::string Shell::use_model(std::string_view name, std::uint32_t version) {
+    if (!models_.registry().id_of(name, version)) {
+        return std::format("no version {} of {}\n", version, name);
+    }
+    // A quality gate, not authority (M5.47b, agreed with the core track): a completer must pass the
+    // held-out lines before the shell proposes it at all. The score and the set it was scored on go
+    // into the Step's payload and the Claim, so the audit shows why the swap was allowed.
+    std::string evidence;
+    std::string scored;
+    if (name == "completer") {
+        const nn::EvalScore score = nn::evaluate_completer([&](std::string_view line) -> std::optional<std::string> {
+            core::Claim typed{};
+            typed.predicate = "command_prefix";
+            typed.object = std::string(line);
+            typed.owner = kUser;
+            typed.status = core::EpistemicStatus::UserAsserted;
+            const core::ContextView view({typed}, nn::CommandCompleter::kCost);
+            auto r = models_.registry().judge_version(name, version, view, nn::CommandCompleter::kCost);
+            return r ? std::optional<std::string>(std::move(r->value)) : std::nullopt;
+        });
+        if (!score.passes()) {
+            return std::format("{} v{} scored {}/{} on the held-out lines (floor {}); not activated\n", name, version,
+                               score.correct, score.total, score.floor);
+        }
+        evidence = std::format("eval {}/{} floor {} set {:016x}", score.correct, score.total, score.floor,
+                               nn::completer_eval_set_hash());
+        scored = std::format("; scored {}/{} (floor {})", score.correct, score.total, score.floor);
+    }
     const core::StepId step{kActivationSteps + ++next_activation_};
-    auto proposal = models_.propose_activate(name, version, step, core::JudgeId{}, core::Budget{1, 0, 0});
+    auto proposal = models_.propose_activate(name, version, step, core::JudgeId{}, core::Budget{1, 0, 0}, evidence);
     if (!proposal) {
         return std::format("no version {} of {}\n", version, name);
     }
@@ -351,7 +381,8 @@ std::string Shell::use_model(std::string_view name, std::uint32_t version) {
         return std::format("could not activate {} v{}\n", name, version);
     }
     const auto active = models_.registry().active(name);
-    return std::format("{} v{} is active (model {:016x}), step {}\n", name, version, active ? active->id.v : 0, step.v);
+    return std::format("{} v{} is active (model {:016x}), step {}{}\n", name, version, active ? active->id.v : 0,
+                       step.v, scored);
 }
 
 std::string Shell::list() const {

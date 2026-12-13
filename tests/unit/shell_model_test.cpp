@@ -2,7 +2,9 @@
 // ordinary Step (contract model.activate) that the Governor authorises and audits; the shell only
 // proposes it, on the user's typed command.
 
+#include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -19,7 +21,22 @@ bool has(const std::string& text, const std::string& part) {
     return text.find(part) != std::string::npos;
 }
 
+/// The built-in completer with one output weight nudged by an ulp: another model file (another
+/// hash) that still completes like the built-in, so it passes the held-out eval gate (M5.47b).
 std::vector<std::uint8_t> other_completer() {
+    auto file = aios::nn::save_model(aios::nn::CommandCompleter::train_default().model());
+    // The last float before the 8-byte checksum is w_out's last weight: flip its lowest mantissa bit,
+    // then rewrite the checksum.
+    file[file.size() - 12] ^= 1U;
+    std::uint64_t sum = aios::nn::fnv1a64(std::span(file).first(file.size() - 8));
+    for (std::size_t i = file.size() - 8; i < file.size(); ++i, sum >>= 8U) {
+        file[i] = static_cast<std::uint8_t>(sum & 0xffU);
+    }
+    return file;
+}
+
+/// The default architecture with untrained weights: it fails the held-out eval.
+std::vector<std::uint8_t> untrained_completer() {
     return aios::nn::save_model(
         aios::nn::TinyTransformer(aios::nn::CommandCompleter::train_default().model().config(), 99));
 }
@@ -72,4 +89,25 @@ TEST_CASE("an activation names the step in the history of model swaps") {
     REQUIRE(has(sh.handle("model use completer 2"), "is active"));
     const auto out = sh.handle("models");
     CHECK(has(out, "completer v2 activated by step "));
+}
+
+TEST_CASE("model use scores the candidate first and refuses one below the floor, proposing nothing (M5.47b)") {
+    Shell sh;
+    REQUIRE(sh.add_completer_file(2, untrained_completer()).has_value());
+    const auto records = [&] { return std::stoul(sh.handle("audit")); };
+    const auto before = records();
+    const auto out = sh.handle("model use completer 2");
+    CHECK(has(out, "completer v2 scored 0/21 on the held-out lines (floor 20); not activated"));
+    CHECK(records() == before);                            // no Step was proposed, so the Governor decided nothing
+    CHECK(sh.models().active("completer")->version == 1);  // NOLINT(bugprone-unchecked-optional-access)
+}
+
+TEST_CASE("a passing activation records its score and the eval set in the Claim") {
+    Shell sh;
+    REQUIRE(sh.add_completer_file(2, other_completer()).has_value());
+    const auto out = sh.handle("model use completer 2");
+    CHECK(has(out, "completer v2 is active"));
+    CHECK(has(out, "scored 20/21"));
+    CHECK(has(sh.handle("models"), "completer v2 activated by step "));
+    CHECK(has(sh.handle("models"), "eval 20/21 floor 20 set "));
 }

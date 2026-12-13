@@ -24,10 +24,11 @@
 /// GovernedModelRegistry gives a ModelRegistry an ObjectId and changes which version of a name is
 /// active only through the ordinary Step path: one Operation::Write on that object, contract
 /// "model.activate", payload = "<name>\n<version>\n<model hash>" (the JudgeId, which for a model
-/// file is its file hash, M5.28a). The Governor authorises and audits it; commit() checks the
-/// payload against the registry, rechecks the capability, consumes the authorisation and records a
-/// Claim. Undoing a swap is the same contract activating the previous version.
-/// Registering a model (add) is not an activation, except that a name's first version starts active.
+/// file is its file hash, M5.28a), optionally followed by "\n<evidence>": why the swap was proposed,
+/// such as an eval score (M5.47b), which the Claim records after the version and hash. The Governor authorises and
+/// audits it; commit() checks the payload against the registry, rechecks the capability, consumes the authorisation and
+/// records a Claim. Undoing a swap is the same contract activating the previous version. Registering a model (add) is
+/// not an activation, except that a name's first version starts active.
 /// TODO(roadmap M5.28b): whether activations need user approval is a Policy question, not decided here.
 namespace aios::nn {
 
@@ -66,7 +67,11 @@ public:
 
     /// A Proposal to make `version` of `name` active. It carries no authority.
     [[nodiscard]] std::expected<core::Proposal<core::StepSpec>, ActivationError> propose_activate(
-        std::string_view name, std::uint32_t version, core::StepId step, core::JudgeId judge, core::Budget cost) const {
+        std::string_view name, std::uint32_t version, core::StepId step, core::JudgeId judge, core::Budget cost,
+        std::string_view evidence = {}) const {
+        if (evidence.find('\n') != std::string_view::npos) {
+            return std::unexpected(ActivationError::Malformed);
+        }
         const auto id = id_of(name, version);
         if (!id) {
             return std::unexpected(ActivationError::UnknownModel);
@@ -75,7 +80,10 @@ public:
         if (!step_name) {
             return std::unexpected(ActivationError::NameTooLong);
         }
-        const std::string payload = std::string(name) + "\n" + std::to_string(version) + "\n" + hex(*id);
+        std::string payload = std::string(name) + "\n" + std::to_string(version) + "\n" + hex(*id);
+        if (!evidence.empty()) {
+            payload += "\n" + std::string(evidence);
+        }
         core::StepSpec spec{
             step,
             *step_name,
@@ -118,7 +126,8 @@ public:
             .id = meta.id,
             .subject = object_,
             .predicate = predicate,
-            .object = std::to_string(target->version) + " " + hex(target->id),
+            .object = std::to_string(target->version) + " " + hex(target->id) +
+                      (target->evidence.empty() ? std::string() : " " + target->evidence),
             .valid_from = meta.at,
             .valid_to = std::nullopt,
             .recorded_at = meta.at,
@@ -147,6 +156,7 @@ private:
         std::string name;
         std::uint32_t version{0};
         core::JudgeId id;
+        std::string evidence;  ///< empty when the payload has no fourth line
     };
 
     [[nodiscard]] std::optional<core::JudgeId> id_of(std::string_view name, std::uint32_t version) const {
@@ -166,7 +176,7 @@ private:
     }
 
     /// Strict inverse of the payload format: three '\n'-separated fields, a decimal version and
-    /// exactly 16 lowercase hex digits.
+    /// exactly 16 lowercase hex digits, then optionally a non-empty fourth field (the evidence).
     [[nodiscard]] static std::optional<Target> parse(std::string_view s) {
         const auto a = s.find('\n');
         if (a == std::string_view::npos) {
@@ -177,8 +187,16 @@ private:
             return std::nullopt;
         }
         const std::string_view ver = s.substr(a + 1, b - a - 1);
-        const std::string_view hash = s.substr(b + 1);
-        Target t{.name = std::string(s.substr(0, a)), .version = 0, .id = {}};
+        std::string_view hash = s.substr(b + 1);
+        std::string_view evidence;
+        if (const auto c = hash.find('\n'); c != std::string_view::npos) {
+            evidence = hash.substr(c + 1);
+            hash = hash.substr(0, c);
+            if (evidence.empty() || evidence.find('\n') != std::string_view::npos) {
+                return std::nullopt;
+            }
+        }
+        Target t{.name = std::string(s.substr(0, a)), .version = 0, .id = {}, .evidence = std::string(evidence)};
         const auto rv = std::from_chars(ver.data(), ver.data() + ver.size(), t.version);
         if (ver.empty() || rv.ec != std::errc{} || rv.ptr != ver.data() + ver.size() || hash.size() != 16) {
             return std::nullopt;
