@@ -321,8 +321,8 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
     return added;
 }
 
-std::vector<Claim> KnowledgeService::promoted_from(const core::CapSet& caps, ClaimId source) const {
-    std::vector<Claim> out;
+std::vector<Promotion> KnowledgeService::promoted_from(const core::CapSet& caps, ClaimId source) const {
+    std::vector<Promotion> out;
     const auto it = promoted_.find(source);
     if (it == promoted_.end()) {
         return out;
@@ -330,9 +330,9 @@ std::vector<Claim> KnowledgeService::promoted_from(const core::CapSet& caps, Cla
     for (const ClaimId id : it->second) {
         const Claim* c = log_.find(id);
         const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
-        if (!empty_interval && !log_.superseded_by(id, kEndOfTime) &&
-            grants_live(*caps_, caps, scope_of_.at(id), Rights::Read)) {
-            out.push_back(*c);
+        const ObjectId scope = scope_of_.at(id);
+        if (!empty_interval && !log_.superseded_by(id, kEndOfTime) && grants_live(*caps_, caps, scope, Rights::Read)) {
+            out.push_back(Promotion{*c, scope});
         }
     }
     return out;

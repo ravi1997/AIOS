@@ -109,10 +109,10 @@ struct Harness {
     }
 };
 
-std::vector<std::uint64_t> ids(const std::vector<Claim>& claims) {
+std::vector<std::uint64_t> ids(const std::vector<Promotion>& promotions) {
     std::vector<std::uint64_t> out;
-    for (const Claim& c : claims) {
-        out.push_back(c.id.v);
+    for (const Promotion& p : promotions) {
+        out.push_back(p.claim.id.v);
     }
     return out;
 }
@@ -133,6 +133,11 @@ TEST_CASE("promoted_from lists the believed Claims promoted from a source, in sc
     CHECK(h.knowledge.promoted_from(CapSet{}, ClaimId{50}).empty());
     CHECK(ids(h.knowledge.promoted_from(both, ClaimId{51})) == std::vector<std::uint64_t>{5});
     CHECK(h.knowledge.promoted_from(both, ClaimId{52}).empty());
+    const auto scoped = h.knowledge.promoted_from(both, ClaimId{50});
+    REQUIRE(scoped.size() == 2);
+    CHECK(scoped[0].scope == kScope);
+    CHECK(scoped[1].scope == kOther);
+    CHECK(scoped[1].claim.provenance.evidence_claims.front() == ClaimId{50});
     // A Claim derived from a promotion is not itself a promotion of the source.
     Claim derived = claim(6, {ClaimId{4}});
     derived.recorded_at = 30;

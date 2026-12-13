@@ -78,6 +78,12 @@ struct ScopeEntry {
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
 };
 
+/// A Claim that knowledge.promote created, and the scope it lives in (M2.47).
+struct Promotion {
+    Claim claim;
+    ObjectId scope;
+};
+
 /// The Knowledge service: what the system holds true about objects and the world.
 ///
 /// Claims live in scopes (an ObjectId each). Reading needs a capability with Read on the scope,
@@ -215,7 +221,7 @@ public:
     /// The promoted-from index (M2.47): the believed Claims that knowledge.promote created from
     /// `source` (a Memory record or a Judgment's Claim), in id order, from scopes some live
     /// capability in `caps` can read. Claims that merely cite `source` are not listed.
-    [[nodiscard]] std::vector<Claim> promoted_from(const core::CapSet& caps, ClaimId source) const;
+    [[nodiscard]] std::vector<Promotion> promoted_from(const core::CapSet& caps, ClaimId source) const;
 
     /// knowledge.list_scopes: the created scopes some live capability in `caps` can read, with
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
