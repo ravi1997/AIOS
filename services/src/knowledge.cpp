@@ -751,6 +751,11 @@ std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authoriz
     if (closed_.contains(scope)) {
         return fail(Code::ScopeClosed);
     }
+    // An open child would be left under a closed parent: move or close it first (M2.57).
+    if (std::ranges::any_of(
+            parent_of_, [&](const auto& entry) { return entry.second == scope && !closed_.contains(entry.first); })) {
+        return fail(Code::ScopeHasChildren);
+    }
     // Check everything before marking or changing anything.
     const core::Effect* close = find_effect(auth, kCloseScope, close_payload(scope));
     if (close == nullptr || close->target != scope) {
