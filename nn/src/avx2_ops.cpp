@@ -5,8 +5,10 @@
 #include <cstddef>
 #include <limits>
 #include <stdexcept>
+#include <vector>
 
 #include "aios/nn/attention.hpp"
+#include "aios/nn/gguf.hpp"
 #include "aios/nn/math.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
@@ -116,6 +118,39 @@ Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps) {
         kernels::scale_gain(in, inv, gain.data().data(), y.data().data() + (r * cols), cols);
     }
     return y;
+}
+
+std::expected<Tensor, TensorError> q8_matmul(const Tensor& x, const Q8Matrix& w_t) {
+    if (!available()) {
+        return nn::q8_matmul(x, w_t);
+    }
+    if (x.shape().rank() != 2) {
+        return std::unexpected(TensorError::RankMismatch);
+    }
+    const std::size_t m = x.shape()[0];
+    const std::size_t k = x.shape()[1];
+    if (!well_formed(w_t) || w_t.cols != k) {
+        return std::unexpected(TensorError::ShapeMismatch);
+    }
+    const std::size_t n = w_t.rows;
+    Tensor out(Shape{m, n});
+    if (out.numel() == 0 || k == 0) {
+        return out;  // zeros, as the reference; never form pointers into empty storage
+    }
+    const std::size_t blocks = k / kQ8Block;
+    std::vector<float> scales(blocks);
+    std::vector<float> row(k);
+    for (std::size_t j = 0; j < n; ++j) {
+        for (std::size_t b = 0; b < blocks; ++b) {
+            scales[b] = f16_to_f32(w_t.scales[(j * blocks) + b]);
+        }
+        kernels::dequantize_q8(w_t.values.data() + (j * k), scales.data(), blocks, row.data());
+        for (std::size_t i = 0; i < m; ++i) {
+            out.data()[(i * n) + j] =
+                canonical_nan(kernels::dot(x.data().data() + (i * k), row.data(), k, kReduceBlock));
+        }
+    }
+    return out;
 }
 
 void exp(std::span<const float> x, std::span<float> out) {
@@ -239,6 +274,9 @@ void exp(std::span<const float> x, std::span<float> out) {
 }
 Tensor softmax_rows(const Tensor& x) {
     return ref::softmax_rows(x);
+}
+std::expected<Tensor, TensorError> q8_matmul(const Tensor& x, const Q8Matrix& w_t) {
+    return nn::q8_matmul(x, w_t);
 }
 
 #endif
