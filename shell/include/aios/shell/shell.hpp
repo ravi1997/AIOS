@@ -58,7 +58,7 @@ private:
     /// Plans and runs an intent already recorded in intents_ as the user's own.
     std::string run_recorded(core::ClaimId recorded);
     std::string say(std::string_view request);
-    std::string complete(std::string_view prefix);
+    static std::string complete(std::string_view prefix);
     std::string answer(bool yes);
     /// Objects whose content is `name` or ends with " name" (any case), or "object#N" / "N" if it exists.
     std::vector<core::ObjectId> lookup(std::string_view name) const;
