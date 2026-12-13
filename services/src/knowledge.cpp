@@ -455,14 +455,28 @@ std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const 
 
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
     std::vector<ScopeEntry> out;
+    const auto counts = believed_by_scope();
     for (const auto& [scope, parent] : parent_of_) {
         if (grants_live(*caps_, caps, scope, Rights::Read)) {
             const auto limit = claim_limit_.find(scope);
-            out.push_back(ScopeEntry{scope, parent, believed_in(scope),
+            const auto count = counts.find(scope);
+            out.push_back(ScopeEntry{scope, parent, count == counts.end() ? 0U : count->second,
                                      limit == claim_limit_.end() ? std::nullopt : std::optional{limit->second}});
         }
     }
     return out;
+}
+
+std::map<ObjectId, std::size_t> KnowledgeService::believed_by_scope() const {
+    std::map<ObjectId, std::size_t> counts;
+    for (const auto& [id, in] : scope_of_) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        if (!empty_interval && !log_.superseded_by(id, kEndOfTime)) {
+            ++counts[in];
+        }
+    }
+    return counts;
 }
 
 std::size_t KnowledgeService::believed_in(ObjectId scope) const {
