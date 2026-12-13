@@ -18,8 +18,8 @@
 /// Model manager (roadmap M5.7): versioned judges in a registry keyed by model hash. Each name has
 /// one active version; swapping versions never forgets an old one, so the JudgeId on any earlier
 /// Proposal still resolves to the exact model (name and version) that produced it.
-/// TODO(roadmap M5.18): register models loaded from the native model file, keyed by its hash.
-/// TODO(roadmap M5.8): record swaps as audited Claims once tunables and learning land.
+/// Models loaded from native model files register by file hash via register_completer_file (M5.28a).
+/// TODO(roadmap M5.28b): record swaps as audited Claims through the Governor ("model.activate").
 namespace aios::nn {
 
 enum class RegistryError : std::uint8_t {

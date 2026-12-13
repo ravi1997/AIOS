@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -128,4 +129,48 @@ TEST_CASE("registered by model hash, its proposals resolve to the exact model") 
     if (info) {
         CHECK(info->name == "command-completer");
     }
+}
+
+TEST_CASE("completer model files register by file hash, and versions swap by file (M5.28a)") {
+    nn::ModelRegistry<std::string> registry;
+    const std::vector<std::uint8_t> trained = nn::save_model(completer().model());
+    const auto v1 = nn::register_completer_file(registry, "command-completer", 1, trained);
+    REQUIRE(v1.has_value());
+    CHECK(*v1 == core::JudgeId{nn::model_file_hash(trained)});  // NOLINT(bugprone-unchecked-optional-access)
+
+    const core::ContextView view({prefix_claim("make b")}, kEnough);
+    const auto p = registry.judge("command-completer", view, kEnough);
+    REQUIRE(p.has_value());
+    CHECK(p->value == "uild");  // the loaded weights complete exactly like the trained ones
+    CHECK(p->judge == *v1);     // NOLINT(bugprone-unchecked-optional-access)
+
+    // An untrained model with the completer's shape is a different file, so a different version.
+    const std::vector<std::uint8_t> other = nn::save_model(nn::TinyTransformer(completer().model().config(), 99));
+    const auto v2 = nn::register_completer_file(registry, "command-completer", 2, other);
+    REQUIRE(v2.has_value());
+    CHECK(*v2 != *v1);                                       // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(registry.active("command-completer")->id == *v1);  // NOLINT(bugprone-unchecked-optional-access)
+    REQUIRE(registry.activate("command-completer", 2).has_value());
+    const auto q = registry.judge("command-completer", view, kEnough);
+    if (q) {
+        CHECK(q->judge == *v2);  // NOLINT(bugprone-unchecked-optional-access)
+    } else {
+        CHECK(q.error().code == core::JudgeErrorCode::NoAnswer);  // an untrained model may emit nothing useful
+    }
+}
+
+TEST_CASE("bad completer files are refused without touching the registry") {
+    nn::ModelRegistry<std::string> registry;
+    const std::vector<std::uint8_t> trained = nn::save_model(completer().model());
+    REQUIRE(nn::register_completer_file(registry, "c", 1, trained).has_value());
+
+    CHECK(nn::register_completer_file(registry, "c", 2, trained).error() == nn::ModelFileRegistration::DuplicateId);
+    const std::vector<std::uint8_t> other = nn::save_model(nn::TinyTransformer(completer().model().config(), 98));
+    CHECK(nn::register_completer_file(registry, "c", 1, other).error() == nn::ModelFileRegistration::DuplicateVersion);
+    const std::vector<std::uint8_t> garbage{1, 2, 3};
+    CHECK(nn::register_completer_file(registry, "c", 3, garbage).error() == nn::ModelFileRegistration::Malformed);
+    const nn::TransformerConfig wrong{.vocab = 5, .d_model = 8, .n_heads = 2, .d_ff = 8, .n_layers = 1, .max_seq = 8};
+    CHECK(nn::register_completer_file(registry, "c", 4, nn::save_model(nn::TinyTransformer(wrong, 1))).error() ==
+          nn::ModelFileRegistration::NotACompleter);
+    CHECK(registry.size() == 1);
 }
