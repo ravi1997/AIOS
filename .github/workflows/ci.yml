@@ -44,6 +44,9 @@ jobs:
       - name: Judge cost budgets (each judge's costliest input within its kCost)
         if: matrix.preset == 'ci-gcc'
         run: build/ci-gcc/nn/aios-nn-bench --judges | tee nn-judges.json
+      - name: Held-out accuracy of the judges (at or above the pinned floors)
+        if: matrix.preset == 'ci-gcc'
+        run: build/ci-gcc/nn/aios-nn-bench --eval | tee nn-eval.json
       - name: Upload NN benchmark
         if: matrix.preset == 'ci-gcc'
         uses: actions/upload-artifact@v4
@@ -52,6 +55,7 @@ jobs:
           path: |
             nn-bench.json
             nn-judges.json
+            nn-eval.json
       - name: clang-tidy
         if: matrix.preset == 'ci-clang'
         run: run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet '^(?!.*/(_deps|build)/).*/(src|app)/[^/]+\.cpp$'
