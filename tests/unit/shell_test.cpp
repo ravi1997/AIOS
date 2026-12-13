@@ -17,7 +17,8 @@ bool has(const std::string& text, const std::string& part) {
 TEST_CASE("help lists the commands") {
     Shell sh;
     const auto out = sh.handle("help");
-    for (const char* cmd : {"ls", "do", "approve", "cancel", "history", "explain", "audit", "outbox", "quit"}) {
+    for (const char* cmd :
+         {"ls", "do", "say", "yes", "approve", "cancel", "history", "explain", "audit", "outbox", "quit"}) {
         CHECK(has(out, cmd));
     }
 }
