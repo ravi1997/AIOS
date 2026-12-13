@@ -216,6 +216,24 @@ public:
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
     [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
 
+    /// The payload of a knowledge.export_scope effect: binds the one scope it reads.
+    [[nodiscard]] static std::string export_payload(ObjectId scope);
+
+    /// knowledge.export_scope (M2.45): every Claim of `scope` as believed at `t`, with its
+    /// provenance, as one audited read for portability. The effect's target and payload must
+    /// both name `scope`; the authorisation is single use.
+    std::expected<std::vector<Claim>, KnowledgeError> export_scope(const core::Authorized<core::StepSpec>& auth,
+                                                                   ObjectId scope, AsOf t);
+
+    /// knowledge.import_scope (M2.45): asserts each Claim of `bundle` into `scope`, in bundle
+    /// order. The Step carries one knowledge.assert effect per Claim (so the audit lists each);
+    /// every citation must be an earlier Claim of the bundle or already in Knowledge (UnknownClaim
+    /// names the first that is not); a model inference is refused, since it needs a new promote
+    /// and the user's approval. These checks cover the whole bundle before anything is asserted.
+    /// TODO(roadmap M2.20): a contradiction or quota refusal midway leaves the earlier Claims.
+    std::expected<void, KnowledgeError> import_scope(const core::Authorized<core::StepSpec>& auth, ObjectId scope,
+                                                     std::span<const Claim> bundle);
+
     /// The payload of a knowledge.close_scope effect: binds the one scope it closes.
     [[nodiscard]] static std::string close_payload(ObjectId scope);
 

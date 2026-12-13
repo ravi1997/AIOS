@@ -31,6 +31,10 @@ std::uint32_t current_cpu() noexcept;
 /// True on the boot CPU, and on every path before application processors start.
 bool on_boot_cpu() noexcept;
 
+/// Interrupts processor `cpu` so it leaves its idle wait and looks for work. False (and nothing
+/// sent) for a processor that is not online. Call with interrupts off.
+bool wake(std::uint32_t cpu) noexcept;
+
 /// Sets the function application processors call (with interrupts off) each time they wake up, to
 /// run the threads homed on them. It returns when they have nothing left to run.
 void set_scheduler_hook(void (*hook)() noexcept) noexcept;
