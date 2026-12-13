@@ -33,6 +33,8 @@ constexpr const char* kRetract = "knowledge.retract";
 constexpr const char* kPromote = "knowledge.promote";
 constexpr const char* kCreateScope = "knowledge.create_scope";
 constexpr const char* kCloseScope = "knowledge.close_scope";
+constexpr const char* kMoveScope = "knowledge.move_scope";
+constexpr const char* kAdoptScope = "knowledge.adopt_scope";
 constexpr const char* kExportScope = "knowledge.export_scope";
 constexpr const char* kDeclare = "knowledge.declare_single_valued";
 constexpr Rights kAllRights =
@@ -77,7 +79,8 @@ std::optional<ObjectId> parse_object_ref(std::string_view object) {
 
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
-    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope, kExportScope}) {
+    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope, kExportScope,
+                           kMoveScope, kAdoptScope}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -101,6 +104,14 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     core::ServiceContract exporter = contract(kExportScope, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read);
     exporter.args = {core::ArgSpec{"scope", false, core::kTrusted}};
     registry.add(std::move(exporter));
+    core::ServiceContract move =
+        contract(kMoveScope, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate);
+    move.args = {core::ArgSpec{"scope", false, core::kTrusted}};
+    registry.add(std::move(move));
+    core::ServiceContract adopt =
+        contract(kAdoptScope, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create);
+    adopt.args = {core::ArgSpec{"scope", false, core::kTrusted}};
+    registry.add(std::move(adopt));
     return true;
 }
 
@@ -594,6 +605,43 @@ std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Au
         claim_limit_.emplace(scope, *claim_limit);
     }
     return *root;
+}
+
+std::string KnowledgeService::move_payload(ObjectId scope, ObjectId new_parent) {
+    return "move:" + std::to_string(scope.v) + ":" + std::to_string(new_parent.v);
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::move_scope(const Authorized<StepSpec>& auth, ObjectId scope,
+                                                                 ObjectId new_parent) {
+    const std::string payload = move_payload(scope, new_parent);
+    const core::Effect* move = find_effect(auth, kMoveScope, payload);
+    const core::Effect* adopt = find_effect(auth, kAdoptScope, payload);
+    if (move == nullptr || adopt == nullptr || move->target != scope || adopt->target != new_parent) {
+        return fail(Code::NotAuthorized);
+    }
+    const auto current = parent_of_.find(scope);
+    if (current == parent_of_.end()) {
+        return fail(Code::UnknownScope);
+    }
+    // Walk up from the new parent: meeting the scope means the move would make a cycle.
+    for (ObjectId at = new_parent;;) {
+        if (at == scope) {
+            return fail(Code::ScopeCycle);
+        }
+        const auto up = parent_of_.find(at);
+        if (up == parent_of_.end()) {
+            break;
+        }
+        at = up->second;
+    }
+    if (auto ok = authorized(auth, kMoveScope, payload); !ok) {
+        return std::unexpected(ok.error());
+    }
+    if (!applied_.mark(auth, adopt)) {
+        return fail(Code::AlreadyApplied);
+    }
+    current->second = new_parent;
+    return {};
 }
 
 std::string KnowledgeService::export_payload(ObjectId scope) {
