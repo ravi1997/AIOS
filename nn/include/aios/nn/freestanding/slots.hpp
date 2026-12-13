@@ -12,14 +12,14 @@
 /// (tests/unit/freestanding_slots_test.cpp). The caller owns every buffer.
 namespace aios::nn::fs {
 
-inline constexpr std::size_t kSlotFeatures = 200;  // must equal aios::nn::kSlotFeatures
+inline constexpr std::size_t kSlotFeatures = 201;  // must equal aios::nn::kSlotFeatures
 inline constexpr std::size_t kSlotTags = 4;        // None, Object, Destination, Goal (aios::nn::SlotTag)
 inline constexpr std::uint8_t kTagObject = 1;
 inline constexpr std::uint8_t kTagDestination = 2;
 inline constexpr std::uint8_t kTagGoal = 3;
 
 /// Feature layout (slot_tagger.cpp): [0,128) the word and its trigrams, [128,160) the previous token,
-/// [160,192) the next token, [192,200) shape flags.
+/// [160,192) the next token, [192,201) shape flags.
 inline constexpr std::size_t kSlotSelf = 128;
 inline constexpr std::size_t kSlotNeighbour = 32;
 inline constexpr std::size_t kSlotShapeAt = kSlotSelf + (2 * kSlotNeighbour);
@@ -83,6 +83,20 @@ inline constexpr std::uint64_t kPrime = 0x100000001b3ULL;
         h = mix(h, lower(text[t->begin + i]));
     }
     return h;
+}
+
+/// The token, lowercased, is into, to, in, under or onto: a destination may follow.
+[[nodiscard]] constexpr bool preposition(const char* s, std::size_t n) noexcept {
+    const auto is = [&](const char* w) {
+        std::size_t k = 0;
+        for (; w[k] != '\0'; ++k) {
+            if (k == n || lower(s[k]) != w[k]) {
+                return false;
+            }
+        }
+        return k == n;
+    };
+    return is("into") || is("to") || is("in") || is("under") || is("onto");
 }
 
 [[nodiscard]] constexpr bool separator(char c) noexcept {
@@ -158,9 +172,13 @@ inline void slot_features(const char* text, const TextSpan* tokens, std::size_t 
     }
     const bool path_start = s[0] == '~' || s[0] == '/' || (t.len >= 2 && s[0] == '.' && s[1] == '/');
     const bool number = all_digits(s, t.len) || (s[0] == '#' && all_digits(s + 1, t.len - 1));
-    const bool shape[8] = {slash,  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
-                           dot,   path_start, number, any_digit, t.len > 8, i == 0, i + 1 == count};
-    for (std::size_t k = 0; k < 8; ++k) {
+    bool after_prep = false;
+    for (std::size_t k = 0; k < i; ++k) {
+        after_prep = after_prep || preposition(text + tokens[k].begin, tokens[k].len);
+    }
+    const bool shape[9] = {slash,  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+                           dot,   path_start, number, any_digit, t.len > 8, i == 0, i + 1 == count, after_prep};
+    for (std::size_t k = 0; k < 9; ++k) {
         out[kSlotShapeAt + k] = shape[k] ? 1.0F : 0.0F;
     }
 }

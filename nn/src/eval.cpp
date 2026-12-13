@@ -95,8 +95,8 @@ std::size_t argmax_kind(const IntentClassifier& c, std::string_view text) {
 
 std::vector<EvalScore> evaluate_default_models() {
     // Pinned from the deterministic scores (M5.39): raise these when a training change improves them.
-    constexpr std::size_t kIntentFloor = 31;
-    constexpr std::size_t kSlotFloor = 60;
+    constexpr std::size_t kIntentFloor = 32;
+    constexpr std::size_t kSlotFloor = 62;
 
     const IntentClassifier classifier = IntentClassifier::train_default();
     EvalScore intent{.model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentFloor};

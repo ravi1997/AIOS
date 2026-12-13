@@ -13,7 +13,7 @@ namespace {
 
 // The v0.1 training set: one sentence per entry, each slot token suffixed "|o", "|d" or "|g".
 // Held-out phrasings live in the tests, never here.
-constexpr std::array<std::string_view, 87> kDataset{
+constexpr std::array<std::string_view, 105> kDataset{
     "find ~/notes/kernel.md|o",
     "find my notes.txt|o",
     "open ~/docs/budget.xlsx|o",
@@ -102,6 +102,25 @@ constexpr std::array<std::string_view, 87> kDataset{
     "explain the last plan",
     "stop everything",
     "is the network up",
+    // Plain-word and object#N destinations (roadmap M5.36a).
+    "move the budget|o into the photos|d",
+    "put the invoice|o in the archive|d",
+    "move object#3|o into object#4|d",
+    "move object#2|o to object#1|d",
+    "file the letter|o under the taxes|d",
+    "put the draft|o into the reports|d folder",
+    "move the receipts|o to the budget|d",
+    "copy the slides|o into the talks|d folder",
+    "send object#5|o to object#9|d",
+    "move the old|o photos|o into the albums|d",
+    "move the minutes|o into the meeting|d notes|d",
+    "put the receipt|o in the holiday|d photo|d",
+    "find the budget|o",
+    "read the photos|o",
+    "open the reports|o",
+    "delete the albums|o",
+    "show the meeting|o notes|o",
+    "find the holiday|o photo|o",
 };
 
 constexpr std::uint64_t kSeed = 0x5eed'0005'0031ULL;
@@ -110,7 +129,7 @@ constexpr float kLearningRate = 0.5F;
 constexpr std::array<std::size_t, 3> kSizes{kSlotFeatures, 24, kSlotTags};
 
 // Feature layout (M5.33 widened the hash buckets to cut collisions): [0,128) the token's word and trigrams, [128,160)
-// the previous token, [160,192) the next token, [192,200) shape flags.
+// the previous token, [160,192) the next token, [192,201) shape flags (M5.36a added "after into/to/in/under/onto").
 constexpr std::size_t kSelf = 128;
 constexpr std::size_t kNeighbour = 32;
 constexpr std::size_t kPrevAt = kSelf;
@@ -165,14 +184,23 @@ void token_features(std::span<const std::string_view> tokens, std::size_t i, std
     for (const char c : t) {
         has_digit = has_digit || is_digit(c);
     }
-    const std::array<bool, 8> shape{has_slash,
+    // A destination follows its preposition, often after "the" and more words, so the immediate
+    // neighbours do not show it (M5.36a).
+    bool after_prep = false;
+    for (std::size_t k = 0; k < i; ++k) {
+        const std::string before = lowered(tokens[k]);
+        after_prep =
+            after_prep || before == "into" || before == "to" || before == "in" || before == "under" || before == "onto";
+    }
+    const std::array<bool, 9> shape{has_slash,
                                     has_dot,
                                     t.front() == '~' || t.front() == '/' || t.starts_with("./"),
                                     all_digits(t) || (t.front() == '#' && all_digits(t.substr(1))),
                                     has_digit,
                                     t.size() > 8,
                                     i == 0,
-                                    i + 1 == tokens.size()};
+                                    i + 1 == tokens.size(),
+                                    after_prep};
     for (std::size_t k = 0; k < shape.size(); ++k) {
         f[kShapeAt + k] = shape.at(k) ? 1.0F : 0.0F;
     }
