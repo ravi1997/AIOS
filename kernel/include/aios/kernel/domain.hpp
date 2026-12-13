@@ -72,8 +72,9 @@ std::uint32_t cpu_of(std::uint32_t id) noexcept;
 /// The big kernel lock: held by a CPU whenever it touches shared kernel state. Ring 3 runs without
 /// it, and so does a CPU waiting for an interrupt. The interrupt path takes it for every hardware
 /// interrupt and for anything raised in ring 3, and gives it back on the way out.
-/// TODO(roadmap M6.16j): finer locks than one for the whole kernel; kmain's setup code outside
-/// run_until_idle still runs without it while no application processor has a thread.
+/// The frame allocator and the capability tables also lock themselves, so kmain's setup code may
+/// use them without this lock. TODO(roadmap M6.16j2): locks for the IPC engine and the scheduler,
+/// so syscalls stop taking this one.
 bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept;
 void lock_kernel() noexcept;
 
