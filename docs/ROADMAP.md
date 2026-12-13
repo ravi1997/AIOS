@@ -133,7 +133,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
 - [x] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
 - [x] M2.51 Per-space record kinds: `memory.declare_kind` is a Governor-authorised Step (Write on the space), so each owner sets the kinds of their own space; the global `declare_kind` goes
-- [ ] M2.52 Context by kind: `ContextQuery::memory_kinds` limits recalled Memory records to the given kinds before ranking
+- [x] M2.52 Context by kind: `ContextQuery::memory_kinds` limits recalled Memory records to the given kinds before ranking
 - [ ] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
 - [ ] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
 - [ ] M2.55 Paged shared recall: a grantee pages through records shared with them (M2.38) with the same cursor as `recall_page`

@@ -106,7 +106,7 @@ std::expected<ContextService::Selection, ContextError> ContextService::select(co
         }
     }
     for (const ObjectId space : query.memory_spaces) {
-        auto got = memory_->recall(caps, space, query.pattern, query.now, query.only);
+        auto got = memory_->recall(caps, space, query.pattern, query.now, query.only, query.memory_kinds);
         if (!got) {
             return std::unexpected(got.error().code == MemoryError::Code::UnknownSpace
                                        ? ContextError::UnknownSource

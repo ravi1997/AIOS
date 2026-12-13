@@ -55,6 +55,9 @@ struct ContextQuery {
     /// most similar to `semantic_text` (with an Embedder), then newest, then lowest id, the same
     /// order the ranker falls back to. Knowledge scopes are not capped.
     std::optional<std::size_t> memory_top_k;
+    /// When non-empty, Memory spaces contribute only records of these kinds (M2.52), filtered
+    /// inside Memory before ranking and before memory_top_k. Knowledge scopes are unaffected.
+    std::vector<std::string> memory_kinds;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
