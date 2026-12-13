@@ -14,6 +14,7 @@
 #include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
 #include "aios/kernel/smp/per_cpu.hpp"
+#include "aios/kernel/sync/ticket_lock.hpp"
 #include "aios/kernel/syscall.hpp"
 
 namespace aios::kernel {
@@ -34,7 +35,8 @@ struct Thread {
     DomainExit exit;
     bool used = false;
     bool reported = false;
-    bool torn_down = false;  // address space and capabilities released
+    bool torn_down = false;          // address space and capabilities released
+    std::uint32_t cpu = 0xFFFFFFFF;  // the CPU it last ran on
 };
 
 constexpr std::size_t kMaxSchedContexts = 16;
@@ -42,6 +44,7 @@ constexpr std::size_t kMaxSchedContexts = 16;
 struct SchedContext {
     std::uint8_t priority = 0;
     sched::Budget budget;
+    std::uint32_t cpu = 0;
     bool used = false;
 };
 
@@ -69,6 +72,8 @@ alignas(16) std::uint8_t g_stacks[kMaxThreads][kKernelStack];
 ipc::Ipc<kMaxThreads, kMaxEndpoints, SchedulerReadyQueue> g_ipc;
 SchedContext g_sched_contexts[kMaxSchedContexts];
 std::uint64_t g_deadline = UINT64_MAX;  // run_until_idle's deadline, also enforced from the timer
+bool g_running = false;                 // run_until_idle is running: application processors may pick
+sync::TicketLock g_kernel_lock;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// The calling processor's index, from its per-CPU block (installed before any domain runs).
@@ -102,6 +107,80 @@ std::uint64_t stack_top(ipc::ThreadId t) noexcept {
     return reinterpret_cast<std::uint64_t>(&g_stacks[t][kKernelStack]);
 }
 
+/// Holds the kernel lock with interrupts off for a scope, restoring the interrupt flag after.
+class KernelLockGuard {
+public:
+    KernelLockGuard() noexcept : interrupts_were_on_(interrupts_enabled()) {
+        arch::disable_interrupts();
+        g_kernel_lock.lock();
+    }
+    ~KernelLockGuard() {
+        g_kernel_lock.unlock();
+        if (interrupts_were_on_) {
+            arch::enable_interrupts();
+        }
+    }
+    KernelLockGuard(const KernelLockGuard&) = delete;
+    KernelLockGuard& operator=(const KernelLockGuard&) = delete;
+    KernelLockGuard(KernelLockGuard&&) = delete;
+    KernelLockGuard& operator=(KernelLockGuard&&) = delete;
+
+private:
+    static bool interrupts_enabled() noexcept {
+        std::uint64_t flags = 0;
+        asm volatile("pushfq; popq %0" : "=r"(flags));
+        return (flags & (1U << 9U)) != 0;
+    }
+    bool interrupts_were_on_;
+};
+
+/// Waits for an interrupt without the kernel lock, so other CPUs can enter the kernel meanwhile.
+void idle_unlocked() noexcept {
+    g_kernel_lock.unlock();
+    asm volatile("sti; hlt; cli" ::: "memory");
+    g_kernel_lock.lock();
+}
+
+/// Runs thread `t` on this CPU until it gives the CPU back. Called with the kernel lock held; the
+/// thread drops it on its way to ring 3 and takes it again on every entry, so it is held on return.
+void run_thread(ipc::ThreadId t) noexcept {
+    CpuState& cpu = this_cpu();
+    cpu.current = t;
+    g_threads[t].cpu = this_cpu_index();
+    mm::activate(g_threads[t].domain.memory);
+    arch::set_syscall_stack(stack_top(t));
+    arch::set_ring0_stack(stack_top(t));
+    arch::switch_context(cpu.scheduler, g_threads[t].context);
+    arch::disable_interrupts();
+    cpu.current = ipc::kNoThread;
+    mm::activate_kernel();  // the boot CPU may tear the space down as soon as the lock is free
+}
+
+/// An application processor's scheduler, called each time it wakes from its idle wait: runs the
+/// threads homed on it while run_until_idle is running and its deadline has not passed.
+void run_application_processor() noexcept {
+    g_kernel_lock.lock();
+    while (g_running && arch::lapic::ticks() < g_deadline) {
+        const ipc::ThreadId t = g_sched.pick(this_cpu_index(), arch::lapic::ticks());
+        if (t == ipc::kNoThread) {
+            break;
+        }
+        run_thread(t);
+    }
+    g_kernel_lock.unlock();
+}
+
+/// True while another CPU is running one of the domains' threads.
+bool other_cpu_busy() noexcept {
+    const sched::CpuId self = this_cpu_index();
+    for (sched::CpuId c = 0; c < arch::kMaxCpus; ++c) {
+        if (c != self && g_cpus.at(c).current != ipc::kNoThread) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Gives the CPU back to the scheduler. Returns when this thread is picked again.
 void yield_to_scheduler() noexcept {
     arch::switch_context(current().context, this_cpu().scheduler);
@@ -119,6 +198,7 @@ void yield_to_scheduler() noexcept {
 /// First code a new thread runs, on its own kernel stack: drop to ring 3.
 extern "C" [[noreturn]] void aios_thread_start() noexcept {
     Thread& t = current();
+    g_kernel_lock.unlock();  // taken by the scheduler that switched here; ring 3 runs without it
     arch::KernelContext unused;
     (void)arch::enter_user(unused, t.domain.entry, t.domain.stack_top, t.arg0, t.arg1);
     __builtin_unreachable();  // threads leave through finish_current
@@ -366,7 +446,11 @@ std::expected<cap::CapHandle, cap::CapError> create_device_frame(mm::PhysAddr ph
 }
 
 std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t priority, std::uint64_t budget,
-                                                                  std::uint64_t period) noexcept {
+                                                                  std::uint64_t period, std::uint32_t cpu) noexcept {
+    if (cpu >= arch::kMaxCpus || (cpu != 0 && cpu >= arch::smp::cpus_online())) {
+        return std::unexpected(cap::CapError::OutOfSlots);  // no such CPU to run on
+    }
+    const KernelLockGuard lock;
     std::size_t i = 0;
     while (i < kMaxSchedContexts && g_sched_contexts[i].used) {
         ++i;
@@ -378,13 +462,14 @@ std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t p
         cap::tables().create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::SchedContext, .id = i},
                              cap::KRights::Read | cap::KRights::Delegate);
     if (handle) {  // only a context that a capability names takes up a slot
-        g_sched_contexts[i] =
-            SchedContext{.priority = priority, .budget = {.budget = budget, .period = period}, .used = true};
+        g_sched_contexts[i] = SchedContext{
+            .priority = priority, .budget = {.budget = budget, .period = period}, .cpu = cpu, .used = true};
     }
     return handle;
 }
 
 bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::CapHandle sched_context) noexcept {
+    const KernelLockGuard lock;
     auto sc = cap::tables().lookup(cap::kBootRootSpace, sched_context, cap::KRights::Read);
     if (!sc || sc->object.type != cap::KObjectType::SchedContext || sc->object.id >= kMaxSchedContexts) {
         return false;
@@ -397,12 +482,18 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
         return false;
     }
     const SchedContext& params = g_sched_contexts[sc->object.id];
-    // TODO(roadmap M6.16f): let the creator choose the CPU; every domain runs on the boot CPU for now.
-    if (!g_sched.configure(t, 0, params.priority, params.budget, arch::lapic::ticks()) || !g_ipc.start(t)) {
+    if (!g_sched.configure(t, params.cpu, params.priority, params.budget, arch::lapic::ticks()) || !g_ipc.start(t)) {
         return false;
     }
-    g_threads[t] = Thread{
-        .domain = domain, .context = {}, .arg0 = arg0, .arg1 = arg1, .exit = {}, .used = true, .reported = false};
+    g_threads[t] = Thread{.domain = domain,
+                          .context = {},
+                          .arg0 = arg0,
+                          .arg1 = arg1,
+                          .exit = {},
+                          .used = true,
+                          .reported = false,
+                          .torn_down = false,
+                          .cpu = 0xFFFFFFFF};
     // A fresh stack that switch_context "returns" into aios_thread_start with six zero registers.
     auto* top = reinterpret_cast<std::uint64_t*>(stack_top(t));
     top[-1] = 0;  // keeps the entry 16-byte aligned as after a call
@@ -415,8 +506,11 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
 }
 
 std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
+    const KernelLockGuard lock;
     arch::lapic::set_tick_hook(on_tick);
+    arch::smp::set_scheduler_hook(run_application_processor);
     g_deadline = deadline;
+    g_running = true;
     while (arch::lapic::ticks() < deadline) {
         const ipc::ThreadId t = g_sched.pick(this_cpu_index(), arch::lapic::ticks());
         if (t == ipc::kNoThread) {
@@ -427,19 +521,18 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             if (!waiting_for_budget) {
                 break;
             }
-            asm volatile("sti; hlt; cli" ::: "memory");  // idle until a period starts again
+            idle_unlocked();  // until a period starts again, or another CPU's thread finishes
             continue;
         }
-        this_cpu().current = t;
-        mm::activate(current().domain.memory);
-        arch::set_syscall_stack(stack_top(t));
-        arch::set_ring0_stack(stack_top(t));
-        arch::switch_context(this_cpu().scheduler, current().context);
-        arch::disable_interrupts();
+        run_thread(t);
     }
-    this_cpu().current = ipc::kNoThread;
+    // Application processors stop picking; a thread still in ring 3 there is preempted by its next
+    // tick (the deadline has passed) or has run out of work. Wait until none runs any more.
+    g_running = false;
+    while (other_cpu_busy()) {
+        idle_unlocked();
+    }
     g_deadline = UINT64_MAX;
-    mm::activate_kernel();
     // At the deadline every live thread stops, blocked ones too; otherwise only runnable ones are
     // left (waiting for budget), and blocked threads are a deadlock that the caller is told about.
     const bool deadline_passed = arch::lapic::ticks() >= deadline;
@@ -493,6 +586,25 @@ DomainExit exit_of(std::uint32_t id) noexcept {
     return DomainExit{.faulted = true, .status = 0};
 }
 
+std::uint32_t cpu_of(std::uint32_t id) noexcept {
+    for (const Thread& t : g_threads) {
+        if (t.used && t.domain.id == id) {
+            return t.cpu;
+        }
+    }
+    return 0xFFFFFFFF;
+}
+
+bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept {
+    // Kernel code holding the lock runs with interrupts off, so a hardware interrupt in ring 0 only
+    // arrives while this CPU waits without the lock. Exceptions in ring 0 are fatal and take nothing.
+    return (frame.cs & 3U) == 3U || frame.vector >= 32;
+}
+
+void lock_kernel() noexcept {
+    g_kernel_lock.lock();
+}
+
 arch::InterruptFrame* frame_to_resume(arch::InterruptFrame* frame) noexcept {
     const CpuState& cpu = this_cpu();
     if (!cpu.preempting) {
@@ -518,16 +630,20 @@ void kill_current_domain(std::uint64_t vector) noexcept {
 
 /// Runs on the stack of the frame about to be resumed. A preempted thread yields here and later
 /// returns through this function to its saved frame.
-extern "C" void aios_interrupt_exit() noexcept {
+extern "C" void aios_interrupt_exit(const aios::kernel::arch::InterruptFrame* frame) noexcept {
     auto& cpu = aios::kernel::this_cpu();
     if (cpu.preempting) {
         cpu.preempting = false;
         aios::kernel::yield_to_scheduler();
     }
+    if (aios::kernel::interrupt_takes_kernel_lock(*frame)) {
+        aios::kernel::g_kernel_lock.unlock();
+    }
 }
 
-extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
-                                               std::uint64_t /*a3*/, std::uint64_t /*a4*/) noexcept {
+namespace {
+
+std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2) noexcept {
     using aios::kernel::sys::Number;
     using aios::kernel::sys::SysError;
     switch (static_cast<Number>(nr)) {
@@ -542,4 +658,15 @@ extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a
         case Number::FrameAddress: return static_cast<std::uint64_t>(aios::kernel::frame_address(a0, a1));
     }
     return static_cast<std::uint64_t>(SysError::UnknownCall);
+}
+
+}  // namespace
+
+/// Every system call runs under the kernel lock (interrupts are off: SFMASK clears IF).
+extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
+                                               std::uint64_t /*a3*/, std::uint64_t /*a4*/) noexcept {
+    aios::kernel::lock_kernel();
+    const std::uint64_t result = dispatch_syscall(nr, a0, a1, a2);
+    aios::kernel::g_kernel_lock.unlock();
+    return result;
 }

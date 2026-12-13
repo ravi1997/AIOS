@@ -30,6 +30,9 @@ static_assert(offsetof(KernelContext, fpu) == 16);
 /// SMEP and SMAP when the CPU has them. Call once after load_gdt.
 void init_usermode() noexcept;
 
+/// The per-processor part of init_usermode (MSRs, SMEP, SMAP), for application processors.
+void init_usermode_on_this_cpu() noexcept;
+
 /// Drops to ring 3 at `entry` with `stack` and the first two arguments in rdi and rsi, with
 /// interrupts enabled. Returns the value later passed to resume_kernel.
 std::uint64_t enter_user(KernelContext& ctx, std::uint64_t entry, std::uint64_t stack, std::uint64_t arg0,
