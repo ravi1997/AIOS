@@ -48,6 +48,8 @@ aios_add_test(unit_tests
   unit/plan_test.cpp
   unit/resume_test.cpp
   unit/planner_test.cpp
+  unit/intent_resolver_test.cpp
+  unit/planner_destination_test.cpp
   unit/shell_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
@@ -162,6 +164,7 @@ aios_add_test(services_tests
   unit/knowledge_close_scope_test.cpp
   unit/knowledge_scope_quota_test.cpp
   unit/knowledge_promoted_from_test.cpp
+  unit/knowledge_move_scope_test.cpp
   unit/knowledge_export_test.cpp
   unit/context_path_test.cpp
   unit/context_topk_test.cpp
@@ -170,6 +173,7 @@ aios_add_test(services_tests
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_quota_test.cpp
+  unit/memory_kind_test.cpp
   unit/memory_export_test.cpp
   unit/memory_import_test.cpp
   unit/memory_share_until_test.cpp

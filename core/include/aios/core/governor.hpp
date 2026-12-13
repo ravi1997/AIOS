@@ -96,7 +96,8 @@ struct Denial {
 /// covers them (4). Every decision is audited, one AuditRecord per effect.
 /// If the audit log is exhausted, the Governor fails closed: it denies everything except
 /// Steps made only of ReadLocal effects.
-/// TODO(roadmap M1.5c2): authorising a Plan still flattens it into a heap-allocated Step.
+/// Authorising a Plan reads its Steps' effects in place (M1.5c2c2) and checks its shape without the
+/// heap (M1.5c2c3), so the only allocation is the private copy in `Authorized<Plan>`.
 class Governor {
 public:
     Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
@@ -117,8 +118,8 @@ public:
 
     /// Static check of a whole Plan before any Step runs: the same rules over every effect it
     /// could perform, with the sum of its Steps' budgets. A malformed Plan (cycle, unknown
-    /// Step index, duplicate Step id) is denied. Each Step is still authorised on its own
-    /// when it runs, so a plan-level authorisation is necessary, never sufficient.
+    /// Step index, duplicate Step id, more than kMaxPlanSteps Steps) is denied. Each Step is still authorised on its
+    /// own when it runs, so a plan-level authorisation is necessary, never sufficient.
     [[nodiscard]] std::expected<Authorized<Plan>, Denial> authorize(
         const Proposal<Plan>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
@@ -143,19 +144,14 @@ public:
 
 private:
     [[nodiscard]] PrincipalId actor_of(const CapSet& delegated) const;
-    /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step). `owners[i]`, when
-    /// given, is the Step that effect i belongs to. `approver` is the user whose approval matched this decision. A
-    /// `forced` denial skips the rules but is still audited. Allocates nothing when the log has room reserved.
-    /// What decide() checks: a Step's effects and budget, or a whole Plan's effects and total.
-    struct Checked {
-        StepId id;
-        std::span<const Effect> effects;
-        Budget budget;
-    };
-    std::expected<AuditId, Denial> decide(GoalId goal, const Checked& step, std::span<const StepId> owners,
-                                          const Label& evidence, JudgeId judge, const CapSet& delegated,
-                                          const Budget& available, std::optional<PrincipalId> approver,
-                                          std::optional<Denial> forced);
+    /// The effects decide() checks, read in place: one Step's, or every Step of a Plan in order.
+    class Checked;
+    /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step), each record naming
+    /// the Step its effect belongs to. `approver` is the user whose approval matched this decision. A `forced`
+    /// denial skips the rules but is still audited. Allocates nothing when the log has room reserved.
+    std::expected<AuditId, Denial> decide(GoalId goal, const Checked& step, const Label& evidence, JudgeId judge,
+                                          const CapSet& delegated, const Budget& available,
+                                          std::optional<PrincipalId> approver, std::optional<Denial> forced);
     [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
 
     Policy policy_;

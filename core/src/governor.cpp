@@ -21,11 +21,14 @@ void put_u64(Sha256& h, std::uint64_t v) {
 }
 
 /// Unambiguous encoding: a count, then per effect fixed-width fields and length-prefixed text,
-/// so no two different EffectSets hash the same input.
-Digest hash_effects(std::span<const Effect> effects) {
+/// so no two different EffectSets hash the same input. `Effects` is an EffectSet or the effects
+/// of a Plan read in place; both give the same digest for the same effects in the same order.
+template <class Effects>
+Digest hash_effects(const Effects& effects) {
     Sha256 h;
     put_u64(h, effects.size());
-    for (const auto& e : effects) {
+    for (std::size_t i = 0; i < effects.size(); ++i) {
+        const Effect& e = effects[i];
         const std::array<std::uint8_t, 3> small{static_cast<std::uint8_t>(e.op),
                                                 static_cast<std::uint8_t>(e.reversibility),
                                                 static_cast<std::uint8_t>(e.argument_label.integrity)};
@@ -40,6 +43,54 @@ Digest hash_effects(std::span<const Effect> effects) {
 }
 
 }  // namespace
+
+/// Every effect of a run of Steps, indexed as if they were one flat list, without copying any.
+/// Sequential reads cost O(1): a cursor remembers the Step the last read landed in.
+class Governor::Checked {
+public:
+    Checked(std::span<const StepSpec> steps, StepId id, Budget budget) noexcept
+        : steps_(steps), id_(id), budget_(budget) {
+        for (const auto& s : steps_) {
+            size_ += s.effects.size();
+        }
+    }
+
+    [[nodiscard]] std::size_t size() const noexcept { return size_; }
+    [[nodiscard]] const Budget& budget() const noexcept { return budget_; }
+
+    [[nodiscard]] const Effect& operator[](std::size_t i) const noexcept {
+        seek(i);
+        return steps_[step_].effects[i - base_];
+    }
+
+    /// The Step effect `i` belongs to; past the last effect (an empty Step or Plan), the given id.
+    [[nodiscard]] StepId owner(std::size_t i) const noexcept {
+        if (i >= size_) {
+            return id_;
+        }
+        seek(i);
+        return steps_[step_].id;
+    }
+
+private:
+    void seek(std::size_t i) const noexcept {
+        if (i < base_) {
+            step_ = 0;
+            base_ = 0;
+        }
+        while (i - base_ >= steps_[step_].effects.size()) {
+            base_ += steps_[step_].effects.size();
+            ++step_;
+        }
+    }
+
+    std::span<const StepSpec> steps_;
+    StepId id_;
+    Budget budget_;
+    std::size_t size_{0};
+    mutable std::size_t step_{0};  ///< the cursor: Step of the last read...
+    mutable std::size_t base_{0};  ///< ...and the flat index of its first effect
+};
 
 PrincipalId Governor::actor_of(const CapSet& delegated) const {
     // The actor is the domain holding the delegated authority: the user, or an agent (M8.1c).
@@ -119,17 +170,17 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     return false;
 }
 
-std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step, std::span<const StepId> owners,
-                                                const Label& evidence, JudgeId judge, const CapSet& delegated,
-                                                const Budget& available, std::optional<PrincipalId> approver,
-                                                std::optional<Denial> forced) {
+std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step, const Label& evidence, JudgeId judge,
+                                                const CapSet& delegated, const Budget& available,
+                                                std::optional<PrincipalId> approver, std::optional<Denial> forced) {
     // Contracts are looked up per use rather than collected, so deciding needs no scratch
     // storage; unknown ones are null and denied below.
-    auto contract = [&](std::size_t i) { return contracts_->find(step.effects[i].contract); };
-    const bool reads_only = std::ranges::all_of(step.effects, [&](const Effect& e) {
-        const ServiceContract* c = contracts_->find(e.contract);
-        return c != nullptr && c->effect == EffectClass::ReadLocal;
-    });
+    auto contract = [&](std::size_t i) { return contracts_->find(step[i].contract); };
+    bool reads_only = true;
+    for (std::size_t i = 0; i < step.size() && reads_only; ++i) {
+        const ServiceContract* c = contract(i);
+        reads_only = c != nullptr && c->effect == EffectClass::ReadLocal;
+    }
 
     // Fail closed: with no audit log, only reads may proceed.
     const bool audit_down = log_->exhausted();
@@ -139,7 +190,7 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
 
     // A request acts for exactly one domain, so mixed holders are refused below (M8.1d).
     const PrincipalId actor = actor_of(delegated);
-    const Digest effects_digest = hash_effects(step.effects);
+    const Digest effects_digest = hash_effects(step);
 
     // Writes one record per effect (one for an empty Step) as a single atomic batch, so a
     // decision is either fully recorded or not at all. Returns the last record's id.
@@ -148,19 +199,19 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
         if (audit_down) {
             return std::unexpected(AuditError::Exhausted);
         }
-        return log_->append_each(std::max<std::size_t>(step.effects.size(), 1), [&](std::size_t i) {
+        return log_->append_each(std::max<std::size_t>(step.size(), 1), [&](std::size_t i) {
             AuditRecord r;
             r.actor = actor;
             r.goal = goal;
-            r.step = i < owners.size() ? owners[i] : step.id;
+            r.step = step.owner(i);
             r.proposed_by = judge;
             r.verdict = verdict;
             r.reason = reason;
             r.approved_by = approved_by;
             r.effects = effects_digest;
             r.effective = Reversibility::Pure;
-            if (i < step.effects.size()) {
-                const Effect& e = step.effects[i];
+            if (i < step.size()) {
+                const Effect& e = step[i];
                 const ServiceContract* c = contract(i);
                 r.contract = e.contract;
                 r.contract_version = c != nullptr ? c->version : SemVer{};
@@ -193,8 +244,8 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
 
     // 5. Contracts: every effect names a known, non-privileged service whose declared effect
     //    class matches the primitive it performs.
-    for (std::size_t i = 0; i < step.effects.size(); ++i) {
-        const Effect& effect = step.effects[i];
+    for (std::size_t i = 0; i < step.size(); ++i) {
+        const Effect& effect = step[i];
         const ServiceContract* c = contract(i);
         if (c == nullptr) {
             return deny(DenialReason::UnknownContract,
@@ -210,8 +261,8 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
     }
 
     // 1. Authority: every effect must be covered by a delegated capability with the contract's rights.
-    for (std::size_t i = 0; i < step.effects.size(); ++i) {
-        const auto& effect = step.effects[i];
+    for (std::size_t i = 0; i < step.size(); ++i) {
+        const auto& effect = step[i];
         if (!held(effect, *contract(i), delegated)) {
             return deny(DenialReason::MissingCapability,
                         DenialDetail{"no capability for object#"}.append(effect.target.v));
@@ -221,8 +272,8 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
     // 6. Budget: the Step's own budget plus every contract's worst-case cost must fit.
     //    Overflowing totals are refused rather than saturated, so a huge Step budget cannot
     //    hide the contracts' costs.
-    std::optional<Budget> needed = step.budget;
-    for (std::size_t i = 0; i < step.effects.size(); ++i) {
+    std::optional<Budget> needed = step.budget();
+    for (std::size_t i = 0; i < step.size(); ++i) {
         needed = needed ? checked_add(*needed, contract(i)->cost_bound) : std::nullopt;
     }
     if (!needed || !available.covers(*needed)) {
@@ -231,8 +282,8 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
 
     // 2-4. Approval: keyed to reversibility, external reach and taint, never to model confidence.
     bool needs_approval = false;
-    for (std::size_t i = 0; i < step.effects.size(); ++i) {
-        const auto& effect = step.effects[i];
+    for (std::size_t i = 0; i < step.size(); ++i) {
+        const auto& effect = step[i];
         const ServiceContract& c = *contract(i);
 
         // 2. The contract's floor; a Proposal may only make an effect look more dangerous.
@@ -282,7 +333,7 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     const auto approver = approval && approval->step == step.id && !approval->goal
                               ? std::optional<PrincipalId>{approval->user}
                               : std::nullopt;
-    auto id = decide(GoalId{}, Checked{step.id, step.effects, step.budget}, {}, proposal.label, proposal.judge,
+    auto id = decide(GoalId{}, Checked{std::span{&step, 1}, step.id, step.budget}, proposal.label, proposal.judge,
                      delegated, available, approver, std::nullopt);
     if (!id) {
         return std::unexpected(id.error());
@@ -295,22 +346,18 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
                                                             const Budget& available,
                                                             std::optional<UserApproval> approval) {
     const Plan& plan = proposal.value;
-    // The whole plan is checked as one Step made of every effect it could perform, so its
-    // capabilities, worst reversibility and total budget are known before anything runs.
-    // TODO(roadmap M1.5c2c2): check a Plan's Steps in place, without this flattened copy.
-    std::vector<Effect> flat;
-    std::vector<StepId> owners;
+    // The whole plan is checked as one Step made of every effect it could perform, read in place
+    // (M1.5c2c2), so its capabilities, worst reversibility and total budget are known before
+    // anything runs, and no effect is copied.
     std::optional<Budget> total = Budget{};
     for (const auto& s : plan.steps) {
-        flat.insert(flat.end(), s.effects.begin(), s.effects.end());
-        owners.insert(owners.end(), s.effects.size(), s.id);
         total = total ? checked_add(*total, s.budget) : std::nullopt;
     }
     // Malformed or overflowing plans are denied, and audited, like any other decision.
     std::optional<Denial> forced;
     Budget budget{};
-    if (!topological_order(plan)) {
-        forced = Denial{DenialReason::MalformedPlan, "plan is not a DAG of distinct steps"};
+    if (!well_formed(plan)) {
+        forced = Denial{DenialReason::MalformedPlan, "plan is not a DAG of at most 64 distinct steps"};
     } else if (!total) {
         forced = Denial{DenialReason::OverBudget, "plan budget overflows"};
     } else {
@@ -318,7 +365,7 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     }
     const auto approver =
         approval && approval->goal == plan.goal ? std::optional<PrincipalId>{approval->user} : std::nullopt;
-    auto id = decide(plan.goal, Checked{StepId{}, flat, budget}, owners, proposal.label, proposal.judge, delegated,
+    auto id = decide(plan.goal, Checked{plan.steps, StepId{}, budget}, proposal.label, proposal.judge, delegated,
                      available, approver, forced);
     if (!id) {
         return std::unexpected(id.error());

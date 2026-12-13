@@ -24,7 +24,7 @@ struct RunResult {
 
 namespace detail {
 inline RunResult ask(std::string text, std::size_t committed) {
-    return RunResult{Outcome::AskedUser, planning::Question{std::move(text), {}}, committed};
+    return RunResult{Outcome::AskedUser, planning::Question{std::move(text), {}, std::nullopt}, committed};
 }
 }  // namespace detail
 
