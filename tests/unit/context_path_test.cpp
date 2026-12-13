@@ -53,7 +53,7 @@ struct Harness {
         c.recorded_at = at;
         c.status = EpistemicStatus::UserAsserted;
         c.label = kTrusted;
-        const Effect e{Operation::Create,         kScope,   KnowledgeService::payload_for(c.id),
+        const Effect e{Operation::Create,         kScope,   ContentRef::of(KnowledgeService::payload_for(c.id)),
                        Reversibility::Reversible, kTrusted, "knowledge.assert"};
         auto auth = gov.authorize(
             Proposal<StepSpec>{StepSpec{StepId{1}, "assert", {e}, Budget{1, 0, 0}}, {}, {}, kTrusted, {}, JudgeId{1}},

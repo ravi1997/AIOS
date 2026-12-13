@@ -44,6 +44,15 @@ struct KnowledgeError {
     std::optional<ClaimId> conflict = std::nullopt;
 };
 
+/// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
+struct WhyStep {
+    ClaimId id;
+    /// The Claim, when it is in Knowledge and the caller can read its scope. Otherwise (a Memory
+    /// record, a Judgment's output, or a scope the caller cannot read) only the id is shown.
+    std::optional<Claim> claim;
+    std::vector<ClaimId> cites;  ///< Its evidence, in its own order; empty for a leaf.
+};
+
 /// A Claim object that names another object, for path queries: "@<decimal id>".
 /// TODO(roadmap M3.6): becomes a typed value once Claim objects have a value type system.
 [[nodiscard]] std::string object_ref(ObjectId id);
@@ -160,6 +169,11 @@ public:
     /// can read. Retracting `id` is refused until these are retracted (M2.32).
     [[nodiscard]] std::expected<std::vector<ClaimId>, KnowledgeError> dependents(const core::CapSet& caps,
                                                                                  ClaimId id) const;
+
+    /// knowledge.why: the evidence chain of `id` back to its sources, breadth first from `id`,
+    /// each Claim once. Needs Read on `id`'s scope; links in other scopes show content only where
+    /// the caller can read them (M2.36).
+    [[nodiscard]] std::expected<std::vector<WhyStep>, KnowledgeError> why(const core::CapSet& caps, ClaimId id) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.

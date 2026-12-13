@@ -52,7 +52,7 @@ private:
 /// TODO(roadmap M1.7): grants must be signed by a user principal.
 struct StandingGrant {
     ContractId contract;
-    std::vector<std::string> payloads;  ///< Exact argument values covered; empty covers none.
+    std::vector<ContentRef> payloads;  ///< Exact arguments covered, by reference; empty covers none.
 
     [[nodiscard]] bool covers(const Effect& e) const {
         return e.contract == contract && std::ranges::find(payloads, e.payload) != payloads.end();

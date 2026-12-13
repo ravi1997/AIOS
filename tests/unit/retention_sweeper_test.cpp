@@ -56,7 +56,7 @@ struct Harness {
         c.recorded_at = at;
         c.status = EpistemicStatus::UserAsserted;
         StepSpec spec{StepId{1}, "memory.record", {}, Budget{1, 0, 0}};
-        spec.effects.push_back(Effect{Operation::Create, kSpace, MemoryService::payload_for(c.id),
+        spec.effects.push_back(Effect{Operation::Create, kSpace, ContentRef::of(MemoryService::payload_for(c.id)),
                                       Reversibility::Reversible, kTrusted, "memory.record"});
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty);
         REQUIRE(auth.has_value());

@@ -24,7 +24,8 @@ struct Rig {
     core::CapTable table;
     core::AuditLog log;
     core::Governor gov{core::Policy{}, contracts, table, log};
-    GovernedTunable<float> knob{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    core::ContentStore content;
+    GovernedTunable<float> knob{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob, content};
 
     core::CapSet caps(core::ObjectId target = kKnob, core::Rights r = core::Rights::Write) {
         core::CapSet set;
@@ -57,7 +58,7 @@ TEST_CASE("a change is a one-effect tunable.set Step on the tunable's object") {
     CHECK(e.op == core::Operation::Write);
     CHECK(e.target == kKnob);
     CHECK(e.contract == core::ContractId{"tunable.set"});
-    CHECK(e.payload == "0.5");
+    CHECK(rig.content.get(e.payload) == "0.5");
     CHECK(p->value.id == core::StepId{7});
     CHECK(p->judge == core::JudgeId{3});
     CHECK(rig.knob.tunable().value() == 1.0F);  // proposing changes nothing
@@ -66,7 +67,8 @@ TEST_CASE("a change is a one-effect tunable.set Step on the tunable's object") {
 TEST_CASE("a tunable whose name cannot name a Step is refused before it reaches the Governor") {
     // "tunable.set:" + name must fit a core::StepName; it is refused, never truncated.
     const std::string name(core::StepName::kMaxSize, 'n');
-    const GovernedTunable<float> knob{nn::Tunable<float>{name, 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    core::ContentStore content;
+    const GovernedTunable<float> knob{nn::Tunable<float>{name, 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob, content};
     const auto p = knob.propose(0.5F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
     REQUIRE_FALSE(p.has_value());
     CHECK(p.error() == TunableError::NameTooLong);
@@ -128,8 +130,8 @@ TEST_CASE("an authorised Step for another object or contract cannot set the tuna
     Rig rig;
     core::StepSpec spec{core::StepId{9},
                         "write",
-                        {core::Effect{core::Operation::Write, kOther, "0.5", core::Reversibility::Reversible,
-                                      core::kTrusted, "tunable.set"}},
+                        {core::Effect{core::Operation::Write, kOther, core::ContentRef::of("0.5"),
+                                      core::Reversibility::Reversible, core::kTrusted, "tunable.set"}},
                         core::Budget{10, 0, 0}};
     auto auth = rig.gov.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{1}},
                                   rig.caps(kOther), kPlenty);
@@ -167,7 +169,7 @@ TEST_CASE("reverting is also a governed change back to the previous value") {
 
     auto r = rig.knob.propose_revert(core::StepId{8}, core::JudgeId{3}, core::Budget{10, 0, 0});
     REQUIRE(r.has_value());
-    CHECK(r->value.effects.front().payload == "1");
+    CHECK(rig.content.get(r->value.effects.front().payload) == "1");
     auto rauth = rig.gov.authorize(*r, rig.caps(), kPlenty);
     REQUIRE(rauth.has_value());
     auto claim = rig.knob.commit(rig.gov, *rauth, meta(2));
@@ -212,7 +214,8 @@ TEST_CASE("an exhausted audit log stops a pending commit even though the capabil
     core::CapTable table;
     core::AuditLog log{sink};
     core::Governor gov{core::Policy{}, contracts, table, log};
-    GovernedTunable<float> knob{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    core::ContentStore content;
+    GovernedTunable<float> knob{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob, content};
     core::CapSet caps;
     const auto cap = table.mint_root(kUser, kKnob, core::Rights::Write);
     REQUIRE(cap.has_value());
@@ -234,7 +237,7 @@ TEST_CASE("an exhausted audit log stops a pending commit even though the capabil
 
 TEST_CASE("a second wrapper bound to the same object cannot replay a committed authorisation") {
     Rig rig;
-    GovernedTunable<float> twin{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    GovernedTunable<float> twin{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob, rig.content};
     auto p = rig.knob.propose(0.25F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
     REQUIRE(p.has_value());
     auto auth = rig.gov.authorize(*p, rig.caps(), kPlenty);
@@ -247,7 +250,7 @@ TEST_CASE("a second wrapper bound to the same object cannot replay a committed a
 TEST_CASE("a second Governor on the same log cannot replay a committed authorisation") {
     Rig rig;
     core::Governor other{core::Policy{}, rig.contracts, rig.table, rig.log};
-    GovernedTunable<float> twin{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob};
+    GovernedTunable<float> twin{nn::Tunable<float>{"temperature", 0.0F, 2.0F, 1.0F, "accuracy"}, kKnob, rig.content};
     auto p = rig.knob.propose(0.25F, core::StepId{7}, core::JudgeId{3}, core::Budget{10, 0, 0});
     REQUIRE(p.has_value());
     auto auth = rig.gov.authorize(*p, rig.caps(), kPlenty);

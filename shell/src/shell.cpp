@@ -90,11 +90,14 @@ Shell::Shell() {
     if (auto cap = table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create)) {
         caps_.add(*cap);
     }
-    rules_.add({"read", {{core::Operation::Read, "object.read", ""}}});
+    // Reads and deletes carry no content; writes and sends reference content put here first.
+    auto& content = store_.content();
+    rules_.add({"read", {{core::Operation::Read, "object.read", {}}}});
     rules_.add({"archive",
-                {{core::Operation::Read, "object.read", ""}, {core::Operation::Write, "object.write", "[archived]"}}});
-    rules_.add({"delete", {{core::Operation::Delete, "object.delete", ""}}});
-    rules_.add({"mail", {{core::Operation::Send, "mail.send", "report"}}});
+                {{core::Operation::Read, "object.read", {}},
+                 {core::Operation::Write, "object.write", content.put("[archived]")}}});
+    rules_.add({"delete", {{core::Operation::Delete, "object.delete", {}}}});
+    rules_.add({"mail", {{core::Operation::Send, "mail.send", content.put("report")}}});
 }
 
 std::string Shell::handle(std::string_view line) {
@@ -250,12 +253,12 @@ std::string Shell::approve() {
 }
 
 bool Shell::remember(const core::Claim& intent) {
-    const core::StepSpec spec{
-        core::StepId{intent.id.v},
-        "remember the intent",
-        {core::Effect{core::Operation::Create, kMemorySpace, services::MemoryService::payload_for(intent.id),
-                      core::Reversibility::Reversible, intent.label, "memory.record"}},
-        core::Budget{1, 0, 0}};
+    const core::StepSpec spec{core::StepId{intent.id.v},
+                              "remember the intent",
+                              {core::Effect{core::Operation::Create, kMemorySpace,
+                                            core::ContentRef::of(services::MemoryService::payload_for(intent.id)),
+                                            core::Reversibility::Reversible, intent.label, "memory.record"}},
+                              core::Budget{1, 0, 0}};
     // Typed by the user at this console: the user's own approval, for this record only.
     auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {intent.id}, intent.label, {}, {}}, caps_,
                                     kBudget, core::UserApproval{spec.id, kUser});
@@ -349,7 +352,8 @@ std::string Shell::outbox() const {
     }
     std::string out;
     for (const auto& e : outbox_.sent) {
-        out += "  " + e.contract + " object#" + std::to_string(e.target.v) + " \"" + e.payload + "\"\n";
+        out += "  " + e.contract + " object#" + std::to_string(e.target.v) + " \"" +
+               std::string(store_.content().get(e.payload).value_or("<content missing>")) + "\"\n";
     }
     return out;
 }
