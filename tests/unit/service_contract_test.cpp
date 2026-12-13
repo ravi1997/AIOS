@@ -76,8 +76,9 @@ TEST_CASE("governor denies effects whose contract is unknown") {
     AuditLog log;
     const auto reg = ContractRegistry::builtin();
     Governor gov{Policy{}, reg, test_table(), log};
-    auto r = gov.authorize(propose(Effect{Operation::Write, kDoc, "x", Reversibility::Reversible, kTrusted, "nope"}),
-                           caps(Rights::Write), kPlenty);
+    auto r = gov.authorize(
+        propose(Effect{Operation::Write, kDoc, ContentRef::of("x"), Reversibility::Reversible, kTrusted, "nope"}),
+        caps(Rights::Write), kPlenty);
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().reason == DenialReason::UnknownContract);
 }
@@ -95,7 +96,7 @@ TEST_CASE("governor takes required rights from the contract") {
                             Budget{},
                             std::nullopt});
     Governor gov{Policy{}, reg, test_table(), log};
-    const Effect e{Operation::Write, kDoc, "x", Reversibility::Reversible, kTrusted, "object.replace"};
+    const Effect e{Operation::Write, kDoc, ContentRef::of("x"), Reversibility::Reversible, kTrusted, "object.replace"};
     CHECK_FALSE(gov.authorize(propose(e), caps(Rights::Write), kPlenty).has_value());
     CHECK(gov.authorize(propose(e), caps(Rights::Write | Rights::Delete), kPlenty).has_value());
 }
@@ -104,8 +105,9 @@ TEST_CASE("the contract floor overrides an understated reversibility class") {
     AuditLog log;
     const auto reg = ContractRegistry::builtin();
     Governor gov{Policy{}, reg, test_table(), log};
-    auto r = gov.authorize(propose(Effect{Operation::Send, kDoc, "x", Reversibility::Pure, kTrusted, "mail.send"}),
-                           caps(Rights::Send), kPlenty);
+    auto r = gov.authorize(
+        propose(Effect{Operation::Send, kDoc, ContentRef::of("x"), Reversibility::Pure, kTrusted, "mail.send"}),
+        caps(Rights::Send), kPlenty);
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().reason == DenialReason::NeedsApproval);
 }
@@ -115,9 +117,9 @@ TEST_CASE("a primitive that does not match its contract is denied") {
     const auto reg = ContractRegistry::builtin();
     Governor gov{Policy{}, reg, test_table(), log};
     // Claims to be a local write but actually exports.
-    auto r = gov.authorize(
-        propose(Effect{Operation::Export, kDoc, "x", Reversibility::Reversible, kTrusted, "object.write"}),
-        caps(Rights::Write | Rights::Export), kPlenty);
+    auto r = gov.authorize(propose(Effect{Operation::Export, kDoc, ContentRef::of("x"), Reversibility::Reversible,
+                                          kTrusted, "object.write"}),
+                           caps(Rights::Write | Rights::Export), kPlenty);
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().reason == DenialReason::ContractMismatch);
 }
@@ -134,9 +136,9 @@ TEST_CASE("privileged contracts are never authorized for a proposal") {
                             Budget{},
                             std::nullopt});
     Governor gov{Policy{}, reg, test_table(), log};
-    auto r =
-        gov.authorize(propose(Effect{Operation::Write, kDoc, "x", Reversibility::Reversible, kTrusted, "policy.set"}),
-                      caps(Rights::Write), kPlenty, UserApproval{StepId{1}, kUser});
+    auto r = gov.authorize(
+        propose(Effect{Operation::Write, kDoc, ContentRef::of("x"), Reversibility::Reversible, kTrusted, "policy.set"}),
+        caps(Rights::Write), kPlenty, UserApproval{StepId{1}, kUser});
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().reason == DenialReason::Privileged);
 }

@@ -5,6 +5,7 @@
 #include <utility>
 #include <vector>
 
+#include "aios/core/content.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/proposal.hpp"
@@ -12,10 +13,10 @@
 
 /// Governed tunables (roadmap M5.8b). A GovernedTunable gives a Tunable an ObjectId and lets its
 /// value change only through the ordinary Step path: a change is a Proposal<StepSpec> with one
-/// Operation::Write effect on that object, contract "tunable.set", payload = the new value. The
-/// Governor authorises it against a CapTable capability (and audits the decision, denials too);
-/// commit() rechecks the capability just before the write and records the change Claim after it.
-/// No new Governor decision kind is needed (agreed with the core track, 2026-12-12).
+/// Operation::Write effect on that object, contract "tunable.set", payload = a reference to the new
+/// value (M1.5c2b2). The Governor authorises it against a CapTable capability (and audits the
+/// decision, denials too); commit() rechecks the capability just before the write and records the
+/// change Claim after it. No new Governor decision kind is needed (agreed with the core track, 2026-12-12).
 namespace aios::nn {
 
 inline constexpr const char* kTunableSetContract = "tunable.set";
@@ -23,7 +24,9 @@ inline constexpr const char* kTunableSetContract = "tunable.set";
 template <class T>
 class GovernedTunable {
 public:
-    GovernedTunable(Tunable<T> tunable, core::ObjectId object) : tunable_(std::move(tunable)), object_(object) {}
+    /// Proposed values are put into `content` (M1.5c2b2), and commit() reads them back from it.
+    GovernedTunable(Tunable<T> tunable, core::ObjectId object, core::ContentStore& content)
+        : tunable_(std::move(tunable)), object_(object), content_(&content) {}
     // One wrapper per tunable: a copy would fork its value and history. Replays are refused by
     // the Governor (consume), whichever wrapper presents the authorisation.
     GovernedTunable(const GovernedTunable&) = delete;
@@ -51,8 +54,8 @@ public:
         core::StepSpec spec{
             step,
             *name,
-            {core::Effect{core::Operation::Write, object_, Tunable<T>::format(v), core::Reversibility::Reversible,
-                          core::kTrusted, core::ContractId{kTunableSetContract}}},
+            {core::Effect{core::Operation::Write, object_, content_->put(Tunable<T>::format(v)),
+                          core::Reversibility::Reversible, core::kTrusted, core::ContractId{kTunableSetContract}}},
             cost};
         return core::Proposal<core::StepSpec>{std::move(spec), std::nullopt, {}, core::kTrusted, cost, judge};
     }
@@ -82,7 +85,11 @@ public:
             e.contract != core::ContractId{kTunableSetContract}) {
             return std::unexpected(TunableError::WrongEffect);
         }
-        const auto v = Tunable<T>::parse(e.payload);
+        const auto text = content_->get(e.payload);
+        if (!text) {
+            return std::unexpected(TunableError::Malformed);  // no such value was ever proposed here
+        }
+        const auto v = Tunable<T>::parse(*text);
         if (!v) {
             return std::unexpected(TunableError::Malformed);
         }
@@ -109,6 +116,7 @@ public:
 private:
     Tunable<T> tunable_;
     core::ObjectId object_;
+    core::ContentStore* content_;
 };
 
 }  // namespace aios::nn
