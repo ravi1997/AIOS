@@ -85,6 +85,8 @@ private:
     bool remember(const core::Claim& intent);
     /// The view a Judge sees for one intent: assembled by the Context service from Memory.
     std::optional<core::ContextView> view_of(core::ClaimId intent, core::GoalId goal);
+    /// The user's destination Claim for an intent in intents_ (record_destination), or nullptr.
+    const core::Claim* destination_of(core::ClaimId intent) const;
 
     struct Pending {
         core::Goal goal;
