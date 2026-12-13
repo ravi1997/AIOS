@@ -8,6 +8,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "aios/core/audit.hpp"
@@ -18,6 +19,7 @@
 #include "aios/core/service_contract.hpp"
 #include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
+#include "aios/services/vector_index.hpp"
 
 namespace aios::services {
 
@@ -120,6 +122,17 @@ public:
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now,
                                                                         std::span<const ClaimId> only = {}) const;
+
+    /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
+    /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
+    /// `now`. Most similar first, ties by id. Embeddings are computed per call and never kept, so
+    /// nothing of a forgotten record lingers in an index.
+    /// TODO(roadmap M10.4): a per-space index, purged on erase, once this is too slow.
+    [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall_by_meaning(const core::CapSet& caps,
+                                                                                   ObjectId space,
+                                                                                   const Embedder& embedder,
+                                                                                   std::string_view text, std::size_t k,
+                                                                                   Instant now) const;
 
     /// One record of the space's own owner (never one merely shared to it): the read-own right.
     [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
