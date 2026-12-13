@@ -469,6 +469,19 @@ std::expected<std::vector<ClaimId>, KnowledgeError> KnowledgeService::dependents
     return out;
 }
 
+std::optional<ScopedClaim> KnowledgeService::believed(const core::CapSet& caps, ClaimId id) const {
+    const auto scope = scope_of_.find(id);
+    if (scope == scope_of_.end() || !grants_live(*caps_, caps, scope->second, Rights::Read)) {
+        return std::nullopt;
+    }
+    const Claim* c = log_.find(id);
+    const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+    if (empty_interval || log_.superseded_by(id, kEndOfTime)) {
+        return std::nullopt;
+    }
+    return ScopedClaim{*c, scope->second};
+}
+
 std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const core::CapSet& caps, ClaimId id) const {
     const auto scope = scope_of_.find(id);
     if (scope == scope_of_.end()) {
