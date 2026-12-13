@@ -161,18 +161,37 @@ public:
         return Outcome::Blocked;
     }
 
-    /// Sets `bits` on endpoint `ep` without blocking: wakes the first waiting receiver with them, or
-    /// keeps them for the next receive. Safe to call from an interrupt handler on this CPU.
+    /// Waits for notifications only: takes the pending bits at once, or blocks until notify. Unlike
+    /// recv it never takes a message from a sender, so a server that owes a reply may use it (for
+    /// example to wait for its device's interrupt while a client waits for the result).
+    std::expected<Outcome, IpcError> wait(ThreadId t, EndpointId ep) noexcept {
+        if (const IpcError e = check(t, ep); e != IpcError::None) {
+            return std::unexpected(e);
+        }
+        threads_[t].result = IpcError::None;
+        if (Endpoint& e = endpoints_[ep]; e.pending != 0) {
+            threads_[t].inbox = notification(e.pending);
+            e.pending = 0;
+            return Outcome::Continue;
+        }
+        block(t, ThreadState::RecvBlocked);
+        endpoints_[ep].waiters.push(t);
+        return Outcome::Blocked;
+    }
+
+    /// Sets `bits` on endpoint `ep` without blocking: wakes the first thread in wait, else the first
+    /// waiting receiver, with them, or keeps them for the next one. Safe to call from an interrupt
+    /// handler on this CPU.
     void notify(EndpointId ep, std::uint64_t bits) noexcept {
         if (ep >= MaxEndpoints || bits == 0) {
             return;
         }
         Endpoint& e = endpoints_[ep];
         e.pending |= bits;
-        if (e.receivers.empty()) {
+        if (e.waiters.empty() && e.receivers.empty()) {
             return;
         }
-        const ThreadId r = e.receivers.pop();
+        const ThreadId r = e.waiters.empty() ? e.receivers.pop() : e.waiters.pop();
         threads_[r].inbox = notification(e.pending);
         e.pending = 0;
         make_ready(r);
@@ -208,6 +227,7 @@ public:
         for (auto& ep : endpoints_) {
             ep.senders.remove(t);
             ep.receivers.remove(t);
+            ep.waiters.remove(t);
         }
         Thread& self = threads_[t];
         if (self.reply_to != kNoThread) {
@@ -229,9 +249,9 @@ public:
     [[nodiscard]] ThreadState state(ThreadId t) const noexcept {
         return t < MaxThreads ? threads_[t].state : ThreadState::Inactive;
     }
-    /// True while a thread waits to receive on `ep` (false for an unknown endpoint).
+    /// True while a thread waits on `ep` in recv or wait (false for an unknown endpoint).
     [[nodiscard]] bool has_receivers(EndpointId ep) const noexcept {
-        return ep < MaxEndpoints && !endpoints_[ep].receivers.empty();
+        return ep < MaxEndpoints && (!endpoints_[ep].receivers.empty() || !endpoints_[ep].waiters.empty());
     }
     [[nodiscard]] const Message& inbox(ThreadId t) const noexcept { return threads_[t].inbox; }
     [[nodiscard]] IpcError result(ThreadId t) const noexcept { return threads_[t].result; }
@@ -250,7 +270,8 @@ private:
     struct Endpoint {
         FifoQueue<MaxThreads> senders;
         FifoQueue<MaxThreads> receivers;
-        std::uint64_t pending = 0;  // notification bits nobody has received yet
+        FifoQueue<MaxThreads> waiters;  // in wait: notifications only
+        std::uint64_t pending = 0;      // notification bits nobody has received yet
     };
 
     static Message notification(std::uint64_t bits) noexcept {
