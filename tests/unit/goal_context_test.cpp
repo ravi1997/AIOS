@@ -17,10 +17,11 @@ constexpr core::ObjectId kSpace{100};
 constexpr core::ObjectId kTarget{1};
 constexpr core::Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
-planning::RuleTable rules() {
+planning::RuleTable rules(sim::ObjectStore& store) {
     planning::RuleTable t;
     t.add({"archive",
-           {{core::Operation::Read, "object.read", ""}, {core::Operation::Write, "object.write", "[archived]"}}});
+           {{core::Operation::Read, "object.read", {}},
+            {core::Operation::Write, "object.write", store.content().put("[archived]")}}});
     return t;
 }
 
@@ -41,7 +42,7 @@ struct Harness {
     sim::ObjectStore store;
     sim::Outbox outbox;
     sim::Executor executor{store, outbox, gov};
-    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules()};
+    planning::RulePlanner planner{core::JudgeId{1}, core::GoalId{1}, rules(store)};
     planning::AskUserJudge ask{core::JudgeId{2}};
     core::CapSet space_caps;
 
@@ -56,9 +57,12 @@ struct Harness {
         c.object = "archive";
         c.status = core::EpistemicStatus::UserAsserted;
         c.owner = kUser;
-        const core::Effect e{
-            core::Operation::Create,         kSpace,         services::MemoryService::payload_for(c.id),
-            core::Reversibility::Reversible, core::kTrusted, "memory.record"};
+        const core::Effect e{core::Operation::Create,
+                             kSpace,
+                             core::ContentRef::of(services::MemoryService::payload_for(c.id)),
+                             core::Reversibility::Reversible,
+                             core::kTrusted,
+                             "memory.record"};
         auto auth = gov.authorize(
             core::Proposal<core::StepSpec>{core::StepSpec{core::StepId{90}, "record", {e}, core::Budget{1, 0, 0}},
                                            {},
