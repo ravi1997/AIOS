@@ -1,8 +1,10 @@
-// Links the freestanding NN inference with -nostdlib -static and no C or C++ runtime (roadmap M5.24a):
+// Links the freestanding NN inference with -nostdlib -static and no C or C++ runtime (roadmap M5.24a/b):
 // any hosted dependency (malloc, memset, libstdc++, unwinder) fails the build. When run on x86-64
-// Linux it exits with 10 + the predicted class (10 here), which the test checks.
+// Linux it exits with 10 + the small MLP's class (10 here), or 20 + the intent kind when the baked
+// intent classifier does not say Cancel (4) for a Cancel sentence; the test checks for 10.
 #include <cstddef>
 
+#include "aios/nn/freestanding/intent.hpp"
 #include "aios/nn/freestanding/mlp.hpp"
 
 // Plain arrays on purpose: no <array> or other library code in a no-runtime image.
@@ -16,6 +18,7 @@ constexpr float kB0[3] = {0.0F, 0.1F, -0.1F};
 constexpr float kW1[3 * 2] = {-1.0F, 1.0F, 0.5F, 0.5F, -0.25F, 0.75F};
 constexpr float kB1[2] = {0.0F, 0.0F};
 constexpr float kX[4] = {1.0F, 2.0F, -1.0F, 0.5F};
+constexpr char kCancel[] = "cancel the running job";
 
 }  // namespace
 
@@ -29,6 +32,10 @@ _start() {  // NOLINT(bugprone-reserved-identifier,readability-identifier-naming
     long code = 255;
     if (aios::nn::fs::mlp_forward(layers, 2, aios::nn::fs::Act::Tanh, kX, scratch, 6, logits)) {
         code = 10 + static_cast<long>(aios::nn::fs::argmax(logits, 2));
+    }
+    const std::size_t intent = aios::nn::fs::classify_intent(kCancel, sizeof kCancel - 1);
+    if (intent != 4) {
+        code = 20 + static_cast<long>(intent);
     }
     asm volatile("syscall" : : "a"(60L), "D"(code) : "rcx", "r11", "memory");  // exit(code)
     __builtin_unreachable();
