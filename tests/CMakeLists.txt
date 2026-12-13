@@ -40,6 +40,7 @@ aios_add_test(unit_tests
   unit/step_name_test.cpp
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
+  unit/sha512_test.cpp
   unit/cap_table_test.cpp
   unit/effect_content_test.cpp
   unit/effect_set_test.cpp
