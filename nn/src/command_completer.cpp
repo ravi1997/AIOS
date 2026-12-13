@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -140,6 +141,30 @@ std::expected<core::Proposal<std::string>, core::JudgeError> CommandCompleter::j
     }
     return std::unexpected(
         core::JudgeError{.code = core::JudgeErrorCode::NoAnswer, .detail = "no command prefix claim"});
+}
+
+std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(ModelRegistry<std::string>& registry,
+                                                                            std::string name, std::uint32_t version,
+                                                                            std::span<const std::uint8_t> file) {
+    auto model = load_model(file);
+    if (!model) {
+        return std::unexpected(ModelFileRegistration::Malformed);
+    }
+    const TransformerConfig& c = model->config();
+    if (c.vocab != kCommandAlphabet.size() || c.max_seq < 3 || c.max_seq > CommandCompleter::kMaxContext) {
+        return std::unexpected(ModelFileRegistration::NotACompleter);
+    }
+    // std::function needs a copyable callable; the completer is shared, never copied per call.
+    auto completer = std::make_shared<const CommandCompleter>(std::move(*model));
+    const core::JudgeId id{model_file_hash(file)};
+    auto added = registry.add(
+        std::move(name), version, id,
+        [completer](const core::ContextView& view, core::Budget budget) { return completer->judge(view, budget); });
+    if (!added) {
+        return std::unexpected(added.error() == RegistryError::DuplicateId ? ModelFileRegistration::DuplicateId
+                                                                           : ModelFileRegistration::DuplicateVersion);
+    }
+    return id;
 }
 
 }  // namespace aios::nn
