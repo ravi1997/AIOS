@@ -5,6 +5,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/slot_tagger.hpp"
 
@@ -87,6 +88,17 @@ constexpr std::array kSlotHeldOut{
     SlotCase{"copy ./a.cfg to /etc/app", "nond"},
 };
 
+// Whole shell lines never in command_completer.cpp's corpus (other object ids, goals and requests).
+// Each is already complete, so the right completion ends the line at once: the completer must have
+// learned where a command ends, not just replay the corpus lines it saw.
+constexpr std::array<std::string_view, 21> kCompleterHeldOut{
+    "do read 5",          "do archive 7",        "do mail 9",         "do delete 6",       "do read 12",
+    "do read 3",          "do archive 4",        "do mail 1",         "do delete 8",       "do archive 10",
+    "say find the notes", "say find the photos", "say cancel goal 7", "say cancel goal 2", "say organize photos",
+    "say find a receipt", "say move the notes",  "do read 7",         "do mail 3",         "do delete 2",
+    "say find the memo",
+};
+
 std::size_t argmax_kind(const IntentClassifier& c, std::string_view text) {
     return static_cast<std::size_t>(c.classify(text).kind);
 }
@@ -97,6 +109,7 @@ std::vector<EvalScore> evaluate_default_models() {
     // Pinned from the deterministic scores (M5.39): raise these when a training change improves them.
     constexpr std::size_t kIntentFloor = 32;
     constexpr std::size_t kSlotFloor = 62;
+    constexpr std::size_t kCompleterFloor = 12;  // M5.40: unseen ids like 5, 7, 9 still run on
 
     const IntentClassifier classifier = IntentClassifier::train_default();
     EvalScore intent{.model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentFloor};
@@ -118,7 +131,17 @@ std::vector<EvalScore> evaluate_default_models() {
         }
         slots.total += tags.size();
     }
-    return {intent, slots};
+    const CommandCompleter completer = CommandCompleter::train_default();
+    EvalScore lines{
+        .model = "command_completer", .correct = 0, .total = kCompleterHeldOut.size(), .floor = kCompleterFloor};
+    for (const std::string_view line : kCompleterHeldOut) {
+        const auto done = completer.complete(line);
+        if (!done) {
+            throw std::logic_error(std::format("eval: the completer cannot read '{}'", line));
+        }
+        lines.correct += done->text.empty() ? 1U : 0U;
+    }
+    return {intent, slots, lines};
 }
 
 std::string to_json(const std::vector<EvalScore>& scores) {

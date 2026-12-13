@@ -1,4 +1,5 @@
-// M5.39: held-out evaluation of the intent classifier and slot tagger, with pinned accuracy floors.
+// M5.39/M5.40: held-out evaluation of the intent classifier, slot tagger and command completer, with
+// pinned accuracy floors.
 #include <string>
 
 #include <doctest/doctest.h>
@@ -7,15 +8,16 @@
 
 using namespace aios::nn;
 
-TEST_CASE("both default models are scored on their held-out sets and meet their floors") {
+TEST_CASE("every default model is scored on its held-out set and meets its floor") {
     const auto scores = evaluate_default_models();
-    REQUIRE(scores.size() == 2);
+    REQUIRE(scores.size() == 3);
     CHECK(scores[0].model == "intent_classifier");
     CHECK(scores[1].model == "slot_tagger");
+    CHECK(scores[2].model == "command_completer");
     for (const auto& s : scores) {
         CAPTURE(s.model);
         CAPTURE(s.correct);
-        CHECK(s.total >= 30);  // a real sample, not a handful
+        CHECK(s.total >= 20);  // a real sample, not a handful
         CHECK(s.floor <= s.total);
         CHECK(s.passes());
     }

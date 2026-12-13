@@ -11,6 +11,16 @@ namespace {
 
 constexpr core::Budget kRetractBudget{1'000'000, 1'000'000, 1'000'000};
 
+/// The knowledge.retract effect for `target`: Compensable, so the Governor requires the user.
+core::Effect retract_effect(core::ObjectId scope, core::ClaimId target) {
+    return core::Effect{core::Operation::Write,
+                        scope,
+                        core::ContentRef::of(services::KnowledgeService::payload_for(target)),
+                        core::Reversibility::Compensable,
+                        core::kTrusted,
+                        "knowledge.retract"};
+}
+
 }  // namespace
 
 void ForgetPropagation::arm() {
@@ -29,6 +39,7 @@ void ForgetPropagation::sweep() {
             propose_leaves_first(source, p.claim.id);
         }
     }
+    refresh_cascades();
     arm();
 }
 
@@ -73,12 +84,7 @@ std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::appro
     if (it == pending_.end()) {
         return std::unexpected(RetractionError::NotPending);
     }
-    const core::Effect effect{core::Operation::Write,
-                              it->scope,
-                              core::ContentRef::of(services::KnowledgeService::payload_for(target)),
-                              core::Reversibility::Compensable,
-                              core::kTrusted,
-                              "knowledge.retract"};
+    const core::Effect effect = retract_effect(it->scope, target);
     const core::StepSpec spec{it->step, core::StepName{"knowledge.retract"}, {effect}, core::Budget{1, 0, 0}};
     const auto auth = governor_->authorize(core::Proposal<core::StepSpec>{spec, {}, {target}, core::kTrusted, {}, {}},
                                            config_.caps, kRetractBudget, approval);
@@ -91,7 +97,68 @@ std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::appro
     next_retraction_ = core::ClaimId{next_retraction_.v + 1};
     ++retracted_;
     pending_.erase(it);
+    refresh_cascades();
     return {};
+}
+
+std::optional<core::StepId> ForgetPropagation::cascade_step(core::ClaimId source) const {
+    const auto it = cascades_.find(source);
+    if (it == cascades_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
+std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::approve_all(core::ClaimId source,
+                                                                                       core::UserApproval approval) {
+    const auto cascade = cascades_.find(source);
+    if (cascade == cascades_.end()) {
+        return std::unexpected(RetractionError::NotPending);
+    }
+    const core::StepId step = cascade->second;
+    std::vector<Pending> batch;
+    core::EffectSet effects;
+    std::vector<core::ClaimId> targets;
+    for (const Pending& p : pending_) {
+        if (p.source == source && effects.try_push_back(retract_effect(p.scope, p.target))) {
+            batch.push_back(p);
+            targets.push_back(p.target);
+        }
+    }
+    const core::StepSpec spec{step, core::StepName{"knowledge.retract"}, effects, core::Budget{1, 0, 0}};
+    const auto auth =
+        governor_->authorize(core::Proposal<core::StepSpec>{spec, {}, std::move(targets), core::kTrusted, {}, {}},
+                             config_.caps, kRetractBudget, approval);
+    if (!auth) {
+        return std::unexpected(RetractionError::Denied);
+    }
+    cascades_.erase(cascade);  // this approval is used; what is left gets a new Step
+    bool refused = false;
+    for (const Pending& p : batch) {
+        if (!knowledge_->retract(*auth, p.target, next_retraction_, queue_->now())) {
+            refused = true;
+            break;
+        }
+        next_retraction_ = core::ClaimId{next_retraction_.v + 1};
+        ++retracted_;
+        std::erase_if(pending_, [&](const Pending& q) { return q.target == p.target; });
+    }
+    refresh_cascades();
+    if (refused) {
+        return std::unexpected(RetractionError::Refused);
+    }
+    return {};
+}
+
+void ForgetPropagation::refresh_cascades() {
+    std::erase_if(cascades_, [&](const auto& entry) {
+        return std::ranges::none_of(pending_, [&](const Pending& p) { return p.source == entry.first; });
+    });
+    for (const Pending& p : pending_) {
+        if (!cascades_.contains(p.source)) {
+            cascades_.emplace(p.source, core::StepId{next_step_++});
+        }
+    }
 }
 
 bool ForgetPropagation::decline(core::ClaimId target) {
@@ -101,6 +168,7 @@ bool ForgetPropagation::decline(core::ClaimId target) {
     }
     declined_.insert(target);
     pending_.erase(it);
+    refresh_cascades();
     return true;
 }
 
