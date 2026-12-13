@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 
 // Raw-pointer entry points of the AVX2 kernels; see avx2_kernels.cpp for why the interface is this thin.
 namespace aios::nn::avx2::kernels {
@@ -16,5 +17,8 @@ void scale_gain(const float* in, float inv, const float* gain, float* out, std::
 
 /// out[i] = math::exp(x[i]) for i < n (math.hpp's sequence, eight lanes at a time). out may equal x.
 void exp(const float* x, float* out, std::size_t n) noexcept;
+
+/// out[b * 32 + j] = scales[b] * float(q[b * 32 + j]) for each of `blocks` Q8_0 blocks of 32.
+void dequantize_q8(const std::int8_t* q, const float* scales, std::size_t blocks, float* out) noexcept;
 
 }  // namespace aios::nn::avx2::kernels
