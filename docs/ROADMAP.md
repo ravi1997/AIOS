@@ -132,7 +132,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.47 Promoted-from index: `knowledge.promoted_from(memory_id)` lists the Knowledge Claims promoted from a Memory record, readable under the caller's capabilities
 - [x] M2.48 Forgetting reaches Knowledge: when a Memory record is forgotten, a sim sweep proposes retracting the Claims promoted from it (M2.47); the user approves each retraction
 - [x] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
-- [ ] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
+- [x] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
+- [ ] M2.51 Per-space record kinds: `memory.declare_kind` is a Governor-authorised Step (Write on the space), so each owner sets the kinds of their own space; the global `declare_kind` goes
+- [ ] M2.52 Context by kind: `ContextQuery::memory_kinds` limits recalled Memory records to the given kinds before ranking
+- [ ] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
+- [ ] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
+- [ ] M2.55 Paged shared recall: a grantee pages through records shared with them (M2.38) with the same cursor as `recall_page`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -249,6 +254,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
   - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
   - [x] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
+  - [x] M6.15d Wait syscall: a server that owes a reply can still wait for notifications (its device interrupt)
 - [ ] M6.16 Symmetric multiprocessing
   - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
@@ -268,10 +274,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
   - [x] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
   - [x] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
-- [x] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
+- [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
   - [x] M7.3a virtio building blocks: split virtqueue (driver side) and virtio PCI capability parsing, hosted-tested
   - [x] M7.3b Device capabilities: map a PCI BAR page and allocate DMA pages into a domain through capabilities
   - [x] M7.3c virtio-blk driver domain reads a sector from a QEMU disk and prints it
+  - [ ] M7.3d The virtio-blk driver serves sector reads to a client domain over IPC
 - [ ] M7.4 Persistent audit log and object store on disk
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)
