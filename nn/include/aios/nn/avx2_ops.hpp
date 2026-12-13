@@ -3,6 +3,7 @@
 #include <expected>
 #include <span>
 
+#include "aios/nn/q8.hpp"
 #include "aios/nn/tensor.hpp"
 
 /// AVX2 backend (roadmap M5.10). Implements the canonical reduction order of reduce.hpp with two 8-wide
@@ -40,6 +41,9 @@ public:
 /// out[i] = math::exp(x[i]), eight at a time, replicating math::exp operation for operation (same bits,
 /// NaN payloads included). Throws std::invalid_argument when the lengths differ.
 void exp(std::span<const float> x, std::span<float> out);
+/// nn::q8_matmul with each weight row dequantised eight lanes at a time and the AVX2 canonical dot; same
+/// bits and the same errors.
+[[nodiscard]] std::expected<Tensor, TensorError> q8_matmul(const Tensor& x, const Q8Matrix& w_t);
 /// ref::softmax_rows with the 8-wide exp and the AVX2 canonical sum; same bits, same rules.
 [[nodiscard]] Tensor softmax_rows(const Tensor& x);
 
