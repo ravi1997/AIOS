@@ -1,8 +1,10 @@
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
 #include <stdexcept>
 #include <vector>
 
@@ -10,6 +12,7 @@
 
 #include "aios/nn/attention.hpp"
 #include "aios/nn/avx2_ops.hpp"
+#include "aios/nn/math.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
 #include "aios/nn/rng.hpp"
@@ -182,4 +185,67 @@ TEST_CASE("AVX2 attention keeps the reference's NaN rules and refuses the same s
                     std::invalid_argument);
     CHECK_THROWS_AS((void)avx2::rms_norm_rows(Tensor(Shape{2, 3}), Tensor(Shape{4}), 1e-5F), std::invalid_argument);
     CHECK_THROWS_AS((void)avx2::rms_norm_rows(Tensor(Shape{6}), Tensor(Shape{6}), 1e-5F), std::invalid_argument);
+}
+
+TEST_CASE("AVX2 exp matches math::exp bit for bit") {
+    // Edge cases: NaN payloads pass through, the overflow and underflow cut-offs, subnormal results,
+    // signed zeros and the scale() branches at k = 128 and k < -126.
+    std::vector<float> x{0.0F,
+                         -0.0F,
+                         1.0F,
+                         -1.0F,
+                         0.5F,
+                         -0.5F,
+                         88.72283172607421875F,
+                         std::nextafter(88.72283172607421875F, 100.0F),
+                         88.5F,
+                         -87.0F,
+                         -88.0F,
+                         -100.0F,
+                         -103.97F,
+                         -104.0F,
+                         std::nextafter(-104.0F, -200.0F),
+                         -1e30F,
+                         1e30F,
+                         std::numeric_limits<float>::infinity(),
+                         -std::numeric_limits<float>::infinity(),
+                         std::numeric_limits<float>::denorm_min(),
+                         std::bit_cast<float>(0x7fc00001U),
+                         std::bit_cast<float>(0xffc12345U),
+                         std::bit_cast<float>(0x7f800001U)};
+    // A sweep over every 9973rd bit pattern: all signs, exponents and NaN encodings.
+    for (std::uint64_t b = 0; b <= 0xffffffffULL; b += 9973) {
+        x.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(b)));
+    }
+    std::vector<float> y(x.size());
+    for (const std::size_t n : {x.size(), 1UZ, 7UZ, 8UZ, 9UZ}) {  // full blocks and padded tails
+        CAPTURE(n);
+        avx2::exp(std::span<const float>(x).first(n), std::span<float>(y).first(n));
+        std::size_t mismatches = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (bits(y[i]) != bits(math::exp(x[i]))) {
+                ++mismatches;
+                CAPTURE(x[i]);
+                CHECK(bits(y[i]) == bits(math::exp(x[i])));
+            }
+        }
+        CHECK(mismatches == 0);
+    }
+    CHECK_THROWS_AS(avx2::exp(std::span<const float>(x).first(3), std::span<float>(y).first(2)), std::invalid_argument);
+}
+
+TEST_CASE("AVX2 softmax matches the reference bit for bit, masked rows included") {
+    for (const std::size_t cols : {1UZ, 5UZ, 8UZ, 13UZ, 64UZ}) {
+        CAPTURE(cols);
+        Tensor x = moderate_tensor(Shape{4, cols}, cols);
+        x.at(1, 0) = -std::numeric_limits<float>::infinity();
+        for (std::size_t c = 0; c < cols; ++c) {
+            x.at(2, c) = -std::numeric_limits<float>::infinity();  // fully masked row stays zeros
+        }
+        x.at(3, cols - 1) = std::numeric_limits<float>::quiet_NaN();
+        CHECK(bit_equal(avx2::softmax_rows(x), ref::softmax_rows(x)));
+        const Tensor wild = random_tensor(Shape{3, cols}, cols + 1);
+        CHECK(bit_equal(avx2::softmax_rows(wild), ref::softmax_rows(wild)));
+    }
+    CHECK_THROWS_AS((void)avx2::softmax_rows(Tensor(Shape{6})), std::invalid_argument);
 }

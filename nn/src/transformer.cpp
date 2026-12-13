@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 #include "aios/nn/attention.hpp"
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/math.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
@@ -51,12 +52,12 @@ Tensor attend_one(std::span<const float> q, const Tensor& k, const Tensor& v, st
     Tensor scores(Shape{1, n});
     Tensor vh(Shape{n, dh});
     for (std::size_t j = 0; j < n; ++j) {
-        scores.at(0, j) = ref::dot(q, k.data().subspan((j * k.shape()[1]) + first, dh)) * scale;
+        scores.at(0, j) = avx2::dot(q, k.data().subspan((j * k.shape()[1]) + first, dh)) * scale;
         for (std::size_t c = 0; c < dh; ++c) {
             vh.at(j, c) = v.at(j, first + c);
         }
     }
-    return mm(ref::softmax_rows(scores), vh);
+    return mm(avx2::softmax_rows(scores), vh);
 }
 
 }  // namespace
@@ -122,7 +123,7 @@ Tensor TinyTransformer::step(KvCache& cache, std::uint32_t token) const {
     const std::size_t dh = d / config_.n_heads;
     for (std::size_t l = 0; l < layers_.size(); ++l) {
         const TransformerLayer& layer = layers_[l];
-        const Tensor h = ref::rms_norm_rows(x, layer.attn_gain, kNormEps);
+        const Tensor h = avx2::rms_norm_rows(x, layer.attn_gain, kNormEps);
         const Tensor q = mm(h, layer.wq);
         const Tensor k = mm(h, layer.wk);
         const Tensor v = mm(h, layer.wv);
@@ -142,7 +143,7 @@ Tensor TinyTransformer::step(KvCache& cache, std::uint32_t token) const {
         add_in_place(x, mlp_block(x, layer));
     }
     cache.len_ = pos + 1;
-    return mm(ref::rms_norm_rows(x, final_gain_, kNormEps), w_out_);
+    return mm(avx2::rms_norm_rows(x, final_gain_, kNormEps), w_out_);
 }
 
 std::vector<std::uint32_t> TinyTransformer::generate_cached(std::span<const std::uint32_t> prompt,

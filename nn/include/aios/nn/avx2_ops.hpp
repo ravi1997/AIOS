@@ -22,8 +22,13 @@ namespace aios::nn::avx2 {
 /// ref::rms_norm_rows with the AVX2 dot and an 8-wide scale; same bits, same std::invalid_argument rules.
 [[nodiscard]] Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps);
 /// ref::causal_attention with AVX2 score dots and an 8-columns-at-a-time weighted sum of v over the
-/// visible prefix; same bits, same std::invalid_argument rules. The softmax is the reference one.
-// TODO(roadmap M5.22b): an 8-wide math::exp that matches the scalar one bit for bit.
+/// visible prefix and the AVX2 softmax; same bits, same std::invalid_argument rules.
 [[nodiscard]] Tensor causal_attention(const Tensor& q, const Tensor& k, const Tensor& v);
+
+/// out[i] = math::exp(x[i]), eight at a time, replicating math::exp operation for operation (same bits,
+/// NaN payloads included). Throws std::invalid_argument when the lengths differ.
+void exp(std::span<const float> x, std::span<float> out);
+/// ref::softmax_rows with the 8-wide exp and the AVX2 canonical sum; same bits, same rules.
+[[nodiscard]] Tensor softmax_rows(const Tensor& x);
 
 }  // namespace aios::nn::avx2
