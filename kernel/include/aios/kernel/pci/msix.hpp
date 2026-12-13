@@ -73,6 +73,20 @@ constexpr MsixEntry msix_entry(std::uint8_t apic_id, std::uint8_t vector) noexce
                      .control = 0};
 }
 
+/// Whether MSI-X table entry 0 at physical `table_phys` lies in one 4 KiB page that is none of the
+/// `driver_pages` pages handed to a driver starting at the page of `driver_base`. Compares physical
+/// pages, not BAR indexes: two small BARs can share a page.
+constexpr bool msix_entry0_placement_ok(std::uint64_t table_phys, std::uint64_t driver_base,
+                                        std::uint64_t driver_pages) noexcept {
+    constexpr std::uint64_t kPage = 4096;
+    if ((table_phys % kPage) + sizeof(MsixEntry) > kPage) {
+        return false;  // entry 0 would cross into the next page
+    }
+    const std::uint64_t page = table_phys / kPage;
+    const std::uint64_t first = driver_base / kPage;
+    return page < first || page - first >= driver_pages;
+}
+
 /// The message control word with MSI-X enabled (bit 15) and the function mask (bit 14) cleared.
 constexpr std::uint16_t msix_control_enabled(std::uint16_t control) noexcept {
     return static_cast<std::uint16_t>((control | 0x8000U) & ~0x4000U);

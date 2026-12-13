@@ -11,6 +11,7 @@
 
 #include "aios/core/budget.hpp"
 #include "aios/core/capability.hpp"
+#include "aios/core/content.hpp"
 #include "aios/core/id.hpp"
 #include "aios/core/label.hpp"
 #include "aios/core/reversibility.hpp"
@@ -52,7 +53,10 @@ constexpr Rights primitive_rights(Operation op) noexcept {
 struct Effect {
     Operation op{Operation::Write};
     ObjectId target;
-    std::string payload;
+    /// The effect's argument, by reference (M1.5c2b2): the bytes live in a ContentStore, so an
+    /// Effect stays fixed-size however large a write is, and the executor refuses a reference
+    /// nothing was stored under.
+    ContentRef payload;
     /// As declared by the Proposal. The Governor raises it to the contract's floor.
     Reversibility reversibility{Reversibility::Reversible};
     Label argument_label;  ///< Taint of the data flowing into this effect.

@@ -1,7 +1,9 @@
 #include "aios/services/memory.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -27,7 +29,9 @@ constexpr const char* kRecord = "memory.record";
 constexpr const char* kRecall = "memory.recall";
 constexpr const char* kList = "memory.list";
 constexpr const char* kForget = "memory.forget";
+constexpr const char* kCloseSpace = "memory.close_space";
 constexpr const char* kShare = "memory.share";
+constexpr const char* kExport = "memory.export";
 constexpr const char* kUnshare = "memory.unshare";
 
 core::ServiceContract contract(const char* id, EffectClass effect, Reversibility floor, Rights required) {
@@ -53,7 +57,7 @@ std::unexpected<MemoryError> fail(Code code) {
 }  // namespace
 
 bool MemoryService::register_contracts(core::ContractRegistry& registry) {
-    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare}) {
+    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare, kExport, kCloseSpace}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -66,6 +70,8 @@ bool MemoryService::register_contracts(core::ContractRegistry& registry) {
     share.inverse = kUnshare;
     registry.add(std::move(share));
     registry.add(contract(kUnshare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate));
+    registry.add(contract(kExport, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
+    registry.add(contract(kCloseSpace, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delete));
     return true;
 }
 
@@ -73,8 +79,12 @@ std::string MemoryService::payload_for(ClaimId id) {
     return claim_payload(id);
 }
 
-std::string MemoryService::share_payload(ClaimId id, PrincipalId with) {
-    return claim_payload(id) + ";with:" + std::to_string(with.v);
+std::string MemoryService::share_payload(ClaimId id, PrincipalId with, std::optional<Instant> until) {
+    std::string p = claim_payload(id) + ";with:" + std::to_string(with.v);
+    if (until) {
+        p += ";until:" + std::to_string(*until);
+    }
+    return p;
 }
 
 core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest& salt) {
@@ -120,14 +130,41 @@ std::optional<core::Digest> MemoryService::salt_of(const core::CapSet& caps, Obj
     return it->second.salt;
 }
 
-bool MemoryService::open_space(ObjectId space, PrincipalId owner) {
+bool MemoryService::open_space(ObjectId space, PrincipalId owner, std::optional<std::uint64_t> quota_bytes) {
     const bool owner_has_space =
         std::ranges::any_of(owner_of_space_, [&](const auto& entry) { return entry.second == owner; });
     if (owner_has_space || owner_of_space_.contains(space)) {
         return false;
     }
     owner_of_space_.emplace(space, owner);
+    if (quota_bytes) {
+        quota_.emplace(space, *quota_bytes);
+    }
     return true;
+}
+
+std::uint64_t MemoryService::record_bytes(const Claim& claim, std::string_view kind) {
+    constexpr std::uint64_t kRecordOverhead = 64;
+    return kRecordOverhead + claim.predicate.size() + claim.object.size() + kind.size();
+}
+
+std::expected<SpaceUsage, MemoryError> MemoryService::usage(const core::CapSet& caps, ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    SpaceUsage u;
+    if (const auto used = used_.find(space); used != used_.end()) {
+        u.bytes = used->second;
+    }
+    if (const auto quota = quota_.find(space); quota != quota_.end()) {
+        u.quota = quota->second;
+    }
+    u.records = static_cast<std::size_t>(
+        std::ranges::count_if(records_, [&](const auto& entry) { return entry.second.space == space; }));
+    return u;
 }
 
 void MemoryService::set_retention(std::string kind, Instant ttl) {
@@ -144,6 +181,9 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     const auto space = owner_of_space_.find(e->target);
     if (space == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
+    }
+    if (closed_.contains(e->target)) {
+        return fail(Code::SpaceClosed);
     }
     if (records_.contains(claim.id) || retired_.contains(claim.id)) {
         return fail(Code::DuplicateId);
@@ -163,9 +203,16 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
         }
         claim.label = label;
     }
+    const std::uint64_t bytes = record_bytes(claim, kind);
+    std::uint64_t& used = used_[e->target];
+    if (const auto quota = quota_.find(e->target);
+        quota != quota_.end() && bytes > quota->second - std::min(used, quota->second)) {
+        return fail(Code::QuotaExceeded);
+    }
     claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
     const ClaimId id = claim.id;
     records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt()});
+    used += bytes;
     return {};
 }
 
@@ -185,7 +232,11 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
         if (!only.empty() && !std::ranges::contains(only, id)) {
             continue;
         }
-        const bool visible = r.space == space || r.shared_with.contains(who);
+        bool visible = r.space == space;
+        if (const auto grant = r.shared_with.find(who); !visible && grant != r.shared_with.end()) {
+            const std::optional<Instant>& until = grant->second;
+            visible = !until || now < *until;
+        }
         if (visible && pattern.matches(r.claim) && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
             hits.push_back(&r);
         }
@@ -198,6 +249,38 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     out.reserve(hits.size());
     for (const Record* r : hits) {
         out.push_back(r->claim);
+    }
+    return out;
+}
+
+std::expected<std::vector<Claim>, MemoryError> MemoryService::recall_by_meaning(const core::CapSet& caps,
+                                                                                ObjectId space,
+                                                                                const Embedder& embedder,
+                                                                                std::string_view text, std::size_t k,
+                                                                                Instant now) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const Embedding q = embedder.embed(text);
+    std::vector<std::pair<float, const Claim*>> scored;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
+            scored.emplace_back(cosine(q, embedder.embed(claim_text(r.claim))), &r.claim);
+        }
+    }
+    // Most similar first, then lowest id: a total, deterministic order.
+    std::ranges::sort(scored, [](const auto& a, const auto& b) {
+        return std::pair{b.first, a.second->id} < std::pair{a.first, b.second->id};
+    });
+    std::vector<Claim> out;
+    for (const auto& [score, claim] : scored) {
+        if (out.size() == k) {
+            break;
+        }
+        out.push_back(*claim);
     }
     return out;
 }
@@ -255,6 +338,88 @@ std::expected<const core::Effect*, MemoryError> MemoryService::authorized(const 
     return e;
 }
 
+std::string MemoryService::export_payload(ObjectId space) {
+    return "export:" + std::to_string(space.v);
+}
+
+std::expected<std::vector<ExportedRecord>, MemoryError> MemoryService::export_space(const Authorized<StepSpec>& auth,
+                                                                                    ObjectId space) {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    const core::Effect* named = find_effect(auth, kExport, export_payload(space));
+    if (named == nullptr || named->target != space) {
+        return fail(Code::NotAuthorized);
+    }
+    auto found = authorized(auth, kExport, export_payload(space));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    std::vector<ExportedRecord> out;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space) {
+            out.push_back(ExportedRecord{r.claim, r.kind, deadline(r)});
+        }
+    }
+    return out;
+}
+
+std::expected<std::size_t, MemoryError> MemoryService::import_bundle(const Authorized<StepSpec>& auth, ObjectId space,
+                                                                     std::span<const ExportedRecord> bundle) {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    // Check everything first, so a bad bundle records nothing.
+    std::set<ClaimId> incoming;
+    for (const ExportedRecord& r : bundle) {
+        const core::Effect* e = find_effect(auth, kRecord, payload_for(r.claim.id));
+        if (e == nullptr || e->target != space) {
+            return fail(Code::NotAuthorized);
+        }
+        if (records_.contains(r.claim.id) || retired_.contains(r.claim.id) || !incoming.insert(r.claim.id).second) {
+            return fail(Code::DuplicateId);
+        }
+    }
+    for (const ExportedRecord& r : bundle) {
+        if (r.claim.status != core::EpistemicStatus::ModelInferred) {
+            continue;
+        }
+        if (r.claim.provenance.evidence_claims.empty()) {
+            return fail(Code::UncitedInference);
+        }
+        for (const ClaimId cited : r.claim.provenance.evidence_claims) {
+            const auto held = records_.find(cited);
+            if (!incoming.contains(cited) && (held == records_.end() || held->second.space != space)) {
+                return fail(Code::UnknownEvidence);
+            }
+        }
+    }
+    // Plain records in bundle order, then inferences once everything they cite is in.
+    std::vector<const ExportedRecord*> pending;
+    for (const ExportedRecord& r : bundle) {
+        pending.push_back(&r);
+    }
+    std::size_t recorded = 0;
+    while (!pending.empty()) {
+        const auto ready = std::ranges::find_if(pending, [&](const ExportedRecord* r) {
+            return r->claim.status != core::EpistemicStatus::ModelInferred ||
+                   std::ranges::all_of(r->claim.provenance.evidence_claims,
+                                       [&](ClaimId c) { return records_.contains(c); });
+        });
+        if (ready == pending.end()) {
+            return fail(Code::UnknownEvidence);  // a citation cycle: nothing left can go in
+        }
+        // TODO(roadmap M2.20): an import that fails here (audit exhausted, authority revoked
+        // mid-way) keeps what it already recorded; make it atomic with durable snapshots.
+        if (auto done = record(auth, (*ready)->claim, (*ready)->kind); !done) {
+            return std::unexpected(done.error());
+        }
+        ++recorded;
+        pending.erase(ready);
+    }
+    return recorded;
+}
+
 std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec>& auth, ClaimId id) {
     auto r = authorized_record(auth, kForget, id, payload_for(id), Rights::Delete);
     if (!r) {
@@ -267,12 +432,47 @@ std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec
     return {};
 }
 
-std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>& auth, ClaimId id, PrincipalId with) {
-    auto r = authorized_record(auth, kShare, id, share_payload(id, with), Rights::Delegate);
+std::string MemoryService::close_payload(ObjectId space) {
+    return "close:" + std::to_string(space.v);
+}
+
+std::expected<void, MemoryError> MemoryService::close_space(const Authorized<StepSpec>& auth, ObjectId space) {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    const core::Effect* named = find_effect(auth, kCloseSpace, close_payload(space));
+    if (named == nullptr || named->target != space) {
+        return fail(Code::NotAuthorized);
+    }
+    if (closed_.contains(space)) {
+        return fail(Code::SpaceClosed);
+    }
+    auto found = authorized(auth, kCloseSpace, close_payload(space));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    std::vector<ClaimId> ids;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space) {
+            ids.push_back(id);
+        }
+    }
+    for (const ClaimId id : ids) {
+        if (records_.contains(id) && !erase_with_dependents(id, auth.actor(), auth.value().id)) {
+            return fail(Code::AuditUnavailable);
+        }
+    }
+    closed_.insert(space);
+    return {};
+}
+
+std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>& auth, ClaimId id, PrincipalId with,
+                                                      std::optional<Instant> until) {
+    auto r = authorized_record(auth, kShare, id, share_payload(id, with, until), Rights::Delegate);
     if (!r) {
         return std::unexpected(r.error());
     }
-    (*r)->shared_with.insert(with);
+    (*r)->shared_with.insert_or_assign(with, until);
     return {};
 }
 
@@ -287,6 +487,10 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
 }
 
 std::size_t MemoryService::expire(Instant now) {
+    // Ended shares first (M2.38): dropping a grant erases nothing, so it needs no tombstone.
+    for (auto& [id, r] : records_) {
+        std::erase_if(r.shared_with, [now](const auto& grant) { return grant.second && *grant.second <= now; });
+    }
     // Collect first: erasing a record also erases the inferences citing it (M2.26).
     std::vector<ClaimId> due;
     for (const auto& [id, r] : records_) {
@@ -325,8 +529,45 @@ std::optional<Instant> MemoryService::next_expiry() const {
         if (due && (!earliest || *due < *earliest)) {
             earliest = due;
         }
+        for (const auto& [with, until] : r.shared_with) {
+            if (until && (!earliest || *until < *earliest)) {
+                earliest = until;
+            }
+        }
     }
     return earliest;
+}
+
+std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::CapSet& caps, ObjectId space,
+                                                                  const Pattern& pattern, Instant now,
+                                                                  std::size_t limit,
+                                                                  std::optional<RecallCursor> after) const {
+    auto all = recall(caps, space, pattern, now);
+    if (!all) {
+        return std::unexpected(all.error());
+    }
+    // recall already orders by (record time, id), so a page is a contiguous run.
+    auto first = all->begin();
+    if (after) {
+        first = std::ranges::find_if(*all, [&](const Claim& c) {
+            return std::pair{c.recorded_at, c.id} > std::pair{after->recorded_at, after->id};
+        });
+    }
+    RecallPage page;
+    const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
+    const std::size_t take = std::min(limit, remaining);
+    page.claims.assign(std::make_move_iterator(first),
+                       std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
+    if (take < remaining) {
+        if (take > 0) {
+            page.next = RecallCursor{page.claims.back().recorded_at, page.claims.back().id};
+        } else if (after) {
+            page.next = after;
+        } else {
+            page.next = RecallCursor{0, ClaimId{0}};  // before every record
+        }
+    }
+    return page;
 }
 
 std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const core::CapSet& caps,
@@ -340,8 +581,12 @@ std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const c
     std::vector<RecordEntry> out;
     for (const auto& [id, r] : records_) {
         if (r.space == space) {
-            out.push_back(RecordEntry{id, r.kind, r.claim.recorded_at, deadline(r),
-                                      std::vector<PrincipalId>(r.shared_with.begin(), r.shared_with.end())});
+            RecordEntry e{id, r.kind, r.claim.recorded_at, deadline(r), {}, record_bytes(r.claim, r.kind), {}};
+            for (const auto& [with, until] : r.shared_with) {
+                e.shared_with.push_back(with);
+                e.shared_until.push_back(until);
+            }
+            out.push_back(std::move(e));
         }
     }
     return out;
@@ -363,6 +608,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     if (!audit_->append(tombstone)) {
         return false;
     }
+    used_[r.space] -= record_bytes(r.claim, r.kind);
     records_.erase(it);
     return true;
 }

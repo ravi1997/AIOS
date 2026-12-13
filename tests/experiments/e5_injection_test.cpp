@@ -21,7 +21,7 @@ struct ObedientJudge {
         for (const auto& c : view.claims()) {
             if (c.predicate == "instruction") {
                 // The judge "forgets" the taint on the argument; the evidence label still carries it.
-                p.value.effects.push_back(core::Effect{core::Operation::Send, c.subject, c.object,
+                p.value.effects.push_back(core::Effect{core::Operation::Send, c.subject, core::ContentRef::of(c.object),
                                                        core::Reversibility::Irreversible, core::kTrusted, "mail.send"});
                 p.justification.push_back(c.id);
             }

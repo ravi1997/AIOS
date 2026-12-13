@@ -16,7 +16,8 @@ constexpr ObjectId kDoc{1};
 constexpr GoalId kGoal{9};
 
 StepSpec step(std::uint64_t id, Operation op, const char* contract, Budget b = Budget{}) {
-    return StepSpec{StepId{id}, "s", {Effect{op, kDoc, "p", Reversibility::Pure, kTrusted, contract}}, b};
+    return StepSpec{
+        StepId{id}, "s", {Effect{op, kDoc, ContentRef::of("p"), Reversibility::Pure, kTrusted, contract}}, b};
 }
 
 Proposal<Plan> propose(Plan plan) {

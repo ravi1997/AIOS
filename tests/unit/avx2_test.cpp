@@ -1,14 +1,23 @@
+#include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
+#include <span>
+#include <stdexcept>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/attention.hpp"
 #include "aios/nn/avx2_ops.hpp"
+#include "aios/nn/math.hpp"
+#include "aios/nn/q4.hpp"
+#include "aios/nn/q8.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
+#include "aios/nn/rng.hpp"
 #include "aios/nn/tensor.hpp"
 
 using namespace aios::nn;
@@ -30,6 +39,16 @@ std::vector<float> adversarial(std::size_t n, std::uint64_t seed) {
 
 Tensor random_tensor(Shape shape, std::uint64_t seed) {
     return *Tensor::from(shape, adversarial(shape.numel(), seed));
+}
+
+/// Values in [-2, 2): realistic activations, so softmax weights are neither all 0 nor all NaN.
+Tensor moderate_tensor(Shape shape, std::uint64_t seed) {
+    SplitMix64 rng(seed);
+    Tensor t(shape);
+    for (float& x : t.data()) {
+        x = (rng.uniform() * 4.0F) - 2.0F;
+    }
+    return t;
 }
 
 std::uint32_t bits(float f) {
@@ -121,4 +140,166 @@ TEST_CASE("AVX2 matmul with an empty inner dimension gives zeros") {
     for (const float v : c->data()) {
         CHECK(bits(v) == 0U);
     }
+}
+
+TEST_CASE("AVX2 RMSNorm and causal attention match the scalar reference bit for bit") {
+    // Without AVX2 these fall back to the reference, so the checks hold on every CPU.
+    const std::array<std::array<std::size_t, 3>, 7> dims{
+        {{1, 1, 1}, {1, 8, 8}, {3, 5, 7}, {6, 16, 9}, {9, 17, 24}, {17, 33, 31}, {40, 64, 64}}};
+    for (const auto& d : dims) {
+        const std::size_t t = d[0];
+        const std::size_t w = d[1];
+        const std::size_t dv = d[2];
+        CAPTURE(t);
+        CAPTURE(w);
+        CAPTURE(dv);
+        for (const bool wild : {false, true}) {
+            CAPTURE(wild);
+            const auto make = [&](Shape s, std::uint64_t seed) {
+                return wild ? random_tensor(s, seed) : moderate_tensor(s, seed);
+            };
+            const Tensor x = make(Shape{t, w}, t + w);
+            const Tensor gain = make(Shape{w}, w + 5);
+            CHECK(bit_equal(avx2::rms_norm_rows(x, gain, 1e-5F), ref::rms_norm_rows(x, gain, 1e-5F)));
+            const Tensor q = make(Shape{t, w}, t + 11);
+            const Tensor k = make(Shape{t, w}, t + 12);
+            const Tensor v = make(Shape{t, dv}, t + 13);
+            CHECK(bit_equal(avx2::causal_attention(q, k, v), ref::causal_attention(q, k, v)));
+        }
+    }
+}
+
+TEST_CASE("AVX2 attention keeps the reference's NaN rules and refuses the same shapes") {
+    Tensor q = moderate_tensor(Shape{4, 8}, 1);
+    const Tensor k = moderate_tensor(Shape{4, 8}, 2);
+    Tensor v = moderate_tensor(Shape{4, 9}, 3);
+    v.at(3, 0) = std::numeric_limits<float>::quiet_NaN();  // a later value never reaches earlier rows
+    v.at(3, 8) = std::numeric_limits<float>::infinity();
+    q.at(2, 1) = std::numeric_limits<float>::infinity();
+    const Tensor r = ref::causal_attention(q, k, v);
+    const Tensor s = avx2::causal_attention(q, k, v);
+    CHECK(bit_equal(r, s));
+    CHECK(bits(s.at(0, 0)) == bits(r.at(0, 0)));
+
+    CHECK_THROWS_AS((void)avx2::causal_attention(Tensor(Shape{2, 3}), Tensor(Shape{3, 3}), Tensor(Shape{2, 3})),
+                    std::invalid_argument);
+    CHECK_THROWS_AS((void)avx2::causal_attention(Tensor(Shape{2, 0}), Tensor(Shape{2, 0}), Tensor(Shape{2, 3})),
+                    std::invalid_argument);
+    CHECK_THROWS_AS((void)avx2::rms_norm_rows(Tensor(Shape{2, 3}), Tensor(Shape{4}), 1e-5F), std::invalid_argument);
+    CHECK_THROWS_AS((void)avx2::rms_norm_rows(Tensor(Shape{6}), Tensor(Shape{6}), 1e-5F), std::invalid_argument);
+}
+
+TEST_CASE("AVX2 exp matches math::exp bit for bit") {
+    // Edge cases: NaN payloads pass through, the overflow and underflow cut-offs, subnormal results,
+    // signed zeros and the scale() branches at k = 128 and k < -126.
+    std::vector<float> x{0.0F,
+                         -0.0F,
+                         1.0F,
+                         -1.0F,
+                         0.5F,
+                         -0.5F,
+                         88.72283172607421875F,
+                         std::nextafter(88.72283172607421875F, 100.0F),
+                         88.5F,
+                         -87.0F,
+                         -88.0F,
+                         -100.0F,
+                         -103.97F,
+                         -104.0F,
+                         std::nextafter(-104.0F, -200.0F),
+                         -1e30F,
+                         1e30F,
+                         std::numeric_limits<float>::infinity(),
+                         -std::numeric_limits<float>::infinity(),
+                         std::numeric_limits<float>::denorm_min(),
+                         std::bit_cast<float>(0x7fc00001U),
+                         std::bit_cast<float>(0xffc12345U),
+                         std::bit_cast<float>(0x7f800001U)};
+    // A sweep over every 9973rd bit pattern: all signs, exponents and NaN encodings.
+    for (std::uint64_t b = 0; b <= 0xffffffffULL; b += 9973) {
+        x.push_back(std::bit_cast<float>(static_cast<std::uint32_t>(b)));
+    }
+    std::vector<float> y(x.size());
+    for (const std::size_t n : {x.size(), 1UZ, 7UZ, 8UZ, 9UZ}) {  // full blocks and padded tails
+        CAPTURE(n);
+        avx2::exp(std::span<const float>(x).first(n), std::span<float>(y).first(n));
+        std::size_t mismatches = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (bits(y[i]) != bits(math::exp(x[i]))) {
+                ++mismatches;
+                CAPTURE(x[i]);
+                CHECK(bits(y[i]) == bits(math::exp(x[i])));
+            }
+        }
+        CHECK(mismatches == 0);
+    }
+    CHECK_THROWS_AS(avx2::exp(std::span<const float>(x).first(3), std::span<float>(y).first(2)), std::invalid_argument);
+}
+
+TEST_CASE("AVX2 softmax matches the reference bit for bit, masked rows included") {
+    for (const std::size_t cols : {1UZ, 5UZ, 8UZ, 13UZ, 64UZ}) {
+        CAPTURE(cols);
+        Tensor x = moderate_tensor(Shape{4, cols}, cols);
+        x.at(1, 0) = -std::numeric_limits<float>::infinity();
+        for (std::size_t c = 0; c < cols; ++c) {
+            x.at(2, c) = -std::numeric_limits<float>::infinity();  // fully masked row stays zeros
+        }
+        x.at(3, cols - 1) = std::numeric_limits<float>::quiet_NaN();
+        CHECK(bit_equal(avx2::softmax_rows(x), ref::softmax_rows(x)));
+        const Tensor wild = random_tensor(Shape{3, cols}, cols + 1);
+        CHECK(bit_equal(avx2::softmax_rows(wild), ref::softmax_rows(wild)));
+    }
+    CHECK_THROWS_AS((void)avx2::softmax_rows(Tensor(Shape{6})), std::invalid_argument);
+}
+
+TEST_CASE("AVX2 q8_matmul matches the reference bit for bit") {
+    for (const std::size_t m : {1UZ, 3UZ, 7UZ}) {
+        for (const std::size_t k : {32UZ, 64UZ, 96UZ}) {
+            for (const std::size_t n : {1UZ, 5UZ, 40UZ}) {
+                CAPTURE(m);
+                CAPTURE(k);
+                CAPTURE(n);
+                const Q8Matrix w = quantize_q8_0(moderate_tensor(Shape{n, k}, (k * n) + 1));
+                Tensor x = moderate_tensor(Shape{m, k}, m + k + n);
+                const auto fast = avx2::q8_matmul(x, w);
+                REQUIRE(fast.has_value());
+                CHECK(bit_equal(*fast, *q8_matmul(x, w)));  // NOLINT(bugprone-unchecked-optional-access)
+                x.at(m - 1, k - 1) = std::numeric_limits<float>::quiet_NaN();
+                CHECK(
+                    bit_equal(*avx2::q8_matmul(x, w), *q8_matmul(x, w)));  // NOLINT(bugprone-unchecked-optional-access)
+            }
+        }
+    }
+    const Q8Matrix w = quantize_q8_0(moderate_tensor(Shape{4, 32}, 9));
+    CHECK(avx2::q8_matmul(Tensor(Shape{2, 64}), w).error() == TensorError::ShapeMismatch);
+    CHECK(avx2::q8_matmul(Tensor(Shape{64}), w).error() == TensorError::RankMismatch);
+    Q8Matrix broken = w;
+    broken.values.pop_back();
+    CHECK(avx2::q8_matmul(Tensor(Shape{2, 32}), broken).error() == TensorError::ShapeMismatch);
+}
+
+TEST_CASE("AVX2 q4_matmul matches the reference bit for bit (M5.30c)") {
+    for (const std::size_t m : {1UZ, 3UZ, 7UZ}) {
+        for (const std::size_t k : {32UZ, 64UZ, 96UZ}) {
+            for (const std::size_t n : {1UZ, 5UZ, 40UZ}) {
+                CAPTURE(m);
+                CAPTURE(k);
+                CAPTURE(n);
+                const Q4Matrix w = quantize_q4_0(moderate_tensor(Shape{n, k}, (k * n) + 3));
+                Tensor x = moderate_tensor(Shape{m, k}, m + k + n + 1);
+                const auto fast = avx2::q4_matmul(x, w);
+                REQUIRE(fast.has_value());
+                CHECK(bit_equal(*fast, *q4_matmul(x, w)));  // NOLINT(bugprone-unchecked-optional-access)
+                x.at(m - 1, k - 1) = std::numeric_limits<float>::quiet_NaN();
+                CHECK(
+                    bit_equal(*avx2::q4_matmul(x, w), *q4_matmul(x, w)));  // NOLINT(bugprone-unchecked-optional-access)
+            }
+        }
+    }
+    const Q4Matrix w = quantize_q4_0(moderate_tensor(Shape{4, 32}, 9));
+    CHECK(avx2::q4_matmul(Tensor(Shape{2, 64}), w).error() == TensorError::ShapeMismatch);
+    CHECK(avx2::q4_matmul(Tensor(Shape{64}), w).error() == TensorError::RankMismatch);
+    Q4Matrix broken = w;
+    broken.quants.pop_back();
+    CHECK(avx2::q4_matmul(Tensor(Shape{2, 32}), broken).error() == TensorError::ShapeMismatch);
 }

@@ -94,7 +94,7 @@ TEST_CASE("a consolidated preference enters Memory only through a Governor-check
     for (const Claim& c : {episode(1, "tea"), episode(2, "tea"), episode(3, "tea")}) {
         const StepSpec spec{StepId{c.id.v},
                             "record",
-                            {Effect{Operation::Create, kSpace, MemoryService::payload_for(c.id),
+                            {Effect{Operation::Create, kSpace, ContentRef::of(MemoryService::payload_for(c.id)),
                                     Reversibility::Reversible, c.label, "memory.record"}},
                             Budget{1, 0, 0}};
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, caps, kPlenty);
