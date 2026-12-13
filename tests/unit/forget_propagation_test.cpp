@@ -337,3 +337,62 @@ TEST_CASE("a cascade larger than one Step is approved in Steps of at most Effect
     CHECK(sweep.pending().empty());
     CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).empty());
 }
+
+TEST_CASE("history records every proposal's outcome and when, so the user can review what forgetting removed") {
+    using Outcome = ForgetPropagation::Outcome;
+    Harness h;
+    h.remember_and_promote(1, 20);
+    h.remember_and_promote(2, 21);
+    h.remember_and_promote(3, 22);
+    h.derive(30, {ClaimId{20}});
+    h.derive(31, {ClaimId{22}});
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.forget(2);
+    h.forget(3);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 5);  // 30, 20, 21, 31, 22
+    CHECK(sweep.history().empty());
+
+    const auto step_of = [&](std::uint64_t target) {
+        for (const auto& p : sweep.pending()) {
+            if (p.target == ClaimId{target}) {
+                return p.step;
+            }
+        }
+        FAIL("not pending");
+        return StepId{0};
+    };
+    // Refused out of order, then approved in order.
+    CHECK(sweep.approve(ClaimId{20}, UserApproval{step_of(20), kAlice}).error() == RetractionError::Refused);
+    REQUIRE(sweep.approve_all(ClaimId{1}, UserApproval{*sweep.cascade_step(ClaimId{1}), kAlice}).has_value());
+    // Declined.
+    REQUIRE(sweep.decline(ClaimId{21}));
+    // Withdrawn: someone else retracts 31, the sweep drops it at the next run.
+    REQUIRE(h.knowledge
+                .retract(h.auth("knowledge.retract", Operation::Write, kScope,
+                                KnowledgeService::payload_for(ClaimId{31}), h.scope_caps),
+                         ClaimId{31}, ClaimId{800}, h.queue.now())
+                .has_value());
+    h.queue.run(20);
+
+    const auto& log = sweep.history();
+    REQUIRE(log.size() == 5);
+    CHECK(log[0].target == ClaimId{20});
+    CHECK(log[0].outcome == Outcome::Refused);
+    CHECK(log[1].target == ClaimId{30});
+    CHECK(log[1].outcome == Outcome::Approved);
+    CHECK(log[2].target == ClaimId{20});
+    CHECK(log[2].outcome == Outcome::Approved);
+    CHECK(log[3].target == ClaimId{21});
+    CHECK(log[3].outcome == Outcome::Declined);
+    CHECK(log[3].source == ClaimId{2});
+    CHECK(log[4].target == ClaimId{31});
+    CHECK(log[4].outcome == Outcome::Withdrawn);
+    CHECK(log[4].source == ClaimId{3});
+    CHECK(log[0].at == 10);
+    CHECK(log[4].at == 20);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].target == ClaimId{22});
+}
