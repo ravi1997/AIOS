@@ -80,6 +80,7 @@ aios_add_test(nn_tests
   unit/gguf_transformer_test.cpp
   unit/q8_test.cpp
   unit/q4_test.cpp
+  unit/q4_transformer_test.cpp
   unit/q8_transformer_test.cpp
   unit/attention_grad_test.cpp
   unit/transformer_grad_test.cpp

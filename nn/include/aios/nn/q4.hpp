@@ -3,8 +3,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <span>
+#include <string_view>
 #include <vector>
 
+#include "aios/nn/gguf.hpp"
 #include "aios/nn/tensor.hpp"
 
 /// Weights kept in ggml Q4_0 blocks (roadmap M5.30a): about an eighth of the memory of F32. Each block
@@ -42,5 +45,11 @@ struct Q4Matrix {
 /// row of k floats. RankMismatch unless x has rank 2; ShapeMismatch on a width mismatch or a
 /// malformed w_t.
 [[nodiscard]] std::expected<Tensor, TensorError> q4_matmul(const Tensor& x, const Q4Matrix& w_t);
+
+/// Reads a Q4_0 tensor without dequantising it (M5.30b): GGUF dims {cols} or {cols, rows}. NoSuchTensor,
+/// UnsupportedTensorType for any other ggml type, UnsupportedRank above 2.
+[[nodiscard]] std::expected<Q4Matrix, GgufError> read_q4_0_tensor(const GgufFile& file,
+                                                                  std::span<const std::uint8_t> bytes,
+                                                                  std::string_view name);
 
 }  // namespace aios::nn
