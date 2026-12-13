@@ -595,9 +595,9 @@ std::optional<Instant> MemoryService::next_expiry() const {
 
 std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::CapSet& caps, ObjectId space,
                                                                   const Pattern& pattern, Instant now,
-                                                                  std::size_t limit,
-                                                                  std::optional<RecallCursor> after) const {
-    auto all = recall(caps, space, pattern, now);
+                                                                  std::size_t limit, std::optional<RecallCursor> after,
+                                                                  std::span<const std::string> kinds) const {
+    auto all = recall(caps, space, pattern, now, {}, kinds);
     if (!all) {
         return std::unexpected(all.error());
     }
