@@ -75,6 +75,7 @@ aios_add_test(nn_tests
   unit/model_registry_test.cpp
   unit/model_file_test.cpp
   unit/governed_tunable_test.cpp
+  unit/governed_registry_test.cpp
   unit/shadow_test.cpp
   unit/gguf_test.cpp
   unit/gguf_transformer_test.cpp
