@@ -26,6 +26,7 @@ using Code = MemoryError::Code;
 namespace {
 
 constexpr const char* kRecord = "memory.record";
+constexpr const char* kDeclareKind = "memory.declare_kind";
 constexpr const char* kRecall = "memory.recall";
 constexpr const char* kList = "memory.list";
 constexpr const char* kForget = "memory.forget";
@@ -57,7 +58,7 @@ std::unexpected<MemoryError> fail(Code code) {
 }  // namespace
 
 bool MemoryService::register_contracts(core::ContractRegistry& registry) {
-    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare, kExport, kCloseSpace}) {
+    for (const char* id : {kRecord, kRecall, kList, kForget, kShare, kUnshare, kExport, kCloseSpace, kDeclareKind}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -72,6 +73,7 @@ bool MemoryService::register_contracts(core::ContractRegistry& registry) {
     registry.add(contract(kUnshare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Delegate));
     registry.add(contract(kExport, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read));
     registry.add(contract(kCloseSpace, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delete));
+    registry.add(contract(kDeclareKind, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Write));
     return true;
 }
 
@@ -167,13 +169,38 @@ std::expected<SpaceUsage, MemoryError> MemoryService::usage(const core::CapSet& 
     return u;
 }
 
-void MemoryService::declare_kind(std::string kind, MemoryKind rules) {
-    kinds_.insert_or_assign(std::move(kind), std::move(rules));
+std::string MemoryService::kind_payload(std::string_view kind, const MemoryKind& rules) {
+    std::string p = "kind:" + std::to_string(kind.size()) + ":" + std::string{kind};
+    if (rules.max_bytes) {
+        p += ";max:" + std::to_string(*rules.max_bytes);
+    }
+    for (const std::string& predicate : rules.predicates) {
+        p += ";p:" + std::to_string(predicate.size()) + ":" + predicate;  // length-prefixed, so unambiguous
+    }
+    return p;
 }
 
-std::optional<MemoryKind> MemoryService::kind(std::string_view name) const {
-    const auto it = kinds_.find(name);
-    if (it == kinds_.end()) {
+std::expected<void, MemoryError> MemoryService::declare_kind(const Authorized<StepSpec>& auth, std::string kind,
+                                                             MemoryKind rules) {
+    auto found = authorized(auth, kDeclareKind, kind_payload(kind, rules));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    const ObjectId space = (*found)->target;
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    kinds_[space].insert_or_assign(std::move(kind), std::move(rules));
+    return {};
+}
+
+std::optional<MemoryKind> MemoryService::kind(ObjectId space, std::string_view name) const {
+    const auto declared = kinds_.find(space);
+    if (declared == kinds_.end()) {
+        return std::nullopt;
+    }
+    const auto it = declared->second.find(name);
+    if (it == declared->second.end()) {
         return std::nullopt;
     }
     return it->second;
@@ -216,9 +243,9 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
         claim.label = label;
     }
     const std::uint64_t bytes = record_bytes(claim, kind);
-    if (!kinds_.empty()) {
-        const auto rules = kinds_.find(kind);
-        if (rules == kinds_.end()) {
+    if (const auto declared = kinds_.find(e->target); declared != kinds_.end()) {
+        const auto rules = declared->second.find(kind);
+        if (rules == declared->second.end()) {
             return fail(Code::UndeclaredKind);
         }
         const MemoryKind& k = rules->second;
