@@ -49,8 +49,11 @@ public:
     [[nodiscard]] std::expected<Shape, GraphError> shape(NodeId n) const;
     [[nodiscard]] std::expected<OpKind, GraphError> kind(NodeId n) const;
 
-    /// Arena bytes one execute() needs, alignment included: an arena with this much free always runs.
+    /// Arena bytes one execute() needs for any output, alignment included: an upper bound of every
+    /// arena_bytes(output), so an arena with this much free always runs.
     [[nodiscard]] std::size_t arena_bytes() const noexcept;
+    /// Exact arena bytes execute(..., output) uses, after liveness planning.
+    [[nodiscard]] std::expected<std::size_t, GraphError> arena_bytes(NodeId output) const;
 
     /// Runs nodes in creation order up to and including `output` (later nodes are skipped; every input
     /// is still checked) and returns `output`'s value. A computed value lives in `arena` until the
@@ -69,7 +72,19 @@ private:
         Shape shape;
     };
 
+    /// A free range of the planned activation block, in floats.
+    struct Block {
+        std::size_t offset;
+        std::size_t size;
+    };
+
     [[nodiscard]] bool known(NodeId n) const noexcept { return n.index < nodes_.size(); }
+    /// Plans nodes [0, output] into one block: offset[i] for each computed node, returning the block's
+    /// size in floats. The spans hold output + 1 entries each; nothing is allocated.
+    [[nodiscard]] std::size_t plan(std::uint32_t output, std::span<std::uint32_t> last_use,
+                                   std::span<std::size_t> offset, std::span<Block> free) const noexcept;
+    /// Arena bytes of the planning scratch and slot table for outputs up to index `count - 1`.
+    [[nodiscard]] std::size_t scratch_bytes(std::size_t count) const noexcept;
     NodeId push(Node node);
 
     std::vector<Node> nodes_;
