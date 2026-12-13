@@ -180,6 +180,16 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     return step_floats(m) + (2 * m.vocab);
 }
 
+/// The same model with a shorter context window (at most `max_seq` positions), for callers with
+/// little memory: kv_floats and complete_floats shrink with it, and complete() matches the full
+/// model on every line that ends within the window (positions are absolute, so nothing shifts).
+[[nodiscard]] constexpr TransformerRef with_context(TransformerRef m, std::size_t max_seq) noexcept {
+    if (max_seq < m.max_seq) {
+        m.max_seq = max_seq;
+    }
+    return m;
+}
+
 /// Greedy completion of `prefix` (CommandCompleter::complete): token i is alphabet[i], token 0 ('\n')
 /// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
 /// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
