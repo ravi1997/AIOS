@@ -3,10 +3,12 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/intent_parser.hpp"
 #include "aios/sim/goal_runner.hpp"
 
@@ -72,6 +74,12 @@ const char* name(core::DenialReason r) {
 const nn::IntentParser& parser() {
     static const nn::IntentParser p = nn::IntentParser::train_default();
     return p;
+}
+
+/// Trained once per process; the same bits on every machine.
+const nn::CommandCompleter& completer() {
+    static const nn::CommandCompleter c = nn::CommandCompleter::train_default();
+    return c;
 }
 
 std::string lower(std::string_view s) {
@@ -154,6 +162,12 @@ std::string Shell::handle(std::string_view line) {
         }
         return request.empty() ? "usage: say <request>\n" : say(request);
     }
+    if (cmd == "complete") {
+        // The prefix is taken exactly as typed after "complete ", trailing spaces included.
+        const auto at = line.find("complete") + std::string_view{"complete"}.size();
+        const std::string_view prefix = at < line.size() ? line.substr(at + 1) : std::string_view{};
+        return prefix.empty() ? "usage: complete <prefix>\n" : complete(prefix);
+    }
     if (cmd == "yes" || cmd == "no") {
         return w.size() == 1 ? answer(cmd == "yes") : "usage: " + std::string(cmd) + " (no arguments)\n";
     }
@@ -187,6 +201,7 @@ std::string Shell::help() {
            "  ls                     list objects\n"
            "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
            "  say <request>          ask in your own words; I confirm my reading first\n"
+           "  complete <prefix>      suggest the rest of a command (shown, never run)\n"
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
@@ -195,6 +210,17 @@ std::string Shell::help() {
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
            "  quit                   leave\n";
+}
+
+std::string Shell::complete(std::string_view prefix) {
+    const nn::CommandCompleter& c = completer();
+    const auto done = c.complete(prefix);
+    if (!done) {
+        return "no suggestion for that prefix\n";
+    }
+    // A proposal only: the user types the line themselves if they want it.
+    return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x}; not run)\n", prefix, done->text,
+                       done->confidence, c.model_hash());
 }
 
 std::string Shell::list() const {
@@ -235,6 +261,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     pending_.reset();
     explain_from_ = log_.entries().size();
     last_context_.clear();
+    last_proposal_.clear();
     core::Goal goal{goal_id, kUser};
     // Only an intent that runs goes into Memory, and its recording counts among its goal's decisions.
     if (!remember(intent)) {
@@ -348,7 +375,14 @@ std::string Shell::answer(bool yes) {
         if (!recorded) {
             return "could not record that intent\n";
         }
-        return run_recorded(*recorded);
+        const auto goals_before = next_goal_;
+        std::string out = run_recorded(*recorded);
+        // Attribute only a goal that actually started; a blocked intent leaves explain as it was.
+        if (c->question.suggested_by && next_goal_ != goals_before) {
+            last_proposal_ = std::format("you confirmed \"{}\", proposed by model {:016x}", c->question.text,
+                                         c->question.suggested_by->v);
+        }
+        return out;
     }
     const auto& cmd = std::get<planning::GoalCommand>(reading);
     if (!pending_ || pending_->goal.id() != cmd.goal) {
@@ -450,7 +484,7 @@ std::string Shell::explain() const {
     if (explain_from_ >= entries.size()) {
         return "no decisions recorded for the last goal\n";
     }
-    std::string out;
+    std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
     for (std::size_t i = explain_from_; i < entries.size(); ++i) {
         const auto& r = entries[i];
         out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
