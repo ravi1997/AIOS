@@ -247,7 +247,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.38b Shell `complete <prefix>` shows the completer's one greedy completion with its confidence and model hash, as a suggestion only (never run)
 - [x] M5.39 Held-out evaluation set for the intent classifier and slot tagger (sentences never in training), `aios-nn-bench --eval` reports accuracy and CI fails below a pinned floor
 - [x] M5.40 Held-out completer evaluation: 21 whole shell lines never in the corpus; `aios-nn-bench --eval` counts the lines the CommandCompleter ends at once (12/21, floor 12; unseen ids like 5, 7, 9 still run on)
-- [ ] M5.40b Completer corpus with varied object ids and goal numbers so unseen ids end the line; raise the completer floor
+- [x] M5.40b Completer corpus with varied object ids and goal numbers (15 more lines, none held out) so unseen ids end the line: held-out 20/21, floor 20; hash 11885126242884763087
 - [ ] M5.41 Shell `complete` loads a completer model file when one is registered (register_completer_file, GGUF f32/Q8_0), falling back to the built-in model; the suggestion names whichever hash answered
 - [ ] M5.42 Freestanding command completer (`fs::complete`): the TinyTransformer forward pass without std or heap, weights baked by `aios-nn-export-intent completer`, bit-identical to CommandCompleter, in the no-runtime link check
 - [ ] M5.43 `aios-user-complete` kernel user program (domain 17+): completes a fixed prefix on the serial console; ask the kernel thread first if the image needs more than 16 pages
