@@ -78,8 +78,8 @@ ContextCost ContextService::charge(const Claim& claim) const {
     return c;
 }
 
-std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
-                                                             const ContextQuery& query) {
+std::expected<ContextService::Selection, ContextError> ContextService::select(const core::CapSet& caps,
+                                                                              const ContextQuery& query) const {
     std::vector<Claim> pool;
     std::map<ClaimId, std::size_t> hop_of;
     for (const ObjectId scope : query.knowledge_scopes) {
@@ -164,6 +164,28 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
         }
     }
 
+    return Selection{std::move(chosen), std::move(chosen_costs), std::move(reasons), used};
+}
+
+std::expected<bool, ContextError> ContextService::verify(const core::CapSet& caps, const core::AuditRecord& record,
+                                                         const ContextQuery& query) const {
+    if (record.contract.view() != "context.assemble" || record.verdict != core::Verdict::Committed) {
+        return std::unexpected(ContextError::NotAViewRecord);
+    }
+    auto selection = select(caps, query);
+    if (!selection) {
+        return std::unexpected(selection.error());
+    }
+    return digest_of(selection->chosen, selection->costs) == record.args;
+}
+
+std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
+                                                             const ContextQuery& query) {
+    auto selection = select(caps, query);
+    if (!selection) {
+        return std::unexpected(selection.error());
+    }
+    auto& [chosen, chosen_costs, reasons, used] = *selection;
     const core::Digest digest = digest_of(chosen, chosen_costs);
     if (audit_ != nullptr) {
         core::AuditRecord record;
