@@ -33,6 +33,7 @@ constexpr const char* kRetract = "knowledge.retract";
 constexpr const char* kPromote = "knowledge.promote";
 constexpr const char* kCreateScope = "knowledge.create_scope";
 constexpr const char* kCloseScope = "knowledge.close_scope";
+constexpr const char* kExportScope = "knowledge.export_scope";
 constexpr const char* kDeclare = "knowledge.declare_single_valued";
 constexpr Rights kAllRights =
     Rights::Read | Rights::Write | Rights::Create | Rights::Delete | Rights::Send | Rights::Export | Rights::Delegate;
@@ -76,7 +77,7 @@ std::optional<ObjectId> parse_object_ref(std::string_view object) {
 
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
-    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope}) {
+    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope, kExportScope}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -97,6 +98,9 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
         contract(kCloseScope, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delegate);
     close.args = {core::ArgSpec{"scope", false, core::kTrusted}};
     registry.add(std::move(close));
+    core::ServiceContract exporter = contract(kExportScope, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read);
+    exporter.args = {core::ArgSpec{"scope", false, core::kTrusted}};
+    registry.add(std::move(exporter));
     return true;
 }
 
@@ -545,6 +549,53 @@ std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Au
         claim_limit_.emplace(scope, *claim_limit);
     }
     return *root;
+}
+
+std::string KnowledgeService::export_payload(ObjectId scope) {
+    return "export:" + std::to_string(scope.v);
+}
+
+std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::export_scope(const Authorized<StepSpec>& auth,
+                                                                                 ObjectId scope, AsOf t) {
+    const core::Effect* named = find_effect(auth, kExportScope, export_payload(scope));
+    if (named == nullptr || named->target != scope) {
+        return fail(Code::NotAuthorized);
+    }
+    if (auto ok = authorized(auth, kExportScope, export_payload(scope)); !ok) {
+        return std::unexpected(ok.error());
+    }
+    std::vector<Claim> out = log_.query(Pattern{}, t);
+    std::erase_if(out, [&](const Claim& c) { return scope_of_.at(c.id) != scope; });
+    return out;
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::import_scope(const Authorized<StepSpec>& auth, ObjectId scope,
+                                                                   std::span<const Claim> bundle) {
+    std::set<ClaimId> earlier;
+    for (const Claim& c : bundle) {
+        const core::Effect* e = find_effect(auth, kAssert, payload_for(c.id));
+        if (e == nullptr || e->target != scope) {
+            return fail(Code::NotAuthorized);
+        }
+        if (c.status == core::EpistemicStatus::ModelInferred) {
+            return fail(Code::ModelInferredRejected);
+        }
+        if (scope_of_.contains(c.id) || earlier.contains(c.id)) {
+            return std::unexpected(KnowledgeError{Code::LogRejected, ClaimLog::Error::DuplicateId});
+        }
+        for (const ClaimId cited : c.provenance.evidence_claims) {
+            if (!earlier.contains(cited) && !scope_of_.contains(cited)) {
+                return std::unexpected(KnowledgeError{Code::UnknownClaim, std::nullopt, cited});
+            }
+        }
+        earlier.insert(c.id);
+    }
+    for (const Claim& c : bundle) {
+        if (auto ok = assert_claim(auth, c); !ok) {
+            return ok;
+        }
+    }
+    return {};
 }
 
 std::string KnowledgeService::close_payload(ObjectId scope) {
