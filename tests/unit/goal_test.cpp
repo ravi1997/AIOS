@@ -70,7 +70,7 @@ struct Harness {
         const auto cap = *table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read);
         CapSet held;
         held.add(cap);
-        const Effect read{Operation::Read, ObjectId{1}, "", Reversibility::Pure, kTrusted, "object.read"};
+        const Effect read{Operation::Read, ObjectId{1}, {}, Reversibility::Pure, kTrusted, "object.read"};
         const Proposal<Plan> p{
             Plan{goal, {StepSpec{StepId{1}, "r", {read}, Budget{}}}, {}}, {}, {}, kTrusted, {}, JudgeId{1}};
         return *gov.authorize(p, held, Budget{1'000'000, 0, 0});
@@ -167,7 +167,7 @@ TEST_CASE("an unaudited token cannot authorise a Goal") {
     Governor gov{Policy{}, contracts, table, log};
     CapSet held;
     held.add(*table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read));
-    const Effect read{Operation::Read, ObjectId{1}, "", Reversibility::Pure, kTrusted, "object.read"};
+    const Effect read{Operation::Read, ObjectId{1}, {}, Reversibility::Pure, kTrusted, "object.read"};
     const Proposal<Plan> p{
         Plan{GoalId{1}, {StepSpec{StepId{1}, "r", {read}, Budget{}}}, {}}, {}, {}, kTrusted, {}, JudgeId{1}};
     const auto unaudited = gov.authorize(p, held, Budget{1'000'000, 0, 0});  // reads pass, unaudited

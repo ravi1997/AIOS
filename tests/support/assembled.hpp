@@ -42,12 +42,12 @@ inline core::ContextView assembled(const std::vector<core::Claim>& claims) {
     query.memory_spaces = {kSpace};
     query.budget = kPlenty;
     for (const core::Claim& c : claims) {
-        const core::StepSpec spec{
-            core::StepId{c.id.v},
-            "record",
-            {core::Effect{core::Operation::Create, kSpace, services::MemoryService::payload_for(c.id),
-                          core::Reversibility::Reversible, c.label, "memory.record"}},
-            core::Budget{1, 0, 0}};
+        const core::StepSpec spec{core::StepId{c.id.v},
+                                  "record",
+                                  {core::Effect{core::Operation::Create, kSpace,
+                                                core::ContentRef::of(services::MemoryService::payload_for(c.id)),
+                                                core::Reversibility::Reversible, c.label, "memory.record"}},
+                                  core::Budget{1, 0, 0}};
         auto auth = gov.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, c.label, {}, core::JudgeId{1}}, caps,
                                   kPlenty, core::UserApproval{core::StepId{c.id.v}, owner});
         REQUIRE(auth.has_value());

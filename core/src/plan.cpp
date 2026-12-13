@@ -86,7 +86,8 @@ Digest plan_digest(const Plan& plan) {
         for (const auto& e : s.effects) {
             put(h, static_cast<std::uint64_t>(e.op));
             put(h, e.target.v);
-            put(h, e.payload);
+            put(h, e.payload.size);
+            h.update(e.payload.digest);
             put(h, static_cast<std::uint64_t>(e.reversibility));
             put(h, static_cast<std::uint64_t>(e.argument_label.integrity));
             put(h, e.contract);
