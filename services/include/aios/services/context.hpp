@@ -140,6 +140,13 @@ public:
                                                            const ContextQuery& query) const;
 
     [[nodiscard]] const core::ContextView* view(ViewId id) const;
+
+    /// The Claims of a live view that are no longer current for `caps` (M2.59), by id: Memory
+    /// records that were erased (forgotten, expired, or their space closed), and Knowledge Claims
+    /// that are no longer believed or that `caps` can no longer read. The view itself is a
+    /// snapshot and keeps them; a caller rebuilds it when this is not empty. Nullopt once the
+    /// view is released.
+    [[nodiscard]] std::optional<std::vector<ClaimId>> stale(const core::CapSet& caps, ViewId id) const;
     /// Every candidate the requester could read, in rank order, with why it was kept or cut.
     /// Nullptr once the view is released.
     [[nodiscard]] const std::vector<ContextReason>* explain(ViewId id) const;
