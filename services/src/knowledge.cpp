@@ -314,7 +314,28 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
     if (at_limit(e->target)) {
         return fail(Code::QuotaExceeded);
     }
-    return append(std::move(p), e->target);
+    auto added = append(std::move(p), e->target);
+    if (added) {
+        promoted_[source.id].insert(new_id);
+    }
+    return added;
+}
+
+std::vector<Claim> KnowledgeService::promoted_from(const core::CapSet& caps, ClaimId source) const {
+    std::vector<Claim> out;
+    const auto it = promoted_.find(source);
+    if (it == promoted_.end()) {
+        return out;
+    }
+    for (const ClaimId id : it->second) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        if (!empty_interval && !log_.superseded_by(id, kEndOfTime) &&
+            grants_live(*caps_, caps, scope_of_.at(id), Rights::Read)) {
+            out.push_back(*c);
+        }
+    }
+    return out;
 }
 
 std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::follow(const core::CapSet& caps, ObjectId scope,
