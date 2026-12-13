@@ -1,9 +1,12 @@
 #include "aios/services/context.hpp"
 
 #include <algorithm>
+#include <array>
+#include <cstdint>
 #include <iterator>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <tuple>
 #include <utility>
@@ -143,6 +146,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     });
 
     std::vector<Claim> chosen;
+    std::vector<ContextCost> chosen_costs;
     std::vector<ContextReason> reasons;
     reasons.reserve(ranked.size());
     ContextCost used;
@@ -156,6 +160,22 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
             used.bytes += k.bytes;
             used.tokens += k.tokens;
             chosen.push_back(std::move(c));
+            chosen_costs.push_back(k);
+        }
+    }
+
+    const core::Digest digest = digest_of(chosen, chosen_costs);
+    if (audit_ != nullptr) {
+        core::AuditRecord record;
+        record.goal = goal;
+        record.step = step;
+        record.contract = "context.assemble";
+        record.contract_version = core::SemVer{0, 1, 0};
+        record.args = digest;
+        record.verdict = core::Verdict::Committed;
+        record.effective = core::Reversibility::Pure;
+        if (!audit_->append(record)) {
+            return std::unexpected(ContextError::AuditUnavailable);
         }
     }
 
@@ -167,8 +187,35 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     views_.emplace(id, Entry{goal, step,
                              core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens},
                                                core::AssemblyKey{}, id},
-                             std::move(reasons)});
+                             std::move(reasons), digest});
     return id;
+}
+
+core::Digest ContextService::digest_of(std::span<const Claim> claims, std::span<const ContextCost> costs) {
+    core::Sha256 h;
+    const auto put = [&h](std::uint64_t v) {
+        std::array<std::uint8_t, 8> le{};
+        for (std::size_t i = 0; i < le.size(); ++i) {
+            le.at(i) = static_cast<std::uint8_t>(v >> (8U * i));
+        }
+        h.update(std::span<const std::uint8_t>{le});
+    };
+    put(claims.size());
+    for (std::size_t i = 0; i < claims.size(); ++i) {
+        put(claims[i].id.v);
+        put(claims[i].recorded_at);
+        put(i < costs.size() ? costs[i].bytes : 0);
+        put(i < costs.size() ? costs[i].tokens : 0);
+    }
+    return h.finish();
+}
+
+std::optional<core::Digest> ContextService::digest(ViewId id) const {
+    const auto it = views_.find(id);
+    if (it == views_.end()) {
+        return std::nullopt;
+    }
+    return it->second.digest;
 }
 
 const core::ContextView* ContextService::view(ViewId id) const {
