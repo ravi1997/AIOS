@@ -122,7 +122,8 @@ TEST_CASE("the Governor records hashes of arguments, never the arguments") {
     Governor gov{Policy{}, contracts, table, log};
     CapSet caps;
     caps.add(*table.mint_root(PrincipalId{7}, ObjectId{1}, Rights::Send));
-    const Effect e{Operation::Send, ObjectId{1}, "top secret body", Reversibility::Irreversible, kTrusted, "mail.send"};
+    const Effect e{Operation::Send, ObjectId{1}, ContentRef::of("top secret body"), Reversibility::Irreversible,
+                   kTrusted,        "mail.send"};
     const Proposal<StepSpec> p{StepSpec{StepId{5}, "send", {e}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{3}};
 
     auto denied = gov.authorize(p, caps, Budget{1'000'000, 0, 0});
@@ -155,7 +156,7 @@ TEST_CASE("an exhausted log makes the Governor deny everything except reads") {
     caps.add(*table.mint_root(PrincipalId{1}, ObjectId{1}, Rights::Read | Rights::Write));
     auto step = [](Operation op, const char* contract) {
         return Proposal<StepSpec>{
-            StepSpec{StepId{1}, "s", {Effect{op, ObjectId{1}, "", Reversibility::Pure, kTrusted, contract}}, Budget{}},
+            StepSpec{StepId{1}, "s", {Effect{op, ObjectId{1}, {}, Reversibility::Pure, kTrusted, contract}}, Budget{}},
             {},
             {},
             kTrusted,
@@ -205,7 +206,8 @@ static_assert(!std::is_move_assignable_v<AuditLog>);
 namespace {
 
 Proposal<StepSpec> two_writes() {
-    const Effect w{Operation::Write, ObjectId{1}, "x", Reversibility::Reversible, kTrusted, "object.write"};
+    const Effect w{Operation::Write,          ObjectId{1}, ContentRef::of("x"),
+                   Reversibility::Reversible, kTrusted,    "object.write"};
     return Proposal<StepSpec>{StepSpec{StepId{9}, "two", {w, w}, Budget{}}, {}, {}, kTrusted, {}, JudgeId{1}};
 }
 
@@ -238,7 +240,7 @@ TEST_CASE("reads that discover exhaustion still pass, unaudited, with the zero i
     const auto read = Proposal<StepSpec>{
         StepSpec{StepId{2},
                  "r",
-                 {Effect{Operation::Read, ObjectId{1}, "", Reversibility::Pure, kTrusted, "object.read"}},
+                 {Effect{Operation::Read, ObjectId{1}, {}, Reversibility::Pure, kTrusted, "object.read"}},
                  Budget{}},
         {},
         {},

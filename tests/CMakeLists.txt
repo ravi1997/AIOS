@@ -32,6 +32,7 @@ aios_add_test(unit_tests
   unit/event_queue_test.cpp
   unit/retention_sweeper_test.cpp
   unit/consolidation_sweep_test.cpp
+  unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
@@ -39,6 +40,7 @@ aios_add_test(unit_tests
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
+  unit/effect_content_test.cpp
   unit/executor_test.cpp
   unit/goal_test.cpp
   unit/plan_test.cpp
@@ -77,10 +79,35 @@ aios_add_test(nn_tests
   unit/gguf_test.cpp
   unit/gguf_transformer_test.cpp
   unit/q8_test.cpp
+  unit/q4_test.cpp
+  unit/q4_transformer_test.cpp
   unit/q8_transformer_test.cpp
   unit/attention_grad_test.cpp
-  unit/transformer_grad_test.cpp)
-target_link_libraries(nn_tests PRIVATE aios::nn_judges)
+  unit/transformer_grad_test.cpp
+  unit/trainer_test.cpp
+  unit/sampling_test.cpp
+  unit/command_completer_test.cpp
+  unit/bench_test.cpp
+  unit/freestanding_mlp_test.cpp
+  unit/freestanding_intent_test.cpp)
+target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
+add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
+# The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
+add_test(NAME nn_intent_blob_current
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
+
+# Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
+# Sanitizers need a runtime, so the ASan build skips it.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64" AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT AIOS_ENABLE_SANITIZERS)
+  add_executable(nn_freestanding_link_check freestanding/nn_link_check.cpp)
+  target_include_directories(nn_freestanding_link_check PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+  target_compile_options(nn_freestanding_link_check PRIVATE -ffreestanding -fno-stack-protector -fno-pic -fno-pie -O2
+                         $<$<CXX_COMPILER_ID:GNU>:-fno-tree-loop-distribute-patterns>)
+  target_link_options(nn_freestanding_link_check PRIVATE -nostdlib -static -no-pie)
+  aios_set_warnings(nn_freestanding_link_check)
+  add_test(NAME nn_freestanding_link_check
+           COMMAND sh -c "$<TARGET_FILE:nn_freestanding_link_check>; test $? -eq 10")
+endif()
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
 target_link_libraries(nn_experiments PRIVATE aios::nn_judges)
@@ -125,9 +152,23 @@ aios_add_test(services_tests
   unit/knowledge_schema_test.cpp
   unit/knowledge_audit_test.cpp
   unit/knowledge_path_test.cpp
+  unit/knowledge_why_test.cpp
+  unit/knowledge_retract_test.cpp
+  unit/knowledge_close_scope_test.cpp
+  unit/knowledge_scope_quota_test.cpp
+  unit/knowledge_export_test.cpp
   unit/context_path_test.cpp
+  unit/context_topk_test.cpp
+  unit/context_digest_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
+  unit/memory_quota_test.cpp
+  unit/memory_export_test.cpp
+  unit/memory_import_test.cpp
+  unit/memory_share_until_test.cpp
+  unit/memory_page_test.cpp
+  unit/memory_close_test.cpp
+  unit/memory_semantic_test.cpp
   unit/memory_consolidation_test.cpp
   unit/consolidation_test.cpp
   unit/promotion_test.cpp

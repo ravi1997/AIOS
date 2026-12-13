@@ -29,17 +29,39 @@ struct KnowledgeError {
         ModelInferredRejected,  ///< knowledge.assert never accepts a model inference.
         LabelMismatch,          ///< The Claim is more tainted than the label the Governor checked.
         UnknownClaim,
-        LogRejected,       ///< The Claim log refused the append; see `log`.
-        NoEmbedder,        ///< Semantic query on a service built without an Embedder.
-        Contradiction,     ///< A current Claim in the scope gives a single-valued predicate another value.
-        ScopeExists,       ///< create_scope named a scope that was already created or already holds Claims.
-        CapTableFull,      ///< create_scope found no room to mint the scope's root capability.
-        AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
-        AuditUnavailable,  ///< The audit log is exhausted, so no write commits (M2.22).
+        LogRejected,          ///< The Claim log refused the append; see `log`.
+        NoEmbedder,           ///< Semantic query on a service built without an Embedder.
+        Contradiction,        ///< A current Claim in the scope gives a single-valued predicate another value.
+        ScopeExists,          ///< create_scope named a scope that was already created or already holds Claims.
+        CapTableFull,         ///< create_scope found no room to mint the scope's root capability.
+        AlreadyApplied,       ///< This effect of this authorisation was already applied (M2.21).
+        AuditUnavailable,     ///< The audit log is exhausted, so no write commits (M2.22).
+        DependentsLive,       ///< retract: a believed Claim still cites the target as evidence (M2.32).
+        ScopeClosed,          ///< The scope was closed (M2.40) and takes no new Claims.
+        RetractionsMismatch,  ///< close_scope: the Step does not retract exactly the scope's believed Claims.
+        UnknownScope,         ///< close_scope: no scope of that id was created here.
+        QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
-    std::optional<ClaimId> conflict = std::nullopt;  ///< The contradicted Claim, for Contradiction.
+    /// The contradicted Claim (Contradiction) or the first still-believed dependent (DependentsLive).
+    std::optional<ClaimId> conflict = std::nullopt;
+};
+
+/// One retraction of `KnowledgeService::close_scope`: the believed Claim and the id of the
+/// Claim that retracts it.
+struct ScopeRetraction {
+    ClaimId target;
+    ClaimId retraction;
+};
+
+/// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
+struct WhyStep {
+    ClaimId id;
+    /// The Claim, when it is in Knowledge and the caller can read its scope. Otherwise (a Memory
+    /// record, a Judgment's output, or a scope the caller cannot read) only the id is shown.
+    std::optional<Claim> claim;
+    std::vector<ClaimId> cites;  ///< Its evidence, in its own order; empty for a leaf.
 };
 
 /// A Claim object that names another object, for path queries: "@<decimal id>".
@@ -51,7 +73,9 @@ struct KnowledgeError {
 /// One scope as knowledge.list_scopes shows it.
 struct ScopeEntry {
     ObjectId scope;
-    ObjectId parent;  ///< The object it was created under.
+    ObjectId parent;                   ///< The object it was created under.
+    std::size_t claims{0};             ///< Believed Claims in it now (M2.43).
+    std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
 };
 
 /// The Knowledge service: what the system holds true about objects and the world.
@@ -142,12 +166,27 @@ public:
                                                                               std::span<const std::string> path,
                                                                               AsOf t) const;
 
+    /// `path_claims`, grouped by hop: element `i` holds the Claims walked for `path[i]`. Stops
+    /// (with fewer groups than predicates) where the walk reaches no object.
+    [[nodiscard]] std::expected<std::vector<std::vector<Claim>>, KnowledgeError> path_hops(
+        const core::CapSet& caps, ObjectId scope, ObjectId start, std::span<const std::string> path, AsOf t) const;
+
     /// knowledge.query along a path, as Claims: each Claim `follow` walks (one whose object is an
     /// object_ref), hop by hop in path order, each hop in query order. An empty path walks none.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> path_claims(const core::CapSet& caps,
                                                                                 ObjectId scope, ObjectId start,
                                                                                 std::span<const std::string> path,
                                                                                 AsOf t) const;
+
+    /// The believed Claims that cite `id` as evidence (directly), ascending, in scopes the caller
+    /// can read. Retracting `id` is refused until these are retracted (M2.32).
+    [[nodiscard]] std::expected<std::vector<ClaimId>, KnowledgeError> dependents(const core::CapSet& caps,
+                                                                                 ClaimId id) const;
+
+    /// knowledge.why: the evidence chain of `id` back to its sources, breadth first from `id`,
+    /// each Claim once. Needs Read on `id`'s scope; links in other scopes show content only where
+    /// the caller can read them (M2.36).
+    [[nodiscard]] std::expected<std::vector<WhyStep>, KnowledgeError> why(const core::CapSet& caps, ClaimId id) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
@@ -160,14 +199,16 @@ public:
     /// one that names a Claim it supersedes is refused (corrections go through retract).
     std::expected<void, KnowledgeError> assert_claim(const core::Authorized<core::StepSpec>& auth, Claim claim);
 
-    /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval. It
+    /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval. Refused
+    /// with DependentsLive while any believed Claim, in any scope, still cites `target` as
+    /// evidence, so nothing derived outlives its evidence: a Step retracts inferences first. It
     /// repeats the target's content, so it keeps at least the target's taint.
     std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
                                                 ClaimId retraction_id, Instant now);
 
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
-    /// keeping its status and label and citing it as evidence. The authorization names both ids
-    /// (promote_payload), so it creates exactly one Claim.
+    /// keeping its status and label and citing it, then its own evidence, as evidence. The
+    /// authorization names both ids (promote_payload), so it creates exactly one Claim.
     std::expected<void, KnowledgeError> promote(const core::Authorized<core::StepSpec>& auth, const Claim& source,
                                                 ClaimId new_id, Instant now);
 
@@ -175,17 +216,55 @@ public:
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
     [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
 
+    /// The payload of a knowledge.export_scope effect: binds the one scope it reads.
+    [[nodiscard]] static std::string export_payload(ObjectId scope);
+
+    /// knowledge.export_scope (M2.45): every Claim of `scope` as believed at `t`, with its
+    /// provenance, as one audited read for portability. The effect's target and payload must
+    /// both name `scope`; the authorisation is single use.
+    std::expected<std::vector<Claim>, KnowledgeError> export_scope(const core::Authorized<core::StepSpec>& auth,
+                                                                   ObjectId scope, AsOf t);
+
+    /// knowledge.import_scope (M2.45): asserts each Claim of `bundle` into `scope`, in bundle
+    /// order. The Step carries one knowledge.assert effect per Claim (so the audit lists each);
+    /// every citation must be an earlier Claim of the bundle or already in Knowledge (UnknownClaim
+    /// names the first that is not); a model inference is refused, since it needs a new promote
+    /// and the user's approval. These checks cover the whole bundle before anything is asserted.
+    /// TODO(roadmap M2.20): a contradiction or quota refusal midway leaves the earlier Claims.
+    std::expected<void, KnowledgeError> import_scope(const core::Authorized<core::StepSpec>& auth, ObjectId scope,
+                                                     std::span<const Claim> bundle);
+
+    /// The payload of a knowledge.close_scope effect: binds the one scope it closes.
+    [[nodiscard]] static std::string close_payload(ObjectId scope);
+
+    /// knowledge.close_scope (M2.40): retracts every believed Claim in `scope`, then revokes the
+    /// scope's root capability in `table` (the table this service checks), which revokes every
+    /// delegation; the scope then takes no new Claims. The Step carries the close_scope effect
+    /// (Irreversible, so the user approves it) and one knowledge.retract effect per believed
+    /// Claim, so the audit lists each retraction; `retractions` must name exactly those Claims.
+    /// Refused with DependentsLive while a believed Claim outside the retracted set cites one of
+    /// them. Everything is checked before anything changes.
+    std::expected<void, KnowledgeError> close_scope(const core::Authorized<core::StepSpec>& auth, core::CapTable& table,
+                                                    ObjectId scope, std::span<const ScopeRetraction> retractions,
+                                                    Instant now);
+
+    /// With `claim_limit` (M2.43), knowledge.assert and knowledge.promote refuse with QuotaExceeded
+    /// a new Claim once the scope holds that many believed Claims; retracting frees room, and
+    /// retraction itself is never refused.
     /// knowledge.create_scope: creates `scope` under the parent object the authorization targets
     /// and mints, in `table` (which must be the table this service checks), a root capability on
     /// it with every right, held by the principal at the root of the authorising capability.
     /// A scope is created once; one that already holds Claims cannot be claimed this way.
     std::expected<core::Cap, KnowledgeError> create_scope(const core::Authorized<core::StepSpec>& auth,
-                                                          core::CapTable& table, ObjectId scope);
+                                                          core::CapTable& table, ObjectId scope,
+                                                          std::optional<std::size_t> claim_limit = std::nullopt);
 
 private:
     std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
     /// A believed Claim in `scope` that `claim` contradicts (see declare_single_valued).
     [[nodiscard]] std::optional<ClaimId> contradiction(const Claim& claim, ObjectId scope) const;
+    /// Believed Claims with a non-empty valid interval that cite `id` as evidence, in log order.
+    [[nodiscard]] std::vector<ClaimId> live_dependents(ClaimId id) const;
 
     /// The effect authorising `contract` on `payload`, after rechecking authority now.
     std::expected<const core::Effect*, KnowledgeError> authorized(const core::Authorized<core::StepSpec>& auth,
@@ -198,7 +277,15 @@ private:
     std::set<std::string, std::less<>> single_valued_;
     std::map<ObjectId, std::set<std::string, std::less<>>> scope_single_valued_;
     std::map<ObjectId, ObjectId> parent_of_;
-    AppliedEffects applied_;  ///< Created scopes and the object each was created under.
+    std::map<ObjectId, core::CapId> root_of_scope_;  ///< The root minted by create_scope.
+    std::set<ObjectId> closed_;
+    std::map<ObjectId, std::size_t> claim_limit_;  ///< Scopes created with a Claim limit (M2.43).
+    /// Believed Claims with a non-empty interval in `scope`.
+    [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
+    // Believed Claims per scope, counted in one pass over the log.
+    [[nodiscard]] std::map<ObjectId, std::size_t> believed_by_scope() const;
+    [[nodiscard]] bool at_limit(ObjectId scope) const;  ///< Closed scopes (M2.40).
+    AppliedEffects applied_;                            ///< Created scopes and the object each was created under.
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
     mutable std::optional<VectorIndex> index_;
     mutable bool index_stale_{false};

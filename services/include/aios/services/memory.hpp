@@ -8,6 +8,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "aios/core/audit.hpp"
@@ -18,6 +19,7 @@
 #include "aios/core/service_contract.hpp"
 #include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
+#include "aios/services/vector_index.hpp"
 
 namespace aios::services {
 
@@ -34,6 +36,8 @@ struct MemoryError {
         UncitedInference,  ///< A model inference must cite the episodes it was drawn from.
         UnknownEvidence,   ///< A cited record is not a live record of this space's own owner.
         AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
+        QuotaExceeded,     ///< Recording it would take the space past its byte quota (M2.37).
+        SpaceClosed,       ///< The space was closed (M2.41) and takes no new records.
     };
     Code code{Code::NotAuthorized};
 };
@@ -45,13 +49,46 @@ struct RecordEntry {
     Instant recorded_at{0};
     std::optional<Instant> expires_at;     ///< When retention erases it; nullopt if kept.
     std::vector<PrincipalId> shared_with;  ///< Ascending.
+    std::uint64_t bytes{0};                ///< What it counts against the space's quota.
+    /// When each grant in `shared_with` ends (same order); nullopt if it lasts until unshare.
+    std::vector<std::optional<Instant>> shared_until;
+};
+
+/// What a memory space holds against its quota (`MemoryService::usage`).
+struct SpaceUsage {
+    std::uint64_t bytes{0};
+    std::optional<std::uint64_t> quota;  ///< nullopt: unbounded.
+    std::size_t records{0};
+};
+
+/// Where a page of `MemoryService::recall_page` ended: the last record's time and id.
+struct RecallCursor {
+    Instant recorded_at{0};
+    ClaimId id;
+
+    constexpr bool operator==(const RecallCursor&) const = default;
+};
+
+/// One page of recall (M2.44); `next` is nullopt on the last page.
+struct RecallPage {
+    std::vector<Claim> claims;
+    std::optional<RecallCursor> next;
+};
+
+/// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, and
+/// when retention would erase it.
+struct ExportedRecord {
+    Claim claim;
+    std::string kind;
+    std::optional<Instant> expires_at;
 };
 
 /// The Memory service: episodes, preferences, conversations and agent histories.
 ///
 /// Each principal has one memory space (an ObjectId). A record belongs to exactly the
 /// principal whose space it was recorded into, and only capabilities on that space reach it.
-/// Nothing is shared by default; `share` exposes one record to one principal until `unshare`.
+/// Nothing is shared by default; `share` exposes one record to one principal until `unshare`
+/// or, for a timed share, until its end time (M2.38).
 ///
 /// Unlike Knowledge, Memory can erase: `forget` (user-approved, because its contract is
 /// Irreversible) and retention expiry remove the content, and each erasure appends a tombstone
@@ -81,11 +118,17 @@ public:
     MemoryService& operator=(MemoryService&&) = delete;
     ~MemoryService() = default;
 
-    /// Adds memory.record, memory.recall, memory.list, memory.forget, memory.share and memory.unshare.
+    /// Adds memory.record, memory.recall, memory.list, memory.forget, memory.share, memory.unshare
+    /// and memory.export.
     static bool register_contracts(core::ContractRegistry& registry);
 
     [[nodiscard]] static std::string payload_for(ClaimId id);
-    [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with);
+    /// The end time is part of the payload, so an authorisation for a timed share cannot be used
+    /// for a longer or open-ended one. memory.unshare uses the open-ended form.
+    [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with,
+                                                   std::optional<Instant> until = std::nullopt);
+    /// The payload of a memory.export effect: names the one space it exports.
+    [[nodiscard]] static std::string export_payload(ObjectId space);
     /// SHA-256 over the salt and a fixed encoding of the record's content (what the tombstone keeps).
     [[nodiscard]] static core::Digest content_hash(const Claim& claim, const core::Digest& salt);
     /// The `effects` digest of a tombstone: which record was erased and whose it was. Both are
@@ -102,7 +145,15 @@ public:
 
     /// Creates the memory space `space` owned by `owner`. False if either already has one.
     /// TODO(roadmap M1.6): spaces are created at principal creation, under the boot root.
-    bool open_space(ObjectId space, PrincipalId owner);
+    /// With `quota_bytes`, memory.record refuses (QuotaExceeded) a record that would take the
+    /// space's total `record_bytes` past it (M2.37).
+    bool open_space(ObjectId space, PrincipalId owner, std::optional<std::uint64_t> quota_bytes = std::nullopt);
+
+    /// What one record counts against a quota: a fixed 64 bytes plus its predicate, object and kind.
+    [[nodiscard]] static std::uint64_t record_bytes(const Claim& claim, std::string_view kind);
+
+    /// Bytes and records the space's owner holds in it, and its quota. Needs Read on the space.
+    [[nodiscard]] std::expected<SpaceUsage, MemoryError> usage(const core::CapSet& caps, ObjectId space) const;
 
     /// Records of a kind are erased `ttl` after they were recorded. Kinds without one are kept.
     void set_retention(std::string kind, Instant ttl);
@@ -121,6 +172,25 @@ public:
                                                                         const Pattern& pattern, Instant now,
                                                                         std::span<const ClaimId> only = {}) const;
 
+    /// memory.recall in pages (M2.44): the same records as `recall`, in (record time, id) order,
+    /// at most `limit` of them, starting after `after`. The cursor names a position, not a record,
+    /// so it stays valid when records are forgotten or added.
+    [[nodiscard]] std::expected<RecallPage, MemoryError> recall_page(const core::CapSet& caps, ObjectId space,
+                                                                     const Pattern& pattern, Instant now,
+                                                                     std::size_t limit,
+                                                                     std::optional<RecallCursor> after) const;
+
+    /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
+    /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
+    /// `now`. Most similar first, ties by id. Embeddings are computed per call and never kept, so
+    /// nothing of a forgotten record lingers in an index.
+    /// TODO(roadmap M10.4): a per-space index, purged on erase, once this is too slow.
+    [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall_by_meaning(const core::CapSet& caps,
+                                                                                   ObjectId space,
+                                                                                   const Embedder& embedder,
+                                                                                   std::string_view text, std::size_t k,
+                                                                                   Instant now) const;
+
     /// One record of the space's own owner (never one merely shared to it): the read-own right.
     [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
                                                              ClaimId id) const;
@@ -131,20 +201,47 @@ public:
     [[nodiscard]] std::expected<std::vector<RecordEntry>, MemoryError> list(const core::CapSet& caps,
                                                                             ObjectId space) const;
 
+    /// memory.export: every record of the space's own owner (none shared into it), by id, with
+    /// content, provenance, kind and expiry, for portability. Unlike recall it is a Step: the
+    /// Governor audits the decision, and each authorisation exports once.
+    std::expected<std::vector<ExportedRecord>, MemoryError> export_space(const core::Authorized<core::StepSpec>& auth,
+                                                                         ObjectId space);
+    /// memory.import: records an exported bundle (M2.33) into `space`. `auth` must hold one
+    /// memory.record effect on `space` per record. Everything is checked before anything is
+    /// recorded (authorisation, ids, citations); then plain records go in bundle order and
+    /// inferences after the evidence they cite, each through `record`, so labels and owner are
+    /// set exactly as for memory.record. Returns how many were recorded.
+    std::expected<std::size_t, MemoryError> import_bundle(const core::Authorized<core::StepSpec>& auth, ObjectId space,
+                                                          std::span<const ExportedRecord> bundle);
+
     /// memory.forget: erases one record and writes its tombstone. Inferences that cite it (and
     /// inferences citing those) are forgotten with it, so nothing derived outlives its evidence.
     std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id);
 
-    /// memory.share / memory.unshare: one record, one principal.
-    std::expected<void, MemoryError> share(const core::Authorized<core::StepSpec>& auth, ClaimId id, PrincipalId with);
+    /// The payload of a memory.close_space effect: binds the one space it closes.
+    [[nodiscard]] static std::string close_payload(ObjectId space);
+
+    /// memory.close_space (M2.41): forgets every record of `space` (the effect's target), each
+    /// with its own tombstone, then refuses new records there for good. Irreversible, so the user
+    /// approves it. Memory mints no capabilities, so it revokes none. If a tombstone cannot be
+    /// written it stops (AuditUnavailable): what was forgotten stays forgotten, and the space
+    /// stays open.
+    std::expected<void, MemoryError> close_space(const core::Authorized<core::StepSpec>& auth, ObjectId space);
+
+    /// memory.share / memory.unshare: one record, one principal. With `until`, the record is
+    /// visible to `with` only at times before it, and `expire` drops the grant once it passes.
+    /// Sharing again replaces the end time.
+    std::expected<void, MemoryError> share(const core::Authorized<core::StepSpec>& auth, ClaimId id, PrincipalId with,
+                                           std::optional<Instant> until = std::nullopt);
     std::expected<void, MemoryError> unshare(const core::Authorized<core::StepSpec>& auth, ClaimId id,
                                              PrincipalId with);
 
-    /// Erases every record past its kind's retention at `now`. Returns how many.
+    /// Erases every record past its kind's retention at `now` and drops every share whose end
+    /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
 
     /// The earliest instant at which `expire` would erase a live record (recorded time plus its
-    /// kind's retention, saturating), or nullopt when no record has a retention.
+    /// kind's retention, saturating) or drop a timed share, or nullopt when there is neither.
     [[nodiscard]] std::optional<Instant> next_expiry() const;
 
     [[nodiscard]] std::optional<PrincipalId> owner_of(ClaimId id) const;
@@ -155,7 +252,7 @@ private:
         Claim claim;
         ObjectId space;
         std::string kind;
-        std::set<PrincipalId> shared_with;
+        std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
     };
 
@@ -184,6 +281,9 @@ private:
     core::Digest secret_;
     std::uint64_t salts_issued_{0};
     std::map<ObjectId, PrincipalId> owner_of_space_;
+    std::map<ObjectId, std::uint64_t> quota_;  ///< Spaces opened with a quota.
+    std::map<ObjectId, std::uint64_t> used_;   ///< record_bytes held per space.
+    std::set<ObjectId> closed_;                ///< Closed spaces (M2.41).
     std::map<ClaimId, Record> records_;
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.

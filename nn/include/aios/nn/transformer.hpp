@@ -45,6 +45,8 @@ public:
 
 private:
     friend class TinyTransformer;
+    template <typename M>
+    friend class QuantizedTransformer;
     KvCache(std::size_t layers, std::size_t capacity, std::size_t d_model, std::uint64_t owner);
 
     std::vector<Tensor> k_;  ///< per layer, [capacity, d_model]
@@ -95,6 +97,7 @@ private:
 
     friend class ModelFileAccess;
     friend class GgufModelAccess;
+    friend class Trainer;
     [[nodiscard]] std::vector<Tensor*> mutable_parameters();
 
     TransformerConfig config_;

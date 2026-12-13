@@ -33,7 +33,7 @@ struct Harness {
     }();
 
     Cap create(ObjectId scope) {
-        const Effect e{Operation::Create,         kParent,  KnowledgeService::scope_payload(scope),
+        const Effect e{Operation::Create,         kParent,  ContentRef::of(KnowledgeService::scope_payload(scope)),
                        Reversibility::Reversible, kTrusted, "knowledge.create_scope"};
         const StepSpec spec{StepId{1}, "create", {e}, Budget{1, 0, 0}};
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, parent_caps, kPlenty);

@@ -126,3 +126,37 @@ TEST_CASE("empty views with huge dimensions are checked without overflow or long
     const TensorView wide{.shape = Shape{0, kHuge}, .data = {}};
     CHECK(ref::transpose_into(tall, wide).has_value());  // constant time: nothing to move
 }
+
+TEST_CASE("elementwise ops return the canonical NaN whatever the input payload (M5.26)") {
+    const float payload = std::bit_cast<float>(0xffc12345U);    // negative quiet NaN with a payload
+    const float signaling = std::bit_cast<float>(0x7f800001U);  // signaling NaN
+    const float inf = std::numeric_limits<float>::infinity();
+    Tensor a(Shape{5});
+    Tensor b(Shape{5});
+    const std::array<float, 5> av{payload, 1.0F, signaling, inf, 0.0F};
+    const std::array<float, 5> bv{1.0F, payload, 2.0F, 0.0F, inf};  // inf * 0 and 0 * inf make fresh NaNs
+    for (std::size_t i = 0; i < av.size(); ++i) {
+        a.data()[i] = av.at(i);
+        b.data()[i] = bv.at(i);
+    }
+    auto bits = [](float x) { return std::bit_cast<std::uint32_t>(x); };
+    const Tensor sum = *ref::add(a, b);
+    const Tensor product = *ref::mul(a, b);
+    const Tensor scaled = ref::scale(a, -2.0F);
+    const Tensor nan_scaled = ref::scale(b, std::numeric_limits<float>::quiet_NaN());
+    for (std::size_t i = 0; i < 3; ++i) {
+        CHECK(bits(sum.data()[i]) == 0x7fc00000U);
+        CHECK(bits(product.data()[i]) == 0x7fc00000U);
+    }
+    CHECK(bits(product.data()[3]) == 0x7fc00000U);
+    CHECK(bits(product.data()[4]) == 0x7fc00000U);
+    CHECK(bits(scaled.data()[0]) == 0x7fc00000U);
+    CHECK(bits(scaled.data()[2]) == 0x7fc00000U);
+    CHECK(scaled.data()[1] == -2.0F);
+    for (const float v : nan_scaled.data()) {
+        CHECK(bits(v) == 0x7fc00000U);
+    }
+    const Tensor r = ref::relu(a);
+    CHECK(bits(r.data()[0]) == 0U);  // NaN is not > 0, so relu gives +0: no NaN escapes
+    CHECK(bits(r.data()[2]) == 0U);
+}

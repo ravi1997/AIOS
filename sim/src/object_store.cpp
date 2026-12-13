@@ -48,6 +48,16 @@ std::uint64_t ObjectStore::digest() const {
     return h;
 }
 
+std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::write(std::map<ObjectId, core::Digest>& objs,
+                                                                     const core::Effect& effect) {
+    const auto content = store_->content_.get(effect.payload);
+    if (!content) {
+        return std::unexpected(Error::MissingContent);
+    }
+    objs[effect.target] = stage(*content);
+    return {};
+}
+
 std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::apply(const core::Effect& effect) {
     if (!staged_) {
         return std::unexpected(Error::Closed);
@@ -59,14 +69,12 @@ std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::apply(const core:
             if (objs.contains(effect.target)) {
                 return std::unexpected(Error::AlreadyExists);
             }
-            objs[effect.target] = stage(effect.payload);
-            return {};
+            return write(objs, effect);
         case core::Operation::Write:
             if (!objs.contains(effect.target)) {
                 return std::unexpected(Error::NoSuchObject);
             }
-            objs[effect.target] = stage(effect.payload);
-            return {};
+            return write(objs, effect);
         case core::Operation::Delete:
             if (objs.erase(effect.target) == 0) {
                 return std::unexpected(Error::NoSuchObject);

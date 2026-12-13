@@ -6,14 +6,17 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "aios/core/audit.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
 #include "aios/core/id.hpp"
 #include "aios/core/judge.hpp"
 #include "aios/core/service_contract.hpp"
+#include "aios/core/sha256.hpp"
 #include "aios/nn/tokenizer.hpp"
 #include "aios/services/knowledge.hpp"
 #include "aios/services/memory.hpp"
@@ -45,8 +48,13 @@ struct ContextQuery {
     /// Step that must judge exactly the records it names, such as the intent a user just typed.
     std::vector<ClaimId> only;
     /// When set, each Knowledge scope gives only the Claims on this path (still filtered by
-    /// `pattern`), as believed now. Memory spaces are unaffected.
+    /// `pattern`), as believed now, and nearer hops rank first after relevance tags. Memory
+    /// spaces are unaffected (their Claims count as hop 0).
     std::optional<ContextPath> path;
+    /// When set, each Memory space contributes at most this many records before ranking: those
+    /// most similar to `semantic_text` (with an Embedder), then newest, then lowest id, the same
+    /// order the ranker falls back to. Knowledge scopes are not capped.
+    std::optional<std::size_t> memory_top_k;
 };
 
 /// What one Claim costs inside a view. Deterministic, so a replay charges the same.
@@ -63,19 +71,24 @@ struct ContextReason {
     ClaimId id;
     std::size_t rank{0};     ///< Position in the ranking, 0 first.
     bool relevant{false};    ///< Its predicate is one of the query's relevance tags.
+    std::size_t hop{0};      ///< Along a ContextPath, the hop that reached it (0 first); else 0.
     float similarity{0.0F};  ///< To the query text; 0 without an Embedder or text.
     Instant recorded_at{0};  ///< The recency key.
     ContextCost cost;
     bool included{false};  ///< False when it was cut for budget.
 };
 
-enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
+enum class ContextError : std::uint8_t {
+    MissingCapability,
+    UnknownSource,
+    AuditUnavailable,  ///< record_to's audit log refused the view's record, so no view was made (M2.42).
+};
 
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
 ///
 /// `assemble` pulls copies of Claims from Knowledge and Memory under the requester's own
-/// capabilities, ranks them deterministically (relevance tags, then similarity to the query text
-/// when an Embedder is present, then recency, then id), and keeps
+/// capabilities, ranks them deterministically (relevance tags, then path hop, then similarity to the
+/// query text when an Embedder is present, then recency, then id), and keeps
 /// the ranked Claims that fit the byte and token budget. The bytes and tokens are charged to the
 /// Goal like CPU time. A view lives until `release` or until its Step ends.
 ///
@@ -100,6 +113,17 @@ public:
     /// Counts tokens with the tokenizer of the model that will read the views. Must outlive the service.
     /// TODO(roadmap M5.7): taken from the model manager with the Judge's model.
     void use_tokenizer(const nn::BpeTokenizer& tokenizer) { tokenizer_ = &tokenizer; }
+
+    /// Records every assembled view in `audit` (M2.42): a Committed context.assemble record for
+    /// the Goal and Step whose `args` is the view's digest, so a replay can check that it rebuilt
+    /// the same view. If the append fails, `assemble` makes no view. Must outlive the service.
+    void record_to(core::AuditLog& audit) { audit_ = &audit; }
+
+    /// The digest of a view's contents: SHA-256 over each chosen Claim's id, record time and
+    /// cost, in view order. Independent of view ids, so equal selections have equal digests.
+    [[nodiscard]] static core::Digest digest_of(std::span<const Claim> claims, std::span<const ContextCost> costs);
+    /// The digest of a live view; nullopt once it is released.
+    [[nodiscard]] std::optional<core::Digest> digest(ViewId id) const;
 
     /// context.assemble.
     std::expected<ViewId, ContextError> assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
@@ -147,20 +171,26 @@ public:
     /// Releases every view of a Step; called when the Step ends.
     void end_step(core::StepId step);
 
+    /// Releases every view assembled for `goal`; called when the Goal ends (M2.34). Returns how many.
+    std::size_t end_goal(GoalId goal);
+
     [[nodiscard]] ContextCost charged(GoalId goal) const;
     [[nodiscard]] std::size_t live_views() const noexcept { return views_.size(); }
 
 private:
     struct Entry {
+        GoalId goal;
         core::StepId step;
         core::ContextView view;
         std::vector<ContextReason> reasons;
+        core::Digest digest{};
     };
 
     const KnowledgeService* knowledge_;
     const MemoryService* memory_;
     const Embedder* embedder_{nullptr};
     const nn::BpeTokenizer* tokenizer_{nullptr};
+    core::AuditLog* audit_{nullptr};
     std::uint64_t next_view_{1};
     std::map<ViewId, Entry> views_;
     std::map<GoalId, ContextCost> charged_;
