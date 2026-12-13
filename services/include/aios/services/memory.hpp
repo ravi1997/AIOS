@@ -187,10 +187,12 @@ public:
 
     /// memory.recall: the space owner's records plus records shared to the owner, matching
     /// `pattern` and valid at `now`, in record order.
-    /// When `only` is non-empty, just those records (filtered before anything is copied).
+    /// When `only` is non-empty, just those records; when `kinds` is non-empty, just records of
+    /// those kinds (M2.52). Both filter before anything is copied.
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now,
-                                                                        std::span<const ClaimId> only = {}) const;
+                                                                        std::span<const ClaimId> only = {},
+                                                                        std::span<const std::string> kinds = {}) const;
 
     /// memory.recall in pages (M2.44): the same records as `recall`, in (record time, id) order,
     /// at most `limit` of them, starting after `after`. The cursor names a position, not a record,
