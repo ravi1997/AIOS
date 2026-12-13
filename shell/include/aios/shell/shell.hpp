@@ -29,9 +29,10 @@ namespace aios::shell {
 /// plan, approves what needs approval, and asks why. Every action goes through the same
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
-/// Commands: help, ls, do <verb> <object>, say <request>, yes, no, approve, cancel, history, explain,
-/// audit, outbox, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the
-/// resolver turns it into a question, and only the user's `yes` records the intent or runs the command.
+/// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, yes, no, approve, cancel, history,
+/// explain, audit, outbox, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver
+/// turns it into a question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
+/// CommandCompleter's suggestion for a line (M5.38b) and never runs it.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -57,6 +58,7 @@ private:
     /// Plans and runs an intent already recorded in intents_ as the user's own.
     std::string run_recorded(core::ClaimId recorded);
     std::string say(std::string_view request);
+    static std::string complete(std::string_view prefix);
     std::string answer(bool yes);
     /// Objects whose content is `name` or ends with " name" (any case), or "object#N" / "N" if it exists.
     std::vector<core::ObjectId> lookup(std::string_view name) const;
