@@ -41,6 +41,9 @@ void announce(const char* kind, const InterruptFrame& f) noexcept {
 
 extern "C" InterruptFrame* aios_isr_dispatch(InterruptFrame* frame) noexcept {
     const InterruptFrame& f = *frame;
+    if (aios::kernel::interrupt_takes_kernel_lock(f)) {
+        aios::kernel::lock_kernel();  // given back by aios_interrupt_exit
+    }
     if (f.vector == kBreakpoint) {
         announce("trap", f);
         return frame;
@@ -48,8 +51,7 @@ extern "C" InterruptFrame* aios_isr_dispatch(InterruptFrame* frame) noexcept {
     if (f.vector >= 32) {
         if (auto handler = aios::kernel::arch::interrupt_handler(f.vector); handler != nullptr) {
             handler(*frame);
-            // Only the boot CPU runs domains, so only its frames can belong to a preempted thread.
-            return aios::kernel::arch::smp::on_boot_cpu() ? aios::kernel::frame_to_resume(frame) : frame;
+            return aios::kernel::frame_to_resume(frame);
         }
         if (f.vector == kSpuriousVector) {
             return frame;  // spurious LAPIC interrupts need no EOI

@@ -35,7 +35,7 @@ volatile std::uint32_t* g_regs = nullptr;
 std::atomic<std::uint64_t> g_ticks{0};
 std::atomic<std::uint64_t> g_cpu_ticks[kMaxCpus] = {};
 std::uint32_t g_initial_count = 0;  // set by start_timer before any other processor starts its timer
-void (*g_tick_hook)(InterruptFrame&) noexcept = nullptr;
+std::atomic<void (*)(InterruptFrame&) noexcept> g_tick_hook{nullptr};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 std::uint32_t read(std::uint32_t reg) noexcept {
@@ -83,12 +83,11 @@ void on_timer(InterruptFrame& frame) noexcept {
         g_cpu_ticks[cpu].fetch_add(1, std::memory_order_relaxed);
     }
     eoi();
-    if (cpu != 0) {
-        return;
+    if (cpu == 0) {
+        g_ticks.fetch_add(1, std::memory_order_relaxed);  // the clock counts the boot CPU only
     }
-    g_ticks.fetch_add(1, std::memory_order_relaxed);
-    if (g_tick_hook != nullptr) {
-        g_tick_hook(frame);
+    if (auto* hook = g_tick_hook.load(std::memory_order_acquire); hook != nullptr) {
+        hook(frame);  // every CPU charges the thread it runs
     }
 }
 
@@ -132,7 +131,7 @@ std::uint64_t cpu_ticks(std::uint32_t cpu) noexcept {
 }
 
 void set_tick_hook(void (*hook)(InterruptFrame& frame) noexcept) noexcept {
-    g_tick_hook = hook;
+    g_tick_hook.store(hook, std::memory_order_release);
 }
 
 std::uint64_t ticks() noexcept {
