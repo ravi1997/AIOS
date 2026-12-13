@@ -95,6 +95,7 @@ private:
 
     friend class ModelFileAccess;
     friend class GgufModelAccess;
+    friend class Trainer;
     [[nodiscard]] std::vector<Tensor*> mutable_parameters();
 
     TransformerConfig config_;
