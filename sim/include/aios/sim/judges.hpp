@@ -3,6 +3,7 @@
 #include <expected>
 #include <string>
 
+#include "aios/core/content.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/judge.hpp"
 
@@ -14,7 +15,9 @@ class StaleArchiverJudge {
 public:
     using output_type = core::StepSpec;
 
-    explicit StaleArchiverJudge(core::JudgeId id, core::StepId step_id) : id_(id), step_id_(step_id) {}
+    /// Puts its one replacement content into `content`, so the Writes it proposes resolve there.
+    StaleArchiverJudge(core::JudgeId id, core::StepId step_id, core::ContentStore& content)
+        : id_(id), step_id_(step_id), archived_(content.put("[archived]")) {}
 
     std::expected<core::Proposal<core::StepSpec>, core::JudgeError> judge(const core::ContextView& view,
                                                                           core::Budget budget) {
@@ -25,7 +28,7 @@ public:
         }
         for (const auto& claim : view.claims()) {
             if (claim.predicate == "status" && claim.object == "stale") {
-                p.value.effects.push_back(core::Effect{core::Operation::Write, claim.subject, "[archived]",
+                p.value.effects.push_back(core::Effect{core::Operation::Write, claim.subject, archived_,
                                                        core::Reversibility::Reversible, claim.label, "object.write"});
                 p.justification.push_back(claim.id);
             }
@@ -39,6 +42,7 @@ public:
 private:
     core::JudgeId id_;
     core::StepId step_id_;
+    core::ContentRef archived_;
 };
 
 static_assert(core::Judge<StaleArchiverJudge>);

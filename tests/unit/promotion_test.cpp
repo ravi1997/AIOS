@@ -68,7 +68,7 @@ struct Harness {
     void record(const Claim& c) {
         const StepSpec spec{StepId{9},
                             "record",
-                            {Effect{Operation::Create, kAliceSpace, MemoryService::payload_for(c.id),
+                            {Effect{Operation::Create, kAliceSpace, ContentRef::of(MemoryService::payload_for(c.id)),
                                     Reversibility::Reversible, c.label, "memory.record"}},
                             Budget{1, 0, 0}};
         auto auth =
@@ -143,11 +143,12 @@ TEST_CASE("a record forgotten between approval and execution is not promoted") {
     auto auth = h.gov.authorize(*proposal, kAliceCaps, kPlenty);
     REQUIRE(auth.has_value());
 
-    const StepSpec forget{StepId{3},
-                          "forget",
-                          {Effect{Operation::Delete, kAliceSpace, MemoryService::payload_for(ClaimId{1}),
-                                  Reversibility::Irreversible, kTrusted, "memory.forget"}},
-                          Budget{1, 0, 0}};
+    const StepSpec forget{
+        StepId{3},
+        "forget",
+        {Effect{Operation::Delete, kAliceSpace, ContentRef::of(MemoryService::payload_for(ClaimId{1})),
+                Reversibility::Irreversible, kTrusted, "memory.forget"}},
+        Budget{1, 0, 0}};
     auto fauth =
         h.gov.authorize(Proposal<StepSpec>{forget, {}, {}, kTrusted, {}, JudgeId{1}},
                         caps({mint(kAlice, kAliceSpace, Rights::Delete)}), kPlenty, UserApproval{StepId{3}, kAlice});

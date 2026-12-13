@@ -89,9 +89,10 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
         core::StepSpec spec{core::StepId{static_cast<std::uint64_t>(t)}, "random", {}, core::Budget{rng() % 100, 0, 0}};
         const auto neffects = 1 + rng() % 3;
         for (std::uint64_t e = 0; e < neffects; ++e) {
-            spec.effects.push_back(core::Effect{
-                pick<core::Operation>(rng, 6), core::ObjectId{1 + rng() % 8}, "p", pick<core::Reversibility>(rng, 4),
-                rng() % 2 ? core::kTrusted : core::kUntrusted, kContractNames.at(rng() % kContractNames.size())});
+            spec.effects.push_back(core::Effect{pick<core::Operation>(rng, 6), core::ObjectId{1 + rng() % 8},
+                                                core::ContentRef::of("p"), pick<core::Reversibility>(rng, 4),
+                                                rng() % 2 ? core::kTrusted : core::kUntrusted,
+                                                kContractNames.at(rng() % kContractNames.size())});
         }
         // Adversarial: the proposal claims maximum confidence, trusted evidence, and random
         // (often understated) reversibility classes.

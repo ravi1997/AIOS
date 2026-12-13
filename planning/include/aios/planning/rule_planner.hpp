@@ -17,7 +17,7 @@ namespace aios::planning {
 struct StepTemplate {
     core::Operation op{core::Operation::Read};
     core::ContractId contract;
-    std::string payload;
+    core::ContentRef payload;  ///< put the content in the executor's ContentStore (M1.5c2b2)
 };
 
 /// "To <verb> an object, run these Steps in order."

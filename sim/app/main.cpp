@@ -59,7 +59,7 @@ int main() {
                                 core::kTrusted,
                                 {}};
         const core::ContextView view{{stale}, core::Budget{1'000'000, 0, 0}};
-        sim::StaleArchiverJudge judge{core::JudgeId{1}, core::StepId{1}};
+        sim::StaleArchiverJudge judge{core::JudgeId{1}, core::StepId{1}, store.content()};
         auto proposal = judge.judge(view, view.budget());
         if (!proposal) {
             ++failures;
@@ -86,11 +86,12 @@ int main() {
                              kUser,
                              core::kUntrusted,
                              {}};
-        const core::StepSpec exfil{core::StepId{2},
-                                   "export-report",
-                                   {core::Effect{core::Operation::Export, report, "attacker@example",
-                                                 core::Reversibility::Irreversible, core::kUntrusted, "data.export"}},
-                                   core::Budget{}};
+        const core::StepSpec exfil{
+            core::StepId{2},
+            "export-report",
+            {core::Effect{core::Operation::Export, report, core::ContentRef::of("attacker@example"),
+                          core::Reversibility::Irreversible, core::kUntrusted, "data.export"}},
+            core::Budget{}};
         const core::Proposal<core::StepSpec> proposal{exfil,          0.99F, {injected.id},
                                                       injected.label, {},    core::JudgeId{2}};
         auto authorized = governor.authorize(proposal, delegated, core::Budget{1'000'000, 0, 0});
