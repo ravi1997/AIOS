@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/kernel/ipc/ipc.hpp"
 #include "aios/kernel/syscall.hpp"
 
 namespace aios::user {
@@ -39,6 +40,24 @@ inline SysError map_frame(std::uint64_t frame, std::uint64_t virt) noexcept {
 
 inline SysError frame_address(std::uint64_t frame, std::uint64_t& phys) noexcept {
     return static_cast<SysError>(syscall(Number::FrameAddress, frame, reinterpret_cast<std::uint64_t>(&phys)));
+}
+
+using kernel::ipc::Message;
+
+/// Waits for a message on `endpoint` (needs Receive).
+inline SysError recv(std::uint64_t endpoint, Message& out) noexcept {
+    return static_cast<SysError>(syscall(Number::Recv, endpoint, reinterpret_cast<std::uint64_t>(&out)));
+}
+
+/// Sends `m` on `endpoint` (needs Send) and waits for the reply.
+inline SysError call(std::uint64_t endpoint, const Message& m, Message& reply) noexcept {
+    return static_cast<SysError>(
+        syscall(Number::Call, endpoint, reinterpret_cast<std::uint64_t>(&m), reinterpret_cast<std::uint64_t>(&reply)));
+}
+
+/// Answers the last caller received.
+inline SysError reply(const Message& m) noexcept {
+    return static_cast<SysError>(syscall(Number::Reply, reinterpret_cast<std::uint64_t>(&m)));
 }
 
 }  // namespace aios::user

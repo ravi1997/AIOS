@@ -59,9 +59,16 @@ struct CpuState {
 sched::CpuSchedulers<kMaxThreads, arch::kMaxCpus> g_sched;
 smp::PerCpu<CpuState, arch::kMaxCpus> g_cpus;
 
+sched::CpuId this_cpu_index() noexcept;
+
 /// Routes the IPC engine's wake-ups and blocks into the scheduler.
 struct SchedulerReadyQueue {
-    void push(ipc::ThreadId t) noexcept { g_sched.make_ready(t); }
+    void push(ipc::ThreadId t) noexcept {
+        // A thread homed on another CPU: that CPU may be idle, so tell it now instead of at its next tick.
+        if (const sched::CpuId cpu = g_sched.make_ready(t); cpu != sched::kNoCpu && cpu != this_cpu_index()) {
+            (void)arch::smp::wake(cpu);
+        }
+    }
     void remove(ipc::ThreadId t) noexcept { g_sched.block(t); }
     [[nodiscard]] bool empty() const noexcept { return true; }
     ipc::ThreadId pop() noexcept { return ipc::kNoThread; }  // the kernel picks through g_sched
