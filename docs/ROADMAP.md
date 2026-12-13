@@ -125,8 +125,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.43 Knowledge scope quotas: `create_scope` takes an optional Claim limit; assert and promote refuse with `QuotaExceeded` past it; `list_scopes` shows the count
 - [x] M2.44 Paged recall: `memory.recall` takes a limit and a cursor (recorded time, id) so large spaces are read in deterministic pages
 - [x] M2.45 `knowledge.export_scope` / `knowledge.import_scope`: a scope's believed Claims with provenance as one audited read, and re-asserted elsewhere with citations checked (as M2.33/M2.35 do for Memory)
-- [ ] M2.46 Replay check for views: `ContextService::verify(view_record, query)` re-assembles a query and reports whether its digest matches the audited one (M2.42), without making a view
-- [ ] M2.47 Promoted-from index: `knowledge.promoted_from(memory_id)` lists the Knowledge Claims promoted from a Memory record, readable under the caller's capabilities
+- [x] M2.46 Replay check for views: `ContextService::verify(view_record, query)` re-assembles a query and reports whether its digest matches the audited one (M2.42), without making a view
+- [x] M2.47 Promoted-from index: `knowledge.promoted_from(memory_id)` lists the Knowledge Claims promoted from a Memory record, readable under the caller's capabilities
 - [ ] M2.48 Forgetting reaches Knowledge: when a Memory record is forgotten, a sim sweep proposes retracting the Claims promoted from it (M2.47); the user approves each retraction
 - [ ] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
 - [ ] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
@@ -208,6 +208,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.30b GGUF Q4_0: read Q4_0 tensors, `save_gguf(model, GgufWeights::Q4_0)`, and a Q4 transformer (or a weight-type parameter on Q8Transformer)
   - [x] M5.30c AVX2 `q4_matmul` bit-identical to the reference, in the benchmark
 - [ ] M5.31 Intent slots: extract the object of an intent (file, folder, goal id) alongside its kind, so the L0 planner gets arguments, not only a template
+  - [x] M5.31a `SlotTagger`: native token tagger for object, destination and goal id slots (`IntentSlots`)
+  - [ ] M5.31b the intent judge proposes kind plus slots, and the L0 planner fills step arguments from them (message the core thread first)
 
 ## M6. Deterministic microkernel and HAL
 

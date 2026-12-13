@@ -78,6 +78,12 @@ struct ScopeEntry {
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
 };
 
+/// A Claim that knowledge.promote created, and the scope it lives in (M2.47).
+struct Promotion {
+    Claim claim;
+    ObjectId scope;
+};
+
 /// The Knowledge service: what the system holds true about objects and the world.
 ///
 /// Claims live in scopes (an ObjectId each). Reading needs a capability with Read on the scope,
@@ -212,6 +218,11 @@ public:
     std::expected<void, KnowledgeError> promote(const core::Authorized<core::StepSpec>& auth, const Claim& source,
                                                 ClaimId new_id, Instant now);
 
+    /// The promoted-from index (M2.47): the believed Claims that knowledge.promote created from
+    /// `source` (a Memory record or a Judgment's Claim), in id order, from scopes some live
+    /// capability in `caps` can read. Claims that merely cite `source` are not listed.
+    [[nodiscard]] std::vector<Promotion> promoted_from(const core::CapSet& caps, ClaimId source) const;
+
     /// knowledge.list_scopes: the created scopes some live capability in `caps` can read, with
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
     [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
@@ -276,16 +287,17 @@ private:
     std::map<ClaimId, ObjectId> scope_of_;
     std::set<std::string, std::less<>> single_valued_;
     std::map<ObjectId, std::set<std::string, std::less<>>> scope_single_valued_;
-    std::map<ObjectId, ObjectId> parent_of_;
+    std::map<ObjectId, ObjectId> parent_of_;         ///< Created scopes and the object each was created under.
     std::map<ObjectId, core::CapId> root_of_scope_;  ///< The root minted by create_scope.
-    std::set<ObjectId> closed_;
-    std::map<ObjectId, std::size_t> claim_limit_;  ///< Scopes created with a Claim limit (M2.43).
+    std::set<ObjectId> closed_;                      ///< Closed scopes (M2.40).
+    std::map<ObjectId, std::size_t> claim_limit_;    ///< Scopes created with a Claim limit (M2.43).
+    std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
-    // Believed Claims per scope, counted in one pass over the log.
+    /// Believed Claims per scope, counted in one pass over the log.
     [[nodiscard]] std::map<ObjectId, std::size_t> believed_by_scope() const;
-    [[nodiscard]] bool at_limit(ObjectId scope) const;  ///< Closed scopes (M2.40).
-    AppliedEffects applied_;                            ///< Created scopes and the object each was created under.
+    [[nodiscard]] bool at_limit(ObjectId scope) const;
+    AppliedEffects applied_;
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
     mutable std::optional<VectorIndex> index_;
     mutable bool index_stale_{false};

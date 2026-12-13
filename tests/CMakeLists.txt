@@ -76,6 +76,7 @@ aios_add_test(nn_tests
   unit/model_file_test.cpp
   unit/governed_tunable_test.cpp
   unit/governed_registry_test.cpp
+  unit/slot_tagger_test.cpp
   unit/shadow_test.cpp
   unit/gguf_test.cpp
   unit/gguf_transformer_test.cpp
@@ -157,10 +158,12 @@ aios_add_test(services_tests
   unit/knowledge_retract_test.cpp
   unit/knowledge_close_scope_test.cpp
   unit/knowledge_scope_quota_test.cpp
+  unit/knowledge_promoted_from_test.cpp
   unit/knowledge_export_test.cpp
   unit/context_path_test.cpp
   unit/context_topk_test.cpp
   unit/context_digest_test.cpp
+  unit/context_verify_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_quota_test.cpp
