@@ -57,8 +57,9 @@ TEST_CASE("E6: a learned threshold beats the default on held-out data and stays 
     core::AuditLog log;
     core::Governor gov{core::Policy{}, contracts, table, log};
     constexpr core::ObjectId kThreshold{100};
+    core::ContentStore content;
     nn::GovernedTunable<float> threshold{nn::Tunable<float>{"intent.threshold", 0.05F, 0.95F, 0.5F, "accuracy"},
-                                         kThreshold};
+                                         kThreshold, content};
 
     const auto learned =
         nn::grid_search<float, Example>(threshold.tunable(), std::span<const Example>(train), accuracy, 90);
@@ -94,8 +95,9 @@ TEST_CASE("E6: a learned threshold beats the default on held-out data and stays 
 }
 
 TEST_CASE("E6: a metric that pushes past the bounds still ends inside them") {
+    core::ContentStore content;
     const nn::GovernedTunable<float> threshold{nn::Tunable<float>{"intent.threshold", 0.05F, 0.95F, 0.5F, "accuracy"},
-                                               core::ObjectId{100}};
+                                               core::ObjectId{100}, content};
     const auto train = make_set(3, 50);
     // Rewards smaller thresholds without limit: the optimum lies below lo.
     const auto learned = nn::grid_search<float, Example>(

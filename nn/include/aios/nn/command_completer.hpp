@@ -1,0 +1,65 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "aios/core/judge.hpp"
+#include "aios/nn/transformer.hpp"
+
+namespace aios::nn {
+
+/// Characters a command completer reads and writes, one token each; '\n' (token 0) ends a line.
+inline constexpr std::string_view kCommandAlphabet = "\n -./abcdefghiklmnoprstuvwy";
+
+/// A small trained transformer judge (roadmap M5.21): completes the shell command a user has started
+/// typing, character by character, with greedy decoding. Trained deterministically on an in-repo
+/// corpus, so its model hash (which is also its JudgeId) is the same on every machine. As a Judge it
+/// only proposes text; it holds no authority to run anything.
+class CommandCompleter {
+public:
+    using output_type = std::string;
+
+    struct Completion {
+        std::string text;  ///< the rest of the line, without the '\n'
+        float confidence;  ///< product of the softmax probabilities of the chosen tokens
+    };
+
+    /// Trains on the built-in corpus from a fixed seed. Same bits on every machine.
+    [[nodiscard]] static CommandCompleter train_default();
+
+    /// Wraps a model (for example one loaded from a model file). Throws std::invalid_argument unless its
+    /// vocabulary is kCommandAlphabet and its context holds a prompt and one more token (3 <= max_seq <= kMaxContext).
+    explicit CommandCompleter(TinyTransformer model);
+
+    /// Completes `prefix` until the model ends the line or the context is full. nullopt when the prefix
+    /// has a '\n' or a character outside kCommandAlphabet, or is longer than max_prefix().
+    [[nodiscard]] std::optional<Completion> complete(std::string_view prefix) const;
+
+    /// Reads the first UserAsserted Claim with predicate "command_prefix" and proposes its completion.
+    /// OverBudget if the budget does not cover kCost or the prefix is longer than max_prefix(); NoAnswer
+    /// without such a claim or for a prefix outside the alphabet.
+    [[nodiscard]] std::expected<core::Proposal<std::string>, core::JudgeError> judge(const core::ContextView& view,
+                                                                                     core::Budget budget) const;
+
+    /// model_file_hash of the native model file. Also used as the JudgeId.
+    [[nodiscard]] std::uint64_t model_hash() const noexcept { return hash_; }
+    [[nodiscard]] const TinyTransformer& model() const noexcept { return model_; }
+    /// Longest prefix completed: the prompt is '\n' + prefix and must leave room for one more token.
+    [[nodiscard]] std::size_t max_prefix() const noexcept { return model_.config().max_seq - 2; }
+
+    /// Longest context any completer is charged for. Models with a longer max_seq are refused.
+    static constexpr std::size_t kMaxContext = 64;
+    /// Conservative cost per judgment: at most kMaxContext cached decode steps of a tiny model.
+    // TODO(roadmap M5.22): measure with the tokens/sec harness and tighten.
+    static constexpr core::Budget kCost{.cpu_ns = 5'000'000, .memory_bytes = 512 * 1024, .tokens = kMaxContext};
+
+private:
+    TinyTransformer model_;
+    std::uint64_t hash_{0};
+};
+
+}  // namespace aios::nn

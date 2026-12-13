@@ -77,7 +77,7 @@ struct Harness {
         held.add(mint(kAlice, scope, Rights::Create));
         const StepSpec spec{StepId{9},
                             "assert",
-                            {Effect{Operation::Create, scope, KnowledgeService::payload_for(c.id),
+                            {Effect{Operation::Create, scope, ContentRef::of(KnowledgeService::payload_for(c.id)),
                                     Reversibility::Reversible, c.label, "knowledge.assert"}},
                             Budget{1, 0, 0}};
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty,
@@ -91,7 +91,7 @@ struct Harness {
         held.add(mint(kAlice, kSpace, Rights::Create));
         const StepSpec spec{StepId{10},
                             "record",
-                            {Effect{Operation::Create, kSpace, MemoryService::payload_for(c.id),
+                            {Effect{Operation::Create, kSpace, ContentRef::of(MemoryService::payload_for(c.id)),
                                     Reversibility::Reversible, c.label, "memory.record"}},
                             Budget{1, 0, 0}};
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty,

@@ -11,12 +11,36 @@
 /// fall back to the reference.
 namespace aios::nn::avx2 {
 
-/// True when this build has the AVX2 kernels and the CPU supports them.
+/// True when this build has the AVX2 kernels, the CPU supports them and no ForceReference is alive.
 [[nodiscard]] bool available() noexcept;
+
+/// While any ForceReference exists, available() is false and every avx2:: op runs the reference (for
+/// benchmarks and cross-checks; the bits are the same either way). Nestable and thread-safe.
+class ForceReference {
+public:
+    ForceReference() noexcept;
+    ~ForceReference();
+    ForceReference(const ForceReference&) = delete;
+    ForceReference& operator=(const ForceReference&) = delete;
+    ForceReference(ForceReference&&) = delete;
+    ForceReference& operator=(ForceReference&&) = delete;
+};
 
 [[nodiscard]] float sum(std::span<const float> x) noexcept;
 /// Throws std::invalid_argument when the lengths differ, like ref::dot.
 [[nodiscard]] float dot(std::span<const float> a, std::span<const float> b);
 [[nodiscard]] std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b);
+
+/// ref::rms_norm_rows with the AVX2 dot and an 8-wide scale; same bits, same std::invalid_argument rules.
+[[nodiscard]] Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps);
+/// ref::causal_attention with AVX2 score dots and an 8-columns-at-a-time weighted sum of v over the
+/// visible prefix and the AVX2 softmax; same bits, same std::invalid_argument rules.
+[[nodiscard]] Tensor causal_attention(const Tensor& q, const Tensor& k, const Tensor& v);
+
+/// out[i] = math::exp(x[i]), eight at a time, replicating math::exp operation for operation (same bits,
+/// NaN payloads included). Throws std::invalid_argument when the lengths differ.
+void exp(std::span<const float> x, std::span<float> out);
+/// ref::softmax_rows with the 8-wide exp and the AVX2 canonical sum; same bits, same rules.
+[[nodiscard]] Tensor softmax_rows(const Tensor& x);
 
 }  // namespace aios::nn::avx2

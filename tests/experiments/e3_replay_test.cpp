@@ -29,8 +29,12 @@ core::Digest run_scenario(std::uint64_t seed) {
         events.schedule_at(rng() % 1000, [&, i] {
             core::StepSpec spec{core::StepId{i},
                                 "s",
-                                {core::Effect{core::Operation::Write, core::ObjectId{1 + i % 2}, "",
-                                              core::Reversibility::Reversible, core::kTrusted, "object.write"}},
+                                {core::Effect{core::Operation::Write,
+                                              core::ObjectId{1 + i % 2},
+                                              {},
+                                              core::Reversibility::Reversible,
+                                              core::kTrusted,
+                                              "object.write"}},
                                 {}};
             (void)governor.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, {}, {}, {}}, caps,
                                      core::Budget{1'000'000, 0, 0});

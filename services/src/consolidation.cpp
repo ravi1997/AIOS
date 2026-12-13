@@ -62,8 +62,9 @@ std::expected<core::Proposal<core::Claim>, core::JudgeError> ConsolidationJudge:
 core::Proposal<core::StepSpec> propose_consolidation(const core::Proposal<core::Claim>& preference,
                                                      core::ObjectId space, core::StepId step) {
     const core::Label label = preference.label.join(preference.value.label).join(core::kUntrusted);
-    const core::Effect e{core::Operation::Create,         space, MemoryService::payload_for(preference.value.id),
-                         core::Reversibility::Reversible, label, "memory.record"};
+    const core::Effect e{
+        core::Operation::Create,         space, core::ContentRef::of(MemoryService::payload_for(preference.value.id)),
+        core::Reversibility::Reversible, label, "memory.record"};
     return core::Proposal<core::StepSpec>{core::StepSpec{step, "memory.consolidate", {e}, core::Budget{1, 0, 0}},
                                           preference.confidence,
                                           preference.justification,
