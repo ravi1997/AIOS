@@ -14,7 +14,8 @@ TEST_CASE("L0 stale archiver proposes one write per stale claim and justifies it
     fresh.id = core::ClaimId{6};
     fresh.object = "fresh";
 
-    sim::StaleArchiverJudge judge{core::JudgeId{1}, core::StepId{1}};
+    core::ContentStore content;
+    sim::StaleArchiverJudge judge{core::JudgeId{1}, core::StepId{1}, content};
     auto p = judge.judge(core::ContextView({stale, fresh}, {}), core::Budget{100, 0, 0});
     REQUIRE(p.has_value());
     REQUIRE(p->value.effects.size() == 1);
@@ -23,7 +24,8 @@ TEST_CASE("L0 stale archiver proposes one write per stale claim and justifies it
 }
 
 TEST_CASE("judges respect their budget") {
-    sim::StaleArchiverJudge judge{core::JudgeId{1}, core::StepId{1}};
+    core::ContentStore content;
+    sim::StaleArchiverJudge judge{core::JudgeId{1}, core::StepId{1}, content};
     auto p = judge.judge(core::ContextView({}, {}), core::Budget{1, 0, 0});
     REQUIRE_FALSE(p.has_value());
     CHECK(p.error().code == core::JudgeErrorCode::OverBudget);

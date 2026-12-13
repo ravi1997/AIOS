@@ -20,6 +20,12 @@ struct ContentRef {
     Digest digest{};
     std::uint64_t size{0};
 
+    // Not an aggregate, on purpose: with brace elision a string literal would silently
+    // initialise `digest` byte by byte (`Effect{op, id, "text", ...}` compiled to a bogus
+    // reference). Build one with of(), or from a digest and size.
+    constexpr ContentRef() noexcept = default;
+    constexpr ContentRef(const Digest& d, std::uint64_t n) noexcept : digest(d), size(n) {}
+
     [[nodiscard]] static ContentRef of(std::string_view bytes) noexcept {
         return ContentRef{Sha256::hash(bytes), bytes.size()};
     }
