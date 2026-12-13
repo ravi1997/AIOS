@@ -40,6 +40,7 @@ struct KnowledgeError {
         ScopeClosed,          ///< The scope was closed (M2.40) and takes no new Claims.
         RetractionsMismatch,  ///< close_scope: the Step does not retract exactly the scope's believed Claims.
         UnknownScope,         ///< close_scope: no scope of that id was created here.
+        QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -72,7 +73,9 @@ struct WhyStep {
 /// One scope as knowledge.list_scopes shows it.
 struct ScopeEntry {
     ObjectId scope;
-    ObjectId parent;  ///< The object it was created under.
+    ObjectId parent;                   ///< The object it was created under.
+    std::size_t claims{0};             ///< Believed Claims in it now (M2.43).
+    std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
 };
 
 /// The Knowledge service: what the system holds true about objects and the world.
@@ -227,12 +230,16 @@ public:
                                                     ObjectId scope, std::span<const ScopeRetraction> retractions,
                                                     Instant now);
 
+    /// With `claim_limit` (M2.43), knowledge.assert and knowledge.promote refuse with QuotaExceeded
+    /// a new Claim once the scope holds that many believed Claims; retracting frees room, and
+    /// retraction itself is never refused.
     /// knowledge.create_scope: creates `scope` under the parent object the authorization targets
     /// and mints, in `table` (which must be the table this service checks), a root capability on
     /// it with every right, held by the principal at the root of the authorising capability.
     /// A scope is created once; one that already holds Claims cannot be claimed this way.
     std::expected<core::Cap, KnowledgeError> create_scope(const core::Authorized<core::StepSpec>& auth,
-                                                          core::CapTable& table, ObjectId scope);
+                                                          core::CapTable& table, ObjectId scope,
+                                                          std::optional<std::size_t> claim_limit = std::nullopt);
 
 private:
     std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
@@ -253,8 +260,14 @@ private:
     std::map<ObjectId, std::set<std::string, std::less<>>> scope_single_valued_;
     std::map<ObjectId, ObjectId> parent_of_;
     std::map<ObjectId, core::CapId> root_of_scope_;  ///< The root minted by create_scope.
-    std::set<ObjectId> closed_;                      ///< Closed scopes (M2.40).
-    AppliedEffects applied_;                         ///< Created scopes and the object each was created under.
+    std::set<ObjectId> closed_;
+    std::map<ObjectId, std::size_t> claim_limit_;  ///< Scopes created with a Claim limit (M2.43).
+    /// Believed Claims with a non-empty interval in `scope`.
+    [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
+    // Believed Claims per scope, counted in one pass over the log.
+    [[nodiscard]] std::map<ObjectId, std::size_t> believed_by_scope() const;
+    [[nodiscard]] bool at_limit(ObjectId scope) const;  ///< Closed scopes (M2.40).
+    AppliedEffects applied_;                            ///< Created scopes and the object each was created under.
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).
     mutable std::optional<VectorIndex> index_;
     mutable bool index_stale_{false};
