@@ -595,9 +595,9 @@ std::optional<Instant> MemoryService::next_expiry() const {
 
 std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::CapSet& caps, ObjectId space,
                                                                   const Pattern& pattern, Instant now,
-                                                                  std::size_t limit,
-                                                                  std::optional<RecallCursor> after) const {
-    auto all = recall(caps, space, pattern, now);
+                                                                  std::size_t limit, std::optional<RecallCursor> after,
+                                                                  std::span<const std::string> kinds) const {
+    auto all = recall(caps, space, pattern, now, {}, kinds);
     if (!all) {
         return std::unexpected(all.error());
     }
@@ -623,6 +623,31 @@ std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::Ca
         }
     }
     return page;
+}
+
+std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(const core::CapSet& caps,
+                                                                                ObjectId space, Instant now) const {
+    const auto it = owner_of_space_.find(space);
+    if (it == owner_of_space_.end()) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const PrincipalId who = it->second;
+    std::vector<SharedEntry> out;
+    for (const auto& [id, r] : records_) {
+        const auto grant = r.shared_with.find(who);
+        if (r.space == space || grant == r.shared_with.end()) {
+            continue;
+        }
+        const std::optional<Instant>& until = grant->second;
+        if (until && now >= *until) {
+            continue;
+        }
+        out.push_back(SharedEntry{id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until});
+    }
+    return out;
 }
 
 std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const core::CapSet& caps,

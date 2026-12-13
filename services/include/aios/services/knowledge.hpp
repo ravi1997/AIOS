@@ -42,6 +42,7 @@ struct KnowledgeError {
         UnknownScope,         ///< close_scope/move_scope: no scope of that id was created here.
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
         ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
+        ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -79,11 +80,14 @@ struct ScopeEntry {
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
 };
 
-/// A Claim that knowledge.promote created, and the scope it lives in (M2.47).
-struct Promotion {
+/// A Claim and the scope it lives in.
+struct ScopedClaim {
     Claim claim;
     ObjectId scope;
 };
+
+/// A Claim that knowledge.promote created, and the scope it lives in (M2.47).
+using Promotion = ScopedClaim;
 
 /// The Knowledge service: what the system holds true about objects and the world.
 ///
@@ -190,6 +194,10 @@ public:
     [[nodiscard]] std::expected<std::vector<ClaimId>, KnowledgeError> dependents(const core::CapSet& caps,
                                                                                  ClaimId id) const;
 
+    /// `id` and its scope if it is believed now (neither retracted nor superseded) and the caller
+    /// can read its scope; nothing otherwise (M2.54).
+    [[nodiscard]] std::optional<ScopedClaim> believed(const core::CapSet& caps, ClaimId id) const;
+
     /// knowledge.why: the evidence chain of `id` back to its sources, breadth first from `id`,
     /// each Claim once. Needs Read on `id`'s scope; links in other scopes show content only where
     /// the caller can read them (M2.36).
@@ -272,7 +280,8 @@ public:
     /// (Irreversible, so the user approves it) and one knowledge.retract effect per believed
     /// Claim, so the audit lists each retraction; `retractions` must name exactly those Claims.
     /// Refused with DependentsLive while a believed Claim outside the retracted set cites one of
-    /// them. Everything is checked before anything changes.
+    /// them, and with ScopeHasChildren while an open scope still has `scope` as its parent
+    /// (M2.57; move or close it first). Everything is checked before anything changes.
     std::expected<void, KnowledgeError> close_scope(const core::Authorized<core::StepSpec>& auth, core::CapTable& table,
                                                     ObjectId scope, std::span<const ScopeRetraction> retractions,
                                                     Instant now);

@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -17,6 +19,11 @@ namespace aios::sim {
 /// Carries forgetting from Memory into Knowledge (roadmap M2.48). Every `period` it looks for
 /// Memory records that are gone (forgotten, expired or in a closed space) and still have believed
 /// Claims promoted from them (knowledge.promoted_from, M2.47), and proposes retracting each one.
+/// It also proposes retracting the believed Claims that cite such a promotion, directly or
+/// transitively (M2.54), leaves first: each Claim is proposed after every Claim that cites it, so
+/// approving in the order of `pending()` never meets Knowledge's DependentsLive refusal. Citing
+/// Claims in scopes it cannot read are not seen; those, or a declined dependent, keep the
+/// retraction of what they cite refused (it stays pending).
 ///
 /// It only proposes: a retraction runs when the user approves its Step through `approve`. The
 /// retraction effect is marked Compensable (others may have read the Claim), so the Governor
@@ -34,7 +41,7 @@ public:
     /// One retraction waiting for the user.
     struct Pending {
         core::ClaimId source;  ///< The Memory record that is gone.
-        core::ClaimId target;  ///< The Knowledge Claim promoted from it.
+        core::ClaimId target;  ///< The Claim promoted from it, or one derived from that promotion.
         core::ObjectId scope;  ///< Where `target` lives.
         core::StepId step;     ///< The Step a UserApproval must name.
     };
@@ -67,6 +74,18 @@ public:
 
     /// Runs the pending retraction of `target` with the user's approval of its Step.
     std::expected<void, RetractionError> approve(core::ClaimId target, core::UserApproval approval);
+    /// The Step a UserApproval must name to retract, with `approve_all`, every pending proposal of
+    /// the forgotten record `source` at once (M2.56); nothing if none is pending. A Step holds at
+    /// most `core::EffectSet::kCapacity` retractions, so a larger cascade takes several approvals.
+    /// Each approval covers one Step only: after one is used, the rest get a new Step.
+    [[nodiscard]] std::optional<core::StepId> cascade_step(core::ClaimId source) const;
+
+    /// Retracts the pending proposals of `source`, in the order of `pending()` (leaves first), up
+    /// to one Step's capacity, with one user approval of `cascade_step(source)` and one audited
+    /// Governor decision. If Knowledge refuses one, the earlier ones stay retracted and it and the
+    /// rest stay pending (Refused).
+    std::expected<void, RetractionError> approve_all(core::ClaimId source, core::UserApproval approval);
+
     /// The user keeps `target`: it is dropped and never proposed again. False if not pending.
     bool decline(core::ClaimId target);
 
@@ -75,6 +94,9 @@ public:
 
 private:
     void sweep();
+    void propose_leaves_first(core::ClaimId source, core::ClaimId root);
+    /// Gives every source with pending proposals a cascade Step, and drops the others'.
+    void refresh_cascades();
 
     EventQueue* queue_;
     const services::MemoryService* memory_;
@@ -85,6 +107,7 @@ private:
     std::uint64_t next_step_{1};
     std::vector<Pending> pending_;
     std::set<core::ClaimId> declined_;
+    std::map<core::ClaimId, core::StepId> cascades_;  ///< Source -> its cascade Step.
     std::size_t retracted_{0};
     std::size_t sweeps_{0};
 };

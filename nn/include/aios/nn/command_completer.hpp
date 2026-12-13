@@ -15,7 +15,7 @@
 namespace aios::nn {
 
 /// Characters a command completer reads and writes, one token each; '\n' (token 0) ends a line.
-inline constexpr std::string_view kCommandAlphabet = "\n -./abcdefghiklmnoprstuvwy";
+inline constexpr std::string_view kCommandAlphabet = "\n #-./0123456789abcdefghijklmnopqrstuvwxyz";
 
 /// A small trained transformer judge (roadmap M5.21): completes the shell command a user has started
 /// typing, character by character, with greedy decoding. Trained deterministically on an in-repo
@@ -72,6 +72,17 @@ enum class ModelFileRegistration : std::uint8_t {
     DuplicateId,       ///< the registry already holds this exact file
     DuplicateVersion,  ///< the name already has this version
 };
+
+/// A native completer model file, loaded and ready to register: its file hash and its judge.
+struct CompleterFile {
+    core::JudgeId id;
+    ModelRegistry<std::string>::Fn judge;
+};
+
+/// Loads a native model file as a CommandCompleter without registering it (Malformed or NotACompleter
+/// on error). Used by register_completer_file and by callers that own another kind of registry.
+[[nodiscard]] std::expected<CompleterFile, ModelFileRegistration> load_completer_file(
+    std::span<const std::uint8_t> file);
 
 /// Loads a native model file (model_file.hpp) as a CommandCompleter and registers it under `name` and
 /// `version`, identified by model_file_hash(file), so every Proposal it makes pins the exact weights

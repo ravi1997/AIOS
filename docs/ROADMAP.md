@@ -140,8 +140,13 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.51 Per-space record kinds: `memory.declare_kind` is a Governor-authorised Step (Write on the space), so each owner sets the kinds of their own space; the global `declare_kind` goes
 - [x] M2.52 Context by kind: `ContextQuery::memory_kinds` limits recalled Memory records to the given kinds before ranking
 - [x] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
-- [ ] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
-- [ ] M2.55 Paged shared recall: a grantee pages through records shared with them (M2.38) with the same cursor as `recall_page`
+- [x] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
+- [x] M2.55 Paged shared recall: a grantee pages through their own and shared records (M2.38) with one `recall_page` cursor, a share that ends between pages just drops out, and `recall_page` takes the same `kinds` filter as `recall`
+- [x] M2.56 One approval for a cascade: `ForgetPropagation::approve_all(source, UserApproval)` retracts every pending proposal of one forgotten record in one Step (up to the EffectSet cap), leaves first
+- [x] M2.57 Child scopes block closing: `knowledge.close_scope` refuses a scope that still has child scopes (`ScopeHasChildren`); move or close them first
+- [x] M2.58 Shared with me: `MemoryService::shared_into(caps, space)` lists the records other principals share into a space, with owner and end time, without content
+- [ ] M2.59 Stale views: `ContextService::stale(caps, view)` lists the view's sources that are no longer believed (Knowledge) or no longer live (Memory)
+- [ ] M2.60 Propagation history: `ForgetPropagation::history()` records each proposal's outcome (approved, declined, refused) and time, so the user can review what forgetting removed
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -232,11 +237,25 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.33 SlotTagger learns plain-word objects ("the budget", "the report draft") and the shell's object#N references; hash buckets widened (128 self, 32 per neighbour) to cut collisions. Known limit: two-word objects whose words also appear as non-objects ("meeting notes") still lose their first word; the resolver then asks.
 
 - [x] M5.34 Freestanding slot tagger (`fs::slot_tokens`, `fs::tag_slots`, `fs::extract_slots`; weights baked into `freestanding/slot_model.hpp` by `aios-nn-export-intent slots`, ctest `nn_slot_blob_current`), bit-identical to `SlotTagger`, in the no-runtime link check
-- [ ] M5.35 `aios-user-intent`: a kernel user program that classifies and tags a fixed request ("cancel goal 42") and prints kind and slots; needs both blobs (about 28 KiB of .rodata) inside the user image limit, so ask the kernel thread first if it does not fit
-- [ ] M5.36 Shell `say move <object> into <object>`: a shell rule with `StepTemplate::Target::Destination`, `view_of` includes the intent's destination Claim, and the plan names both objects
-- [ ] M5.37 `explain` after `say` shows what the model proposed (Question::suggested_by, the parser's model hash) next to the user's confirmation
-- [ ] M5.38 Shell `complete <prefix>`: the CommandCompleter judge proposes up to three command lines, shown as suggestions only (never run), with its model hash for `explain`
-- [ ] M5.39 Held-out evaluation set for the intent classifier and slot tagger (sentences never in training), `aios-nn-bench --eval` reports accuracy and CI fails below a pinned floor
+- [x] M5.35 `aios-user-intent` (domain 16): a kernel user program that classifies and tags a fixed request ("cancel goal 42") and prints kind and goal; its 34 KiB image needed the user image limit raised from 8 to 16 pages (agreed with the kernel thread)
+- [x] M5.36 Shell `say move <object> into <object>`: a shell rule with `StepTemplate::Target::Destination`, `view_of` includes the intent's destination Claim, and the plan names both objects
+  - [x] M5.36a Tagger and classifier learn plain-word and object#N destinations ("move the budget into the holiday photo"): 18 more tagger sentences, 4 more Organize examples, and a feature flag for tokens after into/to/in/under/onto (kSlotFeatures 201, also in the freestanding tagger). Held-out accuracy: intent 32/36 (floor from 31), slots 62/62 (floor from 60); "meeting notes" is now one object
+  - [x] M5.36b Shell `move` rule (read subject, write destination, delete subject); `say` offers it for Organize requests with a destination; the destination Claim is remembered and in the planner's view; `history` lists only intents
+- [x] M5.37 `explain` after `say` shows what the model proposed (Question::suggested_by, the parser's model hash) next to the user's confirmation
+- [x] M5.38 Shell `complete <prefix>`: the CommandCompleter judge proposes a command line, shown as a suggestion only (never run), with its model hash
+  - [x] M5.38a CommandCompleter learns the AIOS shell's own commands (corpus of shell lines; alphabet gains digits, '#', j, q, x, z), hash 9778392525696043488
+  - [x] M5.38b Shell `complete <prefix>` shows the completer's one greedy completion with its confidence and model hash, as a suggestion only (never run)
+- [x] M5.39 Held-out evaluation set for the intent classifier and slot tagger (sentences never in training), `aios-nn-bench --eval` reports accuracy and CI fails below a pinned floor
+- [x] M5.40 Held-out completer evaluation: 21 whole shell lines never in the corpus; `aios-nn-bench --eval` counts the lines the CommandCompleter ends at once (12/21, floor 12; unseen ids like 5, 7, 9 still run on)
+- [x] M5.40b Completer corpus with varied object ids and goal numbers (15 more lines, none held out) so unseen ids end the line: held-out 20/21, floor 20; hash 11885126242884763087
+- [x] M5.41 Shell `complete` loads a completer model file when one is registered (register_completer_file, GGUF f32/Q8_0), falling back to the built-in model; the suggestion names whichever hash answered
+  - [x] M5.41a The shell holds a ModelRegistry; the built-in completer is "completer" v1 and `complete` runs the active version through it, naming hash and version; `Shell::add_completer_file` registers a file as a candidate only (never activates it)
+  - [x] M5.41b Shell `model use completer <version>` activates a candidate through GovernedModelRegistry (a Governor-authorised, audited Step with the model.active Claim); `models` lists versions and hashes
+- [ ] M5.42 Freestanding command completer (`fs::complete`): the TinyTransformer forward pass without std or heap, weights baked by `aios-nn-export-intent completer`, bit-identical to CommandCompleter, in the no-runtime link check
+  - [x] M5.42a `freestanding/transformer.hpp`: `fs::step` (one TinyTransformer decoding step into a caller-owned KV cache) and `fs::complete` (greedy completion with confidence), bit-identical to TinyTransformer::step and CommandCompleter::complete; correctly rounded sqrt via sqrtss, no libm
+  - [ ] M5.42b `aios-nn-export-intent completer` bakes the default completer's weights into `freestanding/completer_model.hpp` (ctest checks it is current); the no-runtime link check completes a fixed prefix
+- [ ] M5.43 `aios-user-complete` kernel user program (domain 17+): completes a fixed prefix on the serial console; ask the kernel thread first if the image needs more than 16 pages
+- [ ] M5.44 Shadow evaluation in the shell: when a candidate model file is registered, `say` also runs it in shadow mode and `audit` lists disagreements, never acting on the candidate
 
 ## M6. Deterministic microkernel and HAL
 
@@ -277,6 +296,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16h Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state
   - [x] M6.16i IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
   - [ ] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
+    - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
+    - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
 
 ## M7. System services on the kernel (System Services, HAL)
 

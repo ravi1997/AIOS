@@ -46,12 +46,14 @@ TEST_CASE("the trained completer finishes commands from its corpus") {
         REQUIRE(c.has_value());
         return c ? c->text : std::string();  // NOLINT(bugprone-unchecked-optional-access): REQUIRE above
     };
-    CHECK(text("make b") == "uild");
-    CHECK(text("cat r") == "eadme");
-    CHECK(text("git st") == "atus");
+    // The AIOS shell's own commands (M5.38a).
+    CHECK(text("hist") == "ory");
+    CHECK(text("appr") == "ove");
+    CHECK(text("outb") == "ox");
+    CHECK(text("do r") == "ead 1");
     // A complete line completes to nothing.
-    CHECK(text("make test").empty());
-    const auto make = completer().complete("make b");
+    CHECK(text("explain").empty());
+    const auto make = completer().complete("hist");
     REQUIRE(make.has_value());
     if (make) {
         CHECK(make->confidence > 0.5F);
@@ -64,7 +66,7 @@ TEST_CASE("training is deterministic: the completer's model hash is pinned") {
     CHECK(again.model_hash() == completer().model_hash());
     CHECK(completer().model_hash() == nn::model_file_hash(nn::save_model(completer().model())));
     // Identical under GCC -O3, Clang and GCC -march=x86-64-v3; re-pin only if all three agree.
-    CHECK(completer().model_hash() == 14516852292690723592ULL);
+    CHECK(completer().model_hash() == 11885126242884763087ULL);
 }
 
 TEST_CASE("prefixes outside the alphabet or too long for the context are refused") {
@@ -81,15 +83,15 @@ TEST_CASE("a model with another vocabulary is refused") {
 }
 
 TEST_CASE("as a Judge it proposes a completion justified by the prefix claim") {
-    const core::ContextView view({prefix_claim("make b", core::kUntrusted)}, kEnough);
+    const core::ContextView view({prefix_claim("hist", core::kUntrusted)}, kEnough);
     const auto p = completer().judge(view, kEnough);
     REQUIRE(p.has_value());
-    CHECK(p->value == "uild");
+    CHECK(p->value == "ory");
     CHECK(p->justification == std::vector<core::ClaimId>{core::ClaimId{7}});
     CHECK(p->label == core::kUntrusted);
     CHECK(p->judge == core::JudgeId{completer().model_hash()});
     CHECK(p->cost == nn::CommandCompleter::kCost);
-    const auto direct = completer().complete("make b");
+    const auto direct = completer().complete("hist");
     const std::optional<float> confidence = p->confidence;
     REQUIRE(confidence.has_value());
     REQUIRE(direct.has_value());
@@ -99,12 +101,12 @@ TEST_CASE("as a Judge it proposes a completion justified by the prefix claim") {
 }
 
 TEST_CASE("the judge refuses missing claims, small budgets and bad prefixes") {
-    core::Claim inferred = prefix_claim("make b");
+    core::Claim inferred = prefix_claim("hist");
     inferred.status = core::EpistemicStatus::Derived;
     const core::ContextView none({inferred}, kEnough);
     CHECK(completer().judge(none, kEnough).error().code == core::JudgeErrorCode::NoAnswer);
 
-    const core::ContextView view({prefix_claim("make b")}, kEnough);
+    const core::ContextView view({prefix_claim("hist")}, kEnough);
     CHECK(completer().judge(view, core::Budget{}).error().code == core::JudgeErrorCode::OverBudget);
 
     const core::ContextView odd({prefix_claim("MAKE")}, kEnough);
@@ -120,10 +122,10 @@ TEST_CASE("registered by model hash, its proposals resolve to the exact model") 
                 .add("command-completer", 1, id,
                      [](const core::ContextView& v, core::Budget b) { return completer().judge(v, b); })
                 .has_value());
-    const core::ContextView view({prefix_claim("cat r")}, kEnough);
+    const core::ContextView view({prefix_claim("appr")}, kEnough);
     const auto p = registry.judge("command-completer", view, kEnough);
     REQUIRE(p.has_value());
-    CHECK(p->value == "eadme");
+    CHECK(p->value == "ove");
     const auto info = registry.find(p->judge);
     REQUIRE(info.has_value());
     if (info) {
@@ -138,11 +140,11 @@ TEST_CASE("completer model files register by file hash, and versions swap by fil
     REQUIRE(v1.has_value());
     CHECK(*v1 == core::JudgeId{nn::model_file_hash(trained)});  // NOLINT(bugprone-unchecked-optional-access)
 
-    const core::ContextView view({prefix_claim("make b")}, kEnough);
+    const core::ContextView view({prefix_claim("hist")}, kEnough);
     const auto p = registry.judge("command-completer", view, kEnough);
     REQUIRE(p.has_value());
-    CHECK(p->value == "uild");  // the loaded weights complete exactly like the trained ones
-    CHECK(p->judge == *v1);     // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(p->value == "ory");  // the loaded weights complete exactly like the trained ones
+    CHECK(p->judge == *v1);    // NOLINT(bugprone-unchecked-optional-access)
 
     // An untrained model with the completer's shape is a different file, so a different version.
     const std::vector<std::uint8_t> other = nn::save_model(nn::TinyTransformer(completer().model().config(), 99));

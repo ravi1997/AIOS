@@ -469,6 +469,19 @@ std::expected<std::vector<ClaimId>, KnowledgeError> KnowledgeService::dependents
     return out;
 }
 
+std::optional<ScopedClaim> KnowledgeService::believed(const core::CapSet& caps, ClaimId id) const {
+    const auto scope = scope_of_.find(id);
+    if (scope == scope_of_.end() || !grants_live(*caps_, caps, scope->second, Rights::Read)) {
+        return std::nullopt;
+    }
+    const Claim* c = log_.find(id);
+    const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+    if (empty_interval || log_.superseded_by(id, kEndOfTime)) {
+        return std::nullopt;
+    }
+    return ScopedClaim{*c, scope->second};
+}
+
 std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const core::CapSet& caps, ClaimId id) const {
     const auto scope = scope_of_.find(id);
     if (scope == scope_of_.end()) {
@@ -737,6 +750,11 @@ std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authoriz
     }
     if (closed_.contains(scope)) {
         return fail(Code::ScopeClosed);
+    }
+    // An open child would be left under a closed parent: move or close it first (M2.57).
+    if (std::ranges::any_of(
+            parent_of_, [&](const auto& entry) { return entry.second == scope && !closed_.contains(entry.first); })) {
+        return fail(Code::ScopeHasChildren);
     }
     // Check everything before marking or changing anything.
     const core::Effect* close = find_effect(auth, kCloseScope, close_payload(scope));

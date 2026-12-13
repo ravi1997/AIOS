@@ -15,4 +15,4 @@ SECTIONS
 }
 
 ASSERT(SIZEOF(.data) == 0 && SIZEOF(.bss) == 0, "user images cannot have writable globals yet")
-ASSERT(SIZEOF(.text) + SIZEOF(.rodata) <= 8 * 4096, "user images are at most 8 pages")
+ASSERT(SIZEOF(.text) + SIZEOF(.rodata) <= 16 * 4096, "user images are at most 16 pages")

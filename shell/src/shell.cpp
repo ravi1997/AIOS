@@ -3,10 +3,13 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <format>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/intent_parser.hpp"
 #include "aios/sim/goal_runner.hpp"
 
@@ -15,6 +18,8 @@ namespace {
 
 constexpr core::Budget kBudget{1'000'000, 0, 0};
 constexpr std::uint64_t kObjects = 4;
+/// Step ids for model activations, far from goal and intent ids.
+constexpr std::uint64_t kActivationSteps = std::uint64_t{1} << 40;
 constexpr core::ObjectId kMemorySpace{1000};  ///< The user's Memory space: where typed intents go.
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -74,6 +79,12 @@ const nn::IntentParser& parser() {
     return p;
 }
 
+/// Trained once per process; the same bits on every machine.
+const nn::CommandCompleter& completer() {
+    static const nn::CommandCompleter c = nn::CommandCompleter::train_default();
+    return c;
+}
+
 std::string lower(std::string_view s) {
     std::string out(s);
     for (char& c : out) {
@@ -102,6 +113,13 @@ core::ContractRegistry Shell::registry() {
 }
 
 Shell::Shell() {
+    // The built-in completer is version 1 of "completer", identified by its model file hash.
+    const nn::CommandCompleter& builtin = completer();
+    if (!models_.add(
+            "completer", 1, core::JudgeId{builtin.model_hash()},
+            [&builtin](const core::ContextView& view, core::Budget budget) { return builtin.judge(view, budget); })) {
+        throw std::logic_error("shell: built-in completer not registered");
+    }
     constexpr std::array<const char*, kObjects> kSeed{"Q3 report draft", "meeting notes", "budget", "holiday photo"};
     for (std::uint64_t i = 1; i <= kObjects; ++i) {
         const core::ObjectId id{i};
@@ -110,6 +128,9 @@ Shell::Shell() {
                 kUser, id, core::Rights::Read | core::Rights::Write | core::Rights::Delete | core::Rights::Send)) {
             caps_.add(*cap);
         }
+    }
+    if (auto cap = table_.mint_root(kUser, kModelsObject, core::Rights::Read | core::Rights::Write)) {
+        caps_.add(*cap);
     }
     (void)memory_.open_space(kMemorySpace, kUser);
     if (auto cap = table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create)) {
@@ -123,6 +144,12 @@ Shell::Shell() {
                  {core::Operation::Write, "object.write", content.put("[archived]")}}});
     rules_.add({"delete", {{core::Operation::Delete, "object.delete", {}}}});
     rules_.add({"mail", {{core::Operation::Send, "mail.send", content.put("report")}}});
+    // "move X into Y" (M5.36b): the subject is read, the destination written, then the subject deleted.
+    using Target = planning::StepTemplate::Target;
+    rules_.add({"move",
+                {{core::Operation::Read, "object.read", {}, Target::Subject},
+                 {core::Operation::Write, "object.write", content.put("[moved here]"), Target::Destination},
+                 {core::Operation::Delete, "object.delete", {}, Target::Subject}}});
 }
 
 std::string Shell::handle(std::string_view line) {
@@ -153,6 +180,23 @@ std::string Shell::handle(std::string_view line) {
             request += (i > 1 ? " " : "") + std::string(w[i]);
         }
         return request.empty() ? "usage: say <request>\n" : say(request);
+    }
+    if (cmd == "complete") {
+        // The prefix is taken exactly as typed after "complete ", trailing spaces included.
+        const auto at = line.find("complete") + std::string_view{"complete"}.size();
+        const std::string_view prefix = at < line.size() ? line.substr(at + 1) : std::string_view{};
+        return prefix.empty() ? "usage: complete <prefix>\n" : complete(prefix);
+    }
+    if (cmd == "models") {
+        return w.size() == 1 ? list_models() : "usage: models (no arguments)\n";
+    }
+    if (cmd == "model") {
+        std::uint32_t version = 0;
+        if (w.size() != 4 || w[1] != "use" ||
+            std::from_chars(w[3].data(), w[3].data() + w[3].size(), version).ptr != w[3].data() + w[3].size()) {
+            return "usage: model use <name> <version>\n";
+        }
+        return use_model(w[2], version);
     }
     if (cmd == "yes" || cmd == "no") {
         return w.size() == 1 ? answer(cmd == "yes") : "usage: " + std::string(cmd) + " (no arguments)\n";
@@ -187,6 +231,9 @@ std::string Shell::help() {
            "  ls                     list objects\n"
            "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
            "  say <request>          ask in your own words; I confirm my reading first\n"
+           "  complete <prefix>      suggest the rest of a command (shown, never run)\n"
+           "  models                 list the shell's models and their versions\n"
+           "  model use <name> <v>   make version v of a model active (an audited step)\n"
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
@@ -195,6 +242,80 @@ std::string Shell::help() {
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
            "  quit                   leave\n";
+}
+
+std::string Shell::complete(std::string_view prefix) const {
+    // The prefix is the user's own words; the active "completer" judge only proposes the rest.
+    core::Claim typed{};
+    typed.predicate = "command_prefix";
+    typed.object = std::string(prefix);
+    typed.owner = kUser;
+    typed.status = core::EpistemicStatus::UserAsserted;
+    const core::ContextView view({typed}, nn::CommandCompleter::kCost);
+    const auto proposed = models_.registry().judge("completer", view, nn::CommandCompleter::kCost);
+    const auto model = models_.registry().active("completer");
+    if (!proposed || !model) {
+        return "no suggestion for that prefix\n";
+    }
+    // A proposal only: the user types the line themselves if they want it.
+    return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x} completer v{}; not run)\n", prefix,
+                       proposed->value, proposed->confidence.value_or(0.0F), proposed->judge.v, model->version);
+}
+
+std::expected<core::JudgeId, nn::ModelFileRegistration> Shell::add_completer_file(std::uint32_t version,
+                                                                                  std::span<const std::uint8_t> file) {
+    auto loaded = nn::load_completer_file(file);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    if (auto added = models_.add("completer", version, loaded->id, std::move(loaded->judge)); !added) {
+        return std::unexpected(added.error() == nn::RegistryError::DuplicateId
+                                   ? nn::ModelFileRegistration::DuplicateId
+                                   : nn::ModelFileRegistration::DuplicateVersion);
+    }
+    return loaded->id;
+}
+
+std::string Shell::list_models() const {
+    std::string out;
+    for (const nn::ModelInfo& m : models_.registry().list()) {
+        const auto active = models_.registry().active(m.name);
+        out += std::format("  {} v{} {:016x}{}\n", m.name, m.version, m.id.v,
+                           active && active->id == m.id ? " (active)" : "");
+    }
+    for (const core::Claim& c : models_.history()) {
+        const auto name = std::string_view(c.predicate).substr(std::string_view("model.active:").size());
+        const auto space = c.object.find(' ');
+        out += std::format("  {} v{} activated by step {}\n", name, c.object.substr(0, space), c.provenance.step.v);
+    }
+    return out;
+}
+
+std::string Shell::use_model(std::string_view name, std::uint32_t version) {
+    const core::StepId step{kActivationSteps + ++next_activation_};
+    auto proposal = models_.propose_activate(name, version, step, core::JudgeId{}, core::Budget{1, 0, 0});
+    if (!proposal) {
+        return std::format("no version {} of {}\n", version, name);
+    }
+    // Typed by the user at this console: the user's own approval, for this Step only. The Governor
+    // still checks the capability and audits its decision.
+    auto auth = governor_.authorize(*proposal, caps_, kBudget, core::UserApproval{step, kUser});
+    if (!auth) {
+        return std::format("the governor refused to activate {} v{}\n", name, version);
+    }
+    const nn::ChangeMeta meta{.id = core::ClaimId{step.v},
+                              .subject = kModelsObject,
+                              .step = step,
+                              .owner = kUser,
+                              .at = ++now_,
+                              .status = core::EpistemicStatus::UserAsserted,
+                              .confidence = std::nullopt,
+                              .label = core::kTrusted};
+    if (auto claim = models_.commit(governor_, *auth, meta); !claim) {
+        return std::format("could not activate {} v{}\n", name, version);
+    }
+    const auto active = models_.registry().active(name);
+    return std::format("{} v{} is active (model {:016x}), step {}\n", name, version, active ? active->id.v : 0, step.v);
 }
 
 std::string Shell::list() const {
@@ -235,10 +356,14 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     pending_.reset();
     explain_from_ = log_.entries().size();
     last_context_.clear();
+    last_proposal_.clear();
     core::Goal goal{goal_id, kUser};
     // Only an intent that runs goes into Memory, and its recording counts among its goal's decisions.
     if (!remember(intent)) {
         return "internal error: intent not remembered\n";
+    }
+    if (const core::Claim* dest = destination_of(intent.id); dest != nullptr && !remember(*dest)) {
+        return "internal error: destination not remembered\n";
     }
 
     planning::RulePlanner planner{core::JudgeId{1}, goal_id, rules_};
@@ -305,14 +430,14 @@ std::string Shell::say(std::string_view request) {
                                 .suggested_by = core::JudgeId{p.model_hash()},
                                 .destination = parsed.slots.destination,
                                 .goal = parsed.slots.goal};
-    if (!parsed.slots.destination.empty() && parsed.kind != nn::IntentKind::Cancel) {
-        // No shell rule acts on a destination yet (roadmap M5.36): never offer a reading whose
-        // destination would be confirmed but then ignored by the plan.
-        return "I can't put one object into another yet; say what to do with '" + parsed.slots.object + "' alone\n";
+    const bool has_destination = !parsed.slots.destination.empty();
+    if (has_destination && parsed.kind != nn::IntentKind::Organize && parsed.kind != nn::IntentKind::Cancel) {
+        // Only `move` acts on a destination: never offer a reading whose destination the plan would ignore.
+        return "I can only move one object into another; say what to do with '" + parsed.slots.object + "' alone\n";
     }
     switch (parsed.kind) {
         case nn::IntentKind::Find: draft.verb = "read"; break;
-        case nn::IntentKind::Organize: draft.verb = "archive"; break;
+        case nn::IntentKind::Organize: draft.verb = has_destination ? "move" : "archive"; break;
         case nn::IntentKind::Cancel: draft.verb = "cancel"; break;
         case nn::IntentKind::Status: return "that sounds like a status question; try ls or history\n";
         case nn::IntentKind::Explain: return "that sounds like a why question; try explain\n";
@@ -348,7 +473,14 @@ std::string Shell::answer(bool yes) {
         if (!recorded) {
             return "could not record that intent\n";
         }
-        return run_recorded(*recorded);
+        const auto goals_before = next_goal_;
+        std::string out = run_recorded(*recorded);
+        // Attribute only a goal that actually started; a blocked intent leaves explain as it was.
+        if (c->question.suggested_by && next_goal_ != goals_before) {
+            last_proposal_ = std::format("you confirmed \"{}\", proposed by model {:016x}", c->question.text,
+                                         c->question.suggested_by->v);
+        }
+        return out;
     }
     const auto& cmd = std::get<planning::GoalCommand>(reading);
     if (!pending_ || pending_->goal.id() != cmd.goal) {
@@ -406,6 +538,9 @@ std::optional<core::ContextView> Shell::view_of(core::ClaimId intent, core::Goal
     q.now = now_;
     q.budget = kViewBudget;
     q.only = {intent};
+    if (const core::Claim* dest = destination_of(intent); dest != nullptr) {
+        q.only.push_back(dest->id);  // the planner needs the user's destination for a `move` (M5.36b)
+    }
     const auto id = context_.assemble(caps_, goal, core::StepId{}, q);
     if (!id) {
         return std::nullopt;
@@ -419,6 +554,17 @@ std::optional<core::ContextView> Shell::view_of(core::ClaimId intent, core::Goal
     }
     (void)context_.release(*id);
     return out;
+}
+
+const core::Claim* Shell::destination_of(core::ClaimId intent) const {
+    const std::string of = std::to_string(intent.v);
+    for (std::uint64_t i = 1; i <= intents_.size(); ++i) {
+        const core::Claim* c = intents_.find(core::ClaimId{i});
+        if (c != nullptr && c->predicate == "intent.destination" && c->object == of) {
+            return c;
+        }
+    }
+    return nullptr;
 }
 
 std::string Shell::cancel() {
@@ -437,10 +583,14 @@ std::string Shell::history() const {
     std::string out;
     for (std::uint64_t i = 1; i <= intents_.size(); ++i) {
         const core::Claim* c = intents_.find(core::ClaimId{i});
-        if (c == nullptr) {
-            continue;
+        if (c == nullptr || c->predicate != "intent") {
+            continue;  // a destination belongs to its intent's line, not a line of its own
         }
-        out += "  #" + std::to_string(i) + " " + c->object + " object#" + std::to_string(c->subject.v) + "\n";
+        out += "  #" + std::to_string(i) + " " + c->object + " object#" + std::to_string(c->subject.v);
+        if (const core::Claim* dest = destination_of(c->id); dest != nullptr) {
+            out += " into object#" + std::to_string(dest->subject.v);
+        }
+        out += "\n";
     }
     return out;
 }
@@ -450,7 +600,7 @@ std::string Shell::explain() const {
     if (explain_from_ >= entries.size()) {
         return "no decisions recorded for the last goal\n";
     }
-    std::string out;
+    std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
     for (std::size_t i = explain_from_; i < entries.size(); ++i) {
         const auto& r = entries[i];
         out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);

@@ -21,6 +21,7 @@ namespace {
 constexpr PrincipalId kAlice{1};
 constexpr ObjectId kSpace{100};
 constexpr ObjectId kScope{7};
+constexpr ObjectId kOther{8};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
 struct Harness {
@@ -38,6 +39,7 @@ struct Harness {
     EventQueue queue;
     CapSet space_caps = mint(kSpace, Rights::Read | Rights::Create | Rights::Delete);
     CapSet scope_caps = mint(kScope, Rights::Read | Rights::Create | Rights::Write);
+    CapSet other_caps = mint(kOther, Rights::Read | Rights::Create | Rights::Write);
     std::uint64_t next_step{1000};
 
     Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }
@@ -83,6 +85,15 @@ struct Harness {
                     .promote(auth("knowledge.promote", Operation::Create, kScope,
                                   KnowledgeService::promote_payload(c.id, ClaimId{promoted}), scope_caps),
                              c, ClaimId{promoted}, queue.now())
+                    .has_value());
+    }
+
+    /// Asserts `id` in kScope, citing `evidence`.
+    void derive(std::uint64_t id, std::vector<ClaimId> evidence) {
+        REQUIRE(knowledge
+                    .assert_claim(auth("knowledge.assert", Operation::Create, kScope,
+                                       KnowledgeService::payload_for(ClaimId{id}), scope_caps),
+                                  fact(id, std::move(evidence)))
                     .has_value());
     }
 
@@ -160,13 +171,67 @@ TEST_CASE("a declined retraction is not proposed again") {
     CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).size() == 1);
 }
 
+TEST_CASE("Claims derived from a forgotten promotion are proposed first, leaves before what they cite") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    // 30 cites 20; 31 cites 30; 32 cites both 20 and 30.
+    h.derive(30, {ClaimId{20}});
+    h.derive(31, {ClaimId{30}});
+    h.derive(32, {ClaimId{20}, ClaimId{30}});
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 4);
+    CHECK(sweep.pending()[0].target == ClaimId{31});
+    CHECK(sweep.pending()[1].target == ClaimId{32});
+    CHECK(sweep.pending()[2].target == ClaimId{30});
+    CHECK(sweep.pending()[3].target == ClaimId{20});
+    for (const auto& p : sweep.pending()) {
+        CHECK(p.source == ClaimId{1});
+        CHECK(p.scope == kScope);
+    }
+    h.queue.run(30);
+    CHECK(sweep.pending().size() == 4);  // proposed once
+
+    // Out of order, Knowledge refuses: 20 is still cited.
+    CHECK(sweep.approve(ClaimId{20}, UserApproval{sweep.pending()[3].step, kAlice}).error() ==
+          RetractionError::Refused);
+    while (!sweep.pending().empty()) {
+        const auto first = sweep.pending()[0];
+        REQUIRE(sweep.approve(first.target, UserApproval{first.step, kAlice}).has_value());
+    }
+    CHECK(sweep.retracted() == 4);
+    CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).empty());
+}
+
+TEST_CASE("a proposed retraction is dropped once its Claim is no longer believed") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    h.derive(30, {ClaimId{20}});
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 2);
+    // Someone else retracts the derived Claim directly.
+    REQUIRE(h.knowledge
+                .retract(h.auth("knowledge.retract", Operation::Write, kScope,
+                                KnowledgeService::payload_for(ClaimId{30}), h.scope_caps),
+                         ClaimId{30}, ClaimId{800}, h.queue.now())
+                .has_value());
+    h.queue.run(20);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].target == ClaimId{20});
+}
+
 TEST_CASE("a retraction Knowledge refuses stays pending; scopes the sweep cannot read are not watched") {
     Harness h;
     h.remember_and_promote(1, 20);
-    // A Claim derived from the promotion keeps it alive until it is retracted first.
+    // A Claim in a scope the sweep cannot read keeps the promotion alive: it is never proposed.
     REQUIRE(h.knowledge
-                .assert_claim(h.auth("knowledge.assert", Operation::Create, kScope,
-                                     KnowledgeService::payload_for(ClaimId{30}), h.scope_caps),
+                .assert_claim(h.auth("knowledge.assert", Operation::Create, kOther,
+                                     KnowledgeService::payload_for(ClaimId{30}), h.other_caps),
                               Harness::fact(30, {ClaimId{20}}))
                 .has_value());
     ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
@@ -186,4 +251,89 @@ TEST_CASE("a retraction Knowledge refuses stays pending; scopes the sweep cannot
     blind.forget(1);
     blind.queue.run(10);
     CHECK(unseen.pending().empty());
+}
+
+TEST_CASE("one approval retracts a whole cascade of one forgotten record, leaves first, in one audited Step") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    h.remember_and_promote(2, 21);
+    h.derive(30, {ClaimId{20}});
+    h.derive(31, {ClaimId{30}});
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    CHECK_FALSE(sweep.cascade_step(ClaimId{1}).has_value());
+    h.forget(1);
+    h.forget(2);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 4);
+    const auto step = sweep.cascade_step(ClaimId{1});
+    REQUIRE(step.has_value());
+    CHECK(sweep.cascade_step(ClaimId{2}) != step);
+
+    CHECK(sweep.approve_all(ClaimId{1}, UserApproval{StepId{step->v + 1000}, kAlice}).error() ==
+          RetractionError::Denied);
+    CHECK(sweep.retracted() == 0);
+    CHECK(sweep.approve_all(ClaimId{9}, UserApproval{*step, kAlice}).error() == RetractionError::NotPending);
+
+    const std::size_t audited = h.audit.entries().size();
+    REQUIRE(sweep.approve_all(ClaimId{1}, UserApproval{*step, kAlice}).has_value());
+    CHECK(sweep.retracted() == 3);
+    REQUIRE(sweep.pending().size() == 1);  // record 2's promotion is its own cascade
+    CHECK(sweep.pending()[0].target == ClaimId{21});
+    CHECK_FALSE(sweep.cascade_step(ClaimId{1}).has_value());
+    CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).empty());
+    // One decision for the whole cascade: the Governor audits it once per effect, all for one Step.
+    REQUIRE(h.audit.entries().size() == audited + 3);
+    for (std::size_t i = audited; i < h.audit.entries().size(); ++i) {
+        const AuditRecord& r = h.audit.entries()[i];
+        CHECK(r.step == *step);
+        CHECK(r.contract.view() == "knowledge.retract");
+        CHECK(r.verdict == Verdict::Approved);
+        CHECK(r.approved_by == std::optional<PrincipalId>{kAlice});
+    }
+}
+
+TEST_CASE("a cascade Knowledge refuses part-way keeps what it retracted and leaves the rest pending") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    h.derive(30, {ClaimId{20}});
+    // A Claim the sweep cannot see also cites 20, so 20 cannot be retracted.
+    REQUIRE(h.knowledge
+                .assert_claim(h.auth("knowledge.assert", Operation::Create, kOther,
+                                     KnowledgeService::payload_for(ClaimId{40}), h.other_caps),
+                              Harness::fact(40, {ClaimId{20}}))
+                .has_value());
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 2);
+    const auto step = sweep.cascade_step(ClaimId{1});
+    REQUIRE(step.has_value());
+    CHECK(sweep.approve_all(ClaimId{1}, UserApproval{*step, kAlice}).error() == RetractionError::Refused);
+    CHECK(sweep.retracted() == 1);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].target == ClaimId{20});
+    const auto again = sweep.cascade_step(ClaimId{1});
+    REQUIRE(again.has_value());
+    CHECK(again != step);  // a used approval never covers a new Step
+}
+
+TEST_CASE("a cascade larger than one Step is approved in Steps of at most EffectSet::kCapacity") {
+    Harness h;
+    h.remember_and_promote(1, 20);
+    for (std::uint64_t id = 30; id < 30 + EffectSet::kCapacity; ++id) {
+        h.derive(id, {ClaimId{20}});
+    }
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.forget(1);
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == EffectSet::kCapacity + 1);
+    REQUIRE(sweep.approve_all(ClaimId{1}, UserApproval{*sweep.cascade_step(ClaimId{1}), kAlice}).has_value());
+    CHECK(sweep.retracted() == EffectSet::kCapacity);
+    REQUIRE(sweep.pending().size() == 1);
+    REQUIRE(sweep.approve_all(ClaimId{1}, UserApproval{*sweep.cascade_step(ClaimId{1}), kAlice}).has_value());
+    CHECK(sweep.pending().empty());
+    CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).empty());
 }

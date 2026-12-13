@@ -50,10 +50,29 @@ TEST_CASE("yes answers only the question just asked") {
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
 }
 
-TEST_CASE("a request with a destination is not offered until a rule can use it") {
+TEST_CASE("say move X into Y asks, and yes moves the object into the destination (M5.36b)") {
+    Shell sh;
+    const auto asked = sh.handle("say move the budget into the holiday photo");
+    CHECK(has(asked, "move 'budget' (object#3) into 'holiday photo' (object#4)?"));
+    CHECK(has(sh.handle("history"), "no intents yet"));
+    const auto done = sh.handle("yes");
+    CHECK(has(done, "object.read object#3"));
+    CHECK(has(done, "object.write object#4"));
+    CHECK(has(done, "object.delete object#3"));
+    CHECK(has(done, "completed"));
+    const auto listing = sh.handle("ls");
+    CHECK(has(listing, "object#3  (deleted)"));
+    CHECK(has(listing, "[moved here]"));
+    // The destination is part of the intent, not an intent of its own.
+    const auto hist = sh.handle("history");
+    CHECK(has(hist, "move object#3 into object#4"));
+    CHECK(hist.find("#2") == std::string::npos);
+}
+
+TEST_CASE("a destination that names nothing becomes a question, and nothing moves") {
     Shell sh;
     const auto out = sh.handle("say move the receipts into the finance folder");
-    CHECK(has(out, "can't put one object into another"));
+    CHECK(has(out, "nothing named"));
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
     CHECK(has(sh.handle("history"), "no intents yet"));
 }
@@ -88,4 +107,27 @@ TEST_CASE("status and explain requests point at the commands that answer them") 
     CHECK(has(sh.handle("say how much disk space is left"), "ls"));
     CHECK(has(sh.handle("say why did you do that"), "explain"));
     CHECK(has(sh.handle("say"), "usage: say"));
+}
+
+TEST_CASE("explain after a confirmed say shows what the model proposed and that the user confirmed it") {
+    Shell sh;
+    CHECK(has(sh.handle("say find the budget"), "yes/no"));
+    CHECK(has(sh.handle("yes"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "proposed by model "));
+    CHECK(has(why, "read 'budget' (object#3)"));
+    CHECK(has(why, "you confirmed"));
+    CHECK(has(why, "object.read"));  // the Governor's decisions are still listed
+
+    // A typed `do` has no model behind it, so its explanation names none.
+    CHECK(has(sh.handle("do read 2"), "completed"));
+    CHECK_FALSE(has(sh.handle("explain"), "proposed by model"));
+}
+
+TEST_CASE("a confirmed say that a waiting goal blocks does not change what explain attributes") {
+    Shell sh;
+    CHECK(has(sh.handle("do mail 1"), "approve"));
+    CHECK(has(sh.handle("say find the budget"), "yes/no"));
+    CHECK(has(sh.handle("yes"), "waiting for approval"));
+    CHECK_FALSE(has(sh.handle("explain"), "proposed by model"));  // explain still shows the mail goal
 }

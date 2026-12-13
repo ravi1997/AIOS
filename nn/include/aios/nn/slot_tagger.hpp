@@ -19,7 +19,7 @@ namespace aios::nn {
 enum class SlotTag : std::uint8_t { None, Object, Destination, Goal };
 inline constexpr std::size_t kSlotTags = 4;
 /// Width of a token's feature vector.
-inline constexpr std::size_t kSlotFeatures = 200;
+inline constexpr std::size_t kSlotFeatures = 201;
 
 /// What an utterance names. Empty strings and nullopt mean "not mentioned".
 struct IntentSlots {
