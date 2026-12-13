@@ -1,7 +1,8 @@
 // The native command completer as an unprivileged user program (roadmap M5.43): the baked
 // CommandCompleter (M5.42b) completes the fixed prefix "hist" and prints the line over its console
 // capability. It exits with 1700 + the number of characters it added (so 1703 for "ory"), 1 if it
-// could not print, or 2 if the completion is not the hosted one. Built -mno-avx -ffp-contract=off like
+// could not print, 2 if the completion is not the hosted one, or 3 if the baked weights do not hash to
+// the trained model's hash (M5.48). Built -mno-avx -ffp-contract=off like
 // aios-user-intent, so the completion is bit-identical to the hosted CommandCompleter.
 
 #include <cstddef>
@@ -28,6 +29,10 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t /*unused
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
     namespace user = aios::user;
     constexpr char kPrefix[] = "hist";
+    if (fs::model_file_hash(fs::completer_model()) != fs::kCompleterModelHash) {
+        (void)user::print(console, "AIOS user: completer weights do not match their hash\n");
+        return 3;
+    }
     // Left uninitialised on purpose: complete() writes every float before reading it, and zeroing
     // could compile to a memset call, which a user image cannot link.
     float kv[fs::kv_floats(kModel)];
