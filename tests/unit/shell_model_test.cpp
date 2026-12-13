@@ -1,0 +1,75 @@
+// M5.41b: `models` and `model use <name> <version>` in the shell. Activating a model version is an
+// ordinary Step (contract model.activate) that the Governor authorises and audits; the shell only
+// proposes it, on the user's typed command.
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/nn/command_completer.hpp"
+#include "aios/nn/model_file.hpp"
+#include "aios/shell/shell.hpp"
+
+using aios::shell::Shell;
+
+namespace {
+bool has(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+
+std::vector<std::uint8_t> other_completer() {
+    return aios::nn::save_model(
+        aios::nn::TinyTransformer(aios::nn::CommandCompleter::train_default().model().config(), 99));
+}
+}  // namespace
+
+TEST_CASE("models lists every version with its hash and marks the active one") {
+    Shell sh;
+    const auto file = other_completer();
+    REQUIRE(sh.add_completer_file(2, file).has_value());
+    const auto out = sh.handle("models");
+    const auto v1 = out.find("completer v1 ");
+    const auto v2 = out.find("completer v2 ");
+    REQUIRE(v1 != std::string::npos);
+    REQUIRE(v2 != std::string::npos);
+    const auto active = out.find("(active)");
+    CHECK(active > v1);
+    CHECK(active < v2);  // only v1, the built-in, is active
+    CHECK(out.find("(active)", active + 1) == std::string::npos);
+}
+
+TEST_CASE("model use activates a version through an audited Step, and undo is the same command") {
+    Shell sh;
+    REQUIRE(sh.add_completer_file(2, other_completer()).has_value());
+    const auto records = [&] { return std::stoul(sh.handle("audit")); };
+    const auto before = records();
+
+    const auto out = sh.handle("model use completer 2");
+    CHECK(has(out, "completer v2 is active"));
+    CHECK(sh.models().active("completer")->version == 2);  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(records() == before + 1);                        // the Governor's decision on the activation Step
+    CHECK(has(sh.handle("audit"), "chain verified"));
+    CHECK(has(sh.handle("complete hist"), "completer v2"));
+
+    CHECK(has(sh.handle("model use completer 1"), "completer v1 is active"));
+    CHECK(has(sh.handle("complete hist"), "suggestion: history"));
+}
+
+TEST_CASE("model use refuses unknown models and bad usage, changing nothing") {
+    Shell sh;
+    CHECK(has(sh.handle("model use completer 7"), "no version 7 of completer"));
+    CHECK(has(sh.handle("model use nothing 1"), "no version 1 of nothing"));
+    CHECK(has(sh.handle("model use completer x"), "usage: model use <name> <version>"));
+    CHECK(has(sh.handle("model"), "usage: model use <name> <version>"));
+    CHECK(sh.models().active("completer")->version == 1);  // NOLINT(bugprone-unchecked-optional-access)
+}
+
+TEST_CASE("an activation names the step in the history of model swaps") {
+    Shell sh;
+    REQUIRE(sh.add_completer_file(2, other_completer()).has_value());
+    REQUIRE(has(sh.handle("model use completer 2"), "is active"));
+    const auto out = sh.handle("models");
+    CHECK(has(out, "completer v2 activated by step "));
+}
