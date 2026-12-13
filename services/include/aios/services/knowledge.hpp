@@ -93,6 +93,14 @@ struct RetractionNote {
     RetractionReason reason;
 };
 
+/// One entry of `KnowledgeService::retractions` (M2.66): the Claim as it was believed, and its
+/// retraction with the time it was recorded and why.
+struct RetractedClaim {
+    Claim claim;
+    RetractionNote note;
+    Instant at{0};  ///< When the retraction was recorded.
+};
+
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
 struct WhyStep {
     ClaimId id;
@@ -253,6 +261,13 @@ public:
     /// each Claim once. Needs Read on `id`'s scope; links in other scopes show content only where
     /// the caller can read them (M2.36).
     [[nodiscard]] std::expected<std::vector<WhyStep>, KnowledgeError> why(const core::CapSet& caps, ClaimId id) const;
+
+    /// knowledge.retractions (M2.66): the Claims of `scope` retracted at or after `since`, each
+    /// with its retraction and reason, oldest retraction first (ties by Claim id), so the user
+    /// can review what was removed. Needs Read on the scope; the scope may be closed.
+    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions(const core::CapSet& caps,
+                                                                                         ObjectId scope,
+                                                                                         Instant since) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
