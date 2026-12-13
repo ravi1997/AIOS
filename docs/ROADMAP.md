@@ -142,7 +142,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
 - [x] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
 - [x] M2.55 Paged shared recall: a grantee pages through their own and shared records (M2.38) with one `recall_page` cursor, a share that ends between pages just drops out, and `recall_page` takes the same `kinds` filter as `recall`
-- [ ] M2.56 One approval for a cascade: `ForgetPropagation::approve_all(source, UserApproval)` retracts every pending proposal of one forgotten record in one Step (up to the EffectSet cap), leaves first
+- [x] M2.56 One approval for a cascade: `ForgetPropagation::approve_all(source, UserApproval)` retracts every pending proposal of one forgotten record in one Step (up to the EffectSet cap), leaves first
 - [ ] M2.57 Child scopes block closing: `knowledge.close_scope` refuses a scope that still has child scopes (`ScopeHasChildren`); move or close them first
 - [ ] M2.58 Shared with me: `MemoryService::shared_into(caps, space)` lists the records other principals share into a space, with owner and end time, without content
 - [ ] M2.59 Stale views: `ContextService::stale(caps, view)` lists the view's sources that are no longer believed (Knowledge) or no longer live (Memory)
