@@ -18,9 +18,12 @@ namespace aios::nn {
 namespace {
 
 /// Training corpus: one command per line, repeated so the common completions win greedy decoding.
+// The AIOS shell's own command lines (roadmap M5.38a), each at most 22 characters so it fits the
+// context with its framing '\n's.
 constexpr std::string_view kCorpus =
-    "make build\ngit status\ncat readme\nls -la\nmake test\ncd ..\ngit log\nmake build\ncd src\n"
-    "git diff\ncat readme\nmake test\ngit status\nls -la\ncd ..\nmake build\ngit log\ncat readme\n";
+    "help\nls\ndo read 1\napprove\nhistory\nexplain\naudit\noutbox\ndo archive 2\ncancel\n"
+    "say find the budget\ndo delete 3\ndo mail 4\nquit\nhistory\nexplain\napprove\nsay organize notes\n"
+    "outbox\naudit\ndo read 1\nls\nhelp\nsay cancel goal 1\n";
 
 constexpr TransformerConfig kConfig{
     .vocab = kCommandAlphabet.size(), .d_model = 24, .n_heads = 2, .d_ff = 48, .n_layers = 1, .max_seq = 24};
