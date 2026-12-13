@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cstdint>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <set>
 #include <span>
@@ -24,6 +25,7 @@ using Code = KnowledgeError::Code;
 
 namespace {
 
+constexpr core::Instant kEndOfTime = std::numeric_limits<core::Instant>::max();
 constexpr const char* kQuery = "knowledge.query";
 constexpr const char* kAssert = "knowledge.assert";
 constexpr const char* kRetract = "knowledge.retract";
@@ -254,6 +256,9 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
     if (old == nullptr || scope_of_.at(target) != e->target) {
         return fail(Code::UnknownClaim);
     }
+    if (const auto live = live_dependents(target); !live.empty()) {
+        return std::unexpected(KnowledgeError{Code::DependentsLive, std::nullopt, live.front()});
+    }
     Claim r = *old;
     r.id = retraction_id;
     r.valid_to = r.valid_from;  // empty interval: never valid
@@ -283,6 +288,11 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
     p.id = new_id;
     p.recorded_at = now;
     p.provenance = core::Provenance{auth.value().id, {source.id}, {}};
+    for (const ClaimId cited : source.provenance.evidence_claims) {
+        if (!std::ranges::contains(p.provenance.evidence_claims, cited)) {
+            p.provenance.evidence_claims.push_back(cited);
+        }
+    }
     p.label = tainted ? core::kUntrusted : source.label;
     p.supersedes.reset();
     if (const auto conflict = contradiction(p, e->target)) {
@@ -368,6 +378,37 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(
         std::ranges::move(hop, std::back_inserter(walked));
     }
     return walked;
+}
+
+std::vector<ClaimId> KnowledgeService::live_dependents(ClaimId id) const {
+    std::vector<ClaimId> out;
+    for (const Claim& c : log_.claims()) {
+        const bool empty_interval = c.valid_to && *c.valid_to == c.valid_from;
+        if (c.id != id && !empty_interval && !log_.superseded_by(c.id, kEndOfTime) &&
+            std::ranges::contains(c.provenance.evidence_claims, id)) {
+            out.push_back(c.id);
+        }
+    }
+    return out;
+}
+
+std::expected<std::vector<ClaimId>, KnowledgeError> KnowledgeService::dependents(const core::CapSet& caps,
+                                                                                 ClaimId id) const {
+    const auto scope = scope_of_.find(id);
+    if (scope == scope_of_.end()) {
+        return fail(Code::UnknownClaim);
+    }
+    if (!grants_live(*caps_, caps, scope->second, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<ClaimId> out;
+    for (const ClaimId d : live_dependents(id)) {
+        if (grants_live(*caps_, caps, scope_of_.at(d), Rights::Read)) {
+            out.push_back(d);
+        }
+    }
+    std::ranges::sort(out);
+    return out;
 }
 
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
