@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <deque>
 #include <iterator>
 #include <limits>
 #include <optional>
@@ -409,6 +410,36 @@ std::expected<std::vector<ClaimId>, KnowledgeError> KnowledgeService::dependents
     }
     std::ranges::sort(out);
     return out;
+}
+
+std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const core::CapSet& caps, ClaimId id) const {
+    const auto scope = scope_of_.find(id);
+    if (scope == scope_of_.end()) {
+        return fail(Code::UnknownClaim);
+    }
+    if (!grants_live(*caps_, caps, scope->second, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<WhyStep> chain;
+    std::set<ClaimId> seen{id};
+    std::deque<ClaimId> next{id};
+    while (!next.empty()) {
+        const ClaimId at = next.front();
+        next.pop_front();
+        WhyStep step{at, std::nullopt, {}};
+        const auto in = scope_of_.find(at);
+        if (in != scope_of_.end() && grants_live(*caps_, caps, in->second, Rights::Read)) {
+            step.claim = *log_.find(at);
+            step.cites = step.claim->provenance.evidence_claims;
+            for (const ClaimId cited : step.cites) {
+                if (seen.insert(cited).second) {
+                    next.push_back(cited);
+                }
+            }
+        }
+        chain.push_back(std::move(step));
+    }
+    return chain;
 }
 
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
