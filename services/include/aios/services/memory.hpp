@@ -62,6 +62,15 @@ struct RecordEntry {
     std::vector<std::optional<Instant>> shared_until;
 };
 
+/// One record another principal shares into a space (`MemoryService::shared_into`, M2.58).
+struct SharedEntry {
+    ClaimId id;
+    PrincipalId owner;
+    std::string kind;
+    Instant recorded_at{0};
+    std::optional<Instant> until;  ///< When the share ends; nullopt if it lasts until unshare.
+};
+
 /// What a memory space holds against its quota (`MemoryService::usage`).
 struct SpaceUsage {
     std::uint64_t bytes{0};
@@ -219,6 +228,12 @@ public:
     /// One record of the space's own owner (never one merely shared to it): the read-own right.
     [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
                                                              ClaimId id) const;
+
+    /// "What is shared with me": the records other principals share into `space`'s owner and
+    /// that are visible at `now`, by id, with owner, kind, record time and share end, without
+    /// content (M2.58). Needs Read on the space, like recall.
+    [[nodiscard]] std::expected<std::vector<SharedEntry>, MemoryError> shared_into(const core::CapSet& caps,
+                                                                                   ObjectId space, Instant now) const;
 
     /// memory.list ("what do you remember about me"): every record in `space` that belongs to its
     /// owner, by id, without content (read one with `read_own`, erase one with `forget`). Records
