@@ -237,10 +237,14 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.33 SlotTagger learns plain-word objects ("the budget", "the report draft") and the shell's object#N references; hash buckets widened (128 self, 32 per neighbour) to cut collisions. Known limit: two-word objects whose words also appear as non-objects ("meeting notes") still lose their first word; the resolver then asks.
 
 - [x] M5.34 Freestanding slot tagger (`fs::slot_tokens`, `fs::tag_slots`, `fs::extract_slots`; weights baked into `freestanding/slot_model.hpp` by `aios-nn-export-intent slots`, ctest `nn_slot_blob_current`), bit-identical to `SlotTagger`, in the no-runtime link check
-- [ ] M5.35 `aios-user-intent`: a kernel user program that classifies and tags a fixed request ("cancel goal 42") and prints kind and slots; needs both blobs (about 28 KiB of .rodata) inside the user image limit, so ask the kernel thread first if it does not fit
+- [x] M5.35 `aios-user-intent` (domain 16): a kernel user program that classifies and tags a fixed request ("cancel goal 42") and prints kind and goal; its 34 KiB image needed the user image limit raised from 8 to 16 pages (agreed with the kernel thread)
 - [ ] M5.36 Shell `say move <object> into <object>`: a shell rule with `StepTemplate::Target::Destination`, `view_of` includes the intent's destination Claim, and the plan names both objects
+  - [x] M5.36a Tagger and classifier learn plain-word and object#N destinations ("move the budget into the holiday photo"): 18 more tagger sentences, 4 more Organize examples, and a feature flag for tokens after into/to/in/under/onto (kSlotFeatures 201, also in the freestanding tagger). Held-out accuracy: intent 32/36 (floor from 31), slots 62/62 (floor from 60); "meeting notes" is now one object
+  - [ ] M5.36b Shell `move` rule (read subject, write destination, delete subject); `say` offers it for Organize requests with a destination; the destination Claim is remembered and in the planner's view; `history` lists only intents
 - [ ] M5.37 `explain` after `say` shows what the model proposed (Question::suggested_by, the parser's model hash) next to the user's confirmation
-- [ ] M5.38 Shell `complete <prefix>`: the CommandCompleter judge proposes up to three command lines, shown as suggestions only (never run), with its model hash for `explain`
+- [ ] M5.38 Shell `complete <prefix>`: the CommandCompleter judge proposes a command line, shown as a suggestion only (never run), with its model hash for `explain`
+  - [x] M5.38a CommandCompleter learns the AIOS shell's own commands (corpus of shell lines; alphabet gains digits, '#', j, q, x, z), hash 9778392525696043488
+  - [ ] M5.38b Shell `complete <prefix>` shows the completer's one greedy completion with its confidence, as a suggestion only (never run); `explain` names the model
 - [x] M5.39 Held-out evaluation set for the intent classifier and slot tagger (sentences never in training), `aios-nn-bench --eval` reports accuracy and CI fails below a pinned floor
 
 ## M6. Deterministic microkernel and HAL

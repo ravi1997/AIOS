@@ -15,7 +15,7 @@
 namespace aios::nn {
 
 /// Characters a command completer reads and writes, one token each; '\n' (token 0) ends a line.
-inline constexpr std::string_view kCommandAlphabet = "\n -./abcdefghiklmnoprstuvwy";
+inline constexpr std::string_view kCommandAlphabet = "\n #-./0123456789abcdefghijklmnopqrstuvwxyz";
 
 /// A small trained transformer judge (roadmap M5.21): completes the shell command a user has started
 /// typing, character by character, with greedy decoding. Trained deterministically on an in-repo

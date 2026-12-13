@@ -110,5 +110,5 @@ TEST_CASE("memory is charged and input size is bounded before any feature extrac
 
 TEST_CASE("training is reproducible: the model hash is pinned") {
     CHECK(nn::IntentClassifier::train_default().model_hash() == classifier().model_hash());
-    CHECK(classifier().model_hash() == 0x92565d8424bed35aULL);  // golden; changes only when the model or data changes
+    CHECK(classifier().model_hash() == 0x81d7a16ec3f631f3ULL);  // golden; changes only when the model or data changes
 }

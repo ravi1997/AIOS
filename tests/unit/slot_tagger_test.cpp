@@ -26,7 +26,7 @@ TEST_CASE("the default slot tagger learns its training set") {
 TEST_CASE("training is deterministic: two runs give the same model") {
     CHECK(nn::SlotTagger::train_default().model_hash() == nn::SlotTagger::default_model().model_hash());
     // Identical under GCC -O3, Clang -O0 and GCC -march=x86-64-v3; re-pin only if all three agree.
-    CHECK(nn::SlotTagger::default_model().model_hash() == 4588866943159936053ULL);
+    CHECK(nn::SlotTagger::default_model().model_hash() == 9447339422349903567ULL);
 }
 
 TEST_CASE("paths, folders and goal ids are extracted from held-out phrasings") {
