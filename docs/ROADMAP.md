@@ -189,6 +189,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
   - [x] M5.25a Q8Transformer KV-cached decode (make_cache, step, generate_cached) sharing one step template with TinyTransformer
   - [x] M5.25b AVX2 `q8_matmul` bit-identical to the reference
+- [x] M5.26 Elementwise NaN policy: add, mul and scale return the canonical NaN like the reductions (closes the M5.10 TODO)
+- [ ] M5.27 Measure IntentClassifier and CommandCompleter judgment cost with the bench harness and tighten their `kCost` (closes the M5.6 and M5.22 TODOs)
+- [ ] M5.28 ModelRegistry loads native/GGUF model files keyed by file hash, and records each swap as an audited Claim through the Governor (closes the M5.8 and M5.18 TODOs)
+- [ ] M5.29 Graph liveness planning: intermediate buffers reused from one arena, bit-identical results (closes the M5.13 TODO)
+- [ ] M5.30 GGUF Q4_0 weights: load, dequantise and an AVX2 q4 matmul bit-identical to the reference
+- [ ] M5.31 Intent slots: extract the object of an intent (file, folder, goal id) alongside its kind, so the L0 planner gets arguments, not only a template
 
 ## M6. Deterministic microkernel and HAL
 
