@@ -229,6 +229,10 @@ public:
     [[nodiscard]] ThreadState state(ThreadId t) const noexcept {
         return t < MaxThreads ? threads_[t].state : ThreadState::Inactive;
     }
+    /// True while a thread waits to receive on `ep` (false for an unknown endpoint).
+    [[nodiscard]] bool has_receivers(EndpointId ep) const noexcept {
+        return ep < MaxEndpoints && !endpoints_[ep].receivers.empty();
+    }
     [[nodiscard]] const Message& inbox(ThreadId t) const noexcept { return threads_[t].inbox; }
     [[nodiscard]] IpcError result(ThreadId t) const noexcept { return threads_[t].result; }
 

@@ -130,6 +130,11 @@ bool start_timer_on_this_cpu() noexcept {
     return true;
 }
 
+std::uint32_t local_apic_id() noexcept {
+    constexpr std::uint32_t kId = 0x020;
+    return read(kId) >> 24U;
+}
+
 void send_wake(std::uint32_t apic_id) noexcept {
     write(kIcrHigh, apic_id << 24U);
     write(kIcrLow, kWakeVector);  // fixed delivery, physical destination, edge, no shorthand
