@@ -198,10 +198,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.28a `register_completer_file`: native model files load as CommandCompleter judges registered by file hash
   - [ ] M5.28b `ModelRegistry` swaps as Governor-authorised Steps (builtin contract "model.activate", agreed with the core thread), each recorded as a Claim naming the file hash
 - [x] M5.29 Graph liveness planning: intermediate buffers reused from one arena, bit-identical results (closes the M5.13 TODO)
-- [ ] M5.30 GGUF Q4_0 weights: load, dequantise and an AVX2 q4 matmul bit-identical to the reference
+- [x] M5.30 GGUF Q4_0 weights: load, dequantise and an AVX2 q4 matmul bit-identical to the reference
   - [x] M5.30a `Q4Matrix`: ggml's reference Q4_0 quantiser, dequantise, and `q4_matmul` bit-identical to dequantise-then-matmul
   - [x] M5.30b GGUF Q4_0: read Q4_0 tensors, `save_gguf(model, GgufWeights::Q4_0)`, and a Q4 transformer (or a weight-type parameter on Q8Transformer)
-  - [ ] M5.30c AVX2 `q4_matmul` bit-identical to the reference, in the benchmark
+  - [x] M5.30c AVX2 `q4_matmul` bit-identical to the reference, in the benchmark
 - [ ] M5.31 Intent slots: extract the object of an intent (file, folder, goal id) alongside its kind, so the L0 planner gets arguments, not only a template
 
 ## M6. Deterministic microkernel and HAL
