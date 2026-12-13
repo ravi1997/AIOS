@@ -203,6 +203,35 @@ TEST_CASE("has_receivers tells whether a thread waits on an endpoint") {
     CHECK_FALSE(e.has_receivers(99));
 }
 
+TEST_CASE("a server that owes a reply can wait for a notification, and still reply after it") {
+    constexpr EndpointId kIrq = 1;
+    Engine e = started({kClient, kServer});
+    REQUIRE(e.call(kClient, kEp, Message::of(kAddTag, Add{1, 2})).value() == Outcome::Blocked);
+    REQUIRE(e.recv(kServer, kEp).value() == Outcome::Continue);
+    CHECK_FALSE(e.recv(kServer, kIrq).has_value());  // a plain receive is refused while a reply is owed
+    REQUIRE(e.wait(kServer, kIrq).value() == Outcome::Blocked);
+    CHECK(e.has_receivers(kIrq));
+    (void)e.send(kClient, kIrq, Message{});  // refused: the client is blocked in its call
+    e.notify(kIrq, 0b10);
+    CHECK(e.state(kServer) == ThreadState::Ready);
+    CHECK(e.inbox(kServer).as<std::uint64_t>(kNotificationTag).value() == 0b10);
+    CHECK(e.reply(kServer, Message::of(kAddTag, 3)).has_value());
+    CHECK(e.state(kClient) == ThreadState::Ready);
+}
+
+TEST_CASE("wait takes pending bits at once, and senders never satisfy it") {
+    Engine e = started({kClient, kServer});
+    e.notify(kEp, 1);
+    CHECK(e.wait(kServer, kEp).value() == Outcome::Continue);
+    CHECK(e.inbox(kServer).tag == kNotificationTag);
+    REQUIRE(e.wait(kServer, kEp).value() == Outcome::Blocked);
+    CHECK(e.send(kClient, kEp, Message::of(kAddTag, Add{1, 1})).value() == Outcome::Blocked);
+    CHECK(e.state(kServer) == ThreadState::RecvBlocked);
+    e.exit(kServer);
+    CHECK_FALSE(e.has_receivers(kEp));
+    CHECK_FALSE(e.wait(99, kEp).has_value());
+}
+
 TEST_CASE("notifications with nobody waiting accumulate and are taken by the next receive") {
     Engine e = started({kServer});
     e.notify(kEp, 0b001);

@@ -20,6 +20,7 @@ enum class Number : std::uint64_t {
     Reply = 5,         ///< (message pointer) answers the last caller received; never blocks
     MapFrame = 6,      ///< (Frame or DeviceFrame cap, page-aligned user address) needs Read; Write makes it writable
     FrameAddress = 7,  ///< (Frame cap, out pointer to u64) needs Read; the physical address, for DMA
+    Wait = 8,  ///< (endpoint cap, message out pointer) needs Receive; notifications only, even while a reply is owed
 };
 
 enum class SysError : std::uint64_t {
