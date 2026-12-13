@@ -90,3 +90,24 @@ TEST_CASE("bad registrations and unknown models are refused without side effects
     REQUIRE(reg.activate("intent", 1).has_value());  // re-activating the active version is not a swap
     CHECK(reg.swaps().empty());
 }
+
+TEST_CASE("shadow runs every inactive version of a name, stamped with its own id (M5.44a)") {
+    ModelRegistry<int> reg;
+    REQUIRE(reg.add("intent", 1, core::JudgeId{0xA1}, answers(1)).has_value());
+    REQUIRE(reg.add("intent", 2, core::JudgeId{0xA2}, answers(2)).has_value());
+    REQUIRE(reg.add("intent", 3, core::JudgeId{0xA3}, answers(3)).has_value());
+    REQUIRE(reg.add("other", 1, core::JudgeId{0xB1}, answers(7)).has_value());
+    const auto shadows = reg.shadow("intent", kView, kBudget);
+    REQUIRE(shadows.size() == 2);
+    CHECK(shadows[0].model.version == 2);
+    CHECK(shadows[1].model.version == 3);
+    REQUIRE(shadows[0].result.has_value());
+    CHECK(shadows[0].result->value == 2);
+    CHECK(shadows[0].result->judge == core::JudgeId{0xA2});  // the registry's id, not the model's claim
+    CHECK(shadows[1].result->judge == core::JudgeId{0xA3});
+    // Shadowing changes nothing: the active model and the swap history stay as they were.
+    CHECK(reg.active("intent")->version == 1);
+    CHECK(reg.swaps().empty());
+    CHECK(reg.shadow("unknown", kView, kBudget).empty());
+    CHECK(reg.shadow("other", kView, kBudget).empty());  // only one version: nothing to shadow
+}

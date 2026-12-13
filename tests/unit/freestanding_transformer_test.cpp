@@ -2,6 +2,7 @@
 // TinyTransformer::step and CommandCompleter::complete.
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -166,4 +167,17 @@ TEST_CASE("a shortened context completes lines that fit it exactly like the full
         }
     }
     CHECK(fitted >= 4);
+}
+
+TEST_CASE("fs::model_file_hash is the hosted model file hash, without std or heap (M5.48)") {
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    CHECK(fs::model_file_hash(baked) == fs::kCompleterModelHash);
+    CHECK(fs::model_file_hash(baked) == completer().model_hash());
+    // Any change to the weights, the shape or the window changes the hash.
+    CHECK(fs::model_file_hash(fs::with_context(baked, 9)) != fs::kCompleterModelHash);
+    std::vector<float> w_out(baked.w_out, baked.w_out + (baked.d_model * baked.vocab));
+    w_out.back() = std::nextafter(w_out.back(), 1.0F);
+    fs::TransformerRef tweaked = baked;
+    tweaked.w_out = w_out.data();
+    CHECK(fs::model_file_hash(tweaked) != fs::kCompleterModelHash);
 }
