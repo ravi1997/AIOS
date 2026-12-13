@@ -413,7 +413,11 @@ std::expected<std::vector<ExportedRecord>, MemoryError> MemoryService::export_sp
     std::vector<ExportedRecord> out;
     for (const auto& [id, r] : records_) {
         if (r.space == space) {
-            out.push_back(ExportedRecord{r.claim, r.kind, deadline(r)});
+            ExportedRecord e{r.claim, r.kind, deadline(r), {}};
+            for (const auto& [with, until] : r.shared_with) {
+                e.shares.push_back(ExportedGrant{with, until});
+            }
+            out.push_back(std::move(e));
         }
     }
     return out;
@@ -433,6 +437,12 @@ std::expected<std::size_t, MemoryError> MemoryService::import_bundle(const Autho
         }
         if (records_.contains(r.claim.id) || retired_.contains(r.claim.id) || !incoming.insert(r.claim.id).second) {
             return fail(Code::DuplicateId);
+        }
+        for (const ExportedGrant& g : r.shares) {
+            const core::Effect* s = find_effect(auth, kShare, share_payload(r.claim.id, g.with, g.until));
+            if (s == nullptr || s->target != space) {
+                return fail(Code::NotAuthorized);
+            }
         }
     }
     for (const ExportedRecord& r : bundle) {
@@ -468,6 +478,11 @@ std::expected<std::size_t, MemoryError> MemoryService::import_bundle(const Autho
         // mid-way) keeps what it already recorded; make it atomic with durable snapshots.
         if (auto done = record(auth, (*ready)->claim, (*ready)->kind); !done) {
             return std::unexpected(done.error());
+        }
+        for (const ExportedGrant& g : (*ready)->shares) {
+            if (auto shared = share(auth, (*ready)->claim.id, g.with, g.until); !shared) {
+                return std::unexpected(shared.error());
+            }
         }
         ++recorded;
         pending.erase(ready);
