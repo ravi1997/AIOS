@@ -52,7 +52,7 @@ struct Harness {
         c.recorded_at = queue.now();
         c.valid_from = queue.now();
         c.status = EpistemicStatus::UserAsserted;
-        const Effect e{Operation::Create,         kSpace,   MemoryService::payload_for(c.id),
+        const Effect e{Operation::Create,         kSpace,   ContentRef::of(MemoryService::payload_for(c.id)),
                        Reversibility::Reversible, kTrusted, "memory.record"};
         auto auth = gov.authorize(
             Proposal<StepSpec>{
@@ -129,7 +129,7 @@ void record_episode(Harness& h, ObjectId space, const CapSet& caps, std::uint64_
     c.recorded_at = h.queue.now();
     c.valid_from = h.queue.now();
     c.status = EpistemicStatus::UserAsserted;
-    const Effect e{Operation::Create,         space,    MemoryService::payload_for(c.id),
+    const Effect e{Operation::Create,         space,    ContentRef::of(MemoryService::payload_for(c.id)),
                    Reversibility::Reversible, kTrusted, "memory.record"};
     auto auth = h.gov.authorize(
         Proposal<StepSpec>{

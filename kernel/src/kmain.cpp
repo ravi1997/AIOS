@@ -452,14 +452,18 @@ bool run_virtio_blk_domain() noexcept {
     // endpoint 3. Only the kernel can reach the MSI-X table: the driver never gets its page.
     constexpr std::uint32_t kIrqEndpoint = 3;
     auto msix = aios::kernel::pci::find_msix([&](std::size_t at) { return config[at]; });
-    if (!msix || msix->table_bar > 5 || (msix->table_bar == bar && msix->table_offset / mm::kPageSize < pages)) {
+    const std::uint64_t table_base = msix && msix->table_bar <= 5 ? bar_base(msix->table_bar) : 0;
+    const std::uint64_t table_phys = table_base + (msix ? msix->table_offset : 0);
+    if (table_base == 0 || !aios::kernel::pci::msix_entry0_placement_ok(table_phys, base, pages)) {
         serial::write("AIOS kernel: virtio-blk MSI-X table missing or inside the driver's pages\n");
         return false;
     }
-    const std::uint64_t table_phys = bar_base(msix->table_bar) + msix->table_offset;
     auto table_page = mm::map_mmio(mm::PhysAddr{table_phys & ~(mm::kPageSize - 1)});
+    if (!table_page) {
+        return false;
+    }
     const auto vector = aios::kernel::bind_device_interrupt(kIrqEndpoint, 1);
-    if (bar_base(msix->table_bar) == 0 || !table_page || !vector) {
+    if (!vector) {
         return false;
     }
     auto* entry0 = reinterpret_cast<volatile std::uint32_t*>(static_cast<volatile std::uint8_t*>(*table_page) +

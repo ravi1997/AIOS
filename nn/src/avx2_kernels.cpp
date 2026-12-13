@@ -40,6 +40,55 @@ void load16(const float* p, std::size_t count, __m256& lo, __m256& hi) noexcept 
     hi = _mm256_load_ps(buf + 8);
 }
 
+// math.hpp's constants, spelled the same so they round to the same floats.
+constexpr float kLn2Hi = 0.693359375F;  // NOLINT(modernize-use-std-numbers): split constant, not ln 2
+constexpr float kLn2Lo = -2.12194440054690583e-4F;
+constexpr float kLog2e = 1.44269504088896341F;  // NOLINT(modernize-use-std-numbers): no <numbers> here
+constexpr float kExpMaxArg = 88.72283172607421875F;
+constexpr float kExpMinArg = -104.0F;
+
+/// 2^e per lane for e in [-126, 127], from the exponent bits (math::detail::pow2).
+__m256 pow2(__m256i e) noexcept {
+    return _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(e, _mm256_set1_epi32(127)), 23));
+}
+
+/// math::exp on eight lanes: every branch is computed and the lane's branch selected afterwards.
+__m256 exp8(__m256 x) noexcept {
+    const __m256 zero = _mm256_setzero_ps();
+    // reduce_ln2: k = round_to_int(x * log2e), ties away from zero, then truncation like static_cast<int>.
+    const __m256 t = _mm256_mul_ps(x, _mm256_set1_ps(kLog2e));
+    const __m256 half = _mm256_set1_ps(0.5F);
+    const __m256 rounded =
+        _mm256_blendv_ps(_mm256_sub_ps(t, half), _mm256_add_ps(t, half), _mm256_cmp_ps(t, zero, _CMP_GE_OQ));
+    const __m256i k = _mm256_cvttps_epi32(rounded);
+    const __m256 kf = _mm256_cvtepi32_ps(k);
+    const __m256 r = _mm256_sub_ps(_mm256_sub_ps(x, _mm256_mul_ps(kf, _mm256_set1_ps(kLn2Hi))),
+                                   _mm256_mul_ps(kf, _mm256_set1_ps(kLn2Lo)));
+    // expm1_poly, Horner order.
+    __m256 p = _mm256_set1_ps(1.0F / 362880.0F);
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0F / 40320.0F));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0F / 5040.0F));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0F / 720.0F));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0F / 120.0F));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0F / 24.0F));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), _mm256_set1_ps(1.0F / 6.0F));
+    p = _mm256_add_ps(_mm256_mul_ps(p, r), half);
+    const __m256 q = _mm256_add_ps(r, _mm256_mul_ps(_mm256_mul_ps(r, r), p));
+    const __m256 m = _mm256_add_ps(_mm256_set1_ps(1.0F), q);
+    // scale(m, k): three ways, then pick per lane.
+    const __m256 normal = _mm256_mul_ps(m, pow2(k));
+    const __m256 big = _mm256_mul_ps(_mm256_mul_ps(m, pow2(_mm256_set1_epi32(127))),
+                                     pow2(_mm256_sub_epi32(k, _mm256_set1_epi32(127))));
+    const __m256 small =
+        _mm256_mul_ps(_mm256_mul_ps(m, pow2(_mm256_add_epi32(k, _mm256_set1_epi32(64)))), pow2(_mm256_set1_epi32(-64)));
+    __m256 y = _mm256_blendv_ps(normal, big, _mm256_castsi256_ps(_mm256_cmpgt_epi32(k, _mm256_set1_epi32(127))));
+    y = _mm256_blendv_ps(y, small, _mm256_castsi256_ps(_mm256_cmpgt_epi32(_mm256_set1_epi32(-126), k)));
+    // The early returns of math::exp, in the opposite order so the first one wins.
+    y = _mm256_blendv_ps(y, zero, _mm256_cmp_ps(x, _mm256_set1_ps(kExpMinArg), _CMP_LT_OQ));
+    y = _mm256_blendv_ps(y, _mm256_set1_ps(__builtin_inff()), _mm256_cmp_ps(x, _mm256_set1_ps(kExpMaxArg), _CMP_GT_OQ));
+    return _mm256_blendv_ps(y, x, _mm256_cmp_ps(x, x, _CMP_UNORD_Q));
+}
+
 }  // namespace
 
 float sum(const float* x, std::size_t n, std::size_t block) noexcept {
@@ -105,6 +154,68 @@ void matmul_row8(const float* a_row, const float* b, std::size_t k, std::size_t 
         total = _mm256_add_ps(total, lane[0]);
     }
     _mm256_storeu_ps(out, total);
+}
+
+void scale_gain(const float* in, float inv, const float* gain, float* out, std::size_t n) noexcept {
+    const __m256 s = _mm256_set1_ps(inv);
+    std::size_t c = 0;
+    for (; c + 8 <= n; c += 8) {
+        const __m256 scaled = _mm256_mul_ps(_mm256_loadu_ps(in + c), s);
+        _mm256_storeu_ps(out + c, _mm256_mul_ps(scaled, _mm256_loadu_ps(gain + c)));
+    }
+    for (; c < n; ++c) {
+        const float scaled = in[c] * inv;
+        out[c] = scaled * gain[c];
+    }
+}
+
+void exp(const float* x, float* out, std::size_t n) noexcept {
+    std::size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        _mm256_storeu_ps(out + i, exp8(_mm256_loadu_ps(x + i)));
+    }
+    if (i < n) {
+        alignas(32) float buf[8] = {};
+        for (std::size_t c = 0; i + c < n; ++c) {
+            buf[c] = x[i + c];
+        }
+        _mm256_store_ps(buf, exp8(_mm256_load_ps(buf)));
+        for (std::size_t c = 0; i + c < n; ++c) {
+            out[i + c] = buf[c];
+        }
+    }
+}
+
+void dequantize_q8(const std::int8_t* q, const float* scales, std::size_t blocks, float* out) noexcept {
+    for (std::size_t b = 0; b < blocks; ++b) {
+        const __m256 d = _mm256_set1_ps(scales[b]);
+        for (std::size_t j = 0; j < 32; j += 8) {
+            const std::size_t at = (b * 32) + j;
+            // Eight int8 -> int32 -> float (exact), then one multiply: the scalar d * float(q).
+            const __m128i bytes = _mm_loadl_epi64(
+                reinterpret_cast<const __m128i*>(q + at));  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+            const __m256 v = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(bytes));
+            _mm256_storeu_ps(out + at, _mm256_mul_ps(d, v));
+        }
+    }
+}
+
+void dequantize_q4(const std::uint8_t* qs, const float* scales, std::size_t blocks, float* out) noexcept {
+    const __m128i low_nibble = _mm_set1_epi8(0x0F);
+    const __m256i eight = _mm256_set1_epi32(8);
+    for (std::size_t b = 0; b < blocks; ++b) {
+        const __m256 d = _mm256_set1_ps(scales[b]);
+        const __m128i bytes = _mm_loadu_si128(
+            reinterpret_cast<const __m128i*>(qs + (b * 16)));  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+        const __m128i lo = _mm_and_si128(bytes, low_nibble);   // elements 0..15
+        const __m128i hi = _mm_and_si128(_mm_srli_epi16(bytes, 4), low_nibble);  // elements 16..31
+        const __m128i parts[4] = {lo, _mm_srli_si128(lo, 8), hi, _mm_srli_si128(hi, 8)};
+        for (std::size_t p = 0; p < 4; ++p) {
+            // Eight codes -> int32 - 8 -> float (exact), then one multiply: the scalar float(q - 8) * d.
+            const __m256i q = _mm256_sub_epi32(_mm256_cvtepu8_epi32(parts[p]), eight);
+            _mm256_storeu_ps(out + (b * 32) + (p * 8), _mm256_mul_ps(_mm256_cvtepi32_ps(q), d));
+        }
+    }
 }
 
 }  // namespace aios::nn::avx2::kernels

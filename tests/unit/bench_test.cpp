@@ -1,0 +1,87 @@
+#include "aios/nn/bench.hpp"
+
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/nn/avx2_ops.hpp"
+#include "aios/nn/command_completer.hpp"
+#include "aios/nn/intent_classifier.hpp"
+
+using namespace aios::nn;
+
+TEST_CASE("forcing the reference backend switches avx2:: off and back") {
+    const bool before = avx2::available();
+    {
+        const avx2::ForceReference force;
+        CHECK_FALSE(avx2::available());
+        {
+            const avx2::ForceReference nested;
+            CHECK_FALSE(avx2::available());
+        }
+        CHECK_FALSE(avx2::available());  // still inside the outer scope
+    }
+    CHECK(avx2::available() == before);
+}
+
+TEST_CASE("the benchmark times every workload on every backend and the outputs agree") {
+    const BenchConfig config{
+        .model = TransformerConfig{.vocab = 32, .d_model = 32, .n_heads = 2, .d_ff = 32, .n_layers = 1, .max_seq = 16},
+        .prompt_tokens = 4,
+        .decode_tokens = 8,
+        .repeats = 2};
+    const BenchReport report = run_bench(config);
+    const std::size_t backends = avx2::available() ? 2 : 1;
+    REQUIRE(report.results.size() == 4 * backends);
+    CHECK(report.outputs_match);
+    for (const BenchResult& r : report.results) {
+        CAPTURE(r.workload);
+        CAPTURE(r.backend);
+        CHECK((r.backend == "reference" || r.backend == "avx2"));
+        CHECK((r.workload == "forward" || r.workload == "decode_cached" || r.workload == "decode_q8" ||
+               r.workload == "decode_q4"));
+        CHECK(r.tokens > 0);
+        CHECK(r.seconds >= 0.0);
+    }
+    // forward runs the full context once per repeat; decoding produces decode_tokens per repeat.
+    CHECK(report.results[0].workload == "forward");
+    CHECK(report.results[0].tokens == 2 * 16);
+    CHECK(report.results[1].tokens == 2 * 8);
+
+    const std::string json = to_json(report);
+    CHECK(json.find("\"outputs_match\":true") != std::string::npos);
+    CHECK(json.find("\"workload\":\"decode_q8\"") != std::string::npos);
+    CHECK(json.find("\"workload\":\"decode_q4\"") != std::string::npos);
+    CHECK(json.find("\"tokens_per_second\":") != std::string::npos);
+}
+
+TEST_CASE("a benchmark that cannot fit its context is refused") {
+    BenchConfig config{};
+    config.prompt_tokens = config.model.max_seq;  // no room to decode
+    CHECK_THROWS_AS((void)run_bench(config), std::invalid_argument);
+    BenchConfig none{};
+    none.repeats = 0;
+    CHECK_THROWS_AS((void)run_bench(none), std::invalid_argument);
+}
+
+TEST_CASE("judge cost measurement reports every judge against its declared kCost (M5.27)") {
+    const std::vector<JudgeCost> costs = measure_judge_costs(1);
+    REQUIRE(costs.size() == 3);
+    CHECK(costs[1].judgments == kCommandAlphabet.size());  // the empty prefix and each character but newline
+    CHECK(costs[0].judge == "intent_classifier");
+    CHECK(costs[0].budget_ns == IntentClassifier::kCost.cpu_ns);
+    CHECK(costs[1].judge == "command_completer");
+    CHECK(costs[2].judge == "intent_parser");
+    CHECK(costs[1].budget_ns == CommandCompleter::kCost.cpu_ns);
+    for (const JudgeCost& c : costs) {
+        CHECK(c.worst_ns > 0);
+        CHECK(c.judgments >= 1);
+        CHECK(c.within_budget() == (c.worst_ns <= c.budget_ns));
+    }
+    const std::string json = to_json(costs);
+    CHECK(json.find("\"judge\":\"intent_classifier\"") != std::string::npos);
+    CHECK(json.find("\"within_budget\":") != std::string::npos);
+    CHECK_THROWS_AS((void)measure_judge_costs(0), std::invalid_argument);
+}

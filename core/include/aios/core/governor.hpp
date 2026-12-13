@@ -52,7 +52,7 @@ private:
 /// TODO(roadmap M1.7): grants must be signed by a user principal.
 struct StandingGrant {
     ContractId contract;
-    std::vector<std::string> payloads;  ///< Exact argument values covered; empty covers none.
+    std::vector<ContentRef> payloads;  ///< Exact arguments covered, by reference; empty covers none.
 
     [[nodiscard]] bool covers(const Effect& e) const {
         return e.contract == contract && std::ranges::find(payloads, e.payload) != payloads.end();
@@ -111,7 +111,6 @@ public:
     /// The approved Step is copied into `Authorized`, never moved: a moved vector would keep
     /// the proposer's references to its effects alive, letting it swap a payload after approval.
     /// That copy is the only allocation on this path when the audit log has room reserved.
-    /// TODO(roadmap M1.5c2): fixed-capacity, inline StepSpec so the private copy needs no heap.
     [[nodiscard]] std::expected<Authorized<StepSpec>, Denial> authorize(
         const Proposal<StepSpec>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
@@ -147,7 +146,13 @@ private:
     /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step). `owners[i]`, when
     /// given, is the Step that effect i belongs to. `approver` is the user whose approval matched this decision. A
     /// `forced` denial skips the rules but is still audited. Allocates nothing when the log has room reserved.
-    std::expected<AuditId, Denial> decide(GoalId goal, const StepSpec& step, std::span<const StepId> owners,
+    /// What decide() checks: a Step's effects and budget, or a whole Plan's effects and total.
+    struct Checked {
+        StepId id;
+        std::span<const Effect> effects;
+        Budget budget;
+    };
+    std::expected<AuditId, Denial> decide(GoalId goal, const Checked& step, std::span<const StepId> owners,
                                           const Label& evidence, JudgeId judge, const CapSet& delegated,
                                           const Budget& available, std::optional<PrincipalId> approver,
                                           std::optional<Denial> forced);

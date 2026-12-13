@@ -9,6 +9,7 @@
 #include <utility>
 
 #include "aios/core/cap_table.hpp"
+#include "aios/core/content.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/id.hpp"
@@ -27,8 +28,9 @@ namespace aios::services {
 [[nodiscard]] inline const core::Effect* find_effect(const core::Authorized<core::StepSpec>& auth,
                                                      std::string_view contract, std::string_view payload) {
     const auto& effects = auth.value().effects;
-    const auto it = std::ranges::find_if(
-        effects, [&](const core::Effect& e) { return e.contract == contract && e.payload == payload; });
+    const auto ref = core::ContentRef::of(payload);
+    const auto* const it = std::ranges::find_if(
+        effects, [&](const core::Effect& e) { return e.contract == contract && e.payload == ref; });
     return it == effects.end() ? nullptr : &*it;
 }
 

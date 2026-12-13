@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdint>
+#include <deque>
+#include <iterator>
+#include <limits>
 #include <optional>
 #include <set>
 #include <span>
@@ -23,11 +26,14 @@ using Code = KnowledgeError::Code;
 
 namespace {
 
+constexpr core::Instant kEndOfTime = std::numeric_limits<core::Instant>::max();
 constexpr const char* kQuery = "knowledge.query";
 constexpr const char* kAssert = "knowledge.assert";
 constexpr const char* kRetract = "knowledge.retract";
 constexpr const char* kPromote = "knowledge.promote";
 constexpr const char* kCreateScope = "knowledge.create_scope";
+constexpr const char* kCloseScope = "knowledge.close_scope";
+constexpr const char* kExportScope = "knowledge.export_scope";
 constexpr const char* kDeclare = "knowledge.declare_single_valued";
 constexpr Rights kAllRights =
     Rights::Read | Rights::Write | Rights::Create | Rights::Delete | Rights::Send | Rights::Export | Rights::Delegate;
@@ -71,7 +77,7 @@ std::optional<ObjectId> parse_object_ref(std::string_view object) {
 
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
-    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare}) {
+    for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope, kExportScope}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -88,6 +94,13 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
         contract(kDeclare, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Write);
     declare.args = {core::ArgSpec{"predicate", false, core::kTrusted}};
     registry.add(std::move(declare));
+    core::ServiceContract close =
+        contract(kCloseScope, EffectClass::WriteLocal, Reversibility::Irreversible, Rights::Delegate);
+    close.args = {core::ArgSpec{"scope", false, core::kTrusted}};
+    registry.add(std::move(close));
+    core::ServiceContract exporter = contract(kExportScope, EffectClass::ReadLocal, Reversibility::Pure, Rights::Read);
+    exporter.args = {core::ArgSpec{"scope", false, core::kTrusted}};
+    registry.add(std::move(exporter));
     return true;
 }
 
@@ -219,6 +232,9 @@ std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authori
     if (const auto conflict = contradiction(claim, e->target)) {
         return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
     }
+    if (at_limit(e->target)) {
+        return fail(Code::QuotaExceeded);
+    }
     return append(std::move(claim), e->target);
 }
 
@@ -253,6 +269,9 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
     if (old == nullptr || scope_of_.at(target) != e->target) {
         return fail(Code::UnknownClaim);
     }
+    if (const auto live = live_dependents(target); !live.empty()) {
+        return std::unexpected(KnowledgeError{Code::DependentsLive, std::nullopt, live.front()});
+    }
     Claim r = *old;
     r.id = retraction_id;
     r.valid_to = r.valid_from;  // empty interval: never valid
@@ -282,12 +301,51 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
     p.id = new_id;
     p.recorded_at = now;
     p.provenance = core::Provenance{auth.value().id, {source.id}, {}};
+    for (const ClaimId cited : source.provenance.evidence_claims) {
+        if (!std::ranges::contains(p.provenance.evidence_claims, cited)) {
+            p.provenance.evidence_claims.push_back(cited);
+        }
+    }
     p.label = tainted ? core::kUntrusted : source.label;
     p.supersedes.reset();
     if (const auto conflict = contradiction(p, e->target)) {
         return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
     }
-    return append(std::move(p), e->target);
+    if (at_limit(e->target)) {
+        return fail(Code::QuotaExceeded);
+    }
+    auto added = append(std::move(p), e->target);
+    if (added) {
+        promoted_[source.id].insert(new_id);
+    }
+    return added;
+}
+
+std::vector<ClaimId> KnowledgeService::promotion_sources(const core::CapSet& caps) const {
+    std::vector<ClaimId> out;
+    for (const auto& entry : promoted_) {
+        if (!promoted_from(caps, entry.first).empty()) {
+            out.push_back(entry.first);
+        }
+    }
+    return out;
+}
+
+std::vector<Promotion> KnowledgeService::promoted_from(const core::CapSet& caps, ClaimId source) const {
+    std::vector<Promotion> out;
+    const auto it = promoted_.find(source);
+    if (it == promoted_.end()) {
+        return out;
+    }
+    for (const ClaimId id : it->second) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        const ObjectId scope = scope_of_.at(id);
+        if (!empty_interval && !log_.superseded_by(id, kEndOfTime) && grants_live(*caps_, caps, scope, Rights::Read)) {
+            out.push_back(Promotion{*c, scope});
+        }
+    }
+    return out;
 }
 
 std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::follow(const core::CapSet& caps, ObjectId scope,
@@ -319,17 +377,16 @@ std::expected<std::vector<ObjectId>, KnowledgeError> KnowledgeService::follow(co
     return std::vector<ObjectId>(frontier.begin(), frontier.end());
 }
 
-std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(const core::CapSet& caps,
-                                                                                ObjectId scope, ObjectId start,
-                                                                                std::span<const std::string> path,
-                                                                                AsOf t) const {
+std::expected<std::vector<std::vector<Claim>>, KnowledgeError> KnowledgeService::path_hops(
+    const core::CapSet& caps, ObjectId scope, ObjectId start, std::span<const std::string> path, AsOf t) const {
     if (!grants_live(*caps_, caps, scope, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
-    std::vector<Claim> walked;
+    std::vector<std::vector<Claim>> hops;
     std::set<ClaimId> seen;
     std::set<ObjectId> frontier{start};
     for (const std::string& predicate : path) {
+        std::vector<Claim>& walked = hops.emplace_back();
         std::set<ObjectId> next;
         for (const ObjectId subject : frontier) {
             auto got = query(caps, scope, Pattern{subject, predicate, std::nullopt}, t);
@@ -352,17 +409,124 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(
             break;
         }
     }
+    return hops;
+}
+
+std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::path_claims(const core::CapSet& caps,
+                                                                                ObjectId scope, ObjectId start,
+                                                                                std::span<const std::string> path,
+                                                                                AsOf t) const {
+    auto hops = path_hops(caps, scope, start, path, t);
+    if (!hops) {
+        return std::unexpected(hops.error());
+    }
+    std::vector<Claim> walked;
+    for (std::vector<Claim>& hop : *hops) {
+        std::ranges::move(hop, std::back_inserter(walked));
+    }
     return walked;
+}
+
+std::vector<ClaimId> KnowledgeService::live_dependents(ClaimId id) const {
+    std::vector<ClaimId> out;
+    for (const Claim& c : log_.claims()) {
+        const bool empty_interval = c.valid_to && *c.valid_to == c.valid_from;
+        if (c.id != id && !empty_interval && !log_.superseded_by(c.id, kEndOfTime) &&
+            std::ranges::contains(c.provenance.evidence_claims, id)) {
+            out.push_back(c.id);
+        }
+    }
+    return out;
+}
+
+std::expected<std::vector<ClaimId>, KnowledgeError> KnowledgeService::dependents(const core::CapSet& caps,
+                                                                                 ClaimId id) const {
+    const auto scope = scope_of_.find(id);
+    if (scope == scope_of_.end()) {
+        return fail(Code::UnknownClaim);
+    }
+    if (!grants_live(*caps_, caps, scope->second, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<ClaimId> out;
+    for (const ClaimId d : live_dependents(id)) {
+        if (grants_live(*caps_, caps, scope_of_.at(d), Rights::Read)) {
+            out.push_back(d);
+        }
+    }
+    std::ranges::sort(out);
+    return out;
+}
+
+std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const core::CapSet& caps, ClaimId id) const {
+    const auto scope = scope_of_.find(id);
+    if (scope == scope_of_.end()) {
+        return fail(Code::UnknownClaim);
+    }
+    if (!grants_live(*caps_, caps, scope->second, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<WhyStep> chain;
+    std::set<ClaimId> seen{id};
+    std::deque<ClaimId> next{id};
+    while (!next.empty()) {
+        const ClaimId at = next.front();
+        next.pop_front();
+        WhyStep step{at, std::nullopt, {}};
+        const auto in = scope_of_.find(at);
+        if (in != scope_of_.end() && grants_live(*caps_, caps, in->second, Rights::Read)) {
+            step.claim = *log_.find(at);
+            step.cites = step.claim->provenance.evidence_claims;
+            for (const ClaimId cited : step.cites) {
+                if (seen.insert(cited).second) {
+                    next.push_back(cited);
+                }
+            }
+        }
+        chain.push_back(std::move(step));
+    }
+    return chain;
 }
 
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) const {
     std::vector<ScopeEntry> out;
+    const auto counts = believed_by_scope();
     for (const auto& [scope, parent] : parent_of_) {
         if (grants_live(*caps_, caps, scope, Rights::Read)) {
-            out.push_back(ScopeEntry{scope, parent});
+            const auto limit = claim_limit_.find(scope);
+            const auto count = counts.find(scope);
+            out.push_back(ScopeEntry{scope, parent, count == counts.end() ? 0U : count->second,
+                                     limit == claim_limit_.end() ? std::nullopt : std::optional{limit->second}});
         }
     }
     return out;
+}
+
+std::map<ObjectId, std::size_t> KnowledgeService::believed_by_scope() const {
+    std::map<ObjectId, std::size_t> counts;
+    for (const auto& [id, in] : scope_of_) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        if (!empty_interval && !log_.superseded_by(id, kEndOfTime)) {
+            ++counts[in];
+        }
+    }
+    return counts;
+}
+
+std::size_t KnowledgeService::believed_in(ObjectId scope) const {
+    std::size_t n = 0;
+    for (const auto& [id, in] : scope_of_) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        n += (in == scope && !empty_interval && !log_.superseded_by(id, kEndOfTime)) ? 1U : 0U;
+    }
+    return n;
+}
+
+bool KnowledgeService::at_limit(ObjectId scope) const {
+    const auto limit = claim_limit_.find(scope);
+    return limit != claim_limit_.end() && believed_in(scope) >= limit->second;
 }
 
 bool KnowledgeService::single_valued(ObjectId scope, std::string_view predicate) const {
@@ -394,7 +558,8 @@ std::string KnowledgeService::scope_payload(ObjectId scope) {
 }
 
 std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Authorized<StepSpec>& auth,
-                                                                        core::CapTable& table, ObjectId scope) {
+                                                                        core::CapTable& table, ObjectId scope,
+                                                                        std::optional<std::size_t> claim_limit) {
     if (&table != caps_) {
         return fail(Code::NotAuthorized);
     }
@@ -424,10 +589,147 @@ std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Au
         return fail(Code::CapTableFull);
     }
     parent_of_.emplace(scope, e->target);
+    root_of_scope_.emplace(scope, root->id);
+    if (claim_limit) {
+        claim_limit_.emplace(scope, *claim_limit);
+    }
     return *root;
 }
 
+std::string KnowledgeService::export_payload(ObjectId scope) {
+    return "export:" + std::to_string(scope.v);
+}
+
+std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::export_scope(const Authorized<StepSpec>& auth,
+                                                                                 ObjectId scope, AsOf t) {
+    const core::Effect* named = find_effect(auth, kExportScope, export_payload(scope));
+    if (named == nullptr || named->target != scope) {
+        return fail(Code::NotAuthorized);
+    }
+    if (auto ok = authorized(auth, kExportScope, export_payload(scope)); !ok) {
+        return std::unexpected(ok.error());
+    }
+    std::vector<Claim> out = log_.query(Pattern{}, t);
+    std::erase_if(out, [&](const Claim& c) { return scope_of_.at(c.id) != scope; });
+    return out;
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::import_scope(const Authorized<StepSpec>& auth, ObjectId scope,
+                                                                   std::span<const Claim> bundle) {
+    std::set<ClaimId> earlier;
+    for (const Claim& c : bundle) {
+        const core::Effect* e = find_effect(auth, kAssert, payload_for(c.id));
+        if (e == nullptr || e->target != scope) {
+            return fail(Code::NotAuthorized);
+        }
+        if (c.status == core::EpistemicStatus::ModelInferred) {
+            return fail(Code::ModelInferredRejected);
+        }
+        if (scope_of_.contains(c.id) || earlier.contains(c.id)) {
+            return std::unexpected(KnowledgeError{Code::LogRejected, ClaimLog::Error::DuplicateId});
+        }
+        for (const ClaimId cited : c.provenance.evidence_claims) {
+            if (!earlier.contains(cited) && !scope_of_.contains(cited)) {
+                return std::unexpected(KnowledgeError{Code::UnknownClaim, std::nullopt, cited});
+            }
+        }
+        earlier.insert(c.id);
+    }
+    for (const Claim& c : bundle) {
+        if (auto ok = assert_claim(auth, c); !ok) {
+            return ok;
+        }
+    }
+    return {};
+}
+
+std::string KnowledgeService::close_payload(ObjectId scope) {
+    return "close:" + std::to_string(scope.v);
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authorized<StepSpec>& auth,
+                                                                  core::CapTable& table, ObjectId scope,
+                                                                  std::span<const ScopeRetraction> retractions,
+                                                                  Instant now) {
+    if (&table != caps_) {
+        return fail(Code::NotAuthorized);
+    }
+    const auto root = root_of_scope_.find(scope);
+    if (root == root_of_scope_.end()) {
+        return fail(Code::UnknownScope);
+    }
+    if (closed_.contains(scope)) {
+        return fail(Code::ScopeClosed);
+    }
+    // Check everything before marking or changing anything.
+    const core::Effect* close = find_effect(auth, kCloseScope, close_payload(scope));
+    if (close == nullptr || close->target != scope) {
+        return fail(Code::NotAuthorized);
+    }
+    std::set<ClaimId> believed;
+    for (const auto& [id, in] : scope_of_) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        if (in == scope && !empty_interval && !log_.superseded_by(id, kEndOfTime)) {
+            believed.insert(id);
+        }
+    }
+    std::set<ClaimId> targets;
+    std::set<ClaimId> new_ids;
+    std::vector<const core::Effect*> effects;
+    for (const ScopeRetraction& r : retractions) {
+        const core::Effect* e = find_effect(auth, kRetract, payload_for(r.target));
+        if (e == nullptr || e->target != scope) {
+            return fail(Code::NotAuthorized);
+        }
+        if (!targets.insert(r.target).second || !new_ids.insert(r.retraction).second ||
+            scope_of_.contains(r.retraction)) {
+            return fail(Code::RetractionsMismatch);
+        }
+        effects.push_back(e);
+    }
+    if (targets != believed) {
+        return fail(Code::RetractionsMismatch);
+    }
+    for (const ClaimId t : targets) {
+        for (const ClaimId d : live_dependents(t)) {
+            if (!targets.contains(d)) {
+                return std::unexpected(KnowledgeError{Code::DependentsLive, std::nullopt, d});
+            }
+        }
+    }
+    if (auto ok = authorized(auth, kCloseScope, close_payload(scope)); !ok) {
+        return std::unexpected(ok.error());
+    }
+    for (const core::Effect* e : effects) {
+        if (!applied_.mark(auth, e)) {
+            return fail(Code::AlreadyApplied);
+        }
+    }
+    for (std::size_t i = 0; i < retractions.size(); ++i) {
+        const Claim* old = log_.find(retractions[i].target);
+        Claim r = *old;
+        r.id = retractions[i].retraction;
+        r.valid_to = r.valid_from;  // empty interval: never valid
+        r.recorded_at = now;
+        r.status = core::EpistemicStatus::UserAsserted;
+        r.confidence.reset();
+        r.provenance = core::Provenance{auth.value().id, {old->id}, {}};
+        r.label = old->label.join(effects[i]->argument_label);
+        r.supersedes = old->id;
+        if (auto appended = append(std::move(r), scope); !appended) {
+            return appended;  // fail closed: the scope stays open, its root live
+        }
+    }
+    closed_.insert(scope);
+    table.revoke(root->second);
+    return {};
+}
+
 std::expected<void, KnowledgeError> KnowledgeService::append(Claim claim, ObjectId scope) {
+    if (closed_.contains(scope)) {
+        return fail(Code::ScopeClosed);
+    }
     // Record the scope first and undo it on any failure, so the log never holds a Claim
     // without a scope (queries rely on every logged Claim having one).
     const ClaimId id = claim.id;

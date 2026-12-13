@@ -34,7 +34,7 @@ struct Harness {
 
     Harness() { REQUIRE(memory.open_space(kSpace, kAlice)); }
 
-    Authorized<StepSpec> auth(std::vector<Effect> effects, ObjectId target, Rights r) {
+    Authorized<StepSpec> auth(EffectSet effects, ObjectId target, Rights r) {
         CapSet caps;
         caps.add(*table.mint_root(kAlice, target, r));
         auto a = gov.authorize(
@@ -47,7 +47,7 @@ struct Harness {
 };
 
 Effect effect(const char* contract, Operation op, ObjectId target, std::string payload) {
-    return Effect{op, target, std::move(payload), Reversibility::Reversible, kTrusted, contract};
+    return Effect{op, target, ContentRef::of(std::move(payload)), Reversibility::Reversible, kTrusted, contract};
 }
 
 Claim claim(std::uint64_t id) {

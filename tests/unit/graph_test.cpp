@@ -137,3 +137,121 @@ TEST_CASE("execute rejects bad inputs and a full arena, and rolls the arena back
     CHECK(m.g.execute(tiny, good, m.y).error() == GraphError::OutOfMemory);
     CHECK(tiny.used() == 0);
 }
+
+TEST_CASE("liveness planning reuses dead activations: a chain needs two buffers, not one per node (M5.29)") {
+    Graph g;
+    const NodeId x = g.input(Shape{64});
+    NodeId n = x;
+    for (int i = 0; i < 8; ++i) {
+        n = (i % 2 == 0) ? *g.relu(n) : *g.scale(n, 1.5F);
+    }
+    const auto exact = g.arena_bytes(n);
+    REQUIRE(exact.has_value());
+    CHECK(*exact + (std::size_t{6 * 64} * sizeof(float)) <= g.arena_bytes());  // 8 activations planned into 2
+
+    const Tensor t = random_tensor(Shape{64}, 5);
+    const std::array<ConstTensorView, 1> inputs{view_of(t)};
+    std::vector<std::byte> buffer(*exact + Arena::kAlignment);  // slack only for the buffer's own alignment
+    Arena arena(buffer);
+    const auto y = g.execute(arena, inputs, n);
+    REQUIRE(y.has_value());
+    CHECK(arena.used() == *exact);
+
+    Tensor expected = t;
+    for (int i = 0; i < 8; ++i) {
+        expected = (i % 2 == 0) ? ref::relu(expected) : ref::scale(expected, 1.5F);
+    }
+    CHECK(same_bits(y->data, expected.data()));
+}
+
+TEST_CASE("planning never hands a live value's buffer to a later node") {
+    Graph g;
+    const NodeId x = g.input(Shape{8, 8});
+    const NodeId a = *g.relu(x);          // stays live until the very end
+    const NodeId b = *g.scale(x, -2.0F);  // dies at c
+    const NodeId c = *g.add(a, b);
+    const NodeId d = *g.matmul(c, c);  // same operand twice
+    const NodeId e = *g.transpose(d);
+    const NodeId f = *g.mul(e, a);
+    const NodeId out = *g.add(f, x);
+
+    const Tensor t = random_tensor(Shape{8, 8}, 6);
+    const std::array<ConstTensorView, 1> inputs{view_of(t)};
+    std::vector<std::byte> buffer(*g.arena_bytes(out) + Arena::kAlignment);
+    Arena arena(buffer);
+    const auto y = g.execute(arena, inputs, out);
+    REQUIRE(y.has_value());
+
+    const Tensor ra = ref::relu(t);
+    const Tensor rc = *ref::add(ra, ref::scale(t, -2.0F));
+    const Tensor re = *ref::transpose(*ref::matmul(rc, rc));
+    const Tensor expected = *ref::add(*ref::mul(re, ra), t);
+    CHECK(same_bits(y->data, expected.data()));
+
+    for (const NodeId o : {a, c, e}) {  // every prefix plans within the whole-graph bound
+        CHECK(*g.arena_bytes(o) <= g.arena_bytes());
+    }
+    CHECK(*g.arena_bytes(x) <= g.arena_bytes());
+    CHECK(g.arena_bytes(NodeId{99}).error() == GraphError::UnknownNode);
+}
+
+TEST_CASE("random graphs: every node, run as the output, matches an unplanned evaluation") {
+    for (std::uint64_t seed = 1; seed <= 20; ++seed) {
+        SplitMix64 rng(seed);
+        Graph g;
+        std::vector<NodeId> ids;
+        std::vector<Tensor> values;  // each node's value, computed directly with the reference ops
+        std::vector<Tensor> inputs;
+        for (int i = 0; i < 3; ++i) {
+            ids.push_back(g.input(Shape{4, 4}));
+            inputs.push_back(random_tensor(Shape{4, 4}, (seed * 10) + static_cast<std::uint64_t>(i)));
+            values.push_back(inputs.back());
+        }
+        for (int i = 0; i < 30; ++i) {
+            const auto pick = [&] { return rng.next() % ids.size(); };
+            const std::size_t a = pick();
+            const std::size_t b = pick();
+            switch (rng.next() % 6) {
+                case 0:
+                    ids.push_back(*g.add(ids[a], ids[b]));
+                    values.push_back(*ref::add(values[a], values[b]));
+                    break;
+                case 1:
+                    ids.push_back(*g.mul(ids[a], ids[b]));
+                    values.push_back(*ref::mul(values[a], values[b]));
+                    break;
+                case 2:
+                    ids.push_back(*g.scale(ids[a], 0.75F));
+                    values.push_back(ref::scale(values[a], 0.75F));
+                    break;
+                case 3:
+                    ids.push_back(*g.relu(ids[a]));
+                    values.push_back(ref::relu(values[a]));
+                    break;
+                case 4:
+                    ids.push_back(*g.matmul(ids[a], ids[b]));
+                    values.push_back(*ref::matmul(values[a], values[b]));
+                    break;
+                default:
+                    ids.push_back(*g.transpose(ids[a]));
+                    values.push_back(*ref::transpose(values[a]));
+                    break;
+            }
+        }
+        std::vector<ConstTensorView> views;
+        views.reserve(inputs.size());
+        for (const Tensor& t : inputs) {
+            views.push_back(view_of(t));
+        }
+        std::vector<std::byte> buffer(g.arena_bytes() + Arena::kAlignment);
+        for (std::size_t o = 0; o < ids.size(); ++o) {
+            Arena arena(buffer);
+            const auto y = g.execute(arena, views, ids[o]);
+            REQUIRE(y.has_value());
+            CAPTURE(seed);
+            CAPTURE(o);
+            CHECK(same_bits(y->data, values[o].data()));
+            CHECK(arena.used() == *g.arena_bytes(ids[o]));
+        }
+    }
+}

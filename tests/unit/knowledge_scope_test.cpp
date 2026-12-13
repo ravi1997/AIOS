@@ -39,7 +39,7 @@ struct Harness {
 
     std::expected<Authorized<StepSpec>, Denial> authorize(const ContractId& contract, Operation op, ObjectId target,
                                                           const std::string& payload, const CapSet& caps) {
-        const Effect e{op, target, payload, Reversibility::Reversible, kTrusted, contract};
+        const Effect e{op, target, ContentRef::of(payload), Reversibility::Reversible, kTrusted, contract};
         const StepSpec spec{StepId{1}, StepName{contract.view()}, {e}, Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, caps, kPlenty);
     }

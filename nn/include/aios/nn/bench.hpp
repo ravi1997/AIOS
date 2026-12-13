@@ -1,0 +1,67 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "aios/nn/transformer.hpp"
+
+/// Inference benchmark harness (roadmap M5.22c): tokens per second for a full-context forward pass,
+/// KV-cached greedy decoding and Q8_0 and Q4_0 decoding, on the scalar reference and (when the CPU has it) the
+/// AVX2 backend. Timings are wall-clock and only reported; they never feed back into any result. The
+/// backends must produce identical bits, so the report also says whether every output matched.
+/// Hosted only (std::chrono); it lives in aios::nn_bench, outside the engine library.
+namespace aios::nn {
+
+struct BenchConfig {
+    TransformerConfig model{.vocab = 256, .d_model = 64, .n_heads = 4, .d_ff = 256, .n_layers = 2, .max_seq = 64};
+    std::size_t prompt_tokens = 8;
+    std::size_t decode_tokens = 48;
+    std::size_t repeats = 5;
+};
+
+struct BenchResult {
+    std::string workload;  ///< "forward", "decode_cached", "decode_q8" or "decode_q4"
+    std::string backend;   ///< "reference" or "avx2"
+    std::size_t tokens{0};
+    double seconds{0.0};
+    [[nodiscard]] double tokens_per_second() const noexcept {
+        return seconds > 0.0 ? static_cast<double>(tokens) / seconds : 0.0;
+    }
+};
+
+struct BenchReport {
+    BenchConfig config;
+    std::vector<BenchResult> results;  ///< per backend: forward, decode_cached, decode_q8, decode_q4
+    bool outputs_match{true};          ///< every backend gave bit-identical logits and the same tokens
+};
+
+/// Runs every workload `repeats` times per backend on a model built from a fixed seed. Throws
+/// std::invalid_argument unless repeats >= 1, prompt_tokens >= 1, decode_tokens >= 1 and
+/// prompt_tokens + decode_tokens <= max_seq, and the model is valid with d_model and d_ff multiples of
+/// 32 (whole Q8_0 and Q4_0 blocks).
+[[nodiscard]] BenchReport run_bench(const BenchConfig& config);
+
+/// One JSON object: the configuration, outputs_match and each result with its tokens_per_second.
+[[nodiscard]] std::string to_json(const BenchReport& report);
+
+/// Wall-clock time of a judge's costliest input against its declared kCost.cpu_ns (roadmap M5.27). The
+/// scheduler charges kCost before running a judge, so kCost must bound what is measured. Each input's
+/// time is the fastest of the repeats (noise from preemption removed); worst_ns is the slowest input.
+struct JudgeCost {
+    std::string judge;         ///< "intent_classifier" or "command_completer"
+    std::size_t judgments{0};  ///< distinct inputs timed
+    std::uint64_t worst_ns{0};
+    std::uint64_t budget_ns{0};
+    [[nodiscard]] bool within_budget() const noexcept { return worst_ns <= budget_ns; }
+};
+
+/// Trains the default IntentClassifier and CommandCompleter and times their costliest inputs `repeats`
+/// times each: intent text of kMaxTextBytes, and completions of every prefix of length 0 and 1 (the longest
+/// generations). Throws std::invalid_argument when repeats is 0.
+[[nodiscard]] std::vector<JudgeCost> measure_judge_costs(std::size_t repeats);
+/// One JSON object: {"judges":[{judge, judgments, worst_ns, budget_ns, within_budget}...]}.
+[[nodiscard]] std::string to_json(const std::vector<JudgeCost>& costs);
+
+}  // namespace aios::nn

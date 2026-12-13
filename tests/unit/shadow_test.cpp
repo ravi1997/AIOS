@@ -19,8 +19,13 @@ double near(float v, const float& target) {
     return std::fabs(v - target) <= 0.1F ? 1.0 : 0.0;
 }
 
+core::ContentStore& content() {
+    static core::ContentStore store;
+    return store;
+}
+
 nn::GovernedTunable<float> knob() {
-    return {nn::Tunable<float>{"k", 0.0F, 1.0F, 0.5F, "near"}, kKnob};
+    return {nn::Tunable<float>{"k", 0.0F, 1.0F, 0.5F, "near"}, kKnob, content()};
 }
 
 }  // namespace
@@ -57,7 +62,7 @@ TEST_CASE("a proposal needs enough samples and a real improvement") {
     CHECK(s->propose(2, 0.5, core::StepId{1}, core::JudgeId{1}, {}).error() == ShadowError::NoImprovement);
     auto p = s->propose(2, 0.1, core::StepId{1}, core::JudgeId{1}, {});
     REQUIRE(p.has_value());
-    CHECK(p->value.effects.front().payload == "0.2");
+    CHECK(content().get(p->value.effects.front().payload) == "0.2");
 }
 
 TEST_CASE("a non-finite score is refused and not counted") {

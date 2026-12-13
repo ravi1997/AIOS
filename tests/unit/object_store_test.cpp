@@ -1,6 +1,7 @@
 #include "aios/sim/object_store.hpp"
 
 #include <string>
+#include <string_view>
 
 #include <doctest/doctest.h>
 
@@ -12,8 +13,8 @@ TEST_CASE("transaction changes are invisible until commit") {
     sim::ObjectStore store;
     store.put(core::ObjectId{1}, "a");
     auto txn = store.begin();
-    REQUIRE(txn.apply(core::Effect{core::Operation::Write, core::ObjectId{1}, "b", core::Reversibility::Reversible,
-                                   core::kTrusted, "object.write"})
+    REQUIRE(txn.apply(core::Effect{core::Operation::Write, core::ObjectId{1}, store.content().put("b"),
+                                   core::Reversibility::Reversible, core::kTrusted, "object.write"})
                 .has_value());
     CHECK(store.get(core::ObjectId{1}) == "a");
     txn.commit();
@@ -24,14 +25,22 @@ TEST_CASE("invalid effects are rejected") {
     sim::ObjectStore store;
     store.put(core::ObjectId{1}, "a");
     auto txn = store.begin();
-    CHECK(txn.apply(core::Effect{core::Operation::Create, core::ObjectId{1}, "x", core::Reversibility::Reversible,
-                                 core::kTrusted, "object.create"})
+    CHECK(txn.apply(core::Effect{core::Operation::Create, core::ObjectId{1}, core::ContentRef::of("x"),
+                                 core::Reversibility::Reversible, core::kTrusted, "object.create"})
               .error() == sim::ObjectStore::Txn::Error::AlreadyExists);
-    CHECK(txn.apply(core::Effect{core::Operation::Delete, core::ObjectId{2}, "", core::Reversibility::Reversible,
-                                 core::kTrusted, "object.delete"})
+    CHECK(txn.apply(core::Effect{core::Operation::Delete,
+                                 core::ObjectId{2},
+                                 {},
+                                 core::Reversibility::Reversible,
+                                 core::kTrusted,
+                                 "object.delete"})
               .error() == sim::ObjectStore::Txn::Error::NoSuchObject);
-    CHECK(txn.apply(core::Effect{core::Operation::Export, core::ObjectId{1}, "", core::Reversibility::Reversible,
-                                 core::kTrusted, "data.export"})
+    CHECK(txn.apply(core::Effect{core::Operation::Export,
+                                 core::ObjectId{1},
+                                 {},
+                                 core::Reversibility::Reversible,
+                                 core::kTrusted,
+                                 "data.export"})
               .error() == sim::ObjectStore::Txn::Error::NotLocal);
 }
 
@@ -48,14 +57,14 @@ TEST_CASE("a rolled-back transaction rejects further effects") {
     auto txn = store.begin();
     txn.rollback();
     CHECK_FALSE(txn.open());
-    CHECK(txn.apply(core::Effect{core::Operation::Create, core::ObjectId{1}, "x", core::Reversibility::Reversible,
-                                 core::kTrusted, "object.create"})
+    CHECK(txn.apply(core::Effect{core::Operation::Create, core::ObjectId{1}, core::ContentRef::of("x"),
+                                 core::Reversibility::Reversible, core::kTrusted, "object.create"})
               .error() == sim::ObjectStore::Txn::Error::Closed);
 }
 
 namespace {
-core::Effect write(std::uint64_t id, std::string payload) {
-    return core::Effect{core::Operation::Write,          core::ObjectId{id}, std::move(payload),
+core::Effect write(sim::ObjectStore& store, std::uint64_t id, std::string_view content) {
+    return core::Effect{core::Operation::Write,          core::ObjectId{id}, store.content().put(content),
                         core::Reversibility::Reversible, core::kTrusted,     "object.write"};
 }
 }  // namespace
@@ -82,7 +91,7 @@ TEST_CASE("M3.1a: a write makes a new version and never changes the old one") {
     store.put(core::ObjectId{1}, "v1");
     const auto old = *store.version(core::ObjectId{1});
     auto txn = store.begin();
-    REQUIRE(txn.apply(write(1, "v2")).has_value());
+    REQUIRE(txn.apply(write(store, 1, "v2")).has_value());
     txn.commit();
     CHECK(store.get(core::ObjectId{1}) == "v2");
     CHECK(store.blob(old) == "v1");  // the old content is still addressable by its digest
@@ -95,7 +104,7 @@ TEST_CASE("M3.1a: a rolled-back write leaves the object's version alone") {
     const auto before = store.version(core::ObjectId{1});
     const auto digest = store.digest();
     auto txn = store.begin();
-    REQUIRE(txn.apply(write(1, "v2")).has_value());
+    REQUIRE(txn.apply(write(store, 1, "v2")).has_value());
     txn.rollback();
     CHECK(store.version(core::ObjectId{1}) == before);
     CHECK(store.digest() == digest);
@@ -112,7 +121,7 @@ TEST_CASE("M3.1a: content written in a transaction is not stored until commit") 
     const auto staged = core::Sha256::hash("staged");
     {
         auto txn = store.begin();
-        REQUIRE(txn.apply(write(1, "staged")).has_value());
+        REQUIRE(txn.apply(write(store, 1, "staged")).has_value());
         CHECK_FALSE(store.blob(staged).has_value());  // private until commit
         CHECK(store.blob_count() == 1);
         txn.rollback();
@@ -121,8 +130,17 @@ TEST_CASE("M3.1a: content written in a transaction is not stored until commit") 
     CHECK(store.blob_count() == 1);
 
     auto txn = store.begin();
-    REQUIRE(txn.apply(write(1, "staged")).has_value());
+    REQUIRE(txn.apply(write(store, 1, "staged")).has_value());
     txn.commit();
     CHECK(store.blob(staged) == "staged");
     CHECK(store.blob_count() == 2);
+}
+
+TEST_CASE("M1.5c2b2: a write whose content reference resolves nowhere is refused") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "v1");
+    auto txn = store.begin();
+    CHECK(txn.apply(core::Effect{core::Operation::Write, core::ObjectId{1}, core::ContentRef::of("absent"),
+                                 core::Reversibility::Reversible, core::kTrusted, "object.write"})
+              .error() == sim::ObjectStore::Txn::Error::MissingContent);
 }

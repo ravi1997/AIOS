@@ -61,9 +61,14 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
     - [x] M1.5c2a Inline, fixed-size `StepName` (refused, never truncated, when too long; the rule planner refuses an over-long verb)
     - [ ] M1.5c2b Fixed-size effect payload: an Effect carries a `ContentRef` (SHA-256 and size), the content lives in a `ContentStore`, so an `Effect` is trivially copyable and object size is not capped (decision in docs/phase-zero.md)
       - [x] M1.5c2b1 `ContentRef` and a content-addressed, deduplicated `ContentStore` (core)
-      - [ ] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
+      - [x] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
       - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
+        - [x] M1.5c2b3a `ContentStore` reference counts: every `put` is a hold, `release` drops (zeroes and frees) the bytes with the last hold, `bytes()` in use
+        - [ ] M1.5c2b3b Services and the shell put the payloads they propose into the `ContentStore` and release them when the effect is applied, refused or forgotten (Memory forget drops content)
+        - [ ] M1.5c2b3c Per-principal content quotas: a put over the principal's byte quota is refused before anything is proposed
     - [ ] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
+      - [x] M1.5c2c1 Inline `EffectSet` of at most 16 effects (refused, never truncated), so a `StepSpec` is trivially copyable and authorising a Step allocates nothing
+      - [ ] M1.5c2c2 The Governor checks a Plan's Steps in place, without a flattened copy of every effect, so authorising a Plan allocates nothing
 - [x] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
@@ -105,11 +110,28 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.26 Forgetting cascades to inferences: when an episode is forgotten, preferences citing it are forgotten too (each with its own tombstone), so nothing derived outlives its evidence
 - [x] M2.27 Single-valued predicates are declared per scope by `knowledge.declare_single_valued` under Write on the scope (host-wide declarations remain for system predicates)
 - [x] M2.28 Context along a path: a ContextQuery can name a start object and predicate path; the view holds the Claims on that path (M2.23) within budget
-- [ ] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
+- [x] M2.29 Memory recall by meaning: the owner's records ranked by embedding similarity, never records of another principal
 - [x] M2.30 Consolidation sweeps every open memory space, each with the capabilities its own owner delegated
-- [ ] M2.31 Path context ranks by hop: Claims nearer the path's start rank before farther ones (after relevance tags), so a tight budget keeps the first hops
-- [ ] M2.32 Retraction reaches inferences in Knowledge: retracting a Claim retracts the promoted inferences that cite it, each audited, so nothing derived outlives its evidence
-- [ ] M2.33 `memory.export`: the owner reads every live record of their space with provenance, as one audited read, for portability
+- [x] M2.31 Path context ranks by hop: Claims nearer the path's start rank before farther ones (after relevance tags), so a tight budget keeps the first hops
+- [x] M2.32 Retraction reaches inferences in Knowledge: a promoted inference keeps its source's evidence, `knowledge.dependents` lists believed Claims citing a Claim, and retract refuses (`DependentsLive`) until they are retracted, each its own audited effect, so nothing derived outlives its evidence
+- [x] M2.33 `memory.export`: the owner reads every live record of their space with provenance, as one audited read, for portability
+- [x] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (`ContextService::end_goal`; `sim::run_goal_in_context` and `sim::release_if_ended`)
+- [x] M2.35 `memory.import`: an owner records an exported bundle (M2.33) into their space, each record re-checked (citations, labels) and authorised like memory.record
+- [x] M2.36 `knowledge.why`: the evidence chain of a Claim back to its sources (promotions, citations), each link read under the caller's capabilities
+- [x] M2.37 Memory quotas: `open_space` takes a byte quota; `memory.record` refuses with `QuotaExceeded` past it; `memory.list` shows each record's bytes and `usage` the total
+- [x] M2.38 Time-limited sharing: `memory.share` takes an optional end time (part of the authorised payload); the shared record stops being visible then, `memory.list` shows each grant's end, and retention sweeps (`expire`, `next_expiry`) drop the grant
+- [x] M2.39 Context top-k by meaning: a ContextQuery can cap each Memory space to its `k` records most similar to `semantic_text` (M2.29) before ranking (`memory_top_k`; without text, the k newest)
+- [x] M2.40 Closing a Knowledge scope: `knowledge.close_scope` retracts every Claim in it (each audited) and revokes the scope's root, refused while Claims elsewhere cite its Claims (`knowledge.close_scope`: the Step carries one knowledge.retract effect per believed Claim; Irreversible, so the user approves)
+- [x] M2.41 Closing a Memory space: `memory.close_space` forgets every record of the space (each tombstoned), revokes nothing it did not mint, and refuses new records; Irreversible, user-approved
+- [x] M2.42 View digests: `assemble` records a digest of the chosen Claim ids, versions and costs in the audit, so a replay can check it rebuilt the same view
+- [x] M2.43 Knowledge scope quotas: `create_scope` takes an optional Claim limit; assert and promote refuse with `QuotaExceeded` past it; `list_scopes` shows the count
+- [x] M2.44 Paged recall: `memory.recall` takes a limit and a cursor (recorded time, id) so large spaces are read in deterministic pages
+- [x] M2.45 `knowledge.export_scope` / `knowledge.import_scope`: a scope's believed Claims with provenance as one audited read, and re-asserted elsewhere with citations checked (as M2.33/M2.35 do for Memory)
+- [x] M2.46 Replay check for views: `ContextService::verify(view_record, query)` re-assembles a query and reports whether its digest matches the audited one (M2.42), without making a view
+- [x] M2.47 Promoted-from index: `knowledge.promoted_from(memory_id)` lists the Knowledge Claims promoted from a Memory record, readable under the caller's capabilities
+- [x] M2.48 Forgetting reaches Knowledge: when a Memory record is forgotten, a sim sweep proposes retracting the Claims promoted from it (M2.47); the user approves each retraction
+- [ ] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
+- [ ] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -160,14 +182,38 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.19a Keep weights quantised: `Q8Matrix` in ggml Q8_0 blocks, read from GGUF as is; `q8_matmul` dequantises one row at a time and matches dequantise-then-matmul bit for bit
 - [x] M5.19b Quantise like ggml: `f32_to_f16` (round to nearest even) and `quantize_q8_0`; `save_gguf` can write the weight matrices as Q8_0
 - [x] M5.19c TinyTransformer runs on Q8_0 weights (a weight-storage variant loaded from GGUF), with logits identical to the dequantised model
-- [ ] M5.20 Train TinyTransformer in-repo
+- [x] M5.20 Train TinyTransformer in-repo
   - [x] M5.20a Backward passes of softmax, RMSNorm, causal attention and SiLU, canonical reductions, checked against finite differences
   - [x] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
-  - [ ] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
-- [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
-- [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
-- [ ] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
+  - [x] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
+- [x] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
+- [x] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
+  - [x] M5.22a AVX2 RMSNorm and causal attention (score dots, prefix-weighted sum of v) bit-identical to the reference
+  - [x] M5.22b 8-wide `math::exp` matching the scalar one bit for bit, used by an AVX2 softmax; TinyTransformer picks the AVX2 path when available
+  - [x] M5.22c Benchmark harness: tokens per second for forward, cached decode and Q8, reference vs AVX2, written as a CI artifact
+- [x] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
 - [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
+  - [x] M5.24a Header-only freestanding MLP inference (caller-owned buffers, canonical reductions, bit-identical to `Mlp::forward`) and a link check with no C or C++ runtime
+  - [x] M5.24b Freestanding intent features (no heap) and the trained classifier's weights as a generated constant blob, checked against `model_hash()`
+  - [ ] M5.24c `aios-user-classify`: a user program in the boot image that classifies a fixed utterance and prints the intent over serial (needs SSE state in user domains, kernel track)
+- [x] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
+  - [x] M5.25a Q8Transformer KV-cached decode (make_cache, step, generate_cached) sharing one step template with TinyTransformer
+  - [x] M5.25b AVX2 `q8_matmul` bit-identical to the reference
+- [x] M5.26 Elementwise NaN policy: add, mul and scale return the canonical NaN like the reductions (closes the M5.10 TODO)
+- [x] M5.27 Measure IntentClassifier and CommandCompleter judgment cost with the bench harness and tighten their `kCost` (closes the M5.6 and M5.22 TODOs)
+- [x] M5.28 ModelRegistry loads native/GGUF model files keyed by file hash, and records each swap as an audited Claim through the Governor (closes the M5.8 and M5.18 TODOs)
+  - [x] M5.28a `register_completer_file`: native model files load as CommandCompleter judges registered by file hash
+  - [x] M5.28b `ModelRegistry` swaps as Governor-authorised Steps (builtin contract "model.activate", agreed with the core thread), each recorded as a Claim naming the file hash
+- [x] M5.29 Graph liveness planning: intermediate buffers reused from one arena, bit-identical results (closes the M5.13 TODO)
+- [x] M5.30 GGUF Q4_0 weights: load, dequantise and an AVX2 q4 matmul bit-identical to the reference
+  - [x] M5.30a `Q4Matrix`: ggml's reference Q4_0 quantiser, dequantise, and `q4_matmul` bit-identical to dequantise-then-matmul
+  - [x] M5.30b GGUF Q4_0: read Q4_0 tensors, `save_gguf(model, GgufWeights::Q4_0)`, and a Q4 transformer (or a weight-type parameter on Q8Transformer)
+  - [x] M5.30c AVX2 `q4_matmul` bit-identical to the reference, in the benchmark
+- [ ] M5.31 Intent slots: extract the object of an intent (file, folder, goal id) alongside its kind, so the L0 planner gets arguments, not only a template
+  - [x] M5.31a `SlotTagger`: native token tagger for object, destination and goal id slots (`IntentSlots`)
+  - [ ] M5.31b the intent judge proposes kind plus slots, and the L0 planner fills step arguments from them (agreed with the core thread 2026-12-13)
+    - [x] M5.31b1 `IntentParser` judge: `Proposal<ParsedIntent>` (kind + slots) from the user's raw request, gated by `aios-nn-bench --judges`
+    - [ ] M5.31b2 planning resolver: slot text to ObjectId through an injected lookup (no sim dependency), zero or many matches become a clarifying Question, the user's confirmation is recorded with `IntentLog::record`
 
 ## M6. Deterministic microkernel and HAL
 

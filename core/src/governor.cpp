@@ -22,7 +22,7 @@ void put_u64(Sha256& h, std::uint64_t v) {
 
 /// Unambiguous encoding: a count, then per effect fixed-width fields and length-prefixed text,
 /// so no two different EffectSets hash the same input.
-Digest hash_effects(const EffectSet& effects) {
+Digest hash_effects(std::span<const Effect> effects) {
     Sha256 h;
     put_u64(h, effects.size());
     for (const auto& e : effects) {
@@ -33,7 +33,8 @@ Digest hash_effects(const EffectSet& effects) {
         put_u64(h, e.target.v);
         put_u64(h, e.contract.size());
         h.update(e.contract);
-        h.update(Sha256::hash(e.payload));
+        h.update(e.payload.digest);
+        put_u64(h, e.payload.size);
     }
     return h.finish();
 }
@@ -107,7 +108,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
             const ServiceContract* c = contracts_->find(e.contract);
             r.contract = e.contract;
             r.contract_version = c != nullptr ? c->version : SemVer{};
-            r.args = Sha256::hash(e.payload);
+            r.args = e.payload.digest;
             r.args_label = e.argument_label;
             r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
         }
@@ -118,7 +119,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     return false;
 }
 
-std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& step, std::span<const StepId> owners,
+std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step, std::span<const StepId> owners,
                                                 const Label& evidence, JudgeId judge, const CapSet& delegated,
                                                 const Budget& available, std::optional<PrincipalId> approver,
                                                 std::optional<Denial> forced) {
@@ -163,7 +164,7 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const StepSpec& ste
                 const ServiceContract* c = contract(i);
                 r.contract = e.contract;
                 r.contract_version = c != nullptr ? c->version : SemVer{};
-                r.args = Sha256::hash(e.payload);
+                r.args = e.payload.digest;
                 r.args_label = e.argument_label.join(evidence);
                 r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
             }
@@ -281,7 +282,8 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     const auto approver = approval && approval->step == step.id && !approval->goal
                               ? std::optional<PrincipalId>{approval->user}
                               : std::nullopt;
-    auto id = decide(GoalId{}, step, {}, proposal.label, proposal.judge, delegated, available, approver, std::nullopt);
+    auto id = decide(GoalId{}, Checked{step.id, step.effects, step.budget}, {}, proposal.label, proposal.judge,
+                     delegated, available, approver, std::nullopt);
     if (!id) {
         return std::unexpected(id.error());
     }
@@ -295,26 +297,29 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     const Plan& plan = proposal.value;
     // The whole plan is checked as one Step made of every effect it could perform, so its
     // capabilities, worst reversibility and total budget are known before anything runs.
-    StepSpec flat{StepId{}, "plan", {}, Budget{}};
+    // TODO(roadmap M1.5c2c2): check a Plan's Steps in place, without this flattened copy.
+    std::vector<Effect> flat;
     std::vector<StepId> owners;
     std::optional<Budget> total = Budget{};
     for (const auto& s : plan.steps) {
-        flat.effects.insert(flat.effects.end(), s.effects.begin(), s.effects.end());
+        flat.insert(flat.end(), s.effects.begin(), s.effects.end());
         owners.insert(owners.end(), s.effects.size(), s.id);
         total = total ? checked_add(*total, s.budget) : std::nullopt;
     }
     // Malformed or overflowing plans are denied, and audited, like any other decision.
     std::optional<Denial> forced;
+    Budget budget{};
     if (!topological_order(plan)) {
         forced = Denial{DenialReason::MalformedPlan, "plan is not a DAG of distinct steps"};
     } else if (!total) {
         forced = Denial{DenialReason::OverBudget, "plan budget overflows"};
     } else {
-        flat.budget = *total;
+        budget = *total;
     }
     const auto approver =
         approval && approval->goal == plan.goal ? std::optional<PrincipalId>{approval->user} : std::nullopt;
-    auto id = decide(plan.goal, flat, owners, proposal.label, proposal.judge, delegated, available, approver, forced);
+    auto id = decide(plan.goal, Checked{StepId{}, flat, budget}, owners, proposal.label, proposal.judge, delegated,
+                     available, approver, forced);
     if (!id) {
         return std::unexpected(id.error());
     }

@@ -1,0 +1,102 @@
+#include "aios/nn/slot_tagger.hpp"
+
+#include <array>
+#include <cstddef>
+#include <string_view>
+
+#include <doctest/doctest.h>
+
+using namespace aios;
+
+TEST_CASE("slot tokens split on spaces and drop trailing punctuation, keeping paths whole") {
+    const auto t = nn::slot_tokens("  find ~/notes/todo.txt, please?");
+    REQUIRE(t.size() == 3);
+    CHECK(t[0] == "find");
+    CHECK(t[1] == "~/notes/todo.txt");
+    CHECK(t[2] == "please");
+    CHECK(nn::slot_tokens("").empty());
+    CHECK(nn::slot_tokens(" ?! ").empty());
+}
+
+TEST_CASE("the default slot tagger learns its training set") {
+    const auto& tagger = nn::SlotTagger::default_model();
+    CHECK(tagger.training_accuracy() == 1.0F);
+}
+
+TEST_CASE("training is deterministic: two runs give the same model") {
+    CHECK(nn::SlotTagger::train_default().model_hash() == nn::SlotTagger::default_model().model_hash());
+    // Identical under GCC -O3, Clang -O0 and GCC -march=x86-64-v3; re-pin only if all three agree.
+    CHECK(nn::SlotTagger::default_model().model_hash() == 15064849807911388484ULL);
+}
+
+TEST_CASE("paths, folders and goal ids are extracted from held-out phrasings") {
+    const auto& tagger = nn::SlotTagger::default_model();
+
+    auto s = tagger.extract("find ~/work/plan.md");
+    CHECK(s.object == "~/work/plan.md");
+    CHECK(s.destination.empty());
+    CHECK_FALSE(s.goal.has_value());
+
+    s = tagger.extract("open /var/log/boot.log");
+    CHECK(s.object == "/var/log/boot.log");
+
+    s = tagger.extract("move ~/downloads/scan.pdf into ~/archive");
+    CHECK(s.object == "~/downloads/scan.pdf");
+    CHECK(s.destination == "~/archive");
+
+    s = tagger.extract("cancel goal 17");
+    CHECK(s.goal == 17U);
+    CHECK(s.object.empty());
+
+    s = tagger.extract("why did goal 305 fail?");
+    CHECK(s.goal == 305U);
+
+    s = tagger.extract("what is the system status");
+    CHECK(s.object.empty());
+    CHECK(s.destination.empty());
+    CHECK_FALSE(s.goal.has_value());
+}
+
+TEST_CASE("held-out token accuracy stays high") {
+    struct Case {
+        std::string_view text;
+        std::string_view tags;  // one letter per token: n(one) o(bject) d(estination) g(oal)
+    };
+    constexpr std::array kHeldOut{
+        Case{"find ~/music/song.mp3", "no"},
+        Case{"delete ./build/cache.bin", "no"},
+        Case{"copy notes.txt to ~/backup", "nond"},
+        Case{"put report.pdf in /srv/share", "nond"},
+        Case{"stop goal 8", "nng"},
+        Case{"explain goal 12", "nng"},
+        Case{"how is the disk doing", "nnnnn"},
+        Case{"show cpu usage", "nnn"},
+        Case{"archive /home/me/old", "no"},
+        Case{"status of goal 99", "nnng"},
+    };
+    const auto& tagger = nn::SlotTagger::default_model();
+    std::size_t right = 0;
+    std::size_t total = 0;
+    for (const auto& c : kHeldOut) {
+        const auto tags = tagger.tag(c.text);
+        REQUIRE(tags.size() == c.tags.size());
+        for (std::size_t i = 0; i < tags.size(); ++i) {
+            constexpr std::string_view kLetters = "nodg";
+            right += kLetters[static_cast<std::size_t>(tags[i])] == c.tags[i] ? 1U : 0U;
+            ++total;
+        }
+    }
+    CHECK(right * 10 >= total * 9);  // at least 90% of held-out tokens
+}
+
+TEST_CASE("a slot spans adjacent tokens with the same tag, and only the first span counts") {
+    const auto& tagger = nn::SlotTagger::default_model();
+    const auto s = tagger.extract("move ~/a.txt into ~/b and ~/c");
+    CHECK(s.object == "~/a.txt");
+    CHECK(s.destination == "~/b");
+}
+
+TEST_CASE("goal ids that do not fit 64 bits are not a goal") {
+    const auto s = nn::SlotTagger::default_model().extract("cancel goal 99999999999999999999999");
+    CHECK_FALSE(s.goal.has_value());
+}

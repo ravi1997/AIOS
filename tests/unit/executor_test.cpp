@@ -24,7 +24,7 @@ TEST_CASE("an authorised Step does not commit once its capability is revoked") {
     core::CapSet held;
     held.add(child);
 
-    const core::Effect write{core::Operation::Write,          kDoc,           "after",
+    const core::Effect write{core::Operation::Write,          kDoc,           core::ContentRef::of("after"),
                              core::Reversibility::Reversible, core::kTrusted, "object.write"};
     const core::Proposal<core::StepSpec> p{
         core::StepSpec{core::StepId{1}, "w", {write}, core::Budget{}}, {}, {}, core::kTrusted, {}, core::JudgeId{1}};
@@ -61,7 +61,7 @@ TEST_CASE("M1.8: an abort after the revoked slots are reused is still audited un
     const auto child = *table.derive(root, core::Rights::Write);
     core::CapSet held;  // no declared domain: the actor comes from the table
     held.add(child);
-    const core::Effect write{core::Operation::Write,          kDoc,           "after",
+    const core::Effect write{core::Operation::Write,          kDoc,           core::ContentRef::of("after"),
                              core::Reversibility::Reversible, core::kTrusted, "object.write"};
     const core::Proposal<core::StepSpec> p{
         core::StepSpec{core::StepId{1}, "w", {write}, core::Budget{}}, {}, {}, core::kTrusted, {}, core::JudgeId{1}};

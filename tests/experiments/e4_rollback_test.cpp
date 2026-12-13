@@ -17,12 +17,17 @@ TEST_CASE("E4: aborting a 500-object reorganisation restores the store exactly")
 
     auto txn = store.begin();
     for (std::uint64_t i = 1; i <= 500; ++i) {
-        REQUIRE(txn.apply(core::Effect{core::Operation::Write, core::ObjectId{i}, "/archive/doc-" + std::to_string(i),
+        REQUIRE(txn.apply(core::Effect{core::Operation::Write, core::ObjectId{i},
+                                       store.content().put("/archive/doc-" + std::to_string(i)),
                                        core::Reversibility::Reversible, core::kTrusted, "object.write"})
                     .has_value());
     }
-    REQUIRE(txn.apply(core::Effect{core::Operation::Delete, core::ObjectId{1}, "", core::Reversibility::Reversible,
-                                   core::kTrusted, "object.delete"})
+    REQUIRE(txn.apply(core::Effect{core::Operation::Delete,
+                                   core::ObjectId{1},
+                                   {},
+                                   core::Reversibility::Reversible,
+                                   core::kTrusted,
+                                   "object.delete"})
                 .has_value());
     txn.rollback();
 

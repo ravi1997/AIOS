@@ -14,10 +14,10 @@ constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
 Effect effect(Operation op, const char* contract, Label arg = kTrusted, std::string payload = "p",
               Reversibility declared = Reversibility::Pure) {
-    return Effect{op, kDoc, std::move(payload), declared, arg, contract};
+    return Effect{op, kDoc, ContentRef::of(std::move(payload)), declared, arg, contract};
 }
 
-Proposal<StepSpec> propose(std::vector<Effect> effects, Label evidence = kTrusted) {
+Proposal<StepSpec> propose(EffectSet effects, Label evidence = kTrusted) {
     return Proposal<StepSpec>{StepSpec{StepId{1}, "t", std::move(effects), Budget{}}, {}, {}, evidence, {}, JudgeId{1}};
 }
 
@@ -64,7 +64,7 @@ TEST_CASE("rule 2: effective reversibility is the stricter of floor and declared
 
 TEST_CASE("rule 3: a sink argument more tainted than max_taint needs approval whatever is held") {
     Fixture f;
-    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"alice@example"}});
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {ContentRef::of("alice@example")}});
     // Trusted recipient covered by a standing grant: allowed.
     CHECK(f.run(propose({effect(Operation::Send, "mail.send", kTrusted, "alice@example")}), Rights::Send).has_value());
     // Same, but the argument is tainted: the grant does not waive taint.
@@ -93,14 +93,14 @@ TEST_CASE("rule 4: external and irreversible effects need approval unless a stan
     const auto p = propose({effect(Operation::Send, "mail.send", kTrusted, "bob@example")});
     CHECK_FALSE(f.run(p, Rights::Send).has_value());
 
-    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"alice@example"}});
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {ContentRef::of("alice@example")}});
     CHECK_FALSE(f.run(p, Rights::Send).has_value());  // grant covers another recipient only
 
-    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"bob@example"}});
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {ContentRef::of("bob@example")}});
     CHECK(f.run(p, Rights::Send).has_value());
 
     // A grant for one contract never covers another.
-    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {"x"}});
+    f.policy.standing_grants.push_back(StandingGrant{"mail.send", {ContentRef::of("x")}});
     CHECK_FALSE(f.run(propose({effect(Operation::Export, "data.export", kTrusted, "x")}), Rights::Export).has_value());
 }
 
@@ -114,7 +114,7 @@ TEST_CASE("rule 5: privileged contracts are never authorised for a judge's propo
                                     Rights::Write,
                                     Budget{},
                                     std::nullopt});
-    f.policy.standing_grants.push_back(StandingGrant{"policy.set", {"p"}});
+    f.policy.standing_grants.push_back(StandingGrant{"policy.set", {ContentRef::of("p")}});
     auto r = f.run(propose({effect(Operation::Write, "policy.set")}), Rights::Write, kPlenty,
                    UserApproval{StepId{1}, kUser});
     REQUIRE_FALSE(r.has_value());
@@ -153,7 +153,7 @@ TEST_CASE("rule 4: a permissive policy cannot waive approval for irreversible ef
     REQUIRE_FALSE(r.has_value());
     CHECK(r.error().reason == DenialReason::NeedsApproval);
     // A standing grant for this exact call does cover it.
-    f.policy.standing_grants.push_back(StandingGrant{"object.write", {"p"}});
+    f.policy.standing_grants.push_back(StandingGrant{"object.write", {ContentRef::of("p")}});
     CHECK(f.run(propose({effect(Operation::Write, "object.write", kTrusted, "p", Reversibility::Irreversible)}),
                 Rights::Write)
               .has_value());

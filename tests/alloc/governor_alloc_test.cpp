@@ -56,7 +56,7 @@ constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 Proposal<StepSpec> propose(Operation op, const char* contract) {
     StepSpec spec{StepId{1},
                   "step",
-                  {Effect{op, kDoc, "payload", Reversibility::Reversible, kTrusted, contract}},
+                  {Effect{op, kDoc, ContentRef::of("payload"), Reversibility::Reversible, kTrusted, contract}},
                   Budget{10, 0, 0}};
     return Proposal<StepSpec>{std::move(spec), {}, {}, kTrusted, {}, JudgeId{1}};
 }
@@ -100,20 +100,16 @@ TEST_CASE("an unknown contract is denied without allocating") {
     CHECK(after == before);
 }
 
-TEST_CASE("authorising a Step allocates only its private copy") {
+TEST_CASE("authorising a Step allocates nothing, its private copy included") {
     Fixture f{Rights::Write};
     const auto proposal = propose(Operation::Write, "object.write");
-    const auto copy_before = g_allocations.load();
-    const StepSpec copy = proposal.value;
-    const auto copy_cost = g_allocations.load() - copy_before;
-
     const auto before = g_allocations.load();
     const auto result = f.gov.authorize(proposal, f.caps, kPlenty);
     const auto after = g_allocations.load();
     REQUIRE(result.has_value());
-    CHECK(result->value().effects.size() == copy.effects.size());
+    CHECK(result->value().effects.size() == 1);
     CHECK(f.log.entries().size() == 1);
-    CHECK(after - before == copy_cost);
+    CHECK(after == before);
 }
 
 TEST_CASE("an aborted revalidation allocates nothing and is audited") {

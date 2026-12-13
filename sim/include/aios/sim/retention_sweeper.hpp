@@ -9,8 +9,10 @@
 namespace aios::sim {
 
 /// Drives Memory retention from the virtual clock: one sweep at each next retention deadline,
-/// instead of polling. Call `arm()` after recording into Memory or changing a retention, so a new
-/// earlier deadline gets its own sweep. The sweeper must outlive the queue's pending events.
+/// instead of polling. Call `arm()` after recording into Memory, changing a retention, or making
+/// or shortening a timed share (M2.38), so a new earlier deadline gets its own sweep. A timed
+/// share is invisible from its end time either way; the sweep only drops the stored grant. The sweeper must outlive the
+/// queue's pending events.
 class RetentionSweeper {
 public:
     RetentionSweeper(EventQueue& queue, services::MemoryService& memory) : queue_{&queue}, memory_{&memory} {}
