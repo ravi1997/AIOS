@@ -72,3 +72,18 @@ TEST_CASE("enabling MSI-X sets Enable and clears Function Mask in the message co
     CHECK(msix_control_enabled(0x0002) == 0x8002);
     CHECK(msix_control_enabled(0x4002) == 0x8002);
 }
+
+TEST_CASE("the MSI-X table's entry 0 must sit in one page that the driver does not get") {
+    // Driver pages: 0xF0000000 .. 0xF0001FFF (two pages from a BAR at 0xF0000000).
+    constexpr std::uint64_t kDriverBase = 0xF0000000;
+    CHECK(msix_entry0_placement_ok(0xF0002000, kDriverBase, 2));
+    CHECK(msix_entry0_placement_ok(0xE0000000, kDriverBase, 2));
+    // Another BAR sharing the driver's page (BAR1 at 0xF0000800), and the last driver page.
+    CHECK_FALSE(msix_entry0_placement_ok(0xF0000800, kDriverBase, 1));
+    CHECK_FALSE(msix_entry0_placement_ok(0xF0001000, kDriverBase, 2));
+    // An unaligned driver BAR still hands out whole pages.
+    CHECK_FALSE(msix_entry0_placement_ok(0xF0000010, 0xF0000800, 1));
+    // Entry 0 (16 bytes) crossing into the next page.
+    CHECK_FALSE(msix_entry0_placement_ok(0xF0003FF8, kDriverBase, 2));
+    CHECK(msix_entry0_placement_ok(0xF0003FF0, kDriverBase, 2));
+}

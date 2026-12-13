@@ -32,8 +32,8 @@ std::expected<core::Proposal<core::StepSpec>, PromotionError> propose_promotion(
                               core::Reversibility::Reversible,
                               tainted ? core::kUntrusted : core::kTrusted,
                               "knowledge.promote"};
-    core::StepSpec spec{req.step, "knowledge.promote", {effect}, core::Budget{1, 0, 0}};
-    return core::Proposal<core::StepSpec>{std::move(spec), std::nullopt, {req.memory_claim}, record->label, {}, judge};
+    const core::StepSpec spec{req.step, "knowledge.promote", {effect}, core::Budget{1, 0, 0}};
+    return core::Proposal<core::StepSpec>{spec, std::nullopt, {req.memory_claim}, record->label, {}, judge};
 }
 
 std::expected<void, PromotionError> execute_promotion(const core::Authorized<core::StepSpec>& auth,
