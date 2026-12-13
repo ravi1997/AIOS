@@ -1,0 +1,92 @@
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <set>
+#include <vector>
+
+#include "aios/core/capability.hpp"
+#include "aios/core/governor.hpp"
+#include "aios/services/knowledge.hpp"
+#include "aios/services/memory.hpp"
+#include "aios/sim/event_queue.hpp"
+
+namespace aios::sim {
+
+/// Carries forgetting from Memory into Knowledge (roadmap M2.48). Every `period` it looks for
+/// Memory records that are gone (forgotten, expired or in a closed space) and still have believed
+/// Claims promoted from them (knowledge.promoted_from, M2.47), and proposes retracting each one.
+///
+/// It only proposes: a retraction runs when the user approves its Step through `approve`. The
+/// retraction effect is marked Compensable (others may have read the Claim), so the Governor
+/// requires that approval and audits who gave it. The sweep acts with the capabilities in its
+/// config (Read and Write on the watched scopes, delegated by their owner); Claims in scopes
+/// they cannot read are never seen. It must outlive the queue's pending events.
+class ForgetPropagation {
+public:
+    struct Config {
+        core::CapSet caps;                  ///< Read and Write on the Knowledge scopes to watch.
+        core::ClaimId first_retraction_id;  ///< Retractions use this id and count up.
+        core::Instant period{1};
+    };
+
+    /// One retraction waiting for the user.
+    struct Pending {
+        core::ClaimId source;  ///< The Memory record that is gone.
+        core::ClaimId target;  ///< The Knowledge Claim promoted from it.
+        core::ObjectId scope;  ///< Where `target` lives.
+        core::StepId step;     ///< The Step a UserApproval must name.
+    };
+
+    enum class RetractionError : std::uint8_t {
+        NotPending,  ///< No pending retraction of that Claim.
+        Denied,      ///< The Governor refused the Step (e.g. the approval names another Step).
+        Refused,     ///< Knowledge refused it (e.g. Claims still cite it); it stays pending.
+    };
+
+    ForgetPropagation(EventQueue& queue, const services::MemoryService& memory, services::KnowledgeService& knowledge,
+                      core::Governor& governor, Config config)
+        : queue_{&queue},
+          memory_{&memory},
+          knowledge_{&knowledge},
+          governor_{&governor},
+          config_{config},
+          next_retraction_{config_.first_retraction_id} {}
+    ForgetPropagation(const ForgetPropagation&) = delete;
+    ForgetPropagation& operator=(const ForgetPropagation&) = delete;
+    ForgetPropagation(ForgetPropagation&&) = delete;
+    ForgetPropagation& operator=(ForgetPropagation&&) = delete;
+    ~ForgetPropagation() = default;
+
+    /// Schedules the next sweep one period from now. Sweeps then re-arm themselves.
+    void arm();
+
+    /// Retractions waiting for the user, in the order they were proposed.
+    [[nodiscard]] const std::vector<Pending>& pending() const noexcept { return pending_; }
+
+    /// Runs the pending retraction of `target` with the user's approval of its Step.
+    std::expected<void, RetractionError> approve(core::ClaimId target, core::UserApproval approval);
+    /// The user keeps `target`: it is dropped and never proposed again. False if not pending.
+    bool decline(core::ClaimId target);
+
+    [[nodiscard]] std::size_t retracted() const noexcept { return retracted_; }
+    [[nodiscard]] std::size_t sweeps() const noexcept { return sweeps_; }
+
+private:
+    void sweep();
+
+    EventQueue* queue_;
+    const services::MemoryService* memory_;
+    services::KnowledgeService* knowledge_;
+    core::Governor* governor_;
+    Config config_;
+    core::ClaimId next_retraction_;
+    std::uint64_t next_step_{1};
+    std::vector<Pending> pending_;
+    std::set<core::ClaimId> declined_;
+    std::size_t retracted_{0};
+    std::size_t sweeps_{0};
+};
+
+}  // namespace aios::sim

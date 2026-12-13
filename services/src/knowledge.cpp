@@ -321,6 +321,16 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
     return added;
 }
 
+std::vector<ClaimId> KnowledgeService::promotion_sources(const core::CapSet& caps) const {
+    std::vector<ClaimId> out;
+    for (const auto& entry : promoted_) {
+        if (!promoted_from(caps, entry.first).empty()) {
+            out.push_back(entry.first);
+        }
+    }
+    return out;
+}
+
 std::vector<Promotion> KnowledgeService::promoted_from(const core::CapSet& caps, ClaimId source) const {
     std::vector<Promotion> out;
     const auto it = promoted_.find(source);

@@ -245,6 +245,9 @@ public:
     [[nodiscard]] std::optional<Instant> next_expiry() const;
 
     [[nodiscard]] std::optional<PrincipalId> owner_of(ClaimId id) const;
+    /// True once record `id` was erased (forgotten, expired, or its space closed). Erased ids
+    /// are never reused, so this stays true (M2.48).
+    [[nodiscard]] bool erased(ClaimId id) const { return retired_.contains(id); }
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
 
 private:

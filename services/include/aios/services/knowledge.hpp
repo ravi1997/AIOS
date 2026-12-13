@@ -222,6 +222,8 @@ public:
     /// `source` (a Memory record or a Judgment's Claim), in id order, from scopes some live
     /// capability in `caps` can read. Claims that merely cite `source` are not listed.
     [[nodiscard]] std::vector<Promotion> promoted_from(const core::CapSet& caps, ClaimId source) const;
+    /// The sources that still have a believed promotion in a scope `caps` can read, in id order (M2.48).
+    [[nodiscard]] std::vector<ClaimId> promotion_sources(const core::CapSet& caps) const;
 
     /// knowledge.list_scopes: the created scopes some live capability in `caps` can read, with
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
