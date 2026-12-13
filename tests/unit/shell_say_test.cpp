@@ -104,3 +104,11 @@ TEST_CASE("explain after a confirmed say shows what the model proposed and that 
     CHECK(has(sh.handle("do read 2"), "completed"));
     CHECK_FALSE(has(sh.handle("explain"), "proposed by model"));
 }
+
+TEST_CASE("a confirmed say that a waiting goal blocks does not change what explain attributes") {
+    Shell sh;
+    CHECK(has(sh.handle("do mail 1"), "approve"));
+    CHECK(has(sh.handle("say find the budget"), "yes/no"));
+    CHECK(has(sh.handle("yes"), "waiting for approval"));
+    CHECK_FALSE(has(sh.handle("explain"), "proposed by model"));  // explain still shows the mail goal
+}
