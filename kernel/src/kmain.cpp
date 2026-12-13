@@ -13,6 +13,7 @@
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/pci/msix.hpp"
 #include "aios/kernel/pci/pci.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
@@ -418,13 +419,20 @@ bool run_virtio_blk_domain() noexcept {
         return false;
     }
     auto* bars = reinterpret_cast<volatile std::uint32_t*>(config + 0x10);
-    const std::uint32_t low = bars[bar];
-    if ((low & 1U) != 0) {
+    auto bar_base = [&](std::uint8_t index) -> std::uint64_t {  // 0 for an I/O BAR
+        const std::uint32_t low = bars[index];
+        if ((low & 1U) != 0) {
+            return 0;
+        }
+        std::uint64_t base = low & ~0xFULL;
+        if (((low >> 1) & 3U) == 2U && index < 5) {
+            base |= static_cast<std::uint64_t>(bars[index + 1]) << 32;
+        }
+        return base;
+    };
+    const std::uint64_t base = bar_base(bar);
+    if (base == 0) {
         return false;  // an I/O BAR, not memory
-    }
-    std::uint64_t base = low & ~0xFULL;
-    if (((low >> 1) & 3U) == 2U && bar < 5) {
-        base |= static_cast<std::uint64_t>(bars[bar + 1]) << 32;
     }
     std::uint64_t end = 0;
     for (const auto& r : {caps->common, caps->notify, caps->isr, caps->device}) {
@@ -438,12 +446,38 @@ bool run_virtio_blk_domain() noexcept {
         return false;
     }
 
+    // The device's queue interrupt goes through MSI-X entry 0 to a kernel vector that notifies
+    // endpoint 3. Only the kernel can reach the MSI-X table: the driver never gets its page.
+    constexpr std::uint32_t kIrqEndpoint = 3;
+    auto msix = aios::kernel::pci::find_msix([&](std::size_t at) { return config[at]; });
+    if (!msix || msix->table_bar > 5 || (msix->table_bar == bar && msix->table_offset / mm::kPageSize < pages)) {
+        serial::write("AIOS kernel: virtio-blk MSI-X table missing or inside the driver's pages\n");
+        return false;
+    }
+    const std::uint64_t table_phys = bar_base(msix->table_bar) + msix->table_offset;
+    auto table_page = mm::map_mmio(mm::PhysAddr{table_phys & ~(mm::kPageSize - 1)});
+    const auto vector = aios::kernel::bind_device_interrupt(kIrqEndpoint, 1);
+    if (bar_base(msix->table_bar) == 0 || !table_page || !vector) {
+        return false;
+    }
+    auto* entry0 = reinterpret_cast<volatile std::uint32_t*>(static_cast<volatile std::uint8_t*>(*table_page) +
+                                                             (table_phys & (mm::kPageSize - 1)));
+    const auto e =
+        aios::kernel::pci::msix_entry(static_cast<std::uint8_t>(aios::kernel::arch::lapic::local_apic_id()), *vector);
+    entry0[0] = e.address_low;
+    entry0[1] = e.address_high;
+    entry0[2] = e.data;
+    entry0[3] = e.control;
+    auto* msix_control = reinterpret_cast<volatile std::uint16_t*>(config + msix->cap_offset + 2);
+    *msix_control = aios::kernel::pci::msix_control_enabled(*msix_control);
+    serial::write("AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3\n");
+
     constexpr cap::SpaceId kSpace = 10;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     const auto rw = cap::KRights::Read | cap::KRights::Write;
     auto& t = cap::tables();
-    // Delegated in this order, so the driver finds them at handles 0, 1, 2, 3...
-    cap::CapHandle roots[3 + kMaxBarPages] = {};
+    // Delegated in this order, so the driver finds them at handles 0, 1, 2, 3..., then the endpoint.
+    cap::CapHandle roots[4 + kMaxBarPages] = {};
     std::size_t root_count = 0;
     bool ok = true;
     auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
@@ -463,11 +497,15 @@ bool run_virtio_blk_domain() noexcept {
     for (std::uint64_t i = 0; i < pages; ++i) {
         give(aios::kernel::create_device_frame(mm::PhysAddr{base + i * mm::kPageSize}), rw);
     }
+    give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
+                  cap::KRights::Receive | cap::KRights::Delegate),
+         cap::KRights::Receive);
     auto domain = aios::kernel::create_domain(10, kSpace, aios_virtio_blk_image_start,
                                               image_size(aios_virtio_blk_image_start, aios_virtio_blk_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops the driver if its interrupt never comes.
     if (!ok || !domain || !sc || !aios::kernel::spawn(*domain, pages, bar, *sc) ||
-        aios::kernel::run_until_idle() != 0) {
+        aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) != 0) {
         return false;
     }
     const std::uint64_t dma_phys = dma ? t.lookup(cap::kBootRootSpace, *dma, cap::KRights::Read)->object.id : 0;
