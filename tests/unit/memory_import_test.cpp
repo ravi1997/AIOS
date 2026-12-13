@@ -61,7 +61,8 @@ struct Host {
                                    Rights rights) {
         StepSpec spec{StepId{1}, StepName{contract}, {}, Budget{1, 0, 0}};
         for (const auto& p : payloads) {
-            spec.effects.push_back(Effect{op, kSpace, p, Reversibility::Reversible, kUntrusted, contract});
+            spec.effects.push_back(
+                Effect{op, kSpace, ContentRef::of(p), Reversibility::Reversible, kUntrusted, contract});
         }
         auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, caps(rights), kPlenty,
                                   UserApproval{StepId{1}, kAlice});
