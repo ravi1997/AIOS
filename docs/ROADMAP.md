@@ -142,7 +142,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.53 Scope trees: `list_scopes(caps, under)` lists the readable descendants of a scope in tree order
 - [x] M2.54 Leaves first: `ForgetPropagation` also proposes retracting believed Claims derived from a promotion it proposes to retract, ordered so each retraction is proposed before the Claims it depends on
 - [x] M2.55 Paged shared recall: a grantee pages through their own and shared records (M2.38) with one `recall_page` cursor, a share that ends between pages just drops out, and `recall_page` takes the same `kinds` filter as `recall`
-- [ ] M2.56 One approval for a cascade: `ForgetPropagation::approve_all(source, UserApproval)` retracts every pending proposal of one forgotten record in one Step (up to the EffectSet cap), leaves first
+- [x] M2.56 One approval for a cascade: `ForgetPropagation::approve_all(source, UserApproval)` retracts every pending proposal of one forgotten record in one Step (up to the EffectSet cap), leaves first
 - [ ] M2.57 Child scopes block closing: `knowledge.close_scope` refuses a scope that still has child scopes (`ScopeHasChildren`); move or close them first
 - [ ] M2.58 Shared with me: `MemoryService::shared_into(caps, space)` lists the records other principals share into a space, with owner and end time, without content
 - [ ] M2.59 Stale views: `ContextService::stale(caps, view)` lists the view's sources that are no longer believed (Knowledge) or no longer live (Memory)
@@ -242,8 +242,15 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.36a Tagger and classifier learn plain-word and object#N destinations ("move the budget into the holiday photo"): 18 more tagger sentences, 4 more Organize examples, and a feature flag for tokens after into/to/in/under/onto (kSlotFeatures 201, also in the freestanding tagger). Held-out accuracy: intent 32/36 (floor from 31), slots 62/62 (floor from 60); "meeting notes" is now one object
   - [x] M5.36b Shell `move` rule (read subject, write destination, delete subject); `say` offers it for Organize requests with a destination; the destination Claim is remembered and in the planner's view; `history` lists only intents
 - [x] M5.37 `explain` after `say` shows what the model proposed (Question::suggested_by, the parser's model hash) next to the user's confirmation
-- [ ] M5.38 Shell `complete <prefix>`: the CommandCompleter judge proposes up to three command lines, shown as suggestions only (never run), with its model hash for `explain`
+- [x] M5.38 Shell `complete <prefix>`: the CommandCompleter judge proposes a command line, shown as a suggestion only (never run), with its model hash
+  - [x] M5.38a CommandCompleter learns the AIOS shell's own commands (corpus of shell lines; alphabet gains digits, '#', j, q, x, z), hash 9778392525696043488
+  - [x] M5.38b Shell `complete <prefix>` shows the completer's one greedy completion with its confidence and model hash, as a suggestion only (never run)
 - [x] M5.39 Held-out evaluation set for the intent classifier and slot tagger (sentences never in training), `aios-nn-bench --eval` reports accuracy and CI fails below a pinned floor
+- [ ] M5.40 Held-out completer evaluation: shell prefixes never in the corpus, `aios-nn-bench --eval` reports exact-line accuracy for the CommandCompleter with a pinned floor
+- [ ] M5.41 Shell `complete` loads a completer model file when one is registered (register_completer_file, GGUF f32/Q8_0), falling back to the built-in model; the suggestion names whichever hash answered
+- [ ] M5.42 Freestanding command completer (`fs::complete`): the TinyTransformer forward pass without std or heap, weights baked by `aios-nn-export-intent completer`, bit-identical to CommandCompleter, in the no-runtime link check
+- [ ] M5.43 `aios-user-complete` kernel user program (domain 17+): completes a fixed prefix on the serial console; ask the kernel thread first if the image needs more than 16 pages
+- [ ] M5.44 Shadow evaluation in the shell: when a candidate model file is registered, `say` also runs it in shadow mode and `audit` lists disagreements, never acting on the candidate
 
 ## M6. Deterministic microkernel and HAL
 

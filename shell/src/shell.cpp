@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/intent_parser.hpp"
 #include "aios/sim/goal_runner.hpp"
 
@@ -73,6 +74,12 @@ const char* name(core::DenialReason r) {
 const nn::IntentParser& parser() {
     static const nn::IntentParser p = nn::IntentParser::train_default();
     return p;
+}
+
+/// Trained once per process; the same bits on every machine.
+const nn::CommandCompleter& completer() {
+    static const nn::CommandCompleter c = nn::CommandCompleter::train_default();
+    return c;
 }
 
 std::string lower(std::string_view s) {
@@ -161,6 +168,12 @@ std::string Shell::handle(std::string_view line) {
         }
         return request.empty() ? "usage: say <request>\n" : say(request);
     }
+    if (cmd == "complete") {
+        // The prefix is taken exactly as typed after "complete ", trailing spaces included.
+        const auto at = line.find("complete") + std::string_view{"complete"}.size();
+        const std::string_view prefix = at < line.size() ? line.substr(at + 1) : std::string_view{};
+        return prefix.empty() ? "usage: complete <prefix>\n" : complete(prefix);
+    }
     if (cmd == "yes" || cmd == "no") {
         return w.size() == 1 ? answer(cmd == "yes") : "usage: " + std::string(cmd) + " (no arguments)\n";
     }
@@ -194,6 +207,7 @@ std::string Shell::help() {
            "  ls                     list objects\n"
            "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
            "  say <request>          ask in your own words; I confirm my reading first\n"
+           "  complete <prefix>      suggest the rest of a command (shown, never run)\n"
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
@@ -202,6 +216,17 @@ std::string Shell::help() {
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
            "  quit                   leave\n";
+}
+
+std::string Shell::complete(std::string_view prefix) {
+    const nn::CommandCompleter& c = completer();
+    const auto done = c.complete(prefix);
+    if (!done) {
+        return "no suggestion for that prefix\n";
+    }
+    // A proposal only: the user types the line themselves if they want it.
+    return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x}; not run)\n", prefix, done->text,
+                       done->confidence, c.model_hash());
 }
 
 std::string Shell::list() const {
