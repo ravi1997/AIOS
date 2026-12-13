@@ -51,6 +51,7 @@ aios_add_test(unit_tests
   unit/intent_resolver_test.cpp
   unit/planner_destination_test.cpp
   unit/shell_test.cpp
+  unit/shell_say_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
   unit/agent_test.cpp
