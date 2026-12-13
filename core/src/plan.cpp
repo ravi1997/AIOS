@@ -55,6 +55,50 @@ std::optional<std::vector<std::size_t>> topological_order(const Plan& plan) {
     return order;
 }
 
+bool well_formed(const Plan& plan) noexcept {
+    const std::size_t n = plan.steps.size();
+    if (n > kMaxPlanSteps) {
+        return false;
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = i + 1; j < n; ++j) {
+            if (plan.steps[i].id == plan.steps[j].id) {
+                return false;  // duplicate Step ids
+            }
+        }
+    }
+    std::array<std::size_t, kMaxPlanSteps> indegree{};
+    for (const auto& e : plan.edges) {
+        if (e.before >= n || e.after >= n || e.before == e.after) {
+            return false;
+        }
+        ++indegree[e.after];
+    }
+    // Kahn's algorithm over a bitmask of Steps not yet placed: remove any Step with no
+    // remaining predecessor, until none is left (a DAG) or none can be removed (a cycle).
+    std::uint64_t left = n == kMaxPlanSteps ? ~std::uint64_t{0} : (std::uint64_t{1} << n) - 1;
+    static_assert(kMaxPlanSteps <= 64, "the mask holds one bit per Step");
+    while (left != 0) {
+        bool progressed = false;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (((left >> i) & 1U) == 0 || indegree[i] != 0) {
+                continue;
+            }
+            left &= ~(std::uint64_t{1} << i);
+            progressed = true;
+            for (const auto& e : plan.edges) {
+                if (e.before == i) {
+                    --indegree[e.after];
+                }
+            }
+        }
+        if (!progressed) {
+            return false;  // a cycle
+        }
+    }
+    return true;
+}
+
 namespace {
 
 void put(Sha256& h, std::uint64_t v) {
