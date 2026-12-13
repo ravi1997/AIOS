@@ -1,5 +1,6 @@
 #include "aios/nn/avx2_ops.hpp"
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -15,6 +16,20 @@
 #endif
 
 namespace aios::nn::avx2 {
+
+namespace {
+std::atomic<int>& force_reference_count() noexcept {
+    static std::atomic<int> count{0};
+    return count;
+}
+}  // namespace
+
+ForceReference::ForceReference() noexcept {
+    force_reference_count().fetch_add(1);
+}
+ForceReference::~ForceReference() {
+    force_reference_count().fetch_sub(1);
+}
 
 #ifdef AIOS_NN_HAVE_AVX2
 
@@ -32,7 +47,7 @@ void require(bool ok, const char* what) {
 
 bool available() noexcept {
     // GCC returns int and Clang returns bool, so let the return convert.
-    return __builtin_cpu_supports("avx2");
+    return force_reference_count().load() == 0 && __builtin_cpu_supports("avx2");
 }
 
 float sum(std::span<const float> x) noexcept {
