@@ -359,8 +359,10 @@ std::string Shell::answer(bool yes) {
         if (!recorded) {
             return "could not record that intent\n";
         }
+        const auto goals_before = next_goal_;
         std::string out = run_recorded(*recorded);
-        if (c->question.suggested_by) {
+        // Attribute only a goal that actually started; a blocked intent leaves explain as it was.
+        if (c->question.suggested_by && next_goal_ != goals_before) {
             last_proposal_ = std::format("you confirmed \"{}\", proposed by model {:016x}", c->question.text,
                                          c->question.suggested_by->v);
         }
