@@ -167,7 +167,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.20a Backward passes of softmax, RMSNorm, causal attention and SiLU, canonical reductions, checked against finite differences
   - [x] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
   - [x] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
-- [ ] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
+- [x] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
 - [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
 - [ ] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
 - [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
