@@ -258,19 +258,26 @@ std::string Shell::complete(std::string_view prefix) {
     const core::ContextView view({typed}, nn::CommandCompleter::kCost);
     const auto proposed = models_.registry().judge("completer", view, nn::CommandCompleter::kCost);
     const auto model = models_.registry().active("completer");
-    if (!proposed || !model) {
+    if (!model) {
         return "no suggestion for that prefix\n";
     }
-    // Candidates run in shadow on the same view: their answers are only logged where they differ.
+    // Candidates run in shadow on the same view, even when the active model refuses: their answers
+    // are only logged where they differ, and only the active model's answer is ever suggested.
+    const auto answer = [prefix](const auto& r) {
+        return r ? std::string(prefix) + r->value : std::string("(no answer)");
+    };
     for (auto& s : models_.registry().shadow("completer", view, nn::CommandCompleter::kCost)) {
-        const std::string text = s.result ? std::string(prefix) + s.result->value : std::string("(no answer)");
-        if (!s.result || s.result->value != proposed->value) {
+        if (static_cast<bool>(s.result) != static_cast<bool>(proposed) ||
+            (s.result && s.result->value != proposed->value)) {
             shadow_log_.push_back(ShadowDisagreement{.prefix = std::string(prefix),
                                                      .active = *model,
-                                                     .active_text = std::string(prefix) + proposed->value,
+                                                     .active_text = answer(proposed),
                                                      .candidate = std::move(s.model),
-                                                     .candidate_text = text});
+                                                     .candidate_text = answer(s.result)});
         }
+    }
+    if (!proposed) {
+        return "no suggestion for that prefix\n";
     }
     // A proposal only: the user types the line themselves if they want it.
     return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x} completer v{}; not run)\n", prefix,

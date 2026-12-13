@@ -67,3 +67,16 @@ TEST_CASE("every complete adds its disagreements, in order, and help names the c
     CHECK(log.find("'hist'") < log.find("'do r'"));
     CHECK(has(sh.handle("help"), "shadow"));
 }
+
+TEST_CASE("candidates still run in shadow when the active model refuses the prefix") {
+    Shell sh;
+    auto config = aios::nn::CommandCompleter::train_default().model().config();
+    config.max_seq = 3;  // takes prefixes of at most one character
+    REQUIRE(sh.add_completer_file(2, aios::nn::save_model(aios::nn::TinyTransformer(config, 7))).has_value());
+    REQUIRE(has(sh.handle("model use completer 2"), "completer v2 is active"));
+    CHECK(sh.handle("complete hist") == "no suggestion for that prefix\n");
+    const auto log = sh.handle("shadow");
+    CHECK(has(log, "1 shadow disagreement"));
+    CHECK(has(log, "completer v2 '(no answer)'"));
+    CHECK(has(log, "completer v1 'history'"));
+}
