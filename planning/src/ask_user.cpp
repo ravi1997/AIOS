@@ -9,7 +9,7 @@ std::expected<core::Proposal<Question>, core::JudgeError> AskUserJudge::judge(co
     if (!budget.covers(kCost)) {
         return std::unexpected(core::JudgeError{core::JudgeErrorCode::OverBudget, "asking needs 1ns"});
     }
-    Question q{"What would you like me to do?", {}};
+    Question q{"What would you like me to do?", {}, std::nullopt};
     std::string intents;
     for (const auto& claim : view.claims()) {
         if (claim.predicate == "intent" && claim.status == core::EpistemicStatus::UserAsserted) {

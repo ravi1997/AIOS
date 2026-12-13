@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <map>
 #include <string>
@@ -13,11 +14,18 @@
 
 namespace aios::planning {
 
-/// One Step a rule emits, applied to the intent's target object.
+/// One Step a rule emits, applied to the intent's target object or to its destination.
 struct StepTemplate {
+    /// Which object the Step acts on (roadmap M5.32).
+    enum class Target : std::uint8_t {
+        Subject,      ///< the intent's target
+        Destination,  ///< the user's destination for that intent (IntentLog::record_destination)
+    };
+
     core::Operation op{core::Operation::Read};
     core::ContractId contract;
     core::ContentRef payload;  ///< put the content in the executor's ContentStore (M1.5c2b2)
+    Target target{Target::Subject};
 };
 
 /// "To <verb> an object, run these Steps in order."
@@ -49,6 +57,10 @@ private:
 /// Only UserAsserted intents count: an intent found in a document or inferred by a model is
 /// ignored, so injected text cannot start a plan. If any user intent has no rule, the planner
 /// has no answer and the caller asks the user instead (see plan_or_ask).
+///
+/// A rule with a Destination step matches only when the view holds exactly one destination for the
+/// intent: an "intent.destination" Claim that is UserAsserted, has the intent's owner, and names the
+/// intent's ClaimId. Otherwise the rule does not match (never falls back to the subject).
 class RulePlanner {
 public:
     using output_type = core::Plan;
