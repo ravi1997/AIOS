@@ -81,6 +81,15 @@ ContractRegistry ContractRegistry::builtin() {
                           Rights::Write,
                           small,
                           ContractId{"tunable.set"}});
+    // The active version of a model name (roadmap M5.28b). Activating the previous version undoes it.
+    r.add(ServiceContract{"model.activate",
+                          v1,
+                          {{"model", false, kUntrusted}},
+                          EffectClass::WriteLocal,
+                          Reversibility::Reversible,
+                          Rights::Write,
+                          small,
+                          ContractId{"model.activate"}});
     r.add(ServiceContract{"object.delete",
                           v1,
                           {},
