@@ -1,6 +1,8 @@
 #include "aios/services/context.hpp"
 
 #include <algorithm>
+#include <iterator>
+#include <map>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -51,16 +53,27 @@ ContextCost ContextService::charge(const Claim& claim) const {
 std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
                                                              const ContextQuery& query) {
     std::vector<Claim> pool;
+    std::map<ClaimId, std::size_t> hop_of;
     for (const ObjectId scope : query.knowledge_scopes) {
         const AsOf now{.valid_at = query.now, .known_at = query.now};
-        auto got = query.path ? knowledge_->path_claims(caps, scope, query.path->start, query.path->predicates, now)
-                              : knowledge_->query(caps, scope, query.pattern, now);
-        if (!got) {
+        if (!query.path) {
+            auto got = knowledge_->query(caps, scope, query.pattern, now);
+            if (!got) {
+                return std::unexpected(ContextError::MissingCapability);
+            }
+            std::ranges::move(*got, std::back_inserter(pool));
+            continue;
+        }
+        auto hops = knowledge_->path_hops(caps, scope, query.path->start, query.path->predicates, now);
+        if (!hops) {
             return std::unexpected(ContextError::MissingCapability);
         }
-        for (Claim& c : *got) {
-            if (!query.path || query.pattern.matches(c)) {  // query() already applied the pattern
-                pool.push_back(std::move(c));
+        for (std::size_t hop = 0; hop < hops->size(); ++hop) {
+            for (Claim& c : (*hops)[hop]) {
+                if (query.pattern.matches(c)) {
+                    hop_of.emplace(c.id, hop);
+                    pool.push_back(std::move(c));
+                }
             }
         }
     }
@@ -80,6 +93,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
 
     struct Ranked {
         bool relevant;
+        std::size_t hop;
         float similarity;
         Claim claim;
     };
@@ -90,12 +104,14 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     for (Claim& c : pool) {
         const bool relevant = std::ranges::contains(query.relevant_predicates, c.predicate);
         const float sim = semantic ? cosine(q, embedder_->embed(claim_text(c))) : 0.0F;
-        ranked.push_back(Ranked{relevant, sim, std::move(c)});
+        const auto hop = hop_of.find(c.id);
+        ranked.push_back(Ranked{relevant, hop == hop_of.end() ? 0 : hop->second, sim, std::move(c)});
     }
     std::ranges::sort(ranked, [](const Ranked& a, const Ranked& b) {
-        // Relevant first, then most similar, then newest, then lowest id: a total, deterministic order.
-        return std::tuple{!a.relevant, b.similarity, b.claim.recorded_at, a.claim.id} <
-               std::tuple{!b.relevant, a.similarity, a.claim.recorded_at, b.claim.id};
+        // Relevant first, then nearest hop, then most similar, then newest, then lowest id: a
+        // total, deterministic order.
+        return std::tuple{!a.relevant, a.hop, b.similarity, b.claim.recorded_at, a.claim.id} <
+               std::tuple{!b.relevant, b.hop, a.similarity, a.claim.recorded_at, b.claim.id};
     });
 
     std::vector<Claim> chosen;
@@ -107,7 +123,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
         const ContextCost k = charge(c);
         const bool fits =
             used.bytes + k.bytes <= query.budget.memory_bytes && used.tokens + k.tokens <= query.budget.tokens;
-        reasons.push_back(ContextReason{c.id, reasons.size(), r.relevant, r.similarity, c.recorded_at, k, fits});
+        reasons.push_back(ContextReason{c.id, reasons.size(), r.relevant, r.hop, r.similarity, c.recorded_at, k, fits});
         if (fits) {
             used.bytes += k.bytes;
             used.tokens += k.tokens;
