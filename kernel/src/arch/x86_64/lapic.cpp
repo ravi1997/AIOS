@@ -75,8 +75,8 @@ std::uint32_t calibrate() noexcept {
     return elapsed;
 }
 
-// Every processor counts its own ticks. Only the boot CPU advances the kernel's clock and runs the
-// scheduler hook, so time stays one sequence of ticks however many processors are running.
+// Every processor counts its own ticks and runs the tick hook for the thread it runs. Only the boot
+// CPU advances the kernel's clock, so time stays one sequence of ticks however many processors run.
 void on_timer(InterruptFrame& frame) noexcept {
     const std::uint32_t cpu = smp::on_boot_cpu() ? 0 : smp::current_cpu();
     if (cpu < kMaxCpus) {

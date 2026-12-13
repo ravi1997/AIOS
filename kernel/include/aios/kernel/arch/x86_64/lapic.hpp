@@ -29,7 +29,7 @@ std::uint64_t ticks() noexcept;
 /// Timer interrupts taken by processor `cpu` (0 is the boot CPU); 0 for an unknown index.
 std::uint64_t cpu_ticks(std::uint32_t cpu) noexcept;
 
-/// Called on every boot CPU tick, after the count is updated and the interrupt acknowledged.
+/// Called on every tick of every processor, after the count is updated and the interrupt acknowledged.
 void set_tick_hook(void (*hook)(InterruptFrame& frame) noexcept) noexcept;
 
 /// Signals end of interrupt to the local APIC.
