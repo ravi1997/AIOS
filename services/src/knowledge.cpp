@@ -228,6 +228,9 @@ std::expected<void, KnowledgeError> KnowledgeService::assert_claim(const Authori
     if (const auto conflict = contradiction(claim, e->target)) {
         return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
     }
+    if (at_limit(e->target)) {
+        return fail(Code::QuotaExceeded);
+    }
     return append(std::move(claim), e->target);
 }
 
@@ -303,6 +306,9 @@ std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<S
     p.supersedes.reset();
     if (const auto conflict = contradiction(p, e->target)) {
         return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
+    }
+    if (at_limit(e->target)) {
+        return fail(Code::QuotaExceeded);
     }
     return append(std::move(p), e->target);
 }
@@ -451,10 +457,27 @@ std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps) 
     std::vector<ScopeEntry> out;
     for (const auto& [scope, parent] : parent_of_) {
         if (grants_live(*caps_, caps, scope, Rights::Read)) {
-            out.push_back(ScopeEntry{scope, parent});
+            const auto limit = claim_limit_.find(scope);
+            out.push_back(ScopeEntry{scope, parent, believed_in(scope),
+                                     limit == claim_limit_.end() ? std::nullopt : std::optional{limit->second}});
         }
     }
     return out;
+}
+
+std::size_t KnowledgeService::believed_in(ObjectId scope) const {
+    std::size_t n = 0;
+    for (const auto& [id, in] : scope_of_) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        n += (in == scope && !empty_interval && !log_.superseded_by(id, kEndOfTime)) ? 1U : 0U;
+    }
+    return n;
+}
+
+bool KnowledgeService::at_limit(ObjectId scope) const {
+    const auto limit = claim_limit_.find(scope);
+    return limit != claim_limit_.end() && believed_in(scope) >= limit->second;
 }
 
 bool KnowledgeService::single_valued(ObjectId scope, std::string_view predicate) const {
@@ -486,7 +509,8 @@ std::string KnowledgeService::scope_payload(ObjectId scope) {
 }
 
 std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Authorized<StepSpec>& auth,
-                                                                        core::CapTable& table, ObjectId scope) {
+                                                                        core::CapTable& table, ObjectId scope,
+                                                                        std::optional<std::size_t> claim_limit) {
     if (&table != caps_) {
         return fail(Code::NotAuthorized);
     }
@@ -517,6 +541,9 @@ std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Au
     }
     parent_of_.emplace(scope, e->target);
     root_of_scope_.emplace(scope, root->id);
+    if (claim_limit) {
+        claim_limit_.emplace(scope, *claim_limit);
+    }
     return *root;
 }
 
