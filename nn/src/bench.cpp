@@ -1,5 +1,6 @@
 #include "aios/nn/bench.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <format>
@@ -10,7 +11,9 @@
 #include <vector>
 
 #include "aios/nn/avx2_ops.hpp"
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
+#include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/tensor.hpp"
 
@@ -107,6 +110,68 @@ std::string to_json(const BenchReport& report) {
     }
     out += "]}";
     return out;
+}
+
+namespace {
+
+/// Cost of one input: the fastest of `repeats` runs, so a preempted run on a shared machine does not
+/// count as the judge's cost.
+template <typename F>
+std::uint64_t input_ns(std::size_t repeats, F f) {
+    std::uint64_t best = UINT64_MAX;
+    for (std::size_t r = 0; r < repeats; ++r) {
+        const auto t0 = std::chrono::steady_clock::now();
+        f();
+        const auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0);
+        best = std::min(best, static_cast<std::uint64_t>(ns.count()));
+    }
+    return best;
+}
+
+}  // namespace
+
+std::vector<JudgeCost> measure_judge_costs(std::size_t repeats) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_judge_costs: repeats must be at least 1");
+    }
+    std::vector<JudgeCost> out;
+
+    const IntentClassifier intent = IntentClassifier::train_default();
+    std::string text(IntentClassifier::kMaxTextBytes, 'w');  // words of 7 letters: the most features
+    for (std::size_t i = 7; i < text.size(); i += 8) {
+        text[i] = ' ';
+    }
+    out.push_back({.judge = "intent_classifier",
+                   .judgments = 1,
+                   .worst_ns = input_ns(repeats, [&] { (void)intent.classify(text); }),
+                   .budget_ns = IntentClassifier::kCost.cpu_ns});
+
+    const CommandCompleter completer = CommandCompleter::train_default();
+    std::vector<std::string> prefixes{""};
+    for (const char c : kCommandAlphabet) {
+        if (c != '\n') {
+            prefixes.emplace_back(1, c);
+        }
+    }
+    std::uint64_t worst = 0;
+    for (const std::string& p : prefixes) {
+        worst = std::max(worst, input_ns(repeats, [&] { (void)completer.complete(p); }));
+    }
+    out.push_back({.judge = "command_completer",
+                   .judgments = prefixes.size(),
+                   .worst_ns = worst,
+                   .budget_ns = CommandCompleter::kCost.cpu_ns});
+    return out;
+}
+
+std::string to_json(const std::vector<JudgeCost>& costs) {
+    std::string s = R"({"judges":[)";
+    for (std::size_t i = 0; i < costs.size(); ++i) {
+        const JudgeCost& c = costs[i];
+        s += std::format(R"({}{{"judge":"{}","judgments":{},"worst_ns":{},"budget_ns":{},"within_budget":{}}})",
+                         i == 0 ? "" : ",", c.judge, c.judgments, c.worst_ns, c.budget_ns, c.within_budget());
+    }
+    return s + "]}";
 }
 
 }  // namespace aios::nn
