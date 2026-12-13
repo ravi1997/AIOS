@@ -187,6 +187,9 @@ std::string Shell::handle(std::string_view line) {
         const std::string_view prefix = at < line.size() ? line.substr(at + 1) : std::string_view{};
         return prefix.empty() ? "usage: complete <prefix>\n" : complete(prefix);
     }
+    if (cmd == "shadow") {
+        return w.size() == 1 ? shadow() : "usage: shadow (no arguments)\n";
+    }
     if (cmd == "models") {
         return w.size() == 1 ? list_models() : "usage: models (no arguments)\n";
     }
@@ -234,6 +237,7 @@ std::string Shell::help() {
            "  complete <prefix>      suggest the rest of a command (shown, never run)\n"
            "  models                 list the shell's models and their versions\n"
            "  model use <name> <v>   make version v of a model active (an audited step)\n"
+           "  shadow                 where candidate models disagreed with the active one\n"
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
@@ -244,7 +248,7 @@ std::string Shell::help() {
            "  quit                   leave\n";
 }
 
-std::string Shell::complete(std::string_view prefix) const {
+std::string Shell::complete(std::string_view prefix) {
     // The prefix is the user's own words; the active "completer" judge only proposes the rest.
     core::Claim typed{};
     typed.predicate = "command_prefix";
@@ -254,12 +258,44 @@ std::string Shell::complete(std::string_view prefix) const {
     const core::ContextView view({typed}, nn::CommandCompleter::kCost);
     const auto proposed = models_.registry().judge("completer", view, nn::CommandCompleter::kCost);
     const auto model = models_.registry().active("completer");
-    if (!proposed || !model) {
+    if (!model) {
+        return "no suggestion for that prefix\n";
+    }
+    // Candidates run in shadow on the same view, even when the active model refuses: their answers
+    // are only logged where they differ, and only the active model's answer is ever suggested.
+    const auto answer = [prefix](const auto& r) {
+        return r ? std::string(prefix) + r->value : std::string("(no answer)");
+    };
+    for (auto& s : models_.registry().shadow("completer", view, nn::CommandCompleter::kCost)) {
+        if (static_cast<bool>(s.result) != static_cast<bool>(proposed) ||
+            (s.result && s.result->value != proposed->value)) {
+            shadow_log_.push_back(ShadowDisagreement{.prefix = std::string(prefix),
+                                                     .active = *model,
+                                                     .active_text = answer(proposed),
+                                                     .candidate = std::move(s.model),
+                                                     .candidate_text = answer(s.result)});
+        }
+    }
+    if (!proposed) {
         return "no suggestion for that prefix\n";
     }
     // A proposal only: the user types the line themselves if they want it.
     return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x} completer v{}; not run)\n", prefix,
                        proposed->value, proposed->confidence.value_or(0.0F), proposed->judge.v, model->version);
+}
+
+std::string Shell::shadow() const {
+    if (shadow_log_.empty()) {
+        return "no shadow disagreements\n";
+    }
+    std::string out = std::format("{} shadow disagreement{} (candidates are never suggested or run):\n",
+                                  shadow_log_.size(), shadow_log_.size() == 1 ? "" : "s");
+    for (const ShadowDisagreement& d : shadow_log_) {
+        out += std::format("  '{}': {} v{} '{}' but {} v{} '{}' (model {:016x})\n", d.prefix, d.active.name,
+                           d.active.version, d.active_text, d.candidate.name, d.candidate.version, d.candidate_text,
+                           d.candidate.id.v);
+    }
+    return out;
 }
 
 std::expected<core::JudgeId, nn::ModelFileRegistration> Shell::add_completer_file(std::uint32_t version,

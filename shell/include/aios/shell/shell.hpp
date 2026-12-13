@@ -34,10 +34,11 @@ namespace aios::shell {
 /// plan, approves what needs approval, and asks why. Every action goes through the same
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
-/// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, yes, no, approve, cancel, history,
-/// explain, audit, outbox, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver
-/// turns it into a question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
-/// CommandCompleter's suggestion for a line (M5.38b) and never runs it.
+/// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
+/// approve, cancel, history, explain, audit, outbox, quit. `say` lets the nn IntentParser propose a reading of free
+/// text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records the intent or runs the
+/// command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate
+/// completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b).
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -74,8 +75,10 @@ private:
     /// Plans and runs an intent already recorded in intents_ as the user's own.
     std::string run_recorded(core::ClaimId recorded);
     std::string say(std::string_view request);
-    std::string complete(std::string_view prefix) const;
+    std::string complete(std::string_view prefix);
     std::string list_models() const;
+    /// `shadow`: where candidate models disagreed with the active one (M5.44b).
+    std::string shadow() const;
     /// `model use <name> <version>`: the user's typed command, proposed as a model.activate Step.
     std::string use_model(std::string_view name, std::uint32_t version);
     std::string answer(bool yes);
@@ -116,6 +119,16 @@ private:
     /// The shell's judges (M5.41). Active versions change only through the Governor.
     nn::GovernedModelRegistry<std::string> models_{kModelsObject, store_.content()};
     std::uint64_t next_activation_{0};
+    /// One candidate's answer that differed from the active model's, for `shadow` (M5.44b). The
+    /// candidate's answer is only ever listed here, never suggested or run.
+    struct ShadowDisagreement {
+        std::string prefix;
+        nn::ModelInfo active;
+        std::string active_text;
+        nn::ModelInfo candidate;
+        std::string candidate_text;  ///< "(no answer)" when the candidate refused
+    };
+    std::vector<ShadowDisagreement> shadow_log_;
     std::optional<Pending> pending_;
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;
