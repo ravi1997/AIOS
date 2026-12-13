@@ -66,10 +66,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
         - [x] M1.5c2b3a `ContentStore` reference counts: every `put` is a hold, `release` drops (zeroes and frees) the bytes with the last hold, `bytes()` in use
         - [ ] M1.5c2b3b Services and the shell put the payloads they propose into the `ContentStore` and release them when the effect is applied, refused or forgotten (Memory forget drops content)
         - [ ] M1.5c2b3c Per-principal content quotas: a put over the principal's byte quota is refused before anything is proposed
-    - [ ] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
+    - [x] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
       - [x] M1.5c2c1 Inline `EffectSet` of at most 16 effects (refused, never truncated), so a `StepSpec` is trivially copyable and authorising a Step allocates nothing
       - [x] M1.5c2c2 The Governor checks a Plan's Steps in place, without a flattened copy of every effect or owner list (a Plan's denial allocates only its shape check, an authorisation adds only the private copy)
-      - [ ] M1.5c2c3 The Plan shape check (distinct ids, edges in range, no cycle) allocates nothing, e.g. a bounded, inline Plan, so authorising a Plan allocates only its private copy
+      - [x] M1.5c2c3 The Plan shape check (distinct ids, edges in range, no cycle) allocates nothing: `well_formed` over at most `kMaxPlanSteps` (64) Steps, larger Plans denied, so authorising a Plan allocates only its private copy
 - [x] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
@@ -131,7 +131,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.46 Replay check for views: `ContextService::verify(view_record, query)` re-assembles a query and reports whether its digest matches the audited one (M2.42), without making a view
 - [x] M2.47 Promoted-from index: `knowledge.promoted_from(memory_id)` lists the Knowledge Claims promoted from a Memory record, readable under the caller's capabilities
 - [x] M2.48 Forgetting reaches Knowledge: when a Memory record is forgotten, a sim sweep proposes retracting the Claims promoted from it (M2.47); the user approves each retraction
-- [ ] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
+- [x] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
 - [ ] M2.50 Memory record kinds: `declare_kind` sets a kind's byte cap and allowed predicates; record refuses a record of an undeclared kind once any kind is declared
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
@@ -220,6 +220,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [ ] M5.32b resolver confirms destinations; shell applies a confirmed `GoalCommand{Cancel}` through the existing Goal cancel transition, only for the Goal's owner
     - [x] M5.32b1 resolver resolves and records destinations; "cancel goal N" becomes a `GoalCommand` that `planning::apply` runs through `Goal::apply(Cancel)` for the owner only
     - [ ] M5.32b2 shell `say <request>`: IntentParser + resolver, the user answers yes/no, then confirm() or apply()
+- [x] M5.33 SlotTagger learns plain-word objects ("the budget", "the report draft") and the shell's object#N references; hash buckets widened (128 self, 32 per neighbour) to cut collisions. Known limit: two-word objects whose words also appear as non-objects ("meeting notes") still lose their first word; the resolver then asks.
 
 ## M6. Deterministic microkernel and HAL
 

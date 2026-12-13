@@ -39,8 +39,9 @@ struct KnowledgeError {
         DependentsLive,       ///< retract: a believed Claim still cites the target as evidence (M2.32).
         ScopeClosed,          ///< The scope was closed (M2.40) and takes no new Claims.
         RetractionsMismatch,  ///< close_scope: the Step does not retract exactly the scope's believed Claims.
-        UnknownScope,         ///< close_scope: no scope of that id was created here.
+        UnknownScope,         ///< close_scope/move_scope: no scope of that id was created here.
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
+        ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -228,6 +229,17 @@ public:
     /// knowledge.list_scopes: the created scopes some live capability in `caps` can read, with
     /// the parent each was created under, in scope order. Reveals nothing about other scopes.
     [[nodiscard]] std::vector<ScopeEntry> list_scopes(const core::CapSet& caps) const;
+
+    /// The payload of the knowledge.move_scope and knowledge.adopt_scope effects of one move.
+    [[nodiscard]] static std::string move_payload(ObjectId scope, ObjectId new_parent);
+
+    /// knowledge.move_scope (M2.49): re-parents a created scope. The Step carries
+    /// knowledge.move_scope on the scope (Delegate, the right to hand the scope on, plus Write) and
+    /// knowledge.adopt_scope on the new parent (Create: the right to put scopes under it), both
+    /// with move_payload. Refused when the new parent is the scope or one of its descendants.
+    /// Claims and capabilities stay as they are; list_scopes shows the new parent.
+    std::expected<void, KnowledgeError> move_scope(const core::Authorized<core::StepSpec>& auth, ObjectId scope,
+                                                   ObjectId new_parent);
 
     /// The payload of a knowledge.export_scope effect: binds the one scope it reads.
     [[nodiscard]] static std::string export_payload(ObjectId scope);

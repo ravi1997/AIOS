@@ -41,9 +41,9 @@ public:
     /// stays an upper bound (the classifier's own kMaxTextBytes limit applies too).
     static constexpr std::size_t kMaxSlotTokens = 64;
     /// The classifier's cost plus the tagger's: kMaxSlotTokens feature rows and activations, rounded up.
-    /// cpu_ns is about 4x the worst case measured by `aios-nn-bench --judges` (~180 us on a desktop
+    /// cpu_ns is about 4x the worst case measured by `aios-nn-bench --judges` (~220 us on a desktop
     /// x86-64 Release build); CI fails if a measured judgment exceeds it.
-    static constexpr core::Budget kCost{.cpu_ns = 800'000, .memory_bytes = 192 * 1024, .tokens = 0};
+    static constexpr core::Budget kCost{.cpu_ns = 800'000, .memory_bytes = 256 * 1024, .tokens = 0};
 
 private:
     IntentParser(IntentClassifier classifier, SlotTagger tagger)

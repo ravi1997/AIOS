@@ -2,6 +2,8 @@
 
 #include "aios/core/plan.hpp"
 
+#include <utility>
+
 #include <doctest/doctest.h>
 
 #include "aios/core/goal.hpp"
@@ -58,6 +60,38 @@ TEST_CASE("malformed plans have no order") {
     CHECK_FALSE(topological_order(Plan{kGoal, {r}, {{0, 1}}}));  // missing step
     CHECK_FALSE(topological_order(Plan{kGoal, {r, r}, {}}));     // duplicate step id
     CHECK(topological_order(Plan{kGoal, {}, {}}).has_value());   // an empty plan is fine
+}
+
+TEST_CASE("well_formed agrees with topological_order and needs no heap (M1.5c2c3)") {
+    const auto r = step(1, Operation::Read, "object.read");
+    const auto r2 = step(2, Operation::Read, "object.read");
+    CHECK_FALSE(well_formed(Plan{kGoal, {r, r2}, {{0, 1}, {1, 0}}}));  // cycle
+    CHECK_FALSE(well_formed(Plan{kGoal, {r}, {{0, 0}}}));              // self loop
+    CHECK_FALSE(well_formed(Plan{kGoal, {r}, {{0, 1}}}));              // missing step
+    CHECK_FALSE(well_formed(Plan{kGoal, {r, r}, {}}));                 // duplicate step id
+    CHECK(well_formed(Plan{kGoal, {}, {}}));
+    CHECK(well_formed(Plan{kGoal, {r, r2}, {{1, 0}, {1, 0}}}));  // a repeated edge is harmless
+    static_assert(noexcept(well_formed(std::declval<const Plan&>())));
+}
+
+TEST_CASE("a Plan of more than kMaxPlanSteps Steps is malformed, and the Governor denies it") {
+    Plan chain{kGoal, {}, {}};
+    for (std::uint64_t i = 0; i < kMaxPlanSteps; ++i) {
+        chain.steps.push_back(step(i + 1, Operation::Read, "object.read"));
+        if (i > 0) {
+            chain.edges.push_back(PlanEdge{i - 1, i});
+        }
+    }
+    CHECK(well_formed(chain));
+    chain.steps.push_back(step(kMaxPlanSteps + 1, Operation::Read, "object.read"));
+    CHECK_FALSE(well_formed(chain));
+    CHECK(topological_order(chain).has_value());  // ordering is still defined; authorising is not
+
+    Harness h;
+    const auto a = h.gov.authorize(propose(chain), h.caps(Rights::Read), kPlenty);
+    REQUIRE_FALSE(a.has_value());
+    CHECK(a.error().reason == DenialReason::MalformedPlan);
+    CHECK(h.log.entries().back().reason == DenialReason::MalformedPlan);
 }
 
 TEST_CASE("an authorised plan records one audit entry per effect, tagged with its Step") {
