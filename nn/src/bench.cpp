@@ -14,6 +14,7 @@
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
+#include "aios/nn/intent_parser.hpp"
 #include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/tensor.hpp"
 
@@ -179,6 +180,19 @@ std::vector<JudgeCost> measure_judge_costs(std::size_t repeats) {
                    .judgments = prefixes.size(),
                    .worst_ns = worst,
                    .budget_ns = CommandCompleter::kCost.cpu_ns});
+
+    // The parser's worst case: kMaxSlotTokens tokens filling the classifier's kMaxTextBytes.
+    const IntentParser parser = IntentParser::train_default();
+    std::string request;
+    const std::size_t word = (IntentClassifier::kMaxTextBytes / IntentParser::kMaxSlotTokens) - 1;
+    for (std::size_t i = 0; i < IntentParser::kMaxSlotTokens; ++i) {
+        request.append(word, i % 2 == 0 ? 'f' : '/');
+        request += ' ';
+    }
+    out.push_back({.judge = "intent_parser",
+                   .judgments = 1,
+                   .worst_ns = input_ns(repeats, [&] { (void)parser.parse(request); }),
+                   .budget_ns = IntentParser::kCost.cpu_ns});
     return out;
 }
 
