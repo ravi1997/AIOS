@@ -147,7 +147,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.58 Shared with me: `MemoryService::shared_into(caps, space)` lists the records other principals share into a space, with owner and end time, without content
 - [x] M2.59 Stale views: `ContextService::stale(caps, view)` lists the view's sources that are no longer believed (Knowledge) or no longer live (Memory)
 - [x] M2.60 Propagation history: `ForgetPropagation::history()` records each proposal's outcome (approved, declined, refused) and time, so the user can review what forgetting removed
-- [ ] M2.61 Refresh a stale view: `ContextService::refresh(caps, view, query)` assembles a new view for the same Goal and Step only when `stale` is non-empty, releases the old one, and audits the new digest
+- [x] M2.61 Refresh a stale view: `ContextService::refresh(caps, view, query)` assembles a new view for the same Goal and Step only when `stale` is non-empty, releases the old one, and audits the new digest
 - [ ] M2.62 Reconsider a decline: `ForgetPropagation::declined()` lists kept Claims and `reconsider(target)` lets the next sweep propose it again; both appear in `history`
 - [ ] M2.63 Export keeps shares: `memory.export` lists each record's live grants (grantee, end) and `memory.import` restores them only under a memory.share effect per grant
 - [ ] M2.64 Close a scope tree: `knowledge::close_tree_plan(caps, scope)` proposes a Plan of close_scope Steps, children before parents, refused if the tree needs more than kMaxPlanSteps
