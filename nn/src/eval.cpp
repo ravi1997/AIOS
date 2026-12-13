@@ -1,0 +1,134 @@
+#include "aios/nn/eval.hpp"
+
+#include <array>
+#include <format>
+#include <stdexcept>
+#include <string_view>
+
+#include "aios/nn/intent_classifier.hpp"
+#include "aios/nn/slot_tagger.hpp"
+
+namespace aios::nn {
+namespace {
+
+using enum IntentKind;
+
+struct IntentCase {
+    std::string_view text;
+    IntentKind kind;
+};
+
+// Never in intent_classifier.cpp's training set.
+constexpr std::array kIntentHeldOut{
+    IntentCase{"where did I put the tax forms", Find},
+    IntentCase{"look up the slides from monday", Find},
+    IntentCase{"find the recipe my sister sent", Find},
+    IntentCase{"search for anything about the lease", Find},
+    IntentCase{"where are my holiday pictures", Find},
+    IntentCase{"show me the notes from the meeting", Find},
+    IntentCase{"locate last year's tax return", Find},
+    IntentCase{"clean up the downloads folder", Organize},
+    IntentCase{"group my pictures into folders by year", Organize},
+    IntentCase{"sort my music into playlists", Organize},
+    IntentCase{"archive everything older than a year", Organize},
+    IntentCase{"move the receipts into one folder", Organize},
+    IntentCase{"tidy the documents folder", Organize},
+    IntentCase{"put the old reports away", Organize},
+    IntentCase{"how busy is the machine right now", Status},
+    IntentCase{"show me the memory usage", Status},
+    IntentCase{"is the disk almost full", Status},
+    IntentCase{"what is running at the moment", Status},
+    IntentCase{"how much battery is left", Status},
+    IntentCase{"check the system health", Status},
+    IntentCase{"what is the cpu doing", Status},
+    IntentCase{"why did you move my file", Explain},
+    IntentCase{"explain the last decision", Explain},
+    IntentCase{"why was my photo deleted", Explain},
+    IntentCase{"what made you archive that", Explain},
+    IntentCase{"explain what you just did", Explain},
+    IntentCase{"why did that request fail", Explain},
+    IntentCase{"tell me the reason for that", Explain},
+    IntentCase{"stop doing that", Cancel},
+    IntentCase{"abort the current task", Cancel},
+    IntentCase{"cancel the cleanup", Cancel},
+    IntentCase{"stop the archive job", Cancel},
+    IntentCase{"please stop now", Cancel},
+    IntentCase{"do not go on with it", Cancel},
+    IntentCase{"cancel everything you are doing", Cancel},
+    IntentCase{"halt that goal", Cancel},
+};
+
+struct SlotCase {
+    std::string_view text;
+    std::string_view tags;  ///< one letter per token: n(one) o(bject) d(estination) g(oal)
+};
+
+// Never in slot_tagger.cpp's training set.
+constexpr std::array kSlotHeldOut{
+    SlotCase{"find ~/music/song.mp3", "no"},
+    SlotCase{"delete ./build/cache.bin", "no"},
+    SlotCase{"copy notes.txt to ~/backup", "nond"},
+    SlotCase{"put report.pdf in /srv/share", "nond"},
+    SlotCase{"stop goal 8", "nng"},
+    SlotCase{"explain goal 12", "nng"},
+    SlotCase{"how is the disk doing", "nnnnn"},
+    SlotCase{"archive /home/me/old", "no"},
+    SlotCase{"status of goal 99", "nnng"},
+    SlotCase{"open ~/work/plan.odt", "no"},
+    SlotCase{"move ~/tmp/b.txt into ~/keep", "nond"},
+    SlotCase{"cancel goal 314", "nng"},
+    SlotCase{"read the memo", "nno"},
+    SlotCase{"delete the drafts", "nno"},
+    SlotCase{"find the warranty", "nno"},
+    SlotCase{"archive object#5", "no"},
+    SlotCase{"read object#21", "no"},
+    SlotCase{"is the printer working", "nnnn"},
+    SlotCase{"show memory usage", "nnn"},
+    SlotCase{"copy ./a.cfg to /etc/app", "nond"},
+};
+
+std::size_t argmax_kind(const IntentClassifier& c, std::string_view text) {
+    return static_cast<std::size_t>(c.classify(text).kind);
+}
+
+}  // namespace
+
+std::vector<EvalScore> evaluate_default_models() {
+    // Pinned from the deterministic scores (M5.39): raise these when a training change improves them.
+    constexpr std::size_t kIntentFloor = 31;
+    constexpr std::size_t kSlotFloor = 60;
+
+    const IntentClassifier classifier = IntentClassifier::train_default();
+    EvalScore intent{.model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentFloor};
+    for (const auto& c : kIntentHeldOut) {
+        intent.correct += argmax_kind(classifier, c.text) == static_cast<std::size_t>(c.kind) ? 1U : 0U;
+    }
+
+    const SlotTagger& tagger = SlotTagger::default_model();
+    EvalScore slots{.model = "slot_tagger", .correct = 0, .total = 0, .floor = kSlotFloor};
+    constexpr std::string_view kLetters = "nodg";
+    for (const auto& c : kSlotHeldOut) {
+        const auto tags = tagger.tag(c.text);
+        if (tags.size() != c.tags.size()) {
+            throw std::logic_error(
+                std::format("eval: '{}' has {} tokens, labelled {}", c.text, tags.size(), c.tags.size()));
+        }
+        for (std::size_t i = 0; i < tags.size(); ++i) {
+            slots.correct += kLetters.at(static_cast<std::size_t>(tags[i])) == c.tags.at(i) ? 1U : 0U;
+        }
+        slots.total += tags.size();
+    }
+    return {intent, slots};
+}
+
+std::string to_json(const std::vector<EvalScore>& scores) {
+    std::string out = "{\"eval\":[";
+    for (std::size_t i = 0; i < scores.size(); ++i) {
+        const EvalScore& s = scores[i];
+        out += std::format(R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{}}})", i == 0 ? "" : ",",
+                           s.model, s.correct, s.total, s.floor, s.passes() ? "true" : "false");
+    }
+    return out + "]}";
+}
+
+}  // namespace aios::nn
