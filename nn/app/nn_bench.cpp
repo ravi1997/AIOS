@@ -1,6 +1,7 @@
 // aios-nn-bench: prints one JSON report of inference tokens per second (roadmap M5.22c).
-// Usage: aios-nn-bench [--quick | --judges]. Exits 1 if the backends' outputs differ, or with --judges
-// (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns.
+// Usage: aios-nn-bench [--quick | --judges | --eval]. Exits 1 if the backends' outputs differ, with --judges
+// (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
+// (M5.39) if a default model scores below its pinned held-out floor.
 #include <algorithm>
 #include <exception>
 #include <iostream>
@@ -8,6 +9,7 @@
 #include <string_view>
 
 #include "aios/nn/bench.hpp"
+#include "aios/nn/eval.hpp"
 
 int main(int argc, char** argv) {
     try {
@@ -22,8 +24,12 @@ int main(int argc, char** argv) {
                 const auto costs = aios::nn::measure_judge_costs(20);
                 std::cout << aios::nn::to_json(costs) << '\n';
                 return std::ranges::all_of(costs, [](const auto& c) { return c.within_budget(); }) ? 0 : 1;
+            } else if (std::string_view(arg) == "--eval") {
+                const auto scores = aios::nn::evaluate_default_models();
+                std::cout << aios::nn::to_json(scores) << '\n';
+                return std::ranges::all_of(scores, [](const auto& s) { return s.passes(); }) ? 0 : 1;
             } else {
-                std::cerr << "usage: aios-nn-bench [--quick | --judges]\n";
+                std::cerr << "usage: aios-nn-bench [--quick | --judges | --eval]\n";
                 return 2;
             }
         }
