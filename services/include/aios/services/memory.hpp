@@ -196,11 +196,14 @@ public:
 
     /// memory.recall in pages (M2.44): the same records as `recall`, in (record time, id) order,
     /// at most `limit` of them, starting after `after`. The cursor names a position, not a record,
-    /// so it stays valid when records are forgotten or added.
+    /// so it stays valid when records are forgotten or added, or when a share into the space ends
+    /// (M2.55): the grantee keeps paging and the record just drops out. `kinds` filters as in
+    /// `recall`, before paging.
     [[nodiscard]] std::expected<RecallPage, MemoryError> recall_page(const core::CapSet& caps, ObjectId space,
                                                                      const Pattern& pattern, Instant now,
                                                                      std::size_t limit,
-                                                                     std::optional<RecallCursor> after) const;
+                                                                     std::optional<RecallCursor> after,
+                                                                     std::span<const std::string> kinds = {}) const;
 
     /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
     /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
