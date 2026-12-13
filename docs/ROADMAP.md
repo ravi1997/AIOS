@@ -196,6 +196,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.15a IPC notifications: non-blocking bits on an endpoint that the kernel can set from an interrupt handler, hosted-tested
   - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
   - [x] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
+  - [x] M6.15d Wait syscall: a server that owes a reply can still wait for notifications (its device interrupt)
 - [ ] M6.16 Symmetric multiprocessing
   - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
@@ -215,10 +216,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
   - [x] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
   - [x] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
-- [x] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
+- [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
   - [x] M7.3a virtio building blocks: split virtqueue (driver side) and virtio PCI capability parsing, hosted-tested
   - [x] M7.3b Device capabilities: map a PCI BAR page and allocate DMA pages into a domain through capabilities
   - [x] M7.3c virtio-blk driver domain reads a sector from a QEMU disk and prints it
+  - [ ] M7.3d The virtio-blk driver serves sector reads to a client domain over IPC
 - [ ] M7.4 Persistent audit log and object store on disk
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)

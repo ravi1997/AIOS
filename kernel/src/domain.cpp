@@ -379,7 +379,7 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
         auto m = message_from_user(a0);
         return m ? to_sys(g_ipc.reply(this_cpu().current, *m).error_or(ipc::IpcError::None)) : m.error();
     }
-    const bool receive = nr == Number::Recv;
+    const bool receive = nr == Number::Recv || nr == Number::Wait;
     auto ep = capability(a0, cap::KObjectType::Endpoint, receive ? cap::KRights::Receive : cap::KRights::Send,
                          receive ? "missing Receive right" : "missing Send right");
     if (!ep) {
@@ -393,6 +393,9 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
         (out == 0 || !mm::check_user_range(current().domain.memory, out, sizeof(ipc::Message), true))) {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
+    }
+    if (nr == Number::Wait) {
+        return finish_ipc(g_ipc.wait(this_cpu().current, id), a1);
     }
     if (receive) {
         return finish_ipc(g_ipc.recv(this_cpu().current, id), a1);
@@ -703,6 +706,7 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
         case Number::Recv:
         case Number::Call:
         case Number::Reply:
+        case Number::Wait:
             return static_cast<std::uint64_t>(aios::kernel::ipc_call(static_cast<Number>(nr), a0, a1, a2));
         case Number::MapFrame: return static_cast<std::uint64_t>(aios::kernel::map_frame(a0, a1));
         case Number::FrameAddress: return static_cast<std::uint64_t>(aios::kernel::frame_address(a0, a1));

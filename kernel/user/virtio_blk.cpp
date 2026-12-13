@@ -154,7 +154,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     const std::uint64_t irq_endpoint = kFirstBarCap + bar_pages;
     for (int waits = 0;; ++waits) {
         user::Message note;
-        if (waits == 8 || user::recv(irq_endpoint, note) != user::SysError::Ok ||
+        if (waits == 8 || user::wait(irq_endpoint, note) != user::SysError::Ok ||
             note.tag != aios::kernel::ipc::kNotificationTag) {
             return 19;
         }
