@@ -84,8 +84,10 @@ aios_add_test(nn_tests
   unit/transformer_grad_test.cpp
   unit/trainer_test.cpp
   unit/sampling_test.cpp
-  unit/command_completer_test.cpp)
-target_link_libraries(nn_tests PRIVATE aios::nn_judges)
+  unit/command_completer_test.cpp
+  unit/bench_test.cpp)
+target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
+add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
 target_link_libraries(nn_experiments PRIVATE aios::nn_judges)

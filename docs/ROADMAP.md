@@ -172,12 +172,13 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
   - [x] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
 - [x] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
-- [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
+- [x] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
   - [x] M5.22a AVX2 RMSNorm and causal attention (score dots, prefix-weighted sum of v) bit-identical to the reference
   - [x] M5.22b 8-wide `math::exp` matching the scalar one bit for bit, used by an AVX2 softmax; TinyTransformer picks the AVX2 path when available
-  - [ ] M5.22c Benchmark harness: tokens per second for forward, cached decode and Q8, reference vs AVX2, written as a CI artifact
+  - [x] M5.22c Benchmark harness: tokens per second for forward, cached decode and Q8, reference vs AVX2, written as a CI artifact
 - [x] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
 - [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
+- [ ] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
 
 ## M6. Deterministic microkernel and HAL
 

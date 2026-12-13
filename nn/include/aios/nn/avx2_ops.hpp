@@ -11,8 +11,20 @@
 /// fall back to the reference.
 namespace aios::nn::avx2 {
 
-/// True when this build has the AVX2 kernels and the CPU supports them.
+/// True when this build has the AVX2 kernels, the CPU supports them and no ForceReference is alive.
 [[nodiscard]] bool available() noexcept;
+
+/// While any ForceReference exists, available() is false and every avx2:: op runs the reference (for
+/// benchmarks and cross-checks; the bits are the same either way). Nestable and thread-safe.
+class ForceReference {
+public:
+    ForceReference() noexcept;
+    ~ForceReference();
+    ForceReference(const ForceReference&) = delete;
+    ForceReference& operator=(const ForceReference&) = delete;
+    ForceReference(ForceReference&&) = delete;
+    ForceReference& operator=(ForceReference&&) = delete;
+};
 
 [[nodiscard]] float sum(std::span<const float> x) noexcept;
 /// Throws std::invalid_argument when the lengths differ, like ref::dot.
