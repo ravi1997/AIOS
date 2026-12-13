@@ -38,8 +38,16 @@ struct MemoryError {
         AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
         QuotaExceeded,     ///< Recording it would take the space past its byte quota (M2.37).
         SpaceClosed,       ///< The space was closed (M2.41) and takes no new records.
+        UndeclaredKind,    ///< Kinds are declared (M2.50) and this record's kind is not one of them.
+        KindViolation,     ///< The record breaks its kind's byte cap or predicate list (M2.50).
     };
     Code code{Code::NotAuthorized};
+};
+
+/// The rules of one record kind (M2.50).
+struct MemoryKind {
+    std::optional<std::uint64_t> max_bytes;  ///< Cap on each record's record_bytes; nullopt if none.
+    std::vector<std::string> predicates;     ///< Allowed predicates; empty allows any.
 };
 
 /// One line of `MemoryService::list`: what is kept and until when, never the content.
@@ -157,6 +165,14 @@ public:
 
     /// Records of a kind are erased `ttl` after they were recorded. Kinds without one are kept.
     void set_retention(std::string kind, Instant ttl);
+
+    /// Declares `kind` with its rules, replacing earlier rules for it (M2.50). Once any kind is
+    /// declared, memory.record refuses records of undeclared kinds (UndeclaredKind) and records
+    /// that break their kind's rules (KindViolation). Records already held are kept.
+    /// TODO(roadmap M2.51): per-space kinds, declared through an authorised Step.
+    void declare_kind(std::string kind, MemoryKind rules);
+    /// The rules of a declared kind, or nullopt.
+    [[nodiscard]] std::optional<MemoryKind> kind(std::string_view name) const;
 
     /// memory.record: stores `claim` in the space the authorization targets.
     /// A model inference (e.g. a preference a Judge consolidated from episodes, M2.19) must cite
@@ -291,6 +307,7 @@ private:
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
     std::map<std::string, Instant, std::less<>> retention_;
+    std::map<std::string, MemoryKind, std::less<>> kinds_;  ///< Declared kinds (M2.50).
 };
 
 }  // namespace aios::services

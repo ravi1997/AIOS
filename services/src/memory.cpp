@@ -167,6 +167,18 @@ std::expected<SpaceUsage, MemoryError> MemoryService::usage(const core::CapSet& 
     return u;
 }
 
+void MemoryService::declare_kind(std::string kind, MemoryKind rules) {
+    kinds_.insert_or_assign(std::move(kind), std::move(rules));
+}
+
+std::optional<MemoryKind> MemoryService::kind(std::string_view name) const {
+    const auto it = kinds_.find(name);
+    if (it == kinds_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
 void MemoryService::set_retention(std::string kind, Instant ttl) {
     retention_[std::move(kind)] = ttl;
 }
@@ -204,6 +216,18 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
         claim.label = label;
     }
     const std::uint64_t bytes = record_bytes(claim, kind);
+    if (!kinds_.empty()) {
+        const auto rules = kinds_.find(kind);
+        if (rules == kinds_.end()) {
+            return fail(Code::UndeclaredKind);
+        }
+        const MemoryKind& k = rules->second;
+        const bool too_big = k.max_bytes && bytes > *k.max_bytes;
+        const bool predicate_ok = k.predicates.empty() || std::ranges::contains(k.predicates, claim.predicate);
+        if (too_big || !predicate_ok) {
+            return fail(Code::KindViolation);
+        }
+    }
     std::uint64_t& used = used_[e->target];
     if (const auto quota = quota_.find(e->target);
         quota != quota_.end() && bytes > quota->second - std::min(used, quota->second)) {
