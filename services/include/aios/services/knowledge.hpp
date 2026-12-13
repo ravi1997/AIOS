@@ -282,6 +282,8 @@ private:
     std::map<ObjectId, std::size_t> claim_limit_;  ///< Scopes created with a Claim limit (M2.43).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
+    // Believed Claims per scope, counted in one pass over the log.
+    [[nodiscard]] std::map<ObjectId, std::size_t> believed_by_scope() const;
     [[nodiscard]] bool at_limit(ObjectId scope) const;  ///< Closed scopes (M2.40).
     AppliedEffects applied_;                            ///< Created scopes and the object each was created under.
     /// Derived data. Mutable so a read can rebuild it after a failed add (`index_stale_`).

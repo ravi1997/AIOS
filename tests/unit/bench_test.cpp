@@ -2,10 +2,13 @@
 
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 #include <doctest/doctest.h>
 
 #include "aios/nn/avx2_ops.hpp"
+#include "aios/nn/command_completer.hpp"
+#include "aios/nn/intent_classifier.hpp"
 
 using namespace aios::nn;
 
@@ -59,4 +62,23 @@ TEST_CASE("a benchmark that cannot fit its context is refused") {
     BenchConfig none{};
     none.repeats = 0;
     CHECK_THROWS_AS((void)run_bench(none), std::invalid_argument);
+}
+
+TEST_CASE("judge cost measurement reports every judge against its declared kCost (M5.27)") {
+    const std::vector<JudgeCost> costs = measure_judge_costs(1);
+    REQUIRE(costs.size() == 2);
+    CHECK(costs[1].judgments == kCommandAlphabet.size());  // the empty prefix and each character but newline
+    CHECK(costs[0].judge == "intent_classifier");
+    CHECK(costs[0].budget_ns == IntentClassifier::kCost.cpu_ns);
+    CHECK(costs[1].judge == "command_completer");
+    CHECK(costs[1].budget_ns == CommandCompleter::kCost.cpu_ns);
+    for (const JudgeCost& c : costs) {
+        CHECK(c.worst_ns > 0);
+        CHECK(c.judgments >= 1);
+        CHECK(c.within_budget() == (c.worst_ns <= c.budget_ns));
+    }
+    const std::string json = to_json(costs);
+    CHECK(json.find("\"judge\":\"intent_classifier\"") != std::string::npos);
+    CHECK(json.find("\"within_budget\":") != std::string::npos);
+    CHECK_THROWS_AS((void)measure_judge_costs(0), std::invalid_argument);
 }

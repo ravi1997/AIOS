@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -44,5 +45,23 @@ struct BenchReport {
 
 /// One JSON object: the configuration, outputs_match and each result with its tokens_per_second.
 [[nodiscard]] std::string to_json(const BenchReport& report);
+
+/// Wall-clock time of a judge's costliest input against its declared kCost.cpu_ns (roadmap M5.27). The
+/// scheduler charges kCost before running a judge, so kCost must bound what is measured. Each input's
+/// time is the fastest of the repeats (noise from preemption removed); worst_ns is the slowest input.
+struct JudgeCost {
+    std::string judge;         ///< "intent_classifier" or "command_completer"
+    std::size_t judgments{0};  ///< distinct inputs timed
+    std::uint64_t worst_ns{0};
+    std::uint64_t budget_ns{0};
+    [[nodiscard]] bool within_budget() const noexcept { return worst_ns <= budget_ns; }
+};
+
+/// Trains the default IntentClassifier and CommandCompleter and times their costliest inputs `repeats`
+/// times each: intent text of kMaxTextBytes, and completions of every prefix of length 0 and 1 (the longest
+/// generations). Throws std::invalid_argument when repeats is 0.
+[[nodiscard]] std::vector<JudgeCost> measure_judge_costs(std::size_t repeats);
+/// One JSON object: {"judges":[{judge, judgments, worst_ns, budget_ns, within_budget}...]}.
+[[nodiscard]] std::string to_json(const std::vector<JudgeCost>& costs);
 
 }  // namespace aios::nn
