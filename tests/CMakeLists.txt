@@ -83,6 +83,7 @@ aios_add_test(nn_tests
   unit/attention_grad_test.cpp
   unit/transformer_grad_test.cpp
   unit/trainer_test.cpp
+  unit/sampling_test.cpp
   unit/command_completer_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
