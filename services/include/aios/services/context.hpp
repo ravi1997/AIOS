@@ -45,7 +45,8 @@ struct ContextQuery {
     /// Step that must judge exactly the records it names, such as the intent a user just typed.
     std::vector<ClaimId> only;
     /// When set, each Knowledge scope gives only the Claims on this path (still filtered by
-    /// `pattern`), as believed now. Memory spaces are unaffected.
+    /// `pattern`), as believed now, and nearer hops rank first after relevance tags. Memory
+    /// spaces are unaffected (their Claims count as hop 0).
     std::optional<ContextPath> path;
 };
 
@@ -63,6 +64,7 @@ struct ContextReason {
     ClaimId id;
     std::size_t rank{0};     ///< Position in the ranking, 0 first.
     bool relevant{false};    ///< Its predicate is one of the query's relevance tags.
+    std::size_t hop{0};      ///< Along a ContextPath, the hop that reached it (0 first); else 0.
     float similarity{0.0F};  ///< To the query text; 0 without an Embedder or text.
     Instant recorded_at{0};  ///< The recency key.
     ContextCost cost;
@@ -74,8 +76,8 @@ enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
 ///
 /// `assemble` pulls copies of Claims from Knowledge and Memory under the requester's own
-/// capabilities, ranks them deterministically (relevance tags, then similarity to the query text
-/// when an Embedder is present, then recency, then id), and keeps
+/// capabilities, ranks them deterministically (relevance tags, then path hop, then similarity to the
+/// query text when an Embedder is present, then recency, then id), and keeps
 /// the ranked Claims that fit the byte and token budget. The bytes and tokens are charged to the
 /// Goal like CPU time. A view lives until `release` or until its Step ends.
 ///

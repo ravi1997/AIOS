@@ -34,7 +34,7 @@ if(CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
 endif()
 
 # Judges built on the engine. Separate so the engine itself never depends on core.
-add_library(aios_nn_judges src/intent_classifier.cpp)
+add_library(aios_nn_judges src/intent_classifier.cpp src/command_completer.cpp)
 add_library(aios::nn_judges ALIAS aios_nn_judges)
 target_link_libraries(aios_nn_judges PUBLIC aios::nn aios::core)
 aios_set_warnings(aios_nn_judges)

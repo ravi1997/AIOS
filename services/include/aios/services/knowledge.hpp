@@ -36,10 +36,12 @@ struct KnowledgeError {
         CapTableFull,      ///< create_scope found no room to mint the scope's root capability.
         AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
         AuditUnavailable,  ///< The audit log is exhausted, so no write commits (M2.22).
+        DependentsLive,    ///< retract: a believed Claim still cites the target as evidence (M2.32).
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
-    std::optional<ClaimId> conflict = std::nullopt;  ///< The contradicted Claim, for Contradiction.
+    /// The contradicted Claim (Contradiction) or the first still-believed dependent (DependentsLive).
+    std::optional<ClaimId> conflict = std::nullopt;
 };
 
 /// A Claim object that names another object, for path queries: "@<decimal id>".
@@ -142,12 +144,22 @@ public:
                                                                               std::span<const std::string> path,
                                                                               AsOf t) const;
 
+    /// `path_claims`, grouped by hop: element `i` holds the Claims walked for `path[i]`. Stops
+    /// (with fewer groups than predicates) where the walk reaches no object.
+    [[nodiscard]] std::expected<std::vector<std::vector<Claim>>, KnowledgeError> path_hops(
+        const core::CapSet& caps, ObjectId scope, ObjectId start, std::span<const std::string> path, AsOf t) const;
+
     /// knowledge.query along a path, as Claims: each Claim `follow` walks (one whose object is an
     /// object_ref), hop by hop in path order, each hop in query order. An empty path walks none.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> path_claims(const core::CapSet& caps,
                                                                                 ObjectId scope, ObjectId start,
                                                                                 std::span<const std::string> path,
                                                                                 AsOf t) const;
+
+    /// The believed Claims that cite `id` as evidence (directly), ascending, in scopes the caller
+    /// can read. Retracting `id` is refused until these are retracted (M2.32).
+    [[nodiscard]] std::expected<std::vector<ClaimId>, KnowledgeError> dependents(const core::CapSet& caps,
+                                                                                 ClaimId id) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
@@ -160,14 +172,16 @@ public:
     /// one that names a Claim it supersedes is refused (corrections go through retract).
     std::expected<void, KnowledgeError> assert_claim(const core::Authorized<core::StepSpec>& auth, Claim claim);
 
-    /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval. It
+    /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval. Refused
+    /// with DependentsLive while any believed Claim, in any scope, still cites `target` as
+    /// evidence, so nothing derived outlives its evidence: a Step retracts inferences first. It
     /// repeats the target's content, so it keeps at least the target's taint.
     std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
                                                 ClaimId retraction_id, Instant now);
 
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
-    /// keeping its status and label and citing it as evidence. The authorization names both ids
-    /// (promote_payload), so it creates exactly one Claim.
+    /// keeping its status and label and citing it, then its own evidence, as evidence. The
+    /// authorization names both ids (promote_payload), so it creates exactly one Claim.
     std::expected<void, KnowledgeError> promote(const core::Authorized<core::StepSpec>& auth, const Claim& source,
                                                 ClaimId new_id, Instant now);
 
@@ -186,6 +200,8 @@ private:
     std::expected<void, KnowledgeError> append(Claim claim, ObjectId scope);
     /// A believed Claim in `scope` that `claim` contradicts (see declare_single_valued).
     [[nodiscard]] std::optional<ClaimId> contradiction(const Claim& claim, ObjectId scope) const;
+    /// Believed Claims with a non-empty valid interval that cite `id` as evidence, in log order.
+    [[nodiscard]] std::vector<ClaimId> live_dependents(ClaimId id) const;
 
     /// The effect authorising `contract` on `payload`, after rechecking authority now.
     std::expected<const core::Effect*, KnowledgeError> authorized(const core::Authorized<core::StepSpec>& auth,

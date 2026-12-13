@@ -8,6 +8,7 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "aios/core/audit.hpp"
@@ -18,6 +19,7 @@
 #include "aios/core/service_contract.hpp"
 #include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
+#include "aios/services/vector_index.hpp"
 
 namespace aios::services {
 
@@ -45,6 +47,14 @@ struct RecordEntry {
     Instant recorded_at{0};
     std::optional<Instant> expires_at;     ///< When retention erases it; nullopt if kept.
     std::vector<PrincipalId> shared_with;  ///< Ascending.
+};
+
+/// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, and
+/// when retention would erase it.
+struct ExportedRecord {
+    Claim claim;
+    std::string kind;
+    std::optional<Instant> expires_at;
 };
 
 /// The Memory service: episodes, preferences, conversations and agent histories.
@@ -81,11 +91,14 @@ public:
     MemoryService& operator=(MemoryService&&) = delete;
     ~MemoryService() = default;
 
-    /// Adds memory.record, memory.recall, memory.list, memory.forget, memory.share and memory.unshare.
+    /// Adds memory.record, memory.recall, memory.list, memory.forget, memory.share, memory.unshare
+    /// and memory.export.
     static bool register_contracts(core::ContractRegistry& registry);
 
     [[nodiscard]] static std::string payload_for(ClaimId id);
     [[nodiscard]] static std::string share_payload(ClaimId id, PrincipalId with);
+    /// The payload of a memory.export effect: names the one space it exports.
+    [[nodiscard]] static std::string export_payload(ObjectId space);
     /// SHA-256 over the salt and a fixed encoding of the record's content (what the tombstone keeps).
     [[nodiscard]] static core::Digest content_hash(const Claim& claim, const core::Digest& salt);
     /// The `effects` digest of a tombstone: which record was erased and whose it was. Both are
@@ -121,6 +134,17 @@ public:
                                                                         const Pattern& pattern, Instant now,
                                                                         std::span<const ClaimId> only = {}) const;
 
+    /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
+    /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
+    /// `now`. Most similar first, ties by id. Embeddings are computed per call and never kept, so
+    /// nothing of a forgotten record lingers in an index.
+    /// TODO(roadmap M10.4): a per-space index, purged on erase, once this is too slow.
+    [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall_by_meaning(const core::CapSet& caps,
+                                                                                   ObjectId space,
+                                                                                   const Embedder& embedder,
+                                                                                   std::string_view text, std::size_t k,
+                                                                                   Instant now) const;
+
     /// One record of the space's own owner (never one merely shared to it): the read-own right.
     [[nodiscard]] std::expected<Claim, MemoryError> read_own(const core::CapSet& caps, ObjectId space,
                                                              ClaimId id) const;
@@ -130,6 +154,12 @@ public:
     /// shared into the space from other principals are not listed.
     [[nodiscard]] std::expected<std::vector<RecordEntry>, MemoryError> list(const core::CapSet& caps,
                                                                             ObjectId space) const;
+
+    /// memory.export: every record of the space's own owner (none shared into it), by id, with
+    /// content, provenance, kind and expiry, for portability. Unlike recall it is a Step: the
+    /// Governor audits the decision, and each authorisation exports once.
+    std::expected<std::vector<ExportedRecord>, MemoryError> export_space(const core::Authorized<core::StepSpec>& auth,
+                                                                         ObjectId space);
 
     /// memory.forget: erases one record and writes its tombstone. Inferences that cite it (and
     /// inferences citing those) are forgotten with it, so nothing derived outlives its evidence.

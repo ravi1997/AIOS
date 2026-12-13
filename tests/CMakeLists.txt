@@ -81,7 +81,8 @@ aios_add_test(nn_tests
   unit/attention_grad_test.cpp
   unit/transformer_grad_test.cpp
   unit/trainer_test.cpp
-  unit/sampling_test.cpp)
+  unit/sampling_test.cpp
+  unit/command_completer_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges)
 
 aios_add_test(nn_experiments experiments/e6_adaptation_test.cpp)
@@ -127,9 +128,12 @@ aios_add_test(services_tests
   unit/knowledge_schema_test.cpp
   unit/knowledge_audit_test.cpp
   unit/knowledge_path_test.cpp
+  unit/knowledge_retract_test.cpp
   unit/context_path_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
+  unit/memory_export_test.cpp
+  unit/memory_semantic_test.cpp
   unit/memory_consolidation_test.cpp
   unit/consolidation_test.cpp
   unit/promotion_test.cpp
