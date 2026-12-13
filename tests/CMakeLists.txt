@@ -41,6 +41,7 @@ aios_add_test(unit_tests
   unit/sha256_test.cpp
   unit/cap_table_test.cpp
   unit/effect_content_test.cpp
+  unit/effect_set_test.cpp
   unit/executor_test.cpp
   unit/goal_test.cpp
   unit/plan_test.cpp

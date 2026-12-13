@@ -29,7 +29,7 @@ namespace aios::services {
                                                      std::string_view contract, std::string_view payload) {
     const auto& effects = auth.value().effects;
     const auto ref = core::ContentRef::of(payload);
-    const auto it = std::ranges::find_if(
+    const auto* const it = std::ranges::find_if(
         effects, [&](const core::Effect& e) { return e.contract == contract && e.payload == ref; });
     return it == effects.end() ? nullptr : &*it;
 }
