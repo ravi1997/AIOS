@@ -37,6 +37,7 @@ struct MemoryError {
         UnknownEvidence,   ///< A cited record is not a live record of this space's own owner.
         AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
         QuotaExceeded,     ///< Recording it would take the space past its byte quota (M2.37).
+        SpaceClosed,       ///< The space was closed (M2.41) and takes no new records.
     };
     Code code{Code::NotAuthorized};
 };
@@ -188,6 +189,16 @@ public:
     /// inferences citing those) are forgotten with it, so nothing derived outlives its evidence.
     std::expected<void, MemoryError> forget(const core::Authorized<core::StepSpec>& auth, ClaimId id);
 
+    /// The payload of a memory.close_space effect: binds the one space it closes.
+    [[nodiscard]] static std::string close_payload(ObjectId space);
+
+    /// memory.close_space (M2.41): forgets every record of `space` (the effect's target), each
+    /// with its own tombstone, then refuses new records there for good. Irreversible, so the user
+    /// approves it. Memory mints no capabilities, so it revokes none. If a tombstone cannot be
+    /// written it stops (AuditUnavailable): what was forgotten stays forgotten, and the space
+    /// stays open.
+    std::expected<void, MemoryError> close_space(const core::Authorized<core::StepSpec>& auth, ObjectId space);
+
     /// memory.share / memory.unshare: one record, one principal. With `until`, the record is
     /// visible to `with` only at times before it, and `expire` drops the grant once it passes.
     /// Sharing again replaces the end time.
@@ -243,6 +254,7 @@ private:
     std::map<ObjectId, PrincipalId> owner_of_space_;
     std::map<ObjectId, std::uint64_t> quota_;  ///< Spaces opened with a quota.
     std::map<ObjectId, std::uint64_t> used_;   ///< record_bytes held per space.
+    std::set<ObjectId> closed_;                ///< Closed spaces (M2.41).
     std::map<ClaimId, Record> records_;
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
