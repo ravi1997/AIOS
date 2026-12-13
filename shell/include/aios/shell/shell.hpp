@@ -2,7 +2,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <variant>
@@ -14,6 +16,8 @@
 #include "aios/core/intent.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
+#include "aios/nn/command_completer.hpp"
+#include "aios/nn/model_registry.hpp"
 #include "aios/planning/ask_user.hpp"
 #include "aios/planning/intent_resolver.hpp"
 #include "aios/planning/rule_planner.hpp"
@@ -50,6 +54,15 @@ public:
 
     [[nodiscard]] bool done() const noexcept { return done_; }
 
+    /// The shell's judges by name and version (M5.41a). "completer" v1 is the built-in CommandCompleter.
+    [[nodiscard]] const nn::ModelRegistry<std::string>& models() const noexcept { return models_; }
+
+    /// Registers a native completer model file as `version` of "completer". It is only a candidate:
+    /// the active version does not change. TODO(roadmap M5.41b): `model use completer <version>`
+    /// activates one through GovernedModelRegistry (a Governor-authorised, audited Step).
+    std::expected<core::JudgeId, nn::ModelFileRegistration> add_completer_file(std::uint32_t version,
+                                                                               std::span<const std::uint8_t> file);
+
 private:
     static core::ContractRegistry registry();
     static std::string help();
@@ -58,7 +71,7 @@ private:
     /// Plans and runs an intent already recorded in intents_ as the user's own.
     std::string run_recorded(core::ClaimId recorded);
     std::string say(std::string_view request);
-    static std::string complete(std::string_view prefix);
+    std::string complete(std::string_view prefix) const;
     std::string answer(bool yes);
     /// Objects whose content is `name` or ends with " name" (any case), or "object#N" / "N" if it exists.
     std::vector<core::ObjectId> lookup(std::string_view name) const;
@@ -72,6 +85,8 @@ private:
     bool remember(const core::Claim& intent);
     /// The view a Judge sees for one intent: assembled by the Context service from Memory.
     std::optional<core::ContextView> view_of(core::ClaimId intent, core::GoalId goal);
+    /// The user's destination Claim for an intent in intents_ (record_destination), or nullptr.
+    const core::Claim* destination_of(core::ClaimId intent) const;
 
     struct Pending {
         core::Goal goal;
@@ -92,6 +107,7 @@ private:
     sim::Executor executor_{store_, outbox_, governor_};
     core::CapSet caps_;
     planning::RuleTable rules_;
+    nn::ModelRegistry<std::string> models_;
     std::optional<Pending> pending_;
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;

@@ -11,14 +11,16 @@
 namespace aios::nn {
 
 struct EvalScore {
-    std::string model;  ///< "intent_classifier" (per sentence) or "slot_tagger" (per token)
+    std::string
+        model;  ///< "intent_classifier" (per sentence), "slot_tagger" (per token) or "command_completer" (per line)
     std::size_t correct{0};
     std::size_t total{0};
     std::size_t floor{0};  ///< the fewest correct answers accepted
     [[nodiscard]] bool passes() const noexcept { return correct >= floor; }
 };
 
-/// Trains the default IntentClassifier and uses SlotTagger::default_model(), then scores both.
+/// Trains the default IntentClassifier and CommandCompleter and uses SlotTagger::default_model(), then
+/// scores all three. The completer is scored on whole unseen shell lines: it passes a line when it ends it.
 [[nodiscard]] std::vector<EvalScore> evaluate_default_models();
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.
