@@ -9,6 +9,8 @@
 // (seL4's CDT). revoke() removes all descendants of a capability, wherever they were delegated.
 // Storage is fixed at compile time: no operation allocates, and every failure is a CapError.
 // Handles and slots are always the lowest free ones, so the tables evolve deterministically.
+// Every public operation takes the tables' own lock, so any CPU may call them without the big
+// kernel lock (never from an interrupt handler, which would wait for itself).
 //
 // core::Cap is the governance-level description the Governor reasons about; these tables are what
 // the kernel checks on every system call. TODO(roadmap M7.1): bind Governor decisions to kernel caps.
@@ -19,6 +21,8 @@
 #include <expected>
 #include <limits>
 #include <utility>
+
+#include "aios/kernel/sync/ticket_lock.hpp"
 
 namespace aios::kernel::cap {
 
@@ -87,11 +91,13 @@ public:
     /// Mints a root capability (no parent). Only the kernel calls this, at boot or when it creates
     /// a kernel object; it is not reachable from user mode.
     std::expected<CapHandle, CapError> create(SpaceId space, KObject object, KRights rights) noexcept {
+        const sync::LockGuard guard(lock_);
         return insert(space, object, rights, kNone);
     }
 
     /// A copy in the same space with `subset` of the rights.
     std::expected<CapHandle, CapError> attenuate(SpaceId space, CapHandle handle, KRights subset) noexcept {
+        const sync::LockGuard guard(lock_);
         auto src = slot_of(space, handle);
         if (!src) {
             return std::unexpected(src.error());
@@ -104,6 +110,7 @@ public:
 
     /// A copy in space `to` with `subset` of the rights. Needs Delegate on the source.
     std::expected<CapHandle, CapError> delegate(SpaceId from, CapHandle handle, SpaceId to, KRights subset) noexcept {
+        const sync::LockGuard guard(lock_);
         auto src = slot_of(from, handle);
         if (!src) {
             return std::unexpected(src.error());
@@ -119,6 +126,7 @@ public:
 
     /// Removes every descendant of the capability, in any space. Returns how many were removed.
     std::expected<std::size_t, CapError> revoke(SpaceId space, CapHandle handle) noexcept {
+        const sync::LockGuard guard(lock_);
         auto src = slot_of(space, handle);
         if (!src) {
             return std::unexpected(src.error());
@@ -128,6 +136,7 @@ public:
 
     /// Removes the capability and all its descendants.
     std::expected<void, CapError> remove(SpaceId space, CapHandle handle) noexcept {
+        const sync::LockGuard guard(lock_);
         auto src = slot_of(space, handle);
         if (!src) {
             return std::unexpected(src.error());
@@ -140,6 +149,7 @@ public:
     /// Removes every capability held in `space` and everything derived from them, wherever it was
     /// delegated; the capabilities they were derived from stay. Returns how many were removed.
     std::size_t clear_space(SpaceId space) noexcept {
+        const sync::LockGuard guard(lock_);
         if (space >= Spaces) {
             return 0;
         }
@@ -156,6 +166,7 @@ public:
     /// The capability behind `handle` if it grants at least `need`.
     [[nodiscard]] std::expected<CapView, CapError> lookup(SpaceId space, CapHandle handle,
                                                           KRights need) const noexcept {
+        const sync::LockGuard guard(lock_);
         auto src = slot_of(space, handle);
         if (!src) {
             return std::unexpected(src.error());
@@ -167,7 +178,10 @@ public:
         return CapView{.object = s.object, .rights = s.rights};
     }
 
-    [[nodiscard]] std::size_t used_slots() const noexcept { return used_; }
+    [[nodiscard]] std::size_t used_slots() const noexcept {
+        const sync::LockGuard guard(lock_);
+        return used_;
+    }
 
 private:
     static constexpr std::uint32_t kNone = std::numeric_limits<std::uint32_t>::max();
@@ -266,6 +280,7 @@ private:
     std::array<Slot, Slots> slots_{};
     std::array<std::array<std::uint32_t, HandlesPerSpace>, Spaces> spaces_{};
     std::size_t used_ = 0;
+    mutable sync::TicketLock lock_;
 };
 
 }  // namespace aios::kernel::cap

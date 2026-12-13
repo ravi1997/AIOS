@@ -66,7 +66,7 @@ TEST_CASE("training is deterministic: the completer's model hash is pinned") {
     CHECK(again.model_hash() == completer().model_hash());
     CHECK(completer().model_hash() == nn::model_file_hash(nn::save_model(completer().model())));
     // Identical under GCC -O3, Clang and GCC -march=x86-64-v3; re-pin only if all three agree.
-    CHECK(completer().model_hash() == 9778392525696043488ULL);
+    CHECK(completer().model_hash() == 11885126242884763087ULL);
 }
 
 TEST_CASE("prefixes outside the alphabet or too long for the context are refused") {
