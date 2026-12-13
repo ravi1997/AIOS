@@ -5,6 +5,7 @@
 #include <charconv>
 #include <format>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -110,6 +111,13 @@ core::ContractRegistry Shell::registry() {
 }
 
 Shell::Shell() {
+    // The built-in completer is version 1 of "completer", identified by its model file hash.
+    const nn::CommandCompleter& builtin = completer();
+    if (!models_.add(
+            "completer", 1, core::JudgeId{builtin.model_hash()},
+            [&builtin](const core::ContextView& view, core::Budget budget) { return builtin.judge(view, budget); })) {
+        throw std::logic_error("shell: built-in completer not registered");
+    }
     constexpr std::array<const char*, kObjects> kSeed{"Q3 report draft", "meeting notes", "budget", "holiday photo"};
     for (std::uint64_t i = 1; i <= kObjects; ++i) {
         const core::ObjectId id{i};
@@ -212,15 +220,27 @@ std::string Shell::help() {
            "  quit                   leave\n";
 }
 
-std::string Shell::complete(std::string_view prefix) {
-    const nn::CommandCompleter& c = completer();
-    const auto done = c.complete(prefix);
-    if (!done) {
+std::string Shell::complete(std::string_view prefix) const {
+    // The prefix is the user's own words; the active "completer" judge only proposes the rest.
+    core::Claim typed{};
+    typed.predicate = "command_prefix";
+    typed.object = std::string(prefix);
+    typed.owner = kUser;
+    typed.status = core::EpistemicStatus::UserAsserted;
+    const core::ContextView view({typed}, nn::CommandCompleter::kCost);
+    const auto proposed = models_.judge("completer", view, nn::CommandCompleter::kCost);
+    const auto model = models_.active("completer");
+    if (!proposed || !model) {
         return "no suggestion for that prefix\n";
     }
     // A proposal only: the user types the line themselves if they want it.
-    return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x}; not run)\n", prefix, done->text,
-                       done->confidence, c.model_hash());
+    return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x} completer v{}; not run)\n", prefix,
+                       proposed->value, proposed->confidence.value_or(0.0F), proposed->judge.v, model->version);
+}
+
+std::expected<core::JudgeId, nn::ModelFileRegistration> Shell::add_completer_file(std::uint32_t version,
+                                                                                  std::span<const std::uint8_t> file) {
+    return nn::register_completer_file(models_, "completer", version, file);
 }
 
 std::string Shell::list() const {
