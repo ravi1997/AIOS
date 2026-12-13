@@ -53,9 +53,10 @@ public:
 
     /// Longest context any completer is charged for. Models with a longer max_seq are refused.
     static constexpr std::size_t kMaxContext = 64;
-    /// Conservative cost per judgment: at most kMaxContext cached decode steps of a tiny model.
-    // TODO(roadmap M5.22): measure with the tokens/sec harness and tighten.
-    static constexpr core::Budget kCost{.cpu_ns = 5'000'000, .memory_bytes = 512 * 1024, .tokens = kMaxContext};
+    /// Conservative cost per judgment: at most kMaxContext cached decode steps of a tiny model. cpu_ns is
+    /// about 15x the costliest completion measured by `aios-nn-bench --judges` (M5.27: ~32 us on a
+    /// desktop x86-64 Release build); CI fails if a measured judgment exceeds it.
+    static constexpr core::Budget kCost{.cpu_ns = 500'000, .memory_bytes = 512 * 1024, .tokens = kMaxContext};
 
 private:
     TinyTransformer model_;

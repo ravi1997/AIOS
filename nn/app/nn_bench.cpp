@@ -1,5 +1,7 @@
 // aios-nn-bench: prints one JSON report of inference tokens per second (roadmap M5.22c).
-// Usage: aios-nn-bench [--quick]. Exits 1 if the backends' outputs differ.
+// Usage: aios-nn-bench [--quick | --judges]. Exits 1 if the backends' outputs differ, or with --judges
+// (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns.
+#include <algorithm>
 #include <exception>
 #include <iostream>
 #include <span>
@@ -16,8 +18,12 @@ int main(int argc, char** argv) {
                 config.prompt_tokens = 4;
                 config.decode_tokens = 8;
                 config.repeats = 1;
+            } else if (std::string_view(arg) == "--judges") {
+                const auto costs = aios::nn::measure_judge_costs(20);
+                std::cout << aios::nn::to_json(costs) << '\n';
+                return std::ranges::all_of(costs, [](const auto& c) { return c.within_budget(); }) ? 0 : 1;
             } else {
-                std::cerr << "usage: aios-nn-bench [--quick]\n";
+                std::cerr << "usage: aios-nn-bench [--quick | --judges]\n";
                 return 2;
             }
         }
