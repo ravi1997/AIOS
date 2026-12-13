@@ -149,11 +149,15 @@ public:
     /// Releases every view of a Step; called when the Step ends.
     void end_step(core::StepId step);
 
+    /// Releases every view assembled for `goal`; called when the Goal ends (M2.34). Returns how many.
+    std::size_t end_goal(GoalId goal);
+
     [[nodiscard]] ContextCost charged(GoalId goal) const;
     [[nodiscard]] std::size_t live_views() const noexcept { return views_.size(); }
 
 private:
     struct Entry {
+        GoalId goal;
         core::StepId step;
         core::ContextView view;
         std::vector<ContextReason> reasons;

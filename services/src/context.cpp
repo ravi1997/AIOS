@@ -136,7 +136,7 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     total.tokens += used.tokens;
 
     const ViewId id{next_view_++};
-    views_.emplace(id, Entry{step,
+    views_.emplace(id, Entry{goal, step,
                              core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens},
                                                core::AssemblyKey{}, id},
                              std::move(reasons)});
@@ -159,6 +159,10 @@ bool ContextService::release(ViewId id) {
 
 void ContextService::end_step(core::StepId step) {
     std::erase_if(views_, [&](const auto& entry) { return entry.second.step == step; });
+}
+
+std::size_t ContextService::end_goal(GoalId goal) {
+    return std::erase_if(views_, [&](const auto& entry) { return entry.second.goal == goal; });
 }
 
 ContextCost ContextService::charged(GoalId goal) const {

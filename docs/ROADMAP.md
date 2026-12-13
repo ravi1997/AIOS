@@ -110,7 +110,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.31 Path context ranks by hop: Claims nearer the path's start rank before farther ones (after relevance tags), so a tight budget keeps the first hops
 - [ ] M2.32 Retraction reaches inferences in Knowledge: retracting a Claim retracts the promoted inferences that cite it, each audited, so nothing derived outlives its evidence
 - [ ] M2.33 `memory.export`: the owner reads every live record of their space with provenance, as one audited read, for portability
-- [ ] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (sim::run_goal calls ContextService::end_goal)
+- [x] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (`ContextService::end_goal`; `sim::run_goal_in_context` and `sim::release_if_ended`)
 - [ ] M2.35 `memory.import`: an owner records an exported bundle (M2.33) into their space, each record re-checked (citations, labels) and authorised like memory.record
 - [ ] M2.36 `knowledge.why`: the evidence chain of a Claim back to its sources (promotions, citations), each link read under the caller's capabilities
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
