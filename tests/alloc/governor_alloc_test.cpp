@@ -112,6 +112,65 @@ TEST_CASE("authorising a Step allocates nothing, its private copy included") {
     CHECK(after == before);
 }
 
+namespace {
+
+// Three Steps of two effects each, in a chain. Built before counting starts.
+Proposal<Plan> propose_plan() {
+    Plan plan;
+    plan.goal = GoalId{7};
+    for (std::uint64_t i = 1; i <= 3; ++i) {
+        plan.steps.push_back(StepSpec{
+            StepId{i},
+            "step",
+            {Effect{Operation::Write, kDoc, ContentRef::of("a"), Reversibility::Reversible, kTrusted, "object.write"},
+             Effect{Operation::Write, kDoc, ContentRef::of("b"), Reversibility::Reversible, kTrusted, "object.write"}},
+            Budget{10, 0, 0}});
+    }
+    plan.edges = {PlanEdge{0, 1}, PlanEdge{1, 2}};
+    return Proposal<Plan>{std::move(plan), {}, {}, kTrusted, {}, JudgeId{1}};
+}
+
+/// Heap allocations made by the Plan's shape check alone (TODO(roadmap M1.5c2c3)).
+std::size_t shape_check_allocations(const Plan& plan) {
+    const auto before = g_allocations.load();
+    const auto order = topological_order(plan);
+    CHECK(order.has_value());
+    return g_allocations.load() - before;
+}
+
+}  // namespace
+
+TEST_CASE("denying a Plan allocates nothing beyond its shape check, and audits every effect") {
+    Fixture f{Rights::Read};
+    const auto proposal = propose_plan();
+    const auto shape = shape_check_allocations(proposal.value);
+    const auto before = g_allocations.load();
+    const auto result = f.gov.authorize(proposal, f.caps, kPlenty);
+    const auto after = g_allocations.load();
+    REQUIRE_FALSE(result.has_value());
+    CHECK(result.error().reason == DenialReason::MissingCapability);
+    REQUIRE(f.log.entries().size() == 6);
+    CHECK(f.log.entries()[0].step == StepId{1});
+    CHECK(f.log.entries()[5].step == StepId{3});
+    CHECK(after - before == shape);
+}
+
+TEST_CASE("authorising a Plan allocates only its shape check and its private copy") {
+    Fixture f{Rights::Write};
+    const auto proposal = propose_plan();
+    const auto shape = shape_check_allocations(proposal.value);
+    auto before = g_allocations.load();
+    const Plan copy = proposal.value;
+    const auto copying = g_allocations.load() - before;
+    before = g_allocations.load();
+    const auto result = f.gov.authorize(proposal, f.caps, kPlenty);
+    const auto after = g_allocations.load();
+    REQUIRE(result.has_value());
+    CHECK(result->value().steps.size() == copy.steps.size());
+    CHECK(f.log.entries().size() == 6);
+    CHECK(after - before == shape + copying);
+}
+
 TEST_CASE("an aborted revalidation allocates nothing and is audited") {
     Fixture f{Rights::Write};
     auto token = f.gov.authorize(propose(Operation::Write, "object.write"), f.caps, kPlenty);
