@@ -86,9 +86,13 @@ aios_add_test(nn_tests
   unit/sampling_test.cpp
   unit/command_completer_test.cpp
   unit/bench_test.cpp
-  unit/freestanding_mlp_test.cpp)
+  unit/freestanding_mlp_test.cpp
+  unit/freestanding_intent_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
+# The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
+add_test(NAME nn_intent_blob_current
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
 # Sanitizers need a runtime, so the ASan build skips it.
