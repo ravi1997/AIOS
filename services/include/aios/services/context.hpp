@@ -6,14 +6,17 @@
 #include <expected>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
+#include "aios/core/audit.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
 #include "aios/core/id.hpp"
 #include "aios/core/judge.hpp"
 #include "aios/core/service_contract.hpp"
+#include "aios/core/sha256.hpp"
 #include "aios/nn/tokenizer.hpp"
 #include "aios/services/knowledge.hpp"
 #include "aios/services/memory.hpp"
@@ -75,7 +78,11 @@ struct ContextReason {
     bool included{false};  ///< False when it was cut for budget.
 };
 
-enum class ContextError : std::uint8_t { MissingCapability, UnknownSource };
+enum class ContextError : std::uint8_t {
+    MissingCapability,
+    UnknownSource,
+    AuditUnavailable,  ///< record_to's audit log refused the view's record, so no view was made (M2.42).
+};
 
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
 ///
@@ -106,6 +113,17 @@ public:
     /// Counts tokens with the tokenizer of the model that will read the views. Must outlive the service.
     /// TODO(roadmap M5.7): taken from the model manager with the Judge's model.
     void use_tokenizer(const nn::BpeTokenizer& tokenizer) { tokenizer_ = &tokenizer; }
+
+    /// Records every assembled view in `audit` (M2.42): a Committed context.assemble record for
+    /// the Goal and Step whose `args` is the view's digest, so a replay can check that it rebuilt
+    /// the same view. If the append fails, `assemble` makes no view. Must outlive the service.
+    void record_to(core::AuditLog& audit) { audit_ = &audit; }
+
+    /// The digest of a view's contents: SHA-256 over each chosen Claim's id, record time and
+    /// cost, in view order. Independent of view ids, so equal selections have equal digests.
+    [[nodiscard]] static core::Digest digest_of(std::span<const Claim> claims, std::span<const ContextCost> costs);
+    /// The digest of a live view; nullopt once it is released.
+    [[nodiscard]] std::optional<core::Digest> digest(ViewId id) const;
 
     /// context.assemble.
     std::expected<ViewId, ContextError> assemble(const core::CapSet& caps, GoalId goal, core::StepId step,
@@ -165,12 +183,14 @@ private:
         core::StepId step;
         core::ContextView view;
         std::vector<ContextReason> reasons;
+        core::Digest digest{};
     };
 
     const KnowledgeService* knowledge_;
     const MemoryService* memory_;
     const Embedder* embedder_{nullptr};
     const nn::BpeTokenizer* tokenizer_{nullptr};
+    core::AuditLog* audit_{nullptr};
     std::uint64_t next_view_{1};
     std::map<ViewId, Entry> views_;
     std::map<GoalId, ContextCost> charged_;
