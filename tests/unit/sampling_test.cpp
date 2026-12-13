@@ -96,4 +96,26 @@ TEST_CASE("bad settings and NaN logits are refused; infinities are handled") {
     const aios::nn::TinyTransformer model(kConfig, 7);
     const std::array<std::uint32_t, 1> bad{24};
     CHECK_THROWS_AS((void)aios::nn::generate_sampled(model, bad, 0, SamplingConfig{}, 1), std::invalid_argument);
+    // The prompt is validated even when it leaves no room to generate, like generate().
+    std::vector<std::uint32_t> full(kConfig.max_seq, 1);
+    full.back() = 24;  // out of range
+    CHECK_THROWS_AS((void)aios::nn::generate_sampled(model, full, 1, SamplingConfig{}, 1), std::invalid_argument);
+    const std::vector<std::uint32_t> too_long(kConfig.max_seq + 1, 1);
+    CHECK_THROWS_AS((void)aios::nn::generate_sampled(model, too_long, 1, SamplingConfig{}, 1), std::invalid_argument);
+    full.back() = 2;
+    CHECK(aios::nn::generate_sampled(model, full, 3, SamplingConfig{}, 1) == full);  // valid and full: unchanged
+}
+
+TEST_CASE("extreme logits and temperatures do not overflow before the exponential") {
+    // (-FLT_MAX - FLT_MAX) overflows in float, but divided by T = FLT_MAX it is -2: p0 = e^-2 / (1 + e^-2).
+    constexpr float kMax = std::numeric_limits<float>::max();
+    const std::array<float, 2> logits{-kMax, kMax};
+    SplitMix64 rng(17);
+    std::size_t zeros = 0;
+    constexpr std::size_t kDraws = 20000;
+    for (std::size_t i = 0; i < kDraws; ++i) {
+        zeros += aios::nn::sample(logits, SamplingConfig{.temperature = kMax}, rng) == 0 ? 1U : 0U;
+    }
+    const double expect = std::exp(-2.0) / (1.0 + std::exp(-2.0));
+    CHECK(static_cast<double>(zeros) / kDraws == doctest::Approx(expect).epsilon(0.05));
 }

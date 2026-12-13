@@ -44,7 +44,12 @@ std::uint32_t sample(std::span<const float> logits, const SamplingConfig& config
     }
     std::vector<float> w(k);
     for (std::size_t i = 0; i < k; ++i) {
-        w[i] = math::exp((logits[order[i]] - top) / config.temperature);
+        // In double, so (logit - top) cannot overflow before the division (e.g. -FLT_MAX - FLT_MAX);
+        // anything below -200 is far past exp's underflow, so clamping keeps the conversion defined.
+        double z = (static_cast<double>(logits[order[i]]) - static_cast<double>(top)) /
+                   static_cast<double>(config.temperature);
+        z = z < -200.0 ? -200.0 : z;
+        w[i] = math::exp(static_cast<float>(z));
     }
     const float total = ref::sum(std::span<const float>(w));
     const float u = rng.uniform();

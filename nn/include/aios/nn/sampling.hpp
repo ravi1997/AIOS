@@ -35,12 +35,13 @@ template <class Model>
                                                           std::uint64_t seed) {
     SplitMix64 rng(seed);
     std::vector<std::uint32_t> seq(prompt.begin(), prompt.end());
-    if (n == 0) {
-        (void)model.forward(prompt);  // the same up-front checks as generate(), even with nothing to do
-        return seq;
-    }
+    // forward() validates the prompt first, even when n == 0 or the prompt already fills max_seq,
+    // so rejection never depends on n; its logits feed the first draw.
+    Tensor logits = model.forward(prompt);
     for (std::size_t step = 0; step < n && seq.size() < model.config().max_seq; ++step) {
-        const Tensor logits = model.forward(seq);
+        if (step > 0) {
+            logits = model.forward(seq);
+        }
         const std::size_t vocab = logits.shape()[1];
         seq.push_back(sample(logits.data().subspan((seq.size() - 1) * vocab, vocab), config, rng));
     }
