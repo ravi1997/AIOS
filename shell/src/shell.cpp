@@ -3,6 +3,7 @@
 #include <array>
 #include <cctype>
 #include <charconv>
+#include <format>
 #include <optional>
 #include <string>
 #include <vector>
@@ -235,6 +236,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     pending_.reset();
     explain_from_ = log_.entries().size();
     last_context_.clear();
+    last_proposal_.clear();
     core::Goal goal{goal_id, kUser};
     // Only an intent that runs goes into Memory, and its recording counts among its goal's decisions.
     if (!remember(intent)) {
@@ -348,7 +350,12 @@ std::string Shell::answer(bool yes) {
         if (!recorded) {
             return "could not record that intent\n";
         }
-        return run_recorded(*recorded);
+        std::string out = run_recorded(*recorded);
+        if (c->question.suggested_by) {
+            last_proposal_ = std::format("you confirmed \"{}\", proposed by model {:016x}", c->question.text,
+                                         c->question.suggested_by->v);
+        }
+        return out;
     }
     const auto& cmd = std::get<planning::GoalCommand>(reading);
     if (!pending_ || pending_->goal.id() != cmd.goal) {
@@ -450,7 +457,7 @@ std::string Shell::explain() const {
     if (explain_from_ >= entries.size()) {
         return "no decisions recorded for the last goal\n";
     }
-    std::string out;
+    std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
     for (std::size_t i = explain_from_; i < entries.size(); ++i) {
         const auto& r = entries[i];
         out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);

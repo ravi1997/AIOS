@@ -99,6 +99,8 @@ private:
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
     /// Why each Claim was in the last goal's context view (M2.14b).
     std::vector<services::ContextReason> last_context_;
+    /// What the model proposed for the last goal and that the user confirmed it (M5.37); empty for `do`.
+    std::string last_proposal_;
     bool done_{false};
 };
 
