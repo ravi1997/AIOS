@@ -8,6 +8,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <optional>
 
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/cap/cap_table.hpp"
@@ -59,6 +60,11 @@ std::uint32_t run_until_idle(std::uint64_t deadline = UINT64_MAX) noexcept;
 /// For the interrupt path: the frame to resume after an interrupt handler ran. When the tick hook
 /// decided to preempt a ring-3 thread, this is a copy of `frame` on that thread's kernel stack.
 arch::InterruptFrame* frame_to_resume(arch::InterruptFrame* frame) noexcept;
+
+/// Binds a free device interrupt vector to `endpoint`: each interrupt on it sets `bits` in the
+/// endpoint's notification word, which wakes a receiver. Returns the vector, or nothing when all
+/// device vectors are taken.
+std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::uint64_t bits) noexcept;
 
 /// The CPU the domain with `id` last ran on (0xFFFFFFFF if it never ran).
 std::uint32_t cpu_of(std::uint32_t id) noexcept;

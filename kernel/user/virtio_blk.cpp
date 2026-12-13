@@ -1,8 +1,10 @@
 // virtio-blk driver domain (roadmap M7.3c). It holds only capabilities, by handle:
 //   0 console (Write), 1 the device's PCI configuration page (Read), 2 one DMA page (Read, Write),
-//   3.. the pages of the BAR that holds the virtio structures (Read, Write), `bar_pages` of them.
-// It finds the virtio structures, sets the device up with one 8-entry queue, reads sector 0 and
-// prints its first line. Polls instead of taking interrupts. Exits 0, or the step that failed.
+//   3.. the pages of the BAR that holds the virtio structures (Read, Write), `bar_pages` of them,
+//   then the endpoint the kernel notifies on the device's MSI-X entry 0 (Receive).
+// It finds the virtio structures, sets the device up with one 8-entry queue on MSI-X entry 0, reads
+// sector 0, waits on the endpoint for the completion interrupt, and prints the sector's first line.
+// Exits 0, or the step that failed.
 
 #include <cstdint>
 
@@ -39,9 +41,12 @@ constexpr std::uint64_t kDeviceFeature = 0x04;
 constexpr std::uint64_t kDriverFeatureSelect = 0x08;
 constexpr std::uint64_t kDriverFeature = 0x0C;
 constexpr std::uint64_t kDeviceStatus = 0x14;
+constexpr std::uint64_t kConfigMsixVector = 0x10;
 constexpr std::uint64_t kQueueSelect = 0x16;
 constexpr std::uint64_t kQueueSizeReg = 0x18;
+constexpr std::uint64_t kQueueMsixVector = 0x1A;
 constexpr std::uint64_t kQueueEnable = 0x1C;
+constexpr std::uint16_t kNoVector = 0xFFFF;
 constexpr std::uint64_t kQueueNotifyOff = 0x1E;
 constexpr std::uint64_t kQueueDesc = 0x20;
 constexpr std::uint64_t kQueueDriver = 0x28;
@@ -117,6 +122,11 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
         return 17;
     }
     mmio_write<std::uint16_t>(common + kQueueSizeReg, kQueueSize);
+    mmio_write<std::uint16_t>(common + kConfigMsixVector, kNoVector);
+    mmio_write<std::uint16_t>(common + kQueueMsixVector, 0);
+    if (mmio_read<std::uint16_t>(common + kQueueMsixVector) != 0) {
+        return 21;  // the device refused MSI-X entry 0 for the queue
+    }
     mmio_write<std::uint64_t>(common + kQueueDesc, dma_phys + kDescOff);
     mmio_write<std::uint64_t>(common + kQueueDriver, dma_phys + kAvailOff);
     mmio_write<std::uint64_t>(common + kQueueDevice, dma_phys + kUsedOff);
@@ -139,14 +149,22 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     }
     mmio_write<std::uint16_t>(kBar + caps->notify.offset + std::uint64_t{notify_off} * caps->notify_multiplier, 0);
 
-    for (std::uint64_t spins = 0;; ++spins) {
-        if (auto done = queue.poll(); done) {
-            break;
-        } else if (done.error() != virtio::QueueError::NothingUsed || spins == 100000000) {
+    // No polling: block on the endpoint until the kernel turns the device's interrupt into a
+    // notification, then look at the used ring.
+    const std::uint64_t irq_endpoint = kFirstBarCap + bar_pages;
+    for (int waits = 0;; ++waits) {
+        user::Message note;
+        if (waits == 8 || user::recv(irq_endpoint, note) != user::SysError::Ok ||
+            note.tag != aios::kernel::ipc::kNotificationTag) {
             return 19;
         }
-        asm volatile("pause");
+        if (auto done = queue.poll(); done) {
+            break;
+        } else if (done.error() != virtio::QueueError::NothingUsed) {
+            return 19;
+        }
     }
+    (void)user::print(kConsole, "AIOS user: virtio-blk request completed by its interrupt\n");
     if (mmio_read<std::uint8_t>(kDma + kStatusOff) != 0) {
         return 20;
     }

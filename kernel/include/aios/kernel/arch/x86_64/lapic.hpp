@@ -42,4 +42,7 @@ void set_tick_hook(void (*hook)(InterruptFrame& frame) noexcept) noexcept;
 /// Signals end of interrupt to the local APIC.
 void eoi() noexcept;
 
+/// The calling processor's local APIC id (xAPIC ID register, bits 24-31).
+std::uint32_t local_apic_id() noexcept;
+
 }  // namespace aios::kernel::arch::lapic

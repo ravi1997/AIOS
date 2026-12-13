@@ -193,6 +193,16 @@ TEST_CASE("a notification wakes a waiting receiver with its bits and no sender")
     CHECK(m.as<std::uint64_t>(kNotificationTag).value() == 0b101);
 }
 
+TEST_CASE("has_receivers tells whether a thread waits on an endpoint") {
+    Engine e = started({kServer});
+    CHECK_FALSE(e.has_receivers(kEp));
+    REQUIRE(e.recv(kServer, kEp).value() == Outcome::Blocked);
+    CHECK(e.has_receivers(kEp));
+    e.notify(kEp, 1);
+    CHECK_FALSE(e.has_receivers(kEp));
+    CHECK_FALSE(e.has_receivers(99));
+}
+
 TEST_CASE("notifications with nobody waiting accumulate and are taken by the next receive") {
     Engine e = started({kServer});
     e.notify(kEp, 0b001);
