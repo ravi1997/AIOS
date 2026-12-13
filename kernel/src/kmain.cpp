@@ -35,6 +35,8 @@ extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
+extern "C" const std::byte aios_classify_image_start[];
+extern "C" const std::byte aios_classify_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
@@ -306,6 +308,29 @@ bool run_cxx_domain() noexcept {
     }
     (void)t.remove(cap::kBootRootSpace, *console);
     const auto exit = aios::kernel::exit_of(9);
+    return !exit.faulted && exit.status == kExpectedStatus;
+}
+
+// Domain 14 runs the native intent classifier (kernel/user/classify.cpp, roadmap M5.24c) on a fixed
+// request: floating-point inference in an unprivileged domain, using only SSE state the kernel saves.
+// It exits with 40 + the intent kind; "cancel the running job" is Cancel (4).
+bool run_classify_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpace = 14;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr std::uint64_t kExpectedStatus = 44;
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto domain = aios::kernel::create_domain(14, kSpace, aios_classify_image_start,
+                                              image_size(aios_classify_image_start, aios_classify_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto exit = aios::kernel::exit_of(14);
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
@@ -867,8 +892,8 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_virtio_blk_domain() ||
-        !run_ap_domain() || !run_cross_cpu_ipc()) {
+        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_classify_domain() ||
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
