@@ -18,6 +18,8 @@ namespace {
 
 constexpr core::Budget kBudget{1'000'000, 0, 0};
 constexpr std::uint64_t kObjects = 4;
+/// Step ids for model activations, far from goal and intent ids.
+constexpr std::uint64_t kActivationSteps = std::uint64_t{1} << 40;
 constexpr core::ObjectId kMemorySpace{1000};  ///< The user's Memory space: where typed intents go.
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -127,6 +129,9 @@ Shell::Shell() {
             caps_.add(*cap);
         }
     }
+    if (auto cap = table_.mint_root(kUser, kModelsObject, core::Rights::Read | core::Rights::Write)) {
+        caps_.add(*cap);
+    }
     (void)memory_.open_space(kMemorySpace, kUser);
     if (auto cap = table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create)) {
         caps_.add(*cap);
@@ -176,6 +181,17 @@ std::string Shell::handle(std::string_view line) {
         const std::string_view prefix = at < line.size() ? line.substr(at + 1) : std::string_view{};
         return prefix.empty() ? "usage: complete <prefix>\n" : complete(prefix);
     }
+    if (cmd == "models") {
+        return w.size() == 1 ? list_models() : "usage: models (no arguments)\n";
+    }
+    if (cmd == "model") {
+        std::uint32_t version = 0;
+        if (w.size() != 4 || w[1] != "use" ||
+            std::from_chars(w[3].data(), w[3].data() + w[3].size(), version).ptr != w[3].data() + w[3].size()) {
+            return "usage: model use <name> <version>\n";
+        }
+        return use_model(w[2], version);
+    }
     if (cmd == "yes" || cmd == "no") {
         return w.size() == 1 ? answer(cmd == "yes") : "usage: " + std::string(cmd) + " (no arguments)\n";
     }
@@ -210,6 +226,8 @@ std::string Shell::help() {
            "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
            "  say <request>          ask in your own words; I confirm my reading first\n"
            "  complete <prefix>      suggest the rest of a command (shown, never run)\n"
+           "  models                 list the shell's models and their versions\n"
+           "  model use <name> <v>   make version v of a model active (an audited step)\n"
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
@@ -228,8 +246,8 @@ std::string Shell::complete(std::string_view prefix) const {
     typed.owner = kUser;
     typed.status = core::EpistemicStatus::UserAsserted;
     const core::ContextView view({typed}, nn::CommandCompleter::kCost);
-    const auto proposed = models_.judge("completer", view, nn::CommandCompleter::kCost);
-    const auto model = models_.active("completer");
+    const auto proposed = models_.registry().judge("completer", view, nn::CommandCompleter::kCost);
+    const auto model = models_.registry().active("completer");
     if (!proposed || !model) {
         return "no suggestion for that prefix\n";
     }
@@ -240,7 +258,58 @@ std::string Shell::complete(std::string_view prefix) const {
 
 std::expected<core::JudgeId, nn::ModelFileRegistration> Shell::add_completer_file(std::uint32_t version,
                                                                                   std::span<const std::uint8_t> file) {
-    return nn::register_completer_file(models_, "completer", version, file);
+    auto loaded = nn::load_completer_file(file);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    if (auto added = models_.add("completer", version, loaded->id, std::move(loaded->judge)); !added) {
+        return std::unexpected(added.error() == nn::RegistryError::DuplicateId
+                                   ? nn::ModelFileRegistration::DuplicateId
+                                   : nn::ModelFileRegistration::DuplicateVersion);
+    }
+    return loaded->id;
+}
+
+std::string Shell::list_models() const {
+    std::string out;
+    for (const nn::ModelInfo& m : models_.registry().list()) {
+        const auto active = models_.registry().active(m.name);
+        out += std::format("  {} v{} {:016x}{}\n", m.name, m.version, m.id.v,
+                           active && active->id == m.id ? " (active)" : "");
+    }
+    for (const core::Claim& c : models_.history()) {
+        const auto name = std::string_view(c.predicate).substr(std::string_view("model.active:").size());
+        const auto space = c.object.find(' ');
+        out += std::format("  {} v{} activated by step {}\n", name, c.object.substr(0, space), c.provenance.step.v);
+    }
+    return out;
+}
+
+std::string Shell::use_model(std::string_view name, std::uint32_t version) {
+    const core::StepId step{kActivationSteps + ++next_activation_};
+    auto proposal = models_.propose_activate(name, version, step, core::JudgeId{}, core::Budget{1, 0, 0});
+    if (!proposal) {
+        return std::format("no version {} of {}\n", version, name);
+    }
+    // Typed by the user at this console: the user's own approval, for this Step only. The Governor
+    // still checks the capability and audits its decision.
+    auto auth = governor_.authorize(*proposal, caps_, kBudget, core::UserApproval{step, kUser});
+    if (!auth) {
+        return std::format("the governor refused to activate {} v{}\n", name, version);
+    }
+    const nn::ChangeMeta meta{.id = core::ClaimId{step.v},
+                              .subject = kModelsObject,
+                              .step = step,
+                              .owner = kUser,
+                              .at = ++now_,
+                              .status = core::EpistemicStatus::UserAsserted,
+                              .confidence = std::nullopt,
+                              .label = core::kTrusted};
+    if (auto claim = models_.commit(governor_, *auth, meta); !claim) {
+        return std::format("could not activate {} v{}\n", name, version);
+    }
+    const auto active = models_.registry().active(name);
+    return std::format("{} v{} is active (model {:016x}), step {}\n", name, version, active ? active->id.v : 0, step.v);
 }
 
 std::string Shell::list() const {

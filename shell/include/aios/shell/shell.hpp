@@ -17,6 +17,7 @@
 #include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/governed_registry.hpp"
 #include "aios/nn/model_registry.hpp"
 #include "aios/planning/ask_user.hpp"
 #include "aios/planning/intent_resolver.hpp"
@@ -41,6 +42,8 @@ namespace aios::shell {
 class Shell {
 public:
     static constexpr core::PrincipalId kUser{1};
+    /// The object that names the shell's model registry; model.activate Steps write to it.
+    static constexpr core::ObjectId kModelsObject{1000};
 
     Shell();
     Shell(const Shell&) = delete;
@@ -55,11 +58,11 @@ public:
     [[nodiscard]] bool done() const noexcept { return done_; }
 
     /// The shell's judges by name and version (M5.41a). "completer" v1 is the built-in CommandCompleter.
-    [[nodiscard]] const nn::ModelRegistry<std::string>& models() const noexcept { return models_; }
+    [[nodiscard]] const nn::ModelRegistry<std::string>& models() const noexcept { return models_.registry(); }
 
     /// Registers a native completer model file as `version` of "completer". It is only a candidate:
-    /// the active version does not change. TODO(roadmap M5.41b): `model use completer <version>`
-    /// activates one through GovernedModelRegistry (a Governor-authorised, audited Step).
+    /// the active version changes only by `model use completer <version>`, a Governor-authorised,
+    /// audited model.activate Step (M5.41b).
     std::expected<core::JudgeId, nn::ModelFileRegistration> add_completer_file(std::uint32_t version,
                                                                                std::span<const std::uint8_t> file);
 
@@ -72,6 +75,9 @@ private:
     std::string run_recorded(core::ClaimId recorded);
     std::string say(std::string_view request);
     std::string complete(std::string_view prefix) const;
+    std::string list_models() const;
+    /// `model use <name> <version>`: the user's typed command, proposed as a model.activate Step.
+    std::string use_model(std::string_view name, std::uint32_t version);
     std::string answer(bool yes);
     /// Objects whose content is `name` or ends with " name" (any case), or "object#N" / "N" if it exists.
     std::vector<core::ObjectId> lookup(std::string_view name) const;
@@ -105,7 +111,9 @@ private:
     sim::Executor executor_{store_, outbox_, governor_};
     core::CapSet caps_;
     planning::RuleTable rules_;
-    nn::ModelRegistry<std::string> models_;
+    /// The shell's judges (M5.41). Active versions change only through the Governor.
+    nn::GovernedModelRegistry<std::string> models_{kModelsObject, store_.content()};
+    std::uint64_t next_activation_{0};
     std::optional<Pending> pending_;
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;

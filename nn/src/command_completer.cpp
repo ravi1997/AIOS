@@ -146,9 +146,7 @@ std::expected<core::Proposal<std::string>, core::JudgeError> CommandCompleter::j
         core::JudgeError{.code = core::JudgeErrorCode::NoAnswer, .detail = "no command prefix claim"});
 }
 
-std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(ModelRegistry<std::string>& registry,
-                                                                            std::string name, std::uint32_t version,
-                                                                            std::span<const std::uint8_t> file) {
+std::expected<CompleterFile, ModelFileRegistration> load_completer_file(std::span<const std::uint8_t> file) {
     auto model = load_model(file);
     if (!model) {
         return std::unexpected(ModelFileRegistration::Malformed);
@@ -159,15 +157,25 @@ std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(Mode
     }
     // std::function needs a copyable callable; the completer is shared, never copied per call.
     auto completer = std::make_shared<const CommandCompleter>(std::move(*model));
-    const core::JudgeId id{model_file_hash(file)};
-    auto added = registry.add(
-        std::move(name), version, id,
-        [completer](const core::ContextView& view, core::Budget budget) { return completer->judge(view, budget); });
+    return CompleterFile{.id = core::JudgeId{model_file_hash(file)},
+                         .judge = [completer](const core::ContextView& view, core::Budget budget) {
+                             return completer->judge(view, budget);
+                         }};
+}
+
+std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(ModelRegistry<std::string>& registry,
+                                                                            std::string name, std::uint32_t version,
+                                                                            std::span<const std::uint8_t> file) {
+    auto loaded = load_completer_file(file);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    auto added = registry.add(std::move(name), version, loaded->id, std::move(loaded->judge));
     if (!added) {
         return std::unexpected(added.error() == RegistryError::DuplicateId ? ModelFileRegistration::DuplicateId
                                                                            : ModelFileRegistration::DuplicateVersion);
     }
-    return id;
+    return loaded->id;
 }
 
 }  // namespace aios::nn
