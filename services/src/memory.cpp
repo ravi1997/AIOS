@@ -1,7 +1,9 @@
 #include "aios/services/memory.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -534,6 +536,38 @@ std::optional<Instant> MemoryService::next_expiry() const {
         }
     }
     return earliest;
+}
+
+std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::CapSet& caps, ObjectId space,
+                                                                  const Pattern& pattern, Instant now,
+                                                                  std::size_t limit,
+                                                                  std::optional<RecallCursor> after) const {
+    auto all = recall(caps, space, pattern, now);
+    if (!all) {
+        return std::unexpected(all.error());
+    }
+    // recall already orders by (record time, id), so a page is a contiguous run.
+    auto first = all->begin();
+    if (after) {
+        first = std::ranges::find_if(*all, [&](const Claim& c) {
+            return std::pair{c.recorded_at, c.id} > std::pair{after->recorded_at, after->id};
+        });
+    }
+    RecallPage page;
+    const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
+    const std::size_t take = std::min(limit, remaining);
+    page.claims.assign(std::make_move_iterator(first),
+                       std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
+    if (take < remaining) {
+        if (take > 0) {
+            page.next = RecallCursor{page.claims.back().recorded_at, page.claims.back().id};
+        } else if (after) {
+            page.next = after;
+        } else {
+            page.next = RecallCursor{0, ClaimId{0}};  // before every record
+        }
+    }
+    return page;
 }
 
 std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const core::CapSet& caps,

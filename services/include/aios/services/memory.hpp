@@ -61,6 +61,20 @@ struct SpaceUsage {
     std::size_t records{0};
 };
 
+/// Where a page of `MemoryService::recall_page` ended: the last record's time and id.
+struct RecallCursor {
+    Instant recorded_at{0};
+    ClaimId id;
+
+    constexpr bool operator==(const RecallCursor&) const = default;
+};
+
+/// One page of recall (M2.44); `next` is nullopt on the last page.
+struct RecallPage {
+    std::vector<Claim> claims;
+    std::optional<RecallCursor> next;
+};
+
 /// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, and
 /// when retention would erase it.
 struct ExportedRecord {
@@ -157,6 +171,14 @@ public:
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now,
                                                                         std::span<const ClaimId> only = {}) const;
+
+    /// memory.recall in pages (M2.44): the same records as `recall`, in (record time, id) order,
+    /// at most `limit` of them, starting after `after`. The cursor names a position, not a record,
+    /// so it stays valid when records are forgotten or added.
+    [[nodiscard]] std::expected<RecallPage, MemoryError> recall_page(const core::CapSet& caps, ObjectId space,
+                                                                     const Pattern& pattern, Instant now,
+                                                                     std::size_t limit,
+                                                                     std::optional<RecallCursor> after) const;
 
     /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
     /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
