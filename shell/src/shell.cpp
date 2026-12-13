@@ -305,6 +305,11 @@ std::string Shell::say(std::string_view request) {
                                 .suggested_by = core::JudgeId{p.model_hash()},
                                 .destination = parsed.slots.destination,
                                 .goal = parsed.slots.goal};
+    if (!parsed.slots.destination.empty() && parsed.kind != nn::IntentKind::Cancel) {
+        // No shell rule acts on a destination yet (roadmap M5.36): never offer a reading whose
+        // destination would be confirmed but then ignored by the plan.
+        return "I can't put one object into another yet; say what to do with '" + parsed.slots.object + "' alone\n";
+    }
     switch (parsed.kind) {
         case nn::IntentKind::Find: draft.verb = "read"; break;
         case nn::IntentKind::Organize: draft.verb = "archive"; break;

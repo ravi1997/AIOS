@@ -50,6 +50,14 @@ TEST_CASE("yes answers only the question just asked") {
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
 }
 
+TEST_CASE("a request with a destination is not offered until a rule can use it") {
+    Shell sh;
+    const auto out = sh.handle("say move the receipts into the finance folder");
+    CHECK(has(out, "can't put one object into another"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK(has(sh.handle("history"), "no intents yet"));
+}
+
 TEST_CASE("an unknown object becomes a question, never a guess") {
     Shell sh;
     const auto out = sh.handle("say find object#9");
