@@ -208,6 +208,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.30b GGUF Q4_0: read Q4_0 tensors, `save_gguf(model, GgufWeights::Q4_0)`, and a Q4 transformer (or a weight-type parameter on Q8Transformer)
   - [x] M5.30c AVX2 `q4_matmul` bit-identical to the reference, in the benchmark
 - [ ] M5.31 Intent slots: extract the object of an intent (file, folder, goal id) alongside its kind, so the L0 planner gets arguments, not only a template
+  - [x] M5.31a `SlotTagger`: native token tagger for object, destination and goal id slots (`IntentSlots`)
+  - [ ] M5.31b the intent judge proposes kind plus slots, and the L0 planner fills step arguments from them (message the core thread first)
 
 ## M6. Deterministic microkernel and HAL
 
