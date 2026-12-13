@@ -18,7 +18,7 @@ add_library(aios_nn
   src/model_file.cpp
   src/gguf.cpp
   src/gguf_transformer.cpp
-  src/q8.cpp
+  src/q8.cpp src/q4.cpp
   src/q8_transformer.cpp)
 add_library(aios::nn ALIAS aios_nn)
 target_include_directories(aios_nn PUBLIC
