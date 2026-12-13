@@ -1,11 +1,14 @@
 // Links the freestanding NN inference with -nostdlib -static and no C or C++ runtime (roadmap M5.24a/b):
 // any hosted dependency (malloc, memset, libstdc++, unwinder) fails the build. When run on x86-64
 // Linux it exits with 10 + the small MLP's class (10 here), or 20 + the intent kind when the baked
-// intent classifier does not say Cancel (4) for a Cancel sentence; the test checks for 10.
+// intent classifier does not say Cancel (4) for a Cancel sentence, or 30 when the slot tagger misses
+// goal 42 in "cancel goal 42"; the test checks for 10.
 #include <cstddef>
+#include <cstdint>
 
 #include "aios/nn/freestanding/intent.hpp"
 #include "aios/nn/freestanding/mlp.hpp"
+#include "aios/nn/freestanding/slots.hpp"
 
 // Plain arrays on purpose: no <array> or other library code in a no-runtime image.
 // NOLINTBEGIN(cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
@@ -19,6 +22,7 @@ constexpr float kW1[3 * 2] = {-1.0F, 1.0F, 0.5F, 0.5F, -0.25F, 0.75F};
 constexpr float kB1[2] = {0.0F, 0.0F};
 constexpr float kX[4] = {1.0F, 2.0F, -1.0F, 0.5F};
 constexpr char kCancel[] = "cancel the running job";
+constexpr char kGoal[] = "cancel goal 42";
 
 }  // namespace
 
@@ -36,6 +40,13 @@ _start() {  // NOLINT(bugprone-reserved-identifier,readability-identifier-naming
     const std::size_t intent = aios::nn::fs::classify_intent(kCancel, sizeof kCancel - 1);
     if (intent != 4) {
         code = 20 + static_cast<long>(intent);
+    }
+    aios::nn::fs::TextSpan tokens[8];
+    std::uint8_t tags[8];
+    aios::nn::fs::SlotSpans slots;
+    if (!aios::nn::fs::extract_slots(kGoal, sizeof kGoal - 1, tokens, tags, 8, slots) || !slots.has_goal ||
+        slots.goal != 42) {
+        code = 30;
     }
     asm volatile("syscall" : : "a"(60L), "D"(code) : "rcx", "r11", "memory");  // exit(code)
     __builtin_unreachable();
