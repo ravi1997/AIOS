@@ -63,6 +63,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
       - [x] M1.5c2b1 `ContentRef` and a content-addressed, deduplicated `ContentStore` (core)
       - [x] M1.5c2b2 `Effect::payload` becomes a `ContentRef`; the executor and object store fetch content from the `ContentStore` and refuse a missing reference; audit `args` is the reference's digest (same value as today)
       - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
+        - [x] M1.5c2b3a `ContentStore` reference counts: every `put` is a hold, `release` drops (zeroes and frees) the bytes with the last hold, `bytes()` in use
+        - [ ] M1.5c2b3b Services and the shell put the payloads they propose into the `ContentStore` and release them when the effect is applied, refused or forgotten (Memory forget drops content)
+        - [ ] M1.5c2b3c Per-principal content quotas: a put over the principal's byte quota is refused before anything is proposed
     - [ ] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
 - [x] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
@@ -116,7 +119,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.37 Memory quotas: `open_space` takes a byte quota; `memory.record` refuses with `QuotaExceeded` past it; `memory.list` shows each record's bytes and `usage` the total
 - [x] M2.38 Time-limited sharing: `memory.share` takes an optional end time (part of the authorised payload); the shared record stops being visible then, `memory.list` shows each grant's end, and retention sweeps (`expire`, `next_expiry`) drop the grant
 - [x] M2.39 Context top-k by meaning: a ContextQuery can cap each Memory space to its `k` records most similar to `semantic_text` (M2.29) before ranking (`memory_top_k`; without text, the k newest)
-- [ ] M2.40 Closing a Knowledge scope: `knowledge.close_scope` retracts every Claim in it (each audited) and revokes the scope's root, refused while Claims elsewhere cite its Claims
+- [x] M2.40 Closing a Knowledge scope: `knowledge.close_scope` retracts every Claim in it (each audited) and revokes the scope's root, refused while Claims elsewhere cite its Claims (`knowledge.close_scope`: the Step carries one knowledge.retract effect per believed Claim; Irreversible, so the user approves)
+- [ ] M2.41 Closing a Memory space: `memory.close_space` forgets every record of the space (each tombstoned), revokes nothing it did not mint, and refuses new records; Irreversible, user-approved
+- [ ] M2.42 View digests: `assemble` records a digest of the chosen Claim ids, versions and costs in the audit, so a replay can check it rebuilt the same view
+- [ ] M2.43 Knowledge scope quotas: `create_scope` takes an optional Claim limit; assert and promote refuse with `QuotaExceeded` past it; `list_scopes` shows the count
+- [ ] M2.44 Paged recall: `memory.recall` takes a limit and a cursor (recorded time, id) so large spaces are read in deterministic pages
+- [ ] M2.45 `knowledge.export_scope` / `knowledge.import_scope`: a scope's believed Claims with provenance as one audited read, and re-asserted elsewhere with citations checked (as M2.33/M2.35 do for Memory)
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -181,9 +189,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.24a Header-only freestanding MLP inference (caller-owned buffers, canonical reductions, bit-identical to `Mlp::forward`) and a link check with no C or C++ runtime
   - [ ] M5.24b Freestanding intent features (no heap) and the trained classifier's weights as a generated constant blob, checked against `model_hash()`
   - [ ] M5.24c `aios-user-classify`: a user program in the boot image that classifies a fixed utterance and prints the intent over serial (needs SSE state in user domains, kernel track)
-- [ ] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
+- [x] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
   - [x] M5.25a Q8Transformer KV-cached decode (make_cache, step, generate_cached) sharing one step template with TinyTransformer
-  - [ ] M5.25b AVX2 `q8_matmul` bit-identical to the reference
+  - [x] M5.25b AVX2 `q8_matmul` bit-identical to the reference
 
 ## M6. Deterministic microkernel and HAL
 

@@ -186,5 +186,19 @@ void exp(const float* x, float* out, std::size_t n) noexcept {
     }
 }
 
+void dequantize_q8(const std::int8_t* q, const float* scales, std::size_t blocks, float* out) noexcept {
+    for (std::size_t b = 0; b < blocks; ++b) {
+        const __m256 d = _mm256_set1_ps(scales[b]);
+        for (std::size_t j = 0; j < 32; j += 8) {
+            const std::size_t at = (b * 32) + j;
+            // Eight int8 -> int32 -> float (exact), then one multiply: the scalar d * float(q).
+            const __m128i bytes = _mm_loadl_epi64(
+                reinterpret_cast<const __m128i*>(q + at));  // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast)
+            const __m256 v = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(bytes));
+            _mm256_storeu_ps(out + at, _mm256_mul_ps(d, v));
+        }
+    }
+}
+
 }  // namespace aios::nn::avx2::kernels
 // NOLINTEND(portability-simd-intrinsics,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
