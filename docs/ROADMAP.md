@@ -113,7 +113,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (`ContextService::end_goal`; `sim::run_goal_in_context` and `sim::release_if_ended`)
 - [ ] M2.35 `memory.import`: an owner records an exported bundle (M2.33) into their space, each record re-checked (citations, labels) and authorised like memory.record
 - [x] M2.36 `knowledge.why`: the evidence chain of a Claim back to its sources (promotions, citations), each link read under the caller's capabilities
-- [ ] M2.37 Memory quotas: `open_space` takes a byte quota; `memory.record` refuses with `QuotaExceeded` past it, and `memory.list` reports usage
+- [x] M2.37 Memory quotas: `open_space` takes a byte quota; `memory.record` refuses with `QuotaExceeded` past it; `memory.list` shows each record's bytes and `usage` the total
 - [x] M2.38 Time-limited sharing: `memory.share` takes an optional end time (part of the authorised payload); the shared record stops being visible then, `memory.list` shows each grant's end, and retention sweeps (`expire`, `next_expiry`) drop the grant
 - [ ] M2.39 Context top-k by meaning: a ContextQuery can cap each Memory space to its `k` records most similar to `semantic_text` (M2.29) before ranking
 - [ ] M2.40 Closing a Knowledge scope: `knowledge.close_scope` retracts every Claim in it (each audited) and revokes the scope's root, refused while Claims elsewhere cite its Claims

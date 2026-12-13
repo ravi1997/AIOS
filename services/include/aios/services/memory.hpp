@@ -36,6 +36,7 @@ struct MemoryError {
         UncitedInference,  ///< A model inference must cite the episodes it was drawn from.
         UnknownEvidence,   ///< A cited record is not a live record of this space's own owner.
         AlreadyApplied,    ///< This effect of this authorisation was already applied (M2.21).
+        QuotaExceeded,     ///< Recording it would take the space past its byte quota (M2.37).
     };
     Code code{Code::NotAuthorized};
 };
@@ -47,8 +48,16 @@ struct RecordEntry {
     Instant recorded_at{0};
     std::optional<Instant> expires_at;     ///< When retention erases it; nullopt if kept.
     std::vector<PrincipalId> shared_with;  ///< Ascending.
+    std::uint64_t bytes{0};                ///< What it counts against the space's quota.
     /// When each grant in `shared_with` ends (same order); nullopt if it lasts until unshare.
     std::vector<std::optional<Instant>> shared_until;
+};
+
+/// What a memory space holds against its quota (`MemoryService::usage`).
+struct SpaceUsage {
+    std::uint64_t bytes{0};
+    std::optional<std::uint64_t> quota;  ///< nullopt: unbounded.
+    std::size_t records{0};
 };
 
 /// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, and
@@ -121,7 +130,15 @@ public:
 
     /// Creates the memory space `space` owned by `owner`. False if either already has one.
     /// TODO(roadmap M1.6): spaces are created at principal creation, under the boot root.
-    bool open_space(ObjectId space, PrincipalId owner);
+    /// With `quota_bytes`, memory.record refuses (QuotaExceeded) a record that would take the
+    /// space's total `record_bytes` past it (M2.37).
+    bool open_space(ObjectId space, PrincipalId owner, std::optional<std::uint64_t> quota_bytes = std::nullopt);
+
+    /// What one record counts against a quota: a fixed 64 bytes plus its predicate, object and kind.
+    [[nodiscard]] static std::uint64_t record_bytes(const Claim& claim, std::string_view kind);
+
+    /// Bytes and records the space's owner holds in it, and its quota. Needs Read on the space.
+    [[nodiscard]] std::expected<SpaceUsage, MemoryError> usage(const core::CapSet& caps, ObjectId space) const;
 
     /// Records of a kind are erased `ttl` after they were recorded. Kinds without one are kept.
     void set_retention(std::string kind, Instant ttl);
@@ -224,6 +241,8 @@ private:
     core::Digest secret_;
     std::uint64_t salts_issued_{0};
     std::map<ObjectId, PrincipalId> owner_of_space_;
+    std::map<ObjectId, std::uint64_t> quota_;  ///< Spaces opened with a quota.
+    std::map<ObjectId, std::uint64_t> used_;   ///< record_bytes held per space.
     std::map<ClaimId, Record> records_;
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
