@@ -125,7 +125,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.43 Knowledge scope quotas: `create_scope` takes an optional Claim limit; assert and promote refuse with `QuotaExceeded` past it; `list_scopes` shows the count
 - [x] M2.44 Paged recall: `memory.recall` takes a limit and a cursor (recorded time, id) so large spaces are read in deterministic pages
 - [x] M2.45 `knowledge.export_scope` / `knowledge.import_scope`: a scope's believed Claims with provenance as one audited read, and re-asserted elsewhere with citations checked (as M2.33/M2.35 do for Memory)
-- [ ] M2.46 Replay check for views: `ContextService::verify(view_record, query)` re-assembles a query and reports whether its digest matches the audited one (M2.42), without making a view
+- [x] M2.46 Replay check for views: `ContextService::verify(view_record, query)` re-assembles a query and reports whether its digest matches the audited one (M2.42), without making a view
 - [ ] M2.47 Promoted-from index: `knowledge.promoted_from(memory_id)` lists the Knowledge Claims promoted from a Memory record, readable under the caller's capabilities
 - [ ] M2.48 Forgetting reaches Knowledge: when a Memory record is forgotten, a sim sweep proposes retracting the Claims promoted from it (M2.47); the user approves each retraction
 - [ ] M2.49 Re-parenting a scope: `knowledge.move_scope` moves a scope under another parent, needing Delegate on the scope and Create on the new parent; list_scopes shows the new parent
@@ -200,6 +200,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.26 Elementwise NaN policy: add, mul and scale return the canonical NaN like the reductions (closes the M5.10 TODO)
 - [x] M5.27 Measure IntentClassifier and CommandCompleter judgment cost with the bench harness and tighten their `kCost` (closes the M5.6 and M5.22 TODOs)
 - [ ] M5.28 ModelRegistry loads native/GGUF model files keyed by file hash, and records each swap as an audited Claim through the Governor (closes the M5.8 and M5.18 TODOs)
+  - [x] M5.28a `register_completer_file`: native model files load as CommandCompleter judges registered by file hash
+  - [ ] M5.28b `ModelRegistry` swaps as Governor-authorised Steps (builtin contract "model.activate", agreed with the core thread), each recorded as a Claim naming the file hash
 - [x] M5.29 Graph liveness planning: intermediate buffers reused from one arena, bit-identical results (closes the M5.13 TODO)
 - [x] M5.30 GGUF Q4_0 weights: load, dequantise and an AVX2 q4 matmul bit-identical to the reference
   - [x] M5.30a `Q4Matrix`: ggml's reference Q4_0 quantiser, dequantise, and `q4_matmul` bit-identical to dequantise-then-matmul
