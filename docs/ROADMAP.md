@@ -74,7 +74,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
   - [x] M1.7a In-house SHA-512 (FIPS 180-4 vectors), the hash Ed25519 needs
-  - [ ] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
+  - [x] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
   - [ ] M1.7c `UserApproval` carries an Ed25519 signature over the Step (or Plan) digest by a registered user principal key; the Governor denies and audits an approval with a bad or unknown signature
   - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
@@ -259,8 +259,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.42 Freestanding command completer (`fs::complete`): the TinyTransformer forward pass without std or heap, weights baked by `aios-nn-export-intent completer`, bit-identical to CommandCompleter, in the no-runtime link check
   - [x] M5.42a `freestanding/transformer.hpp`: `fs::step` (one TinyTransformer decoding step into a caller-owned KV cache) and `fs::complete` (greedy completion with confidence), bit-identical to TinyTransformer::step and CommandCompleter::complete; correctly rounded sqrt via sqrtss, no libm
   - [x] M5.42b `aios-nn-export-intent completer` bakes the default completer's weights into `freestanding/completer_model.hpp` (ctest checks it is current); the no-runtime link check completes a fixed prefix
-- [ ] M5.43 `aios-user-complete` kernel user program (domain 17+): completes a fixed prefix on the serial console; ask the kernel thread first if the image needs more than 16 pages
+- [x] M5.43 `aios-user-complete` kernel user program (domain 17): completes "hist" to "history" on the serial console and exits 1703; 10-page image; `fs::with_context` shortens the window to 9 positions so the KV cache fits the one-page user stack
 - [ ] M5.44 Shadow evaluation in the shell: when a candidate model file is registered, `say` also runs it in shadow mode and `audit` lists disagreements, never acting on the candidate
+- [ ] M5.45 `aios-user-complete` reads its prefix from an IPC message instead of a fixed string and replies with the completion (needs a client domain; the full 24-position window once user stacks grow past one page)
+- [ ] M5.46 Q8_0 freestanding transformer: `fs::step` over Q8_0 blocks, bit-identical to the hosted Q8 path, so baked completer weights shrink about 4x
+- [ ] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
+- [ ] M5.48 Freestanding param hash for the transformer (`fs::model_file_hash` over the same bytes as `save_model`), checked by `aios-user-complete` before it answers
 
 ## M6. Deterministic microkernel and HAL
 
