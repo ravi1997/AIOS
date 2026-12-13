@@ -130,6 +130,23 @@ public:
         return r;
     }
 
+    /// Runs `version` of `name`, active or not, its Proposal stamped with that version's registered id.
+    /// Read-only, like shadow(): used to score a candidate before anyone proposes activating it.
+    [[nodiscard]] Result judge_version(std::string_view name, std::uint32_t version, const core::ContextView& view,
+                                       core::Budget budget) const {
+        for (const Entry& e : entries_) {
+            if (e.info.name == name && e.info.version == version) {
+                Result r = e.judge(view, budget);
+                if (r) {
+                    r->judge = e.info.id;
+                }
+                return r;
+            }
+        }
+        return std::unexpected(
+            core::JudgeError{.code = core::JudgeErrorCode::NoAnswer, .detail = "no such version of that model"});
+    }
+
     /// One inactive version's answer, run beside the active one (M5.44 shadow evaluation).
     struct Shadow {
         ModelInfo model;
