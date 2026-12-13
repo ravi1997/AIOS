@@ -10,6 +10,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
+#include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/smp/cpu_plan.hpp"
@@ -38,6 +39,7 @@ bool g_index_ready = false;
 std::atomic<bool> g_lock_go{false};
 std::atomic<std::uint32_t> g_lock_finished{0};
 std::atomic<bool> g_identity_ok{true};
+std::atomic<void (*)() noexcept> g_scheduler_hook{nullptr};
 sync::TicketLock g_lock;
 thread_local std::uint32_t t_cpu_tag = 0;  // each CPU writes its own; a shared TLS block would mix them
 std::uint64_t g_lock_counter = 0;          // plain on purpose: only g_lock keeps it exact
@@ -85,6 +87,7 @@ ControlState read_control() noexcept {
     load_gdt(cpu);
     reload_idt();
     install_cpu_block(cpu);
+    init_usermode_on_this_cpu();  // SYSCALL MSRs, SMEP and SMAP are per processor
     rt::init_cpu(cpu);
     const std::uint32_t mxcsr = 0x1F80;  // as on the boot CPU: exceptions masked, round to nearest
     asm volatile("fninit; ldmxcsr %0" : : "m"(mxcsr));
@@ -104,7 +107,10 @@ ControlState read_control() noexcept {
     if (!lapic::start_timer_on_this_cpu()) {
         halt_forever();
     }
-    for (;;) {  // nothing to run yet (M6.16d): sleep between timer interrupts
+    for (;;) {  // run what the scheduler has for this CPU, then sleep until the next interrupt
+        if (auto* hook = g_scheduler_hook.load(std::memory_order_acquire); hook != nullptr) {
+            hook();
+        }
         asm volatile("sti; hlt; cli" ::: "memory");
     }
 }
@@ -167,6 +173,10 @@ std::uint32_t current_cpu() noexcept {
     std::uint32_t edx = 0;
     asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
     return g_index_ready ? g_index_by_apic[ebx >> 24] : aios::kernel::smp::kNotStarted;
+}
+
+void set_scheduler_hook(void (*hook)() noexcept) noexcept {
+    g_scheduler_hook.store(hook, std::memory_order_release);
 }
 
 bool on_boot_cpu() noexcept {

@@ -38,6 +38,15 @@ jobs:
           sudo apt-get install -y ninja-build g++-14 clang-19 clang-tidy-19 doctest-dev
       - name: Configure, build, test
         run: cmake --workflow --preset ${{ matrix.preset }}
+      - name: NN benchmark (tokens per second, reference vs AVX2)
+        if: matrix.preset == 'ci-gcc'
+        run: build/ci-gcc/nn/aios-nn-bench | tee nn-bench.json
+      - name: Upload NN benchmark
+        if: matrix.preset == 'ci-gcc'
+        uses: actions/upload-artifact@v4
+        with:
+          name: nn-bench
+          path: nn-bench.json
       - name: clang-tidy
         if: matrix.preset == 'ci-clang'
         run: run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet '^(?!.*/(_deps|build)/).*/(src|app)/[^/]+\.cpp$'

@@ -49,7 +49,8 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
   "AIOS user: virtio-blk sector 0: AIOS disk: sector 0 read by an unprivileged driver" \
-  "AIOS kernel: domain 10 exited with code 0" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
+  "AIOS kernel: domain 10 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
+  "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \

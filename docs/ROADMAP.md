@@ -111,17 +111,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.32 Retraction reaches inferences in Knowledge: a promoted inference keeps its source's evidence, `knowledge.dependents` lists believed Claims citing a Claim, and retract refuses (`DependentsLive`) until they are retracted, each its own audited effect, so nothing derived outlives its evidence
 - [x] M2.33 `memory.export`: the owner reads every live record of their space with provenance, as one audited read, for portability
 - [x] M2.34 Views end with their Goal: when a Goal completes, fails or is cancelled, every context view it assembled is released (`ContextService::end_goal`; `sim::run_goal_in_context` and `sim::release_if_ended`)
-- [ ] M2.35 `memory.import`: an owner records an exported bundle (M2.33) into their space, each record re-checked (citations, labels) and authorised like memory.record
+- [x] M2.35 `memory.import`: an owner records an exported bundle (M2.33) into their space, each record re-checked (citations, labels) and authorised like memory.record
 - [x] M2.36 `knowledge.why`: the evidence chain of a Claim back to its sources (promotions, citations), each link read under the caller's capabilities
 - [x] M2.37 Memory quotas: `open_space` takes a byte quota; `memory.record` refuses with `QuotaExceeded` past it; `memory.list` shows each record's bytes and `usage` the total
 - [x] M2.38 Time-limited sharing: `memory.share` takes an optional end time (part of the authorised payload); the shared record stops being visible then, `memory.list` shows each grant's end, and retention sweeps (`expire`, `next_expiry`) drop the grant
-- [ ] M2.39 Context top-k by meaning: a ContextQuery can cap each Memory space to its `k` records most similar to `semantic_text` (M2.29) before ranking
-- [x] M2.40 Closing a Knowledge scope: `knowledge.close_scope` retracts every Claim in it (each audited) and revokes the scope's root, refused while Claims elsewhere cite its Claims (`knowledge.close_scope`: the Step carries one knowledge.retract effect per believed Claim; Irreversible, so the user approves)
-- [ ] M2.41 Closing a Memory space: `memory.close_space` forgets every record of the space (each tombstoned), revokes nothing it did not mint, and refuses new records; Irreversible, user-approved
-- [ ] M2.42 View digests: `assemble` records a digest of the chosen Claim ids, versions and costs in the audit, so a replay can check it rebuilt the same view
-- [ ] M2.43 Knowledge scope quotas: `create_scope` takes an optional Claim limit; assert and promote refuse with `QuotaExceeded` past it; `list_scopes` shows the count
-- [ ] M2.44 Paged recall: `memory.recall` takes a limit and a cursor (recorded time, id) so large spaces are read in deterministic pages
-- [ ] M2.45 `knowledge.export_scope` / `knowledge.import_scope`: a scope's believed Claims with provenance as one audited read, and re-asserted elsewhere with citations checked (as M2.33/M2.35 do for Memory)
+- [x] M2.39 Context top-k by meaning: a ContextQuery can cap each Memory space to its `k` records most similar to `semantic_text` (M2.29) before ranking (`memory_top_k`; without text, the k newest)
+- [ ] M2.40 Closing a Knowledge scope: `knowledge.close_scope` retracts every Claim in it (each audited) and revokes the scope's root, refused while Claims elsewhere cite its Claims
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -177,12 +172,13 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.20b Full TinyTransformer backward (embeddings, heads, residuals, cross-entropy on next tokens), gradient-checked end to end
   - [x] M5.20c Deterministic training loop (SGD or Adam from a seed) that learns a small in-repo corpus; the trained file's hash is pinned
 - [x] M5.21 A small trained transformer judge (next-intent or command completion) behind the `Judge` concept, registered by model hash
-- [ ] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
+- [x] M5.22 AVX2 kernels for attention and RMSNorm that match the reference bit for bit; a benchmark harness that records tokens per second
   - [x] M5.22a AVX2 RMSNorm and causal attention (score dots, prefix-weighted sum of v) bit-identical to the reference
-  - [ ] M5.22b 8-wide `math::exp` matching the scalar one bit for bit, used by an AVX2 softmax; TinyTransformer picks the AVX2 path when available
-  - [ ] M5.22c Benchmark harness: tokens per second for forward, cached decode and Q8, reference vs AVX2, written as a CI artifact
+  - [x] M5.22b 8-wide `math::exp` matching the scalar one bit for bit, used by an AVX2 softmax; TinyTransformer picks the AVX2 path when available
+  - [x] M5.22c Benchmark harness: tokens per second for forward, cached decode and Q8, reference vs AVX2, written as a CI artifact
 - [x] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
 - [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
+- [ ] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
 
 ## M6. Deterministic microkernel and HAL
 
@@ -219,7 +215,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M6.16e Per-CPU kernel state: each CPU keeps its own current thread, scheduler context and preemption flag; the kernel schedules through the per-CPU run queues (all domains still on the boot CPU)
   - [x] M6.16f Per-CPU block behind GS (SWAPGS on every ring 3 entry and exit): per-CPU SYSCALL stack and a CPU index ring 3 cannot touch
   - [x] M6.16g Per-CPU ring-0 stack in each CPU's TSS and per-CPU kernel TLS (FS base kept in the CPU block), checked across CPUs in QEMU
-  - [ ] M6.16h Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state
+  - [x] M6.16h Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state
   - [ ] M6.16i IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
 
 ## M7. System services on the kernel (System Services, HAL)

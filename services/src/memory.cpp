@@ -357,6 +357,62 @@ std::expected<std::vector<ExportedRecord>, MemoryError> MemoryService::export_sp
     return out;
 }
 
+std::expected<std::size_t, MemoryError> MemoryService::import_bundle(const Authorized<StepSpec>& auth, ObjectId space,
+                                                                     std::span<const ExportedRecord> bundle) {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    // Check everything first, so a bad bundle records nothing.
+    std::set<ClaimId> incoming;
+    for (const ExportedRecord& r : bundle) {
+        const core::Effect* e = find_effect(auth, kRecord, payload_for(r.claim.id));
+        if (e == nullptr || e->target != space) {
+            return fail(Code::NotAuthorized);
+        }
+        if (records_.contains(r.claim.id) || retired_.contains(r.claim.id) || !incoming.insert(r.claim.id).second) {
+            return fail(Code::DuplicateId);
+        }
+    }
+    for (const ExportedRecord& r : bundle) {
+        if (r.claim.status != core::EpistemicStatus::ModelInferred) {
+            continue;
+        }
+        if (r.claim.provenance.evidence_claims.empty()) {
+            return fail(Code::UncitedInference);
+        }
+        for (const ClaimId cited : r.claim.provenance.evidence_claims) {
+            const auto held = records_.find(cited);
+            if (!incoming.contains(cited) && (held == records_.end() || held->second.space != space)) {
+                return fail(Code::UnknownEvidence);
+            }
+        }
+    }
+    // Plain records in bundle order, then inferences once everything they cite is in.
+    std::vector<const ExportedRecord*> pending;
+    for (const ExportedRecord& r : bundle) {
+        pending.push_back(&r);
+    }
+    std::size_t recorded = 0;
+    while (!pending.empty()) {
+        const auto ready = std::ranges::find_if(pending, [&](const ExportedRecord* r) {
+            return r->claim.status != core::EpistemicStatus::ModelInferred ||
+                   std::ranges::all_of(r->claim.provenance.evidence_claims,
+                                       [&](ClaimId c) { return records_.contains(c); });
+        });
+        if (ready == pending.end()) {
+            return fail(Code::UnknownEvidence);  // a citation cycle: nothing left can go in
+        }
+        // TODO(roadmap M2.20): an import that fails here (audit exhausted, authority revoked
+        // mid-way) keeps what it already recorded; make it atomic with durable snapshots.
+        if (auto done = record(auth, (*ready)->claim, (*ready)->kind); !done) {
+            return std::unexpected(done.error());
+        }
+        ++recorded;
+        pending.erase(ready);
+    }
+    return recorded;
+}
+
 std::expected<void, MemoryError> MemoryService::forget(const Authorized<StepSpec>& auth, ClaimId id) {
     auto r = authorized_record(auth, kForget, id, payload_for(id), Rights::Delete);
     if (!r) {

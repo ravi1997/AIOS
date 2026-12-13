@@ -197,13 +197,17 @@ void enable_smep_smap() noexcept {
 }  // namespace
 
 void init_usermode() noexcept {
+    install_cpu_block(0);
+    set_syscall_stack(reinterpret_cast<std::uint64_t>(&g_syscall_stack[kStackSize]));
+    set_ring0_stack(reinterpret_cast<std::uint64_t>(&g_ring0_stack[kStackSize]));
+    init_usermode_on_this_cpu();
+}
+
+void init_usermode_on_this_cpu() noexcept {
     constexpr std::uint32_t kEfer = 0xC0000080;
     constexpr std::uint32_t kStar = 0xC0000081;
     constexpr std::uint32_t kLstar = 0xC0000082;
     constexpr std::uint32_t kSfmask = 0xC0000084;
-    install_cpu_block(0);
-    set_syscall_stack(reinterpret_cast<std::uint64_t>(&g_syscall_stack[kStackSize]));
-    set_ring0_stack(reinterpret_cast<std::uint64_t>(&g_ring0_stack[kStackSize]));
     write_msr(kEfer, read_msr(kEfer) | 1U);  // SCE
     // SYSCALL loads CS = 0x08, SS = 0x10. SYSRET loads SS = 0x10 + 8 = user data, CS = 0x10 + 16 = user code.
     write_msr(kStar, (static_cast<std::uint64_t>(selector::kKernelData) << 48) |
