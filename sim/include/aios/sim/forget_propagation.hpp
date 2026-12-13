@@ -5,7 +5,6 @@
 #include <expected>
 #include <map>
 #include <optional>
-#include <set>
 #include <vector>
 
 #include "aios/core/capability.hpp"
@@ -54,10 +53,11 @@ public:
 
     /// What became of a proposal (M2.60).
     enum class Outcome : std::uint8_t {
-        Approved,   ///< The user approved it and Knowledge retracted the Claim.
-        Refused,    ///< Approved, but Knowledge refused it; it stayed pending.
-        Declined,   ///< The user kept the Claim.
-        Withdrawn,  ///< The Claim stopped being believed some other way; the proposal was dropped.
+        Approved,      ///< The user approved it and Knowledge retracted the Claim.
+        Refused,       ///< Approved, but Knowledge refused it; it stayed pending.
+        Declined,      ///< The user kept the Claim.
+        Withdrawn,     ///< The Claim stopped being believed some other way; the proposal was dropped.
+        Reconsidered,  ///< The user took back a decline; the next sweep may propose it again (M2.62).
     };
 
     /// One entry of `history`.
@@ -109,6 +109,12 @@ public:
     /// Append-only.
     [[nodiscard]] const std::vector<HistoryEntry>& history() const noexcept { return history_; }
 
+    /// The Claims the user chose to keep, ascending (M2.62).
+    [[nodiscard]] std::vector<core::ClaimId> declined() const;
+    /// Takes back a decline: the next sweep proposes `target` again if it is still believed and
+    /// its source still gone. False if `target` was not declined.
+    bool reconsider(core::ClaimId target);
+
     [[nodiscard]] std::size_t retracted() const noexcept { return retracted_; }
     [[nodiscard]] std::size_t sweeps() const noexcept { return sweeps_; }
 
@@ -129,7 +135,7 @@ private:
     core::ClaimId next_retraction_;
     std::uint64_t next_step_{1};
     std::vector<Pending> pending_;
-    std::set<core::ClaimId> declined_;
+    std::map<core::ClaimId, core::ClaimId> declined_;  ///< Declined target -> its source.
     std::map<core::ClaimId, core::StepId> cascades_;
     std::vector<HistoryEntry> history_;  ///< Source -> its cascade Step.
     std::size_t retracted_{0};
