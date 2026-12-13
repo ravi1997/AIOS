@@ -1,5 +1,6 @@
-// Prints the trained IntentClassifier as a freestanding C++ header (roadmap M5.24b):
+// Prints the trained IntentClassifier (roadmap M5.24b) or SlotTagger (M5.34) as a freestanding C++ header:
 //   aios-nn-export-intent > nn/include/aios/nn/freestanding/intent_model.hpp
+//   aios-nn-export-intent slots > nn/include/aios/nn/freestanding/slot_model.hpp
 // Weights are written as hex float literals, so the blob holds the trained bits exactly.
 #include <cmath>
 #include <cstddef>
@@ -10,6 +11,7 @@
 #include <string_view>
 
 #include "aios/nn/intent_classifier.hpp"
+#include "aios/nn/slot_tagger.hpp"
 
 namespace {
 
@@ -30,13 +32,11 @@ void array(std::ostream& out, std::string_view name, std::span<const float> v) {
     out << "};\n";
 }
 
-}  // namespace
-
-int main() {
-    const auto c = aios::nn::IntentClassifier::train_default();
-    const auto layers = c.net().layers();
+/// Writes a two-layer Mlp as k<Prefix>ModelHash, k<Prefix>Hidden and k<Prefix>{W0,B0,W1,B1}.
+int emit(std::string_view prefix, const aios::nn::Mlp& net, std::uint64_t hash) {
+    const auto layers = net.layers();
     if (layers.size() != 2) {
-        std::cerr << "aios-nn-export-intent: expected a two-layer classifier\n";
+        std::cerr << "aios-nn-export-intent: expected a two-layer network\n";
         return 1;
     }
     std::cout << "#pragma once\n\n#include <cstddef>\n#include <cstdint>\n\n"
@@ -44,14 +44,30 @@ int main() {
               << "// clang-format off\n"
               << "// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)\n"
               << "namespace aios::nn::fs {\n\n"
-              << std::format("inline constexpr std::uint64_t kIntentModelHash = 0x{:016x}ULL;\n", c.model_hash())
-              << std::format("inline constexpr std::size_t kIntentHidden = {};\n\n", layers[0].w.shape()[1]);
-    array(std::cout, "kIntentW0", layers[0].w.data());
-    array(std::cout, "kIntentB0", layers[0].b.data());
-    array(std::cout, "kIntentW1", layers[1].w.data());
-    array(std::cout, "kIntentB1", layers[1].b.data());
+              << std::format("inline constexpr std::uint64_t k{}ModelHash = 0x{:016x}ULL;\n", prefix, hash)
+              << std::format("inline constexpr std::size_t k{}Hidden = {};\n\n", prefix, layers[0].w.shape()[1]);
+    array(std::cout, std::format("k{}W0", prefix), layers[0].w.data());
+    array(std::cout, std::format("k{}B0", prefix), layers[0].b.data());
+    array(std::cout, std::format("k{}W1", prefix), layers[1].w.data());
+    array(std::cout, std::format("k{}B1", prefix), layers[1].b.data());
     std::cout << "\n}  // namespace aios::nn::fs\n"
               << "// NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)\n"
               << "// clang-format on\n";
     return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::span<char*> args(argv, static_cast<std::size_t>(argc));
+    if (args.size() == 2 && std::string_view(args[1]) == "slots") {
+        const auto t = aios::nn::SlotTagger::train_default();
+        return emit("Slot", t.net(), t.model_hash());
+    }
+    if (args.size() != 1) {
+        std::cerr << "usage: aios-nn-export-intent [slots]\n";
+        return 2;
+    }
+    const auto c = aios::nn::IntentClassifier::train_default();
+    return emit("Intent", c.net(), c.model_hash());
 }

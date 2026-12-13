@@ -73,6 +73,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.5d Audit log keeps a bounded in-memory window over the sink, which holds the whole chain (preallocated ring; verify reads back from the sink)
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
+  - [x] M1.7a In-house SHA-512 (FIPS 180-4 vectors), the hash Ed25519 needs
+  - [ ] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
+  - [ ] M1.7c `UserApproval` carries an Ed25519 signature over the Step (or Plan) digest by a registered user principal key; the Governor denies and audits an approval with a bad or unknown signature
+  - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
@@ -198,10 +202,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.22b 8-wide `math::exp` matching the scalar one bit for bit, used by an AVX2 softmax; TinyTransformer picks the AVX2 path when available
   - [x] M5.22c Benchmark harness: tokens per second for forward, cached decode and Q8, reference vs AVX2, written as a CI artifact
 - [x] M5.23 Sampling beyond greedy: temperature and top-k from the in-repo RNG, replayable from a recorded seed
-- [ ] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
+- [x] M5.24 Freestanding build of `aios::nn` (no libstdc++ allocation in kernels) so the classifier can run inside the kernel image
   - [x] M5.24a Header-only freestanding MLP inference (caller-owned buffers, canonical reductions, bit-identical to `Mlp::forward`) and a link check with no C or C++ runtime
   - [x] M5.24b Freestanding intent features (no heap) and the trained classifier's weights as a generated constant blob, checked against `model_hash()`
-  - [ ] M5.24c `aios-user-classify`: a user program in the boot image that classifies a fixed utterance and prints the intent over serial (needs SSE state in user domains, kernel track)
+  - [x] M5.24c `aios-user-classify`: a user program in the boot image that classifies a fixed utterance and prints the intent over serial (needs SSE state in user domains, kernel track)
 - [x] M5.25 Q8Transformer KV-cached decode and an AVX2 `q8_matmul` bit-identical to the reference (the M5.22c benchmark shows Q8 decode about 20x slower than F32 cached decode)
   - [x] M5.25a Q8Transformer KV-cached decode (make_cache, step, generate_cached) sharing one step template with TinyTransformer
   - [x] M5.25b AVX2 `q8_matmul` bit-identical to the reference
@@ -220,12 +224,19 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.31b the intent judge proposes kind plus slots, and the L0 planner fills step arguments from them (agreed with the core thread 2026-12-13)
     - [x] M5.31b1 `IntentParser` judge: `Proposal<ParsedIntent>` (kind + slots) from the user's raw request, gated by `aios-nn-bench --judges`
     - [x] M5.31b2 planning resolver: slot text to ObjectId through an injected lookup (no sim dependency), zero or many matches become a clarifying Question, the user's confirmation is recorded with `IntentLog::record`
-- [ ] M5.32 Multi-argument intents: destination and goal-id slots reach the plan (move X into Y, cancel goal N); RulePlanner rules today act on one target object (agreed with the core thread 2026-12-13)
+- [x] M5.32 Multi-argument intents: destination and goal-id slots reach the plan (move X into Y, cancel goal N); RulePlanner rules today act on one target object (agreed with the core thread 2026-12-13)
   - [x] M5.32a `IntentLog::record_destination` (owner-only, UserAsserted) and `StepTemplate::Target::Destination`; RulePlanner uses only the owner's one destination for that intent, else the rule does not match
-  - [ ] M5.32b resolver confirms destinations; shell applies a confirmed `GoalCommand{Cancel}` through the existing Goal cancel transition, only for the Goal's owner
+  - [x] M5.32b resolver confirms destinations; shell applies a confirmed `GoalCommand{Cancel}` through the existing Goal cancel transition, only for the Goal's owner
     - [x] M5.32b1 resolver resolves and records destinations; "cancel goal N" becomes a `GoalCommand` that `planning::apply` runs through `Goal::apply(Cancel)` for the owner only
-    - [ ] M5.32b2 shell `say <request>`: IntentParser + resolver, the user answers yes/no, then confirm() or apply()
+    - [x] M5.32b2 shell `say <request>`: IntentParser + resolver, the user answers yes/no, then confirm() or apply()
 - [x] M5.33 SlotTagger learns plain-word objects ("the budget", "the report draft") and the shell's object#N references; hash buckets widened (128 self, 32 per neighbour) to cut collisions. Known limit: two-word objects whose words also appear as non-objects ("meeting notes") still lose their first word; the resolver then asks.
+
+- [x] M5.34 Freestanding slot tagger (`fs::slot_tokens`, `fs::tag_slots`, `fs::extract_slots`; weights baked into `freestanding/slot_model.hpp` by `aios-nn-export-intent slots`, ctest `nn_slot_blob_current`), bit-identical to `SlotTagger`, in the no-runtime link check
+- [ ] M5.35 `aios-user-intent`: a kernel user program that classifies and tags a fixed request ("cancel goal 42") and prints kind and slots; needs both blobs (about 28 KiB of .rodata) inside the user image limit, so ask the kernel thread first if it does not fit
+- [ ] M5.36 Shell `say move <object> into <object>`: a shell rule with `StepTemplate::Target::Destination`, `view_of` includes the intent's destination Claim, and the plan names both objects
+- [ ] M5.37 `explain` after `say` shows what the model proposed (Question::suggested_by, the parser's model hash) next to the user's confirmation
+- [ ] M5.38 Shell `complete <prefix>`: the CommandCompleter judge proposes up to three command lines, shown as suggestions only (never run), with its model hash for `explain`
+- [ ] M5.39 Held-out evaluation set for the intent classifier and slot tagger (sentences never in training), `aios-nn-bench --eval` reports accuracy and CI fails below a pinned floor
 
 ## M6. Deterministic microkernel and HAL
 

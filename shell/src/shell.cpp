@@ -1,11 +1,13 @@
 #include "aios/shell/shell.hpp"
 
 #include <array>
+#include <cctype>
 #include <charconv>
 #include <optional>
 #include <string>
 #include <vector>
 
+#include "aios/nn/intent_parser.hpp"
 #include "aios/sim/goal_runner.hpp"
 
 namespace aios::shell {
@@ -66,6 +68,29 @@ const char* name(core::DenialReason r) {
     return "?";
 }
 
+/// Trained once per process; the same bits on every machine.
+const nn::IntentParser& parser() {
+    static const nn::IntentParser p = nn::IntentParser::train_default();
+    return p;
+}
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) {
+        c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    }
+    return out;
+}
+
+std::optional<std::uint64_t> number(std::string_view s) {
+    std::uint64_t v = 0;
+    const auto [end, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec != std::errc{} || end != s.data() + s.size() || v == 0) {
+        return std::nullopt;
+    }
+    return v;
+}
+
 }  // namespace
 
 core::ContractRegistry Shell::registry() {
@@ -106,6 +131,10 @@ std::string Shell::handle(std::string_view line) {
         return {};
     }
     const std::string_view cmd = w[0];
+    // yes and no answer the question just asked: anything that acts in between drops it.
+    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
+        awaiting_.reset();
+    }
     if (cmd == "help") {
         return help();
     }
@@ -117,6 +146,16 @@ std::string Shell::handle(std::string_view line) {
             return "usage: do <verb> <object id>\n";
         }
         return run(w[1], w[2]);
+    }
+    if (cmd == "say") {
+        std::string request;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            request += (i > 1 ? " " : "") + std::string(w[i]);
+        }
+        return request.empty() ? "usage: say <request>\n" : say(request);
+    }
+    if (cmd == "yes" || cmd == "no") {
+        return w.size() == 1 ? answer(cmd == "yes") : "usage: " + std::string(cmd) + " (no arguments)\n";
     }
     if (cmd == "history") {
         return w.size() == 1 ? history() : "usage: history (no arguments)\n";
@@ -147,6 +186,8 @@ std::string Shell::help() {
     return "commands:\n"
            "  ls                     list objects\n"
            "  do <verb> <object id>  state an intent (verbs: read, archive, delete, mail)\n"
+           "  say <request>          ask in your own words; I confirm my reading first\n"
+           "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
            "  history                list the intents you have stated\n"
@@ -166,17 +207,20 @@ std::string Shell::list() const {
 }
 
 std::string Shell::run(std::string_view verb, std::string_view object) {
-    std::uint64_t id = 0;
-    const auto [end, ec] = std::from_chars(object.data(), object.data() + object.size(), id);
-    if (ec != std::errc{} || end != object.data() + object.size() || id == 0) {
+    const auto id = number(object);
+    if (!id) {
         return "usage: do <verb> <object id>\n";
     }
     // Typed by the user at this console, so it is recorded as the user's own assertion.
-    const auto recorded = intents_.record(kUser, core::ObjectId{id}, verb, ++now_);
+    const auto recorded = intents_.record(kUser, core::ObjectId{*id}, verb, ++now_);
     if (!recorded) {
         return "usage: do <verb> <object id>\n";
     }
-    const core::Claim* recorded_intent = intents_.find(*recorded);
+    return run_recorded(*recorded);
+}
+
+std::string Shell::run_recorded(core::ClaimId recorded) {
+    const core::Claim* recorded_intent = intents_.find(recorded);
     if (recorded_intent == nullptr) {
         return "internal error: intent not recorded\n";
     }
@@ -250,6 +294,97 @@ std::string Shell::approve() {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
     return result.question->text + "\n";
+}
+
+std::string Shell::say(std::string_view request) {
+    const nn::IntentParser& p = parser();
+    const nn::ParsedIntent parsed = p.parse(request);
+    planning::IntentDraft draft{.verb = {},
+                                .object = parsed.slots.object,
+                                .about = {},
+                                .suggested_by = core::JudgeId{p.model_hash()},
+                                .destination = parsed.slots.destination,
+                                .goal = parsed.slots.goal};
+    if (!parsed.slots.destination.empty() && parsed.kind != nn::IntentKind::Cancel) {
+        // No shell rule acts on a destination yet (roadmap M5.36): never offer a reading whose
+        // destination would be confirmed but then ignored by the plan.
+        return "I can't put one object into another yet; say what to do with '" + parsed.slots.object + "' alone\n";
+    }
+    switch (parsed.kind) {
+        case nn::IntentKind::Find: draft.verb = "read"; break;
+        case nn::IntentKind::Organize: draft.verb = "archive"; break;
+        case nn::IntentKind::Cancel: draft.verb = "cancel"; break;
+        case nn::IntentKind::Status: return "that sounds like a status question; try ls or history\n";
+        case nn::IntentKind::Explain: return "that sounds like a why question; try explain\n";
+    }
+    auto resolution = planning::resolve(draft, [this](std::string_view n) { return lookup(n); });
+    if (auto* q = std::get_if<planning::Question>(&resolution)) {
+        return q->text + "\n";
+    }
+    std::string text;
+    if (auto* c = std::get_if<planning::Confirmation>(&resolution)) {
+        text = c->question.text;
+        awaiting_ = std::move(*c);
+    } else {
+        auto& cmd = std::get<planning::GoalCommand>(resolution);
+        text = cmd.question.text;
+        awaiting_ = std::move(cmd);
+    }
+    return text + " (yes/no)\n";
+}
+
+std::string Shell::answer(bool yes) {
+    if (!awaiting_) {
+        return "nothing to confirm\n";
+    }
+    auto reading = std::move(*awaiting_);
+    awaiting_.reset();
+    if (!yes) {
+        return "dropped; nothing recorded\n";
+    }
+    if (const auto* c = std::get_if<planning::Confirmation>(&reading)) {
+        // The user said yes at this console: only now does the reading become their intent.
+        const auto recorded = planning::confirm(intents_, kUser, *c, ++now_);
+        if (!recorded) {
+            return "could not record that intent\n";
+        }
+        return run_recorded(*recorded);
+    }
+    const auto& cmd = std::get<planning::GoalCommand>(reading);
+    if (!pending_ || pending_->goal.id() != cmd.goal) {
+        return "no goal #" + std::to_string(cmd.goal.v) + " of yours is waiting\n";
+    }
+    if (!planning::apply(pending_->goal, kUser, cmd)) {
+        return "goal #" + std::to_string(cmd.goal.v) + " cannot be cancelled\n";
+    }
+    pending_.reset();
+    return "goal #" + std::to_string(cmd.goal.v) + " cancelled; nothing ran\n";
+}
+
+std::vector<core::ObjectId> Shell::lookup(std::string_view name) const {
+    const std::string want = lower(name);
+    std::string_view digits = want;
+    if (digits.starts_with("object#")) {
+        digits.remove_prefix(7);
+    }
+    if (const auto id = number(digits)) {
+        if (*id <= kObjects && store_.get(core::ObjectId{*id})) {
+            return {core::ObjectId{*id}};
+        }
+        return {};
+    }
+    std::vector<core::ObjectId> out;
+    for (std::uint64_t i = 1; i <= kObjects; ++i) {
+        const auto content = store_.get(core::ObjectId{i});
+        if (!content || want.empty()) {
+            continue;
+        }
+        const std::string have = lower(*content);
+        if (have == want || have.ends_with(" " + want)) {
+            out.push_back(core::ObjectId{i});
+        }
+    }
+    return out;
 }
 
 bool Shell::remember(const core::Claim& intent) {

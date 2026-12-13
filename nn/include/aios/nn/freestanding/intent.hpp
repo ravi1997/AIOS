@@ -92,25 +92,6 @@ inline void intent_features(const char* text, std::size_t n, float* out) noexcep
     word.flush();
 }
 
-/// FNV-1a over the little-endian bytes of every parameter, layer by layer (w then b): Mlp::param_hash.
-[[nodiscard]] inline std::uint64_t param_hash(const DenseRef* layers, std::size_t n) noexcept {
-    std::uint64_t h = detail::kFnvBasis;
-    auto mix = [&h](const float* v, std::size_t count) {
-        for (std::size_t i = 0; i < count; ++i) {
-            auto bits = __builtin_bit_cast(std::uint32_t, v[i]);
-            for (int b = 0; b < 4; ++b) {
-                h = (h ^ (bits & 0xffU)) * detail::kFnvPrime;
-                bits >>= 8U;
-            }
-        }
-    };
-    for (std::size_t l = 0; l < n; ++l) {
-        mix(layers[l].w, layers[l].in * layers[l].out);
-        mix(layers[l].b, layers[l].out);
-    }
-    return h;
-}
-
 /// The trained classifier as layer views over the baked blob. Built on the stack, so a user image
 /// keeps only .rodata (no relocated pointer tables).
 struct IntentModel {

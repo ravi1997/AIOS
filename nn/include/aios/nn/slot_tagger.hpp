@@ -46,6 +46,8 @@ public:
     [[nodiscard]] IntentSlots extract(std::string_view text) const;
 
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
+    /// The trained network, for the freestanding exporter (M5.34).
+    [[nodiscard]] const Mlp& net() const noexcept { return net_; }
     [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
 
 private:
