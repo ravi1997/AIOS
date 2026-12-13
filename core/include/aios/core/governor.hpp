@@ -96,8 +96,8 @@ struct Denial {
 /// covers them (4). Every decision is audited, one AuditRecord per effect.
 /// If the audit log is exhausted, the Governor fails closed: it denies everything except
 /// Steps made only of ReadLocal effects.
-/// Authorising a Plan reads its Steps' effects in place (M1.5c2c2); only its shape check still
-/// allocates (TODO(roadmap M1.5c2c3)), besides the private copy in `Authorized<Plan>`.
+/// Authorising a Plan reads its Steps' effects in place (M1.5c2c2) and checks its shape without the
+/// heap (M1.5c2c3), so the only allocation is the private copy in `Authorized<Plan>`.
 class Governor {
 public:
     Governor(Policy policy, const ContractRegistry& contracts, const CapTable& caps, AuditLog& log)
@@ -118,8 +118,8 @@ public:
 
     /// Static check of a whole Plan before any Step runs: the same rules over every effect it
     /// could perform, with the sum of its Steps' budgets. A malformed Plan (cycle, unknown
-    /// Step index, duplicate Step id) is denied. Each Step is still authorised on its own
-    /// when it runs, so a plan-level authorisation is necessary, never sufficient.
+    /// Step index, duplicate Step id, more than kMaxPlanSteps Steps) is denied. Each Step is still authorised on its
+    /// own when it runs, so a plan-level authorisation is necessary, never sufficient.
     [[nodiscard]] std::expected<Authorized<Plan>, Denial> authorize(
         const Proposal<Plan>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);

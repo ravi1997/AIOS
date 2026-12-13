@@ -356,8 +356,8 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     // Malformed or overflowing plans are denied, and audited, like any other decision.
     std::optional<Denial> forced;
     Budget budget{};
-    if (!topological_order(plan)) {
-        forced = Denial{DenialReason::MalformedPlan, "plan is not a DAG of distinct steps"};
+    if (!well_formed(plan)) {
+        forced = Denial{DenialReason::MalformedPlan, "plan is not a DAG of at most 64 distinct steps"};
     } else if (!total) {
         forced = Denial{DenialReason::OverBudget, "plan budget overflows"};
     } else {

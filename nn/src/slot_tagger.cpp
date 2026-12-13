@@ -13,7 +13,7 @@ namespace {
 
 // The v0.1 training set: one sentence per entry, each slot token suffixed "|o", "|d" or "|g".
 // Held-out phrasings live in the tests, never here.
-constexpr std::array<std::string_view, 56> kDataset{
+constexpr std::array<std::string_view, 87> kDataset{
     "find ~/notes/kernel.md|o",
     "find my notes.txt|o",
     "open ~/docs/budget.xlsx|o",
@@ -70,6 +70,38 @@ constexpr std::array<std::string_view, 56> kDataset{
     "never mind",
     "explain your plan",
     "tidy up my desktop",
+    // Plain-word objects and the shell's object#N references (roadmap M5.33).
+    "find the invoice|o",
+    "find the tax|o forms|o",
+    "open the shopping|o list|o",
+    "read the contract|o",
+    "show me the slides|o",
+    "where is the lease|o",
+    "archive the old|o letters|o",
+    "archive the draft|o",
+    "delete the screenshot|o",
+    "delete the spare|o keys|o file|o",
+    "mail the report|o",
+    "find the project|o plan|o",
+    "read the lab|o results|o",
+    "archive the team|o photos|o",
+    "delete the empty|o folder|o",
+    "open the guest|o list|o",
+    "find the car|o insurance|o",
+    "archive the class|o notes|o",
+    "send the minutes|o to the team|d",
+    "move the receipts|o into the finance|d folder",
+    "read object#3|o",
+    "archive object#12|o",
+    "delete object#7|o",
+    "mail object#1|o",
+    "show object#40|o",
+    "how much memory is free",
+    "show the running goals",
+    "what did you change today",
+    "explain the last plan",
+    "stop everything",
+    "is the network up",
 };
 
 constexpr std::uint64_t kSeed = 0x5eed'0005'0031ULL;
@@ -77,9 +109,9 @@ constexpr int kSteps = 400;
 constexpr float kLearningRate = 0.5F;
 constexpr std::array<std::size_t, 3> kSizes{kSlotFeatures, 24, kSlotTags};
 
-// Feature layout: [0,64) the token's word and trigrams, [64,96) the previous token,
-// [96,128) the next token, [128,136) shape flags.
-constexpr std::size_t kSelf = 64;
+// Feature layout (M5.33 widened the hash buckets to cut collisions): [0,128) the token's word and trigrams, [128,160)
+// the previous token, [160,192) the next token, [192,200) shape flags.
+constexpr std::size_t kSelf = 128;
 constexpr std::size_t kNeighbour = 32;
 constexpr std::size_t kPrevAt = kSelf;
 constexpr std::size_t kNextAt = kSelf + kNeighbour;
