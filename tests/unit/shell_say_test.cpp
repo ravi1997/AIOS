@@ -1,0 +1,91 @@
+// M5.32b2: `say <request>` in the shell. The intent parser proposes, the resolver asks, and only the
+// user's `yes` records the intent (or runs the goal command).
+
+#include <string>
+
+#include <doctest/doctest.h>
+
+#include "aios/shell/shell.hpp"
+
+using aios::shell::Shell;
+
+namespace {
+bool has(const std::string& text, const std::string& part) {
+    return text.find(part) != std::string::npos;
+}
+}  // namespace
+
+TEST_CASE("say asks before anything is recorded, and yes runs the confirmed intent") {
+    Shell sh;
+    const auto asked = sh.handle("say find the budget");
+    CHECK(has(asked, "read 'budget' (object#3)?"));
+    CHECK(has(asked, "yes/no"));
+    CHECK(has(sh.handle("history"), "no intents yet"));  // a proposal is not the user's intent
+
+    const auto done = sh.handle("yes");
+    CHECK(has(done, "completed"));
+    CHECK(has(sh.handle("history"), "read object#3"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));  // one yes confirms one question
+}
+
+TEST_CASE("say maps an organize request to archive") {
+    Shell sh;
+    CHECK(has(sh.handle("say organize the report draft"), "archive 'report draft' (object#1)?"));
+    CHECK(has(sh.handle("yes"), "completed"));
+    CHECK(has(sh.handle("ls"), "[archived]"));
+}
+
+TEST_CASE("no drops the reading and records nothing") {
+    Shell sh;
+    CHECK(has(sh.handle("say find the budget"), "yes/no"));
+    CHECK(has(sh.handle("no"), "dropped"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK(has(sh.handle("history"), "no intents yet"));
+}
+
+TEST_CASE("yes answers only the question just asked") {
+    Shell sh;
+    CHECK(has(sh.handle("say find the budget"), "yes/no"));
+    CHECK(has(sh.handle("do delete 3"), "completed"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+}
+
+TEST_CASE("a request with a destination is not offered until a rule can use it") {
+    Shell sh;
+    const auto out = sh.handle("say move the receipts into the finance folder");
+    CHECK(has(out, "can't put one object into another"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK(has(sh.handle("history"), "no intents yet"));
+}
+
+TEST_CASE("an unknown object becomes a question, never a guess") {
+    Shell sh;
+    const auto out = sh.handle("say find object#9");
+    CHECK(has(out, "nothing named 'object#9'"));
+    CHECK_FALSE(has(out, "yes/no"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+}
+
+TEST_CASE("say cancel goal N cancels the goal waiting for approval, after yes") {
+    Shell sh;
+    CHECK(has(sh.handle("do mail 1"), "approve"));
+    CHECK(has(sh.handle("say cancel goal 1"), "cancel goal #1?"));
+    CHECK(has(sh.handle("yes"), "goal #1 cancelled"));
+    CHECK(has(sh.handle("approve"), "nothing is waiting"));
+    CHECK(has(sh.handle("outbox"), "empty"));
+}
+
+TEST_CASE("cancelling a goal that is not waiting changes nothing") {
+    Shell sh;
+    CHECK(has(sh.handle("do mail 1"), "approve"));
+    CHECK(has(sh.handle("say stop goal 5"), "cancel goal #5?"));
+    CHECK(has(sh.handle("yes"), "no goal #5 of yours is waiting"));
+    CHECK(has(sh.handle("approve"), "completed"));  // goal #1 is still there
+}
+
+TEST_CASE("status and explain requests point at the commands that answer them") {
+    Shell sh;
+    CHECK(has(sh.handle("say how much disk space is left"), "ls"));
+    CHECK(has(sh.handle("say why did you do that"), "explain"));
+    CHECK(has(sh.handle("say"), "usage: say"));
+}

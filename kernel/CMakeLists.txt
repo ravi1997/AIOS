@@ -73,9 +73,13 @@ endfunction()
 aios_user_image(aios-user-hello user/hello.cpp)
 aios_user_image(aios-user-virtio-blk user/virtio_blk.cpp)
 aios_user_image(aios-user-pingpong user/pingpong.cpp)
+# The native intent classifier (roadmap M5.24c): user domains save SSE state but not AVX state.
+aios_user_image(aios-user-classify user/classify.cpp)
+target_include_directories(aios-user-classify PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+target_compile_options(aios-user-classify PRIVATE -mno-avx -mno-avx2)
 set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
-  OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-virtio-blk.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-pingpong.bin"
+  OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-virtio-blk.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-pingpong.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-classify.bin"
   COMPILE_DEFINITIONS "AIOS_USER_IMAGE_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
 foreach(image aios-kernel aios-kernel-governor-tests)
-  add_dependencies(${image} aios-user-hello-bin aios-user-virtio-blk-bin aios-user-pingpong-bin)
+  add_dependencies(${image} aios-user-hello-bin aios-user-virtio-blk-bin aios-user-pingpong-bin aios-user-classify-bin)
 endforeach()
