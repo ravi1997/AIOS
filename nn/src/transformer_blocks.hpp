@@ -1,10 +1,11 @@
 #pragma once
 
-// Private to aios::nn: the transformer blocks shared by TinyTransformer (F32 weights) and Q8Transformer
-// (Q8_0 weights). Templates over the layer type, so both run the very same arithmetic; mm() overloads
-// pick avx2::matmul for an [in, out] Tensor and q8_matmul for a one-output-per-row Q8Matrix, which
-// produce identical bits for the same (dequantised) weights. The avx2:: ops (roadmap M5.22) fall back to
-// the reference without AVX2 and match it bit for bit, so the pinned model hashes hold on every CPU.
+// Private to aios::nn: the transformer blocks shared by TinyTransformer (F32 weights) and the quantised
+// transformers (Q8_0, Q4_0 weights). Templates over the layer type, so all run the very same arithmetic;
+// mm() overloads pick avx2::matmul for an [in, out] Tensor and q8_matmul / q4_matmul for a
+// one-output-per-row quantised matrix, which produce identical bits for the same (dequantised) weights. The avx2:: ops
+// (roadmap M5.22) fall back to the reference without AVX2 and match it bit for bit, so the pinned model hashes hold on
+// every CPU.
 
 #include <cmath>
 #include <cstddef>
@@ -16,6 +17,7 @@
 #include "aios/nn/attention.hpp"
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/math.hpp"
+#include "aios/nn/q4.hpp"
 #include "aios/nn/q8.hpp"
 #include "aios/nn/reference_ops.hpp"
 #include "aios/nn/tensor.hpp"
@@ -36,6 +38,15 @@ inline Tensor mm(const Tensor& a, const Q8Matrix& w_t) {
     auto r = avx2::q8_matmul(a, w_t);
     if (!r) {
         throw std::logic_error("aios::nn::Q8Transformer: internal shape mismatch");
+    }
+    return *std::move(r);
+}
+
+// TODO(roadmap M5.30c): avx2::q4_matmul.
+inline Tensor mm(const Tensor& a, const Q4Matrix& w_t) {
+    auto r = q4_matmul(a, w_t);
+    if (!r) {
+        throw std::logic_error("aios::nn::Q4Transformer: internal shape mismatch");
     }
     return *std::move(r);
 }

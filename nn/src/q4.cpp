@@ -1,6 +1,7 @@
 #include "aios/nn/q4.hpp"
 
 #include <cmath>
+#include <cstring>
 #include <span>
 #include <stdexcept>
 
@@ -108,6 +109,35 @@ std::expected<Tensor, TensorError> q4_matmul(const Tensor& x, const Q4Matrix& w_
         }
     }
     return out;
+}
+
+std::expected<Q4Matrix, GgufError> read_q4_0_tensor(const GgufFile& file, std::span<const std::uint8_t> bytes,
+                                                    std::string_view name) {
+    const GgufTensorInfo* t = file.tensor(name);
+    if (t == nullptr) {
+        return std::unexpected(GgufError::NoSuchTensor);
+    }
+    if (t->type != GgmlType::Q4_0) {
+        return std::unexpected(GgufError::UnsupportedTensorType);
+    }
+    if (t->dims.empty() || t->dims.size() > 2) {
+        return std::unexpected(GgufError::UnsupportedRank);
+    }
+    // parse_gguf checked whole blocks and bounds against the buffer it parsed; `bytes` may differ.
+    if (file.data_offset > bytes.size() || t->offset > bytes.size() - file.data_offset ||
+        t->bytes > bytes.size() - file.data_offset - t->offset) {
+        return std::unexpected(GgufError::TensorOutOfRange);
+    }
+    Q4Matrix w{.rows = t->dims.size() == 2 ? t->dims[1] : 1, .cols = t->dims[0], .scales = {}, .quants = {}};
+    const std::size_t blocks = w.rows * (w.cols / kQ4Block);
+    w.scales.resize(blocks);
+    w.quants.resize(blocks * kQ4BlockBytes);
+    const std::uint8_t* p = bytes.data() + file.data_offset + t->offset;
+    for (std::size_t b = 0; b < blocks; ++b, p += 2 + kQ4BlockBytes) {
+        w.scales[b] = static_cast<std::uint16_t>(p[0] | (p[1] << 8U));
+        std::memcpy(&w.quants[b * kQ4BlockBytes], p + 2, kQ4BlockBytes);
+    }
+    return w;
 }
 
 }  // namespace aios::nn
