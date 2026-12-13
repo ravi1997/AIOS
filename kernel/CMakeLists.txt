@@ -77,9 +77,13 @@ aios_user_image(aios-user-pingpong user/pingpong.cpp)
 aios_user_image(aios-user-classify user/classify.cpp)
 target_include_directories(aios-user-classify PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
 target_compile_options(aios-user-classify PRIVATE -mno-avx -mno-avx2)
+# Classifier and slot tagger together (roadmap M5.35).
+aios_user_image(aios-user-intent user/intent.cpp)
+target_include_directories(aios-user-intent PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+target_compile_options(aios-user-intent PRIVATE -mno-avx -mno-avx2)
 set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
-  OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-virtio-blk.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-pingpong.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-classify.bin"
+  OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-virtio-blk.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-pingpong.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-classify.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-intent.bin"
   COMPILE_DEFINITIONS "AIOS_USER_IMAGE_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
 foreach(image aios-kernel aios-kernel-governor-tests)
-  add_dependencies(${image} aios-user-hello-bin aios-user-virtio-blk-bin aios-user-pingpong-bin aios-user-classify-bin)
+  add_dependencies(${image} aios-user-hello-bin aios-user-virtio-blk-bin aios-user-pingpong-bin aios-user-classify-bin aios-user-intent-bin)
 endforeach()
