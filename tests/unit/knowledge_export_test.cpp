@@ -70,7 +70,7 @@ struct Harness {
         return Effect{op, target, ContentRef::of(payload), rev, kTrusted, contract};
     }
 
-    std::expected<Authorized<StepSpec>, Denial> authorize(std::vector<Effect> effects, const CapSet& caps,
+    std::expected<Authorized<StepSpec>, Denial> authorize(EffectSet effects, const CapSet& caps,
                                                           std::optional<UserApproval> approval = std::nullopt) {
         const StepSpec spec{StepId{1}, StepName{"step"}, std::move(effects), Budget{1, 0, 0}};
         return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, caps, kPlenty, approval);
@@ -118,7 +118,7 @@ struct Harness {
 
     std::expected<void, KnowledgeError> import_into(ObjectId scope, const std::vector<Claim>& bundle,
                                                     std::size_t effects) {
-        std::vector<Effect> fx;
+        EffectSet fx;
         for (std::size_t i = 0; i < effects && i < bundle.size(); ++i) {
             fx.push_back(
                 effect("knowledge.assert", Operation::Create, scope, KnowledgeService::payload_for(bundle[i].id)));
