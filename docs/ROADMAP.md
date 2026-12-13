@@ -217,6 +217,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.32 Multi-argument intents: destination and goal-id slots reach the plan (move X into Y, cancel goal N); RulePlanner rules today act on one target object (agreed with the core thread 2026-12-13)
   - [x] M5.32a `IntentLog::record_destination` (owner-only, UserAsserted) and `StepTemplate::Target::Destination`; RulePlanner uses only the owner's one destination for that intent, else the rule does not match
   - [ ] M5.32b resolver confirms destinations; shell applies a confirmed `GoalCommand{Cancel}` through the existing Goal cancel transition, only for the Goal's owner
+    - [x] M5.32b1 resolver resolves and records destinations; "cancel goal N" becomes a `GoalCommand` that `planning::apply` runs through `Goal::apply(Cancel)` for the owner only
+    - [ ] M5.32b2 shell `say <request>`: IntentParser + resolver, the user answers yes/no, then confirm() or apply()
 
 ## M6. Deterministic microkernel and HAL
 
