@@ -46,6 +46,8 @@ public:
     /// Identifies the model (weights and architecture). Also used as the JudgeId.
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
     [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
+    /// The trained network, read-only (exported as a freestanding blob by aios-nn-export-intent).
+    [[nodiscard]] const Mlp& net() const noexcept { return net_; }
 
     /// Longest intent text judged. Longer claims are refused as OverBudget, so kCost stays an upper bound.
     static constexpr std::size_t kMaxTextBytes = 4096;

@@ -48,3 +48,8 @@ aios_set_warnings(aios_nn_bench)
 add_executable(aios-nn-bench app/nn_bench.cpp)
 target_link_libraries(aios-nn-bench PRIVATE aios::nn_bench)
 aios_set_warnings(aios-nn-bench)
+
+# Writes nn/include/aios/nn/freestanding/intent_model.hpp (M5.24b); a test checks the file is current.
+add_executable(aios-nn-export-intent app/export_intent.cpp)
+target_link_libraries(aios-nn-export-intent PRIVATE aios::nn_judges)
+aios_set_warnings(aios-nn-export-intent)
