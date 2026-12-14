@@ -524,6 +524,25 @@ std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const 
     return chain;
 }
 
+std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions(const core::CapSet& caps,
+                                                                                         ObjectId scope,
+                                                                                         Instant since) const {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<RetractedClaim> out;
+    for (const auto& [target, note] : retracted_) {
+        const Claim* by = log_.find(note.retraction);
+        if (scope_of_.at(target) == scope && by->recorded_at >= since) {
+            out.push_back(RetractedClaim{*log_.find(target), note, by->recorded_at});
+        }
+    }
+    std::ranges::sort(out, [](const RetractedClaim& a, const RetractedClaim& b) {
+        return a.at != b.at ? a.at < b.at : a.claim.id < b.claim.id;
+    });
+    return out;
+}
+
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps, ObjectId under) const {
     std::map<ObjectId, std::vector<ObjectId>> children;  // parent_of_ is ordered, so each list is by id
     for (const auto& [scope, parent] : parent_of_) {
