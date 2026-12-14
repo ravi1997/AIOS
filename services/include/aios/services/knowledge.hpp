@@ -257,6 +257,10 @@ public:
     /// can read its scope; nothing otherwise (M2.54).
     [[nodiscard]] std::optional<ScopedClaim> believed(const core::CapSet& caps, ClaimId id) const;
 
+    /// The retraction of `id` and why (M2.65), when it was retracted and the caller can read its
+    /// scope; nothing otherwise.
+    [[nodiscard]] std::optional<RetractionNote> retraction(const core::CapSet& caps, ClaimId id) const;
+
     /// knowledge.why: the evidence chain of `id` back to its sources, breadth first from `id`,
     /// each Claim once. Needs Read on `id`'s scope; links in other scopes show content only where
     /// the caller can read them (M2.36).

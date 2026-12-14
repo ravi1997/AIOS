@@ -524,6 +524,14 @@ std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const 
     return chain;
 }
 
+std::optional<RetractionNote> KnowledgeService::retraction(const core::CapSet& caps, ClaimId id) const {
+    const auto note = retracted_.find(id);
+    if (note == retracted_.end() || !grants_live(*caps_, caps, scope_of_.at(id), Rights::Read)) {
+        return std::nullopt;
+    }
+    return note->second;
+}
+
 std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions(const core::CapSet& caps,
                                                                                          ObjectId scope,
                                                                                          Instant since) const {
