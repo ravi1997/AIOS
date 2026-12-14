@@ -32,7 +32,8 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
     for (const auto& e : outbound) {
         // The Outbox keeps what it sent readable after the proposer lets its content go
         // (M1.5c2b3b1). The check above found every reference, so retain cannot fail.
-        (void)store_->content().retain(e.payload);
+        const auto retained = store_->content().retain(e.payload);
+        (void)retained;
         outbox_->sent.push_back(e);
     }
     committed_ += step.value().effects.size();

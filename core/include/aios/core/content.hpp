@@ -183,9 +183,12 @@ public:
 
     /// Gives the hold up now; later calls (and the destructor) do nothing.
     void release() noexcept {
-        if (store_ != nullptr) {
-            (void)std::exchange(store_, nullptr)->release(ref_);
+        if (store_ == nullptr) {
+            return;
         }
+        auto* store = std::exchange(store_, nullptr);
+        const auto released = store->release(ref_);
+        (void)released;
     }
 
 private:
