@@ -665,6 +665,43 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
     return out;
 }
 
+std::expected<UnsharePlan, MemoryError> MemoryService::unshare_all_plan(const core::CapSet& caps, ObjectId space,
+                                                                        PrincipalId with, core::GoalId goal,
+                                                                        core::StepId first) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<ClaimId> shared;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space && r.shared_with.contains(with)) {
+            shared.push_back(id);
+        }
+    }
+    constexpr std::size_t kPerStep = core::EffectSet::kCapacity;
+    if (shared.size() > core::kMaxPlanSteps * kPerStep) {
+        return fail(Code::PlanTooLarge);
+    }
+    UnsharePlan out;
+    out.plan.goal = goal;
+    for (std::size_t at = 0; at < shared.size(); at += kPerStep) {
+        const std::size_t index = out.plan.steps.size();
+        core::StepSpec step{core::StepId{first.v + index}, core::StepName{kUnshare}, {}, core::Budget{1, 0, 0}};
+        std::vector<ClaimId> ids;
+        for (std::size_t i = at; i < std::min(at + kPerStep, shared.size()); ++i) {
+            step.effects.push_back(core::Effect{core::Operation::Write, space,
+                                                core::ContentRef::of(share_payload(shared[i], with)),
+                                                core::Reversibility::Reversible, core::kTrusted, kUnshare});
+            ids.push_back(shared[i]);
+        }
+        out.plan.steps.push_back(step);
+        out.records.push_back(std::move(ids));
+    }
+    return out;
+}
+
 std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const core::CapSet& caps,
                                                                          ObjectId space) const {
     if (!owner_of_space_.contains(space)) {

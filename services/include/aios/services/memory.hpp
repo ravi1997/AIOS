@@ -16,6 +16,7 @@
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
 #include "aios/core/governor.hpp"
+#include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
 #include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
@@ -40,6 +41,7 @@ struct MemoryError {
         SpaceClosed,       ///< The space was closed (M2.41) and takes no new records.
         UndeclaredKind,    ///< Kinds are declared (M2.50) and this record's kind is not one of them.
         KindViolation,     ///< The record breaks its kind's byte cap or predicate list (M2.50).
+        PlanTooLarge,      ///< unshare_all_plan: more grants than kMaxPlanSteps full Steps hold (M2.70).
     };
     Code code{Code::NotAuthorized};
 };
@@ -98,6 +100,13 @@ struct ExportedGrant {
     std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
 
     friend bool operator==(const ExportedGrant&, const ExportedGrant&) = default;
+};
+
+/// A proposed `memory.unshare` of every grant of a space to one principal (M2.70):
+/// `records[i]` are the records whose grant `plan.steps[i]` drops, ascending, one effect each.
+struct UnsharePlan {
+    core::Plan plan;
+    std::vector<std::vector<ClaimId>> records;
 };
 
 /// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, when
@@ -287,6 +296,15 @@ public:
                                            std::optional<Instant> until = std::nullopt);
     std::expected<void, MemoryError> unshare(const core::Authorized<core::StepSpec>& auth, ClaimId id,
                                              PrincipalId with);
+
+    /// memory.unshare for a whole principal (M2.70): a Plan for `goal` whose Steps (ids from
+    /// `first`, no edges: they are independent) carry one memory.unshare effect per record of
+    /// `space` shared with `with`, EffectSet::kCapacity to a Step, by record id. Each effect is
+    /// applied with `unshare`, so the Governor audits each record. It only proposes. Needs Read on
+    /// the space; PlanTooLarge past kMaxPlanSteps Steps. No grants gives an empty Plan.
+    [[nodiscard]] std::expected<UnsharePlan, MemoryError> unshare_all_plan(const core::CapSet& caps, ObjectId space,
+                                                                           PrincipalId with, core::GoalId goal,
+                                                                           core::StepId first) const;
 
     /// Erases every record past its kind's retention at `now` and drops every share whose end
     /// time is at or before `now`. Returns how many records were erased.
