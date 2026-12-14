@@ -26,8 +26,13 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
             return std::unexpected(ExecError::EffectFailed);
         }
     }
+    // Reserve first, so nothing after the commit can throw and lose a sent effect's hold.
+    outbox_->sent.reserve(outbox_->sent.size() + outbound.size());
     txn.commit();
     for (const auto& e : outbound) {
+        // The Outbox keeps what it sent readable after the proposer lets its content go
+        // (M1.5c2b3b1). The check above found every reference, so retain cannot fail.
+        (void)store_->content().retain(e.payload);
         outbox_->sent.push_back(e);
     }
     committed_ += step.value().effects.size();

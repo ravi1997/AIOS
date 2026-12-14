@@ -12,6 +12,8 @@
 namespace aios::sim {
 
 /// Effects that leave the machine (Send, Export). A fake mailbox / network for scenarios.
+/// The executor takes one ContentStore hold on each sent effect's content, so what was sent stays
+/// readable after its proposer lets go (M1.5c2b3b1).
 struct Outbox {
     std::vector<core::Effect> sent;
 };

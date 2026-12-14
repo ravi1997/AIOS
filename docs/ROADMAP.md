@@ -65,6 +65,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
       - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
         - [x] M1.5c2b3a `ContentStore` reference counts: every `put` is a hold, `release` drops (zeroes and frees) the bytes with the last hold, `bytes()` in use
         - [ ] M1.5c2b3b Services and the shell put the payloads they propose into the `ContentStore` and release them when the effect is applied, refused or forgotten (Memory forget drops content)
+          - [x] M1.5c2b3b1 Move-only `ContentHold` (one hold, given up when it goes) and `ContentStore::retain`; the executor's Outbox retains what it sent, so a proposer drops its hold after the Step ran or was refused and nothing leaks; the stale archiver holds its content only while it lives
+          - [ ] M1.5c2b3b2 `GovernedModelRegistry` and `GovernedTunable` proposals carry their `ContentHold`, so a proposal never committed leaks no content (tell the NN thread before touching `nn/`)
+          - [ ] M1.5c2b3b3 Memory keeps each record's content in the `ContentStore` under one hold; forget and expiry release it, so forgotten content is dropped (zeroed) from the store
         - [ ] M1.5c2b3c Per-principal content quotas: a put over the principal's byte quota is refused before anything is proposed
     - [x] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
       - [x] M1.5c2c1 Inline `EffectSet` of at most 16 effects (refused, never truncated), so a `StepSpec` is trivially copyable and authorising a Step allocates nothing
