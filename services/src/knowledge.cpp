@@ -271,7 +271,11 @@ std::optional<ClaimId> KnowledgeService::contradiction(const Claim& claim, Objec
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<StepSpec>& auth, ClaimId target,
-                                                              ClaimId retraction_id, Instant now) {
+                                                              ClaimId retraction_id, Instant now,
+                                                              RetractionReason reason) {
+    if (reason.kind() == RetractionReason::Kind::ScopeClosed) {
+        return fail(Code::NotAuthorized);
+    }
     auto found = authorized(auth, kRetract, payload_for(target));
     if (!found) {
         return std::unexpected(found.error());
@@ -293,7 +297,11 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
     r.provenance = core::Provenance{auth.value().id, {target}, {}};
     r.label = old->label.join(e->argument_label);  // it repeats the target's content
     r.supersedes = target;
-    return append(std::move(r), e->target);
+    if (auto appended = append(std::move(r), e->target); !appended) {
+        return appended;
+    }
+    retracted_.insert_or_assign(target, RetractionNote{retraction_id, reason});
+    return {};
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<StepSpec>& auth, const Claim& source,
@@ -502,6 +510,9 @@ std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const 
         if (in != scope_of_.end() && grants_live(*caps_, caps, in->second, Rights::Read)) {
             step.claim = *log_.find(at);
             step.cites = step.claim->provenance.evidence_claims;
+            if (const auto note = retracted_.find(at); note != retracted_.end()) {
+                step.retracted = note->second;
+            }
             for (const ClaimId cited : step.cites) {
                 if (seen.insert(cited).second) {
                     next.push_back(cited);
@@ -809,6 +820,8 @@ std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authoriz
         if (auto appended = append(std::move(r), scope); !appended) {
             return appended;  // fail closed: the scope stays open, its root live
         }
+        retracted_.insert_or_assign(retractions[i].target,
+                                    RetractionNote{retractions[i].retraction, RetractionReason::scope_closed()});
     }
     closed_.insert(scope);
     table.revoke(root->second);

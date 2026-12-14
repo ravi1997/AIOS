@@ -152,6 +152,11 @@ TEST_CASE("a proposed retraction runs only with the user's approval for its own 
     CHECK(r.contract.view() == "knowledge.retract");
     CHECK(r.verdict == Verdict::Approved);
     CHECK(r.approved_by == std::optional<PrincipalId>{kAlice});
+    // knowledge.why says the Claim went because its source was forgotten (M2.65).
+    const auto why = h.knowledge.why(h.scope_caps, ClaimId{20});
+    REQUIRE(why.has_value());
+    REQUIRE(why->front().retracted.has_value());
+    CHECK(why->front().retracted->reason == RetractionReason::forgotten(ClaimId{1}));
 
     h.queue.run(30);
     CHECK(sweep.pending().empty());
@@ -282,6 +287,12 @@ TEST_CASE("one approval retracts a whole cascade of one forgotten record, leaves
     CHECK(sweep.pending()[0].target == ClaimId{21});
     CHECK_FALSE(sweep.cascade_step(ClaimId{1}).has_value());
     CHECK(h.knowledge.promoted_from(h.scope_caps, ClaimId{1}).empty());
+    for (const std::uint64_t id : {20U, 30U, 31U}) {
+        const auto why = h.knowledge.why(h.scope_caps, ClaimId{id});
+        REQUIRE(why.has_value());
+        REQUIRE(why->front().retracted.has_value());
+        CHECK(why->front().retracted->reason == RetractionReason::forgotten(ClaimId{1}));
+    }
     // One decision for the whole cascade: the Governor audits it once per effect, all for one Step.
     REQUIRE(h.audit.entries().size() == audited + 3);
     for (std::size_t i = audited; i < h.audit.entries().size(); ++i) {

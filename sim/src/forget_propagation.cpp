@@ -97,7 +97,8 @@ std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::appro
     if (!auth) {
         return std::unexpected(RetractionError::Denied);
     }
-    if (!knowledge_->retract(*auth, target, next_retraction_, queue_->now())) {
+    if (!knowledge_->retract(*auth, target, next_retraction_, queue_->now(),
+                             services::RetractionReason::forgotten(it->source))) {
         note(*it, Outcome::Refused);
         return std::unexpected(RetractionError::Refused);
     }
@@ -143,7 +144,8 @@ std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::appro
     cascades_.erase(cascade);  // this approval is used; what is left gets a new Step
     bool refused = false;
     for (const Pending& p : batch) {
-        if (!knowledge_->retract(*auth, p.target, next_retraction_, queue_->now())) {
+        if (!knowledge_->retract(*auth, p.target, next_retraction_, queue_->now(),
+                                 services::RetractionReason::forgotten(p.source))) {
             note(p, Outcome::Refused);
             refused = true;
             break;
