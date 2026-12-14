@@ -23,7 +23,7 @@ namespace {
 constexpr std::uint64_t kUserCode = 0x400000;
 constexpr std::uint64_t kMaxCodePages = 16;  // matches kernel/user/link.ld
 constexpr std::uint64_t kUserStackPage = 0x7fffffffe000;
-constexpr std::size_t kMaxThreads = 16;
+constexpr std::size_t kMaxThreads = 32;  // slots are not reused yet (TODO(roadmap M6.18))
 constexpr std::size_t kMaxEndpoints = 16;
 constexpr std::size_t kKernelStack = 16 * 1024;
 
@@ -39,7 +39,7 @@ struct Thread {
     std::uint32_t cpu = 0xFFFFFFFF;  // the CPU it last ran on
 };
 
-constexpr std::size_t kMaxSchedContexts = 16;
+constexpr std::size_t kMaxSchedContexts = 32;  // one per thread at most in the boot tests
 
 struct SchedContext {
     std::uint8_t priority = 0;
