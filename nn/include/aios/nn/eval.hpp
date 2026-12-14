@@ -1,7 +1,11 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /// Held-out evaluation of the native judges (roadmap M5.39). Each default model is scored on sentences
@@ -22,6 +26,14 @@ struct EvalScore {
 /// Trains the default IntentClassifier and CommandCompleter and uses SlotTagger::default_model(), then
 /// scores all three. The completer is scored on whole unseen shell lines: it passes a line when it ends it.
 [[nodiscard]] std::vector<EvalScore> evaluate_default_models();
+
+/// Scores any completer on the 21 held-out shell lines with the default floor (M5.47a). `complete`
+/// returns the rest of a line, or nullopt for a refusal, which counts as a miss. A line passes when
+/// its completion is empty (the completer ends it at once). Deterministic for a deterministic model.
+[[nodiscard]] EvalScore evaluate_completer(const std::function<std::optional<std::string>(std::string_view)>& complete);
+
+/// FNV-1a 64 over the held-out lines and the floor, so an activation can record which set it passed.
+[[nodiscard]] std::uint64_t completer_eval_set_hash() noexcept;
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.
 [[nodiscard]] std::string to_json(const std::vector<EvalScore>& scores);

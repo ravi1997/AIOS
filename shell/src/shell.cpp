@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/eval.hpp"
 #include "aios/nn/intent_parser.hpp"
 #include "aios/sim/goal_runner.hpp"
 
@@ -187,6 +188,9 @@ std::string Shell::handle(std::string_view line) {
         const std::string_view prefix = at < line.size() ? line.substr(at + 1) : std::string_view{};
         return prefix.empty() ? "usage: complete <prefix>\n" : complete(prefix);
     }
+    if (cmd == "shadow") {
+        return w.size() == 1 ? shadow() : "usage: shadow (no arguments)\n";
+    }
     if (cmd == "models") {
         return w.size() == 1 ? list_models() : "usage: models (no arguments)\n";
     }
@@ -234,6 +238,7 @@ std::string Shell::help() {
            "  complete <prefix>      suggest the rest of a command (shown, never run)\n"
            "  models                 list the shell's models and their versions\n"
            "  model use <name> <v>   make version v of a model active (an audited step)\n"
+           "  shadow                 where candidate models disagreed with the active one\n"
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
@@ -244,7 +249,7 @@ std::string Shell::help() {
            "  quit                   leave\n";
 }
 
-std::string Shell::complete(std::string_view prefix) const {
+std::string Shell::complete(std::string_view prefix) {
     // The prefix is the user's own words; the active "completer" judge only proposes the rest.
     core::Claim typed{};
     typed.predicate = "command_prefix";
@@ -254,12 +259,44 @@ std::string Shell::complete(std::string_view prefix) const {
     const core::ContextView view({typed}, nn::CommandCompleter::kCost);
     const auto proposed = models_.registry().judge("completer", view, nn::CommandCompleter::kCost);
     const auto model = models_.registry().active("completer");
-    if (!proposed || !model) {
+    if (!model) {
+        return "no suggestion for that prefix\n";
+    }
+    // Candidates run in shadow on the same view, even when the active model refuses: their answers
+    // are only logged where they differ, and only the active model's answer is ever suggested.
+    const auto answer = [prefix](const auto& r) {
+        return r ? std::string(prefix) + r->value : std::string("(no answer)");
+    };
+    for (auto& s : models_.registry().shadow("completer", view, nn::CommandCompleter::kCost)) {
+        if (static_cast<bool>(s.result) != static_cast<bool>(proposed) ||
+            (s.result && s.result->value != proposed->value)) {
+            shadow_log_.push_back(ShadowDisagreement{.prefix = std::string(prefix),
+                                                     .active = *model,
+                                                     .active_text = answer(proposed),
+                                                     .candidate = std::move(s.model),
+                                                     .candidate_text = answer(s.result)});
+        }
+    }
+    if (!proposed) {
         return "no suggestion for that prefix\n";
     }
     // A proposal only: the user types the line themselves if they want it.
     return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x} completer v{}; not run)\n", prefix,
                        proposed->value, proposed->confidence.value_or(0.0F), proposed->judge.v, model->version);
+}
+
+std::string Shell::shadow() const {
+    if (shadow_log_.empty()) {
+        return "no shadow disagreements\n";
+    }
+    std::string out = std::format("{} shadow disagreement{} (candidates are never suggested or run):\n",
+                                  shadow_log_.size(), shadow_log_.size() == 1 ? "" : "s");
+    for (const ShadowDisagreement& d : shadow_log_) {
+        out += std::format("  '{}': {} v{} '{}' but {} v{} '{}' (model {:016x})\n", d.prefix, d.active.name,
+                           d.active.version, d.active_text, d.candidate.name, d.candidate.version, d.candidate_text,
+                           d.candidate.id.v);
+    }
+    return out;
 }
 
 std::expected<core::JudgeId, nn::ModelFileRegistration> Shell::add_completer_file(std::uint32_t version,
@@ -286,14 +323,43 @@ std::string Shell::list_models() const {
     for (const core::Claim& c : models_.history()) {
         const auto name = std::string_view(c.predicate).substr(std::string_view("model.active:").size());
         const auto space = c.object.find(' ');
-        out += std::format("  {} v{} activated by step {}\n", name, c.object.substr(0, space), c.provenance.step.v);
+        const auto hash_end = c.object.find(' ', space + 1);
+        out += std::format("  {} v{} activated by step {}{}\n", name, c.object.substr(0, space), c.provenance.step.v,
+                           hash_end == std::string::npos ? std::string() : " (" + c.object.substr(hash_end + 1) + ")");
     }
     return out;
 }
 
 std::string Shell::use_model(std::string_view name, std::uint32_t version) {
+    if (!models_.registry().id_of(name, version)) {
+        return std::format("no version {} of {}\n", version, name);
+    }
+    // A quality gate, not authority (M5.47b, agreed with the core track): a completer must pass the
+    // held-out lines before the shell proposes it at all. The score and the set it was scored on go
+    // into the Step's payload and the Claim, so the audit shows why the swap was allowed.
+    std::string evidence;
+    std::string scored;
+    if (name == "completer") {
+        const nn::EvalScore score = nn::evaluate_completer([&](std::string_view line) -> std::optional<std::string> {
+            core::Claim typed{};
+            typed.predicate = "command_prefix";
+            typed.object = std::string(line);
+            typed.owner = kUser;
+            typed.status = core::EpistemicStatus::UserAsserted;
+            const core::ContextView view({typed}, nn::CommandCompleter::kCost);
+            auto r = models_.registry().judge_version(name, version, view, nn::CommandCompleter::kCost);
+            return r ? std::optional<std::string>(std::move(r->value)) : std::nullopt;
+        });
+        if (!score.passes()) {
+            return std::format("{} v{} scored {}/{} on the held-out lines (floor {}); not activated\n", name, version,
+                               score.correct, score.total, score.floor);
+        }
+        evidence = std::format("eval {}/{} floor {} set {:016x}", score.correct, score.total, score.floor,
+                               nn::completer_eval_set_hash());
+        scored = std::format("; scored {}/{} (floor {})", score.correct, score.total, score.floor);
+    }
     const core::StepId step{kActivationSteps + ++next_activation_};
-    auto proposal = models_.propose_activate(name, version, step, core::JudgeId{}, core::Budget{1, 0, 0});
+    auto proposal = models_.propose_activate(name, version, step, core::JudgeId{}, core::Budget{1, 0, 0}, evidence);
     if (!proposal) {
         return std::format("no version {} of {}\n", version, name);
     }
@@ -315,7 +381,8 @@ std::string Shell::use_model(std::string_view name, std::uint32_t version) {
         return std::format("could not activate {} v{}\n", name, version);
     }
     const auto active = models_.registry().active(name);
-    return std::format("{} v{} is active (model {:016x}), step {}\n", name, version, active ? active->id.v : 0, step.v);
+    return std::format("{} v{} is active (model {:016x}), step {}{}\n", name, version, active ? active->id.v : 0,
+                       step.v, scored);
 }
 
 std::string Shell::list() const {

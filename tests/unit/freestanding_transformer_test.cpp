@@ -2,6 +2,7 @@
 // TinyTransformer::step and CommandCompleter::complete.
 
 #include <bit>
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -10,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 #include "aios/nn/transformer.hpp"
 
@@ -110,4 +112,72 @@ TEST_CASE("freestanding completion refuses what the hosted completer refuses") {
     const std::string too_long(completer().max_prefix() + 1, 'a');
     CHECK(run(too_long, out.size()) == -1);
     CHECK(run("hist", 1) == -1);  // "ory" does not fit in one char
+}
+
+TEST_CASE("the baked completer (completer_model.hpp) is the trained default, bit for bit (M5.42b)") {
+    CHECK(fs::kCompleterModelHash == completer().model_hash());
+    CHECK(std::string_view(static_cast<const char*>(fs::kCompleterAlphabet)) == nn::kCommandAlphabet);
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    for (const std::string_view prefix : {"hist", "do r", "say f", "outb", "c"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete(prefix);
+        REQUIRE(hosted.has_value());
+        std::string out(32, '?');
+        float confidence = 0.0F;
+        const long n =
+            fs::complete(baked, static_cast<const char*>(fs::kCompleterAlphabet), sizeof fs::kCompleterAlphabet - 1,
+                         prefix.data(), prefix.size(), kv.data(), work.data(), out.data(), out.size(), &confidence);
+        REQUIRE(n >= 0);
+        out.resize(static_cast<std::size_t>(n));
+        CHECK(out == hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+        CHECK(std::bit_cast<std::uint32_t>(confidence) ==
+              std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+    }
+}
+
+TEST_CASE("a shortened context completes lines that fit it exactly like the full model (M5.43)") {
+    constexpr fs::TransformerRef full = fs::completer_model();
+    constexpr fs::TransformerRef small = fs::with_context(full, 9);
+    static_assert(small.max_seq == 9 && fs::with_context(full, 99).max_seq == full.max_seq);
+    static_assert(fs::kv_floats(small) < fs::kv_floats(full));
+    std::vector<float> kv(fs::kv_floats(small));
+    std::vector<float> work(fs::complete_floats(small));
+    int fitted = 0;
+    for (const std::string_view prefix : {"hist", "do r", "say f", "outb", "c", "help", "mod", "statu"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete(prefix);
+        REQUIRE(hosted.has_value());
+        std::string out(32, '?');
+        float confidence = 0.0F;
+        const long n =
+            fs::complete(small, static_cast<const char*>(fs::kCompleterAlphabet), sizeof fs::kCompleterAlphabet - 1,
+                         prefix.data(), prefix.size(), kv.data(), work.data(), out.data(), out.size(), &confidence);
+        REQUIRE(n >= 0);
+        out.resize(static_cast<std::size_t>(n));
+        // '\n', the prefix and every chosen character but the last each take a position.
+        if (1 + prefix.size() + hosted->text.size() <= small.max_seq) {  // NOLINT(bugprone-unchecked-optional-access)
+            ++fitted;
+            CHECK(out == hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(std::bit_cast<std::uint32_t>(confidence) ==
+                  std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        } else {
+            CHECK(out.size() == small.max_seq - prefix.size());  // cut off at the window, like the full model
+        }
+    }
+    CHECK(fitted >= 4);
+}
+
+TEST_CASE("fs::model_file_hash is the hosted model file hash, without std or heap (M5.48)") {
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    CHECK(fs::model_file_hash(baked) == fs::kCompleterModelHash);
+    CHECK(fs::model_file_hash(baked) == completer().model_hash());
+    // Any change to the weights, the shape or the window changes the hash.
+    CHECK(fs::model_file_hash(fs::with_context(baked, 9)) != fs::kCompleterModelHash);
+    std::vector<float> w_out(baked.w_out, baked.w_out + (baked.d_model * baked.vocab));
+    w_out.back() = std::nextafter(w_out.back(), 1.0F);
+    fs::TransformerRef tweaked = baked;
+    tweaked.w_out = w_out.data();
+    CHECK(fs::model_file_hash(tweaked) != fs::kCompleterModelHash);
 }

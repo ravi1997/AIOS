@@ -5,7 +5,6 @@
 #include <expected>
 #include <map>
 #include <optional>
-#include <set>
 #include <vector>
 
 #include "aios/core/capability.hpp"
@@ -52,6 +51,23 @@ public:
         Refused,     ///< Knowledge refused it (e.g. Claims still cite it); it stays pending.
     };
 
+    /// What became of a proposal (M2.60).
+    enum class Outcome : std::uint8_t {
+        Approved,      ///< The user approved it and Knowledge retracted the Claim.
+        Refused,       ///< Approved, but Knowledge refused it; it stayed pending.
+        Declined,      ///< The user kept the Claim.
+        Withdrawn,     ///< The Claim stopped being believed some other way; the proposal was dropped.
+        Reconsidered,  ///< The user took back a decline; the next sweep may propose it again (M2.62).
+    };
+
+    /// One entry of `history`.
+    struct HistoryEntry {
+        core::ClaimId source;
+        core::ClaimId target;
+        Outcome outcome;
+        core::Instant at;  ///< Queue time when it happened.
+    };
+
     ForgetPropagation(EventQueue& queue, const services::MemoryService& memory, services::KnowledgeService& knowledge,
                       core::Governor& governor, Config config)
         : queue_{&queue},
@@ -89,6 +105,16 @@ public:
     /// The user keeps `target`: it is dropped and never proposed again. False if not pending.
     bool decline(core::ClaimId target);
 
+    /// Every outcome so far, oldest first, so the user can review what forgetting removed or kept.
+    /// Append-only.
+    [[nodiscard]] const std::vector<HistoryEntry>& history() const noexcept { return history_; }
+
+    /// The Claims the user chose to keep, ascending (M2.62).
+    [[nodiscard]] std::vector<core::ClaimId> declined() const;
+    /// Takes back a decline: the next sweep proposes `target` again if it is still believed and
+    /// its source still gone. False if `target` was not declined.
+    bool reconsider(core::ClaimId target);
+
     [[nodiscard]] std::size_t retracted() const noexcept { return retracted_; }
     [[nodiscard]] std::size_t sweeps() const noexcept { return sweeps_; }
 
@@ -97,6 +123,9 @@ private:
     void propose_leaves_first(core::ClaimId source, core::ClaimId root);
     /// Gives every source with pending proposals a cascade Step, and drops the others'.
     void refresh_cascades();
+    void note(const Pending& p, Outcome outcome) {
+        history_.push_back(HistoryEntry{p.source, p.target, outcome, queue_->now()});
+    }
 
     EventQueue* queue_;
     const services::MemoryService* memory_;
@@ -106,8 +135,9 @@ private:
     core::ClaimId next_retraction_;
     std::uint64_t next_step_{1};
     std::vector<Pending> pending_;
-    std::set<core::ClaimId> declined_;
-    std::map<core::ClaimId, core::StepId> cascades_;  ///< Source -> its cascade Step.
+    std::map<core::ClaimId, core::ClaimId> declined_;  ///< Declined target -> its source.
+    std::map<core::ClaimId, core::StepId> cascades_;
+    std::vector<HistoryEntry> history_;  ///< Source -> its cascade Step.
     std::size_t retracted_{0};
     std::size_t sweeps_{0};
 };

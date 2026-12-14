@@ -15,6 +15,7 @@
 #include "aios/core/claim.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/governor.hpp"
+#include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
 #include "aios/services/authorization.hpp"
 #include "aios/services/claim_log.hpp"
@@ -43,6 +44,7 @@ struct KnowledgeError {
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
         ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
         ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
+        PlanTooLarge,         ///< close_tree_plan: more than kMaxPlanSteps Steps, or a Step over EffectSet's capacity.
     };
     Code code{Code::NotAuthorized};
     std::optional<ClaimLog::Error> log;
@@ -57,6 +59,40 @@ struct ScopeRetraction {
     ClaimId retraction;
 };
 
+/// Why a Claim was retracted (M2.65). Built only through the factories, so a forgotten source
+/// always names the source and the other reasons never do.
+class RetractionReason {
+public:
+    enum class Kind : std::uint8_t {
+        User,             ///< The user (or a Step acting for them) retracted it directly.
+        SourceForgotten,  ///< The Memory record it was promoted from was forgotten.
+        ScopeClosed,      ///< Its scope was closed (set by close_scope only).
+    };
+    [[nodiscard]] static constexpr RetractionReason user() noexcept { return RetractionReason{Kind::User, {}}; }
+    [[nodiscard]] static constexpr RetractionReason forgotten(ClaimId source) noexcept {
+        return RetractionReason{Kind::SourceForgotten, source};
+    }
+    [[nodiscard]] static constexpr RetractionReason scope_closed() noexcept {
+        return RetractionReason{Kind::ScopeClosed, {}};
+    }
+    [[nodiscard]] constexpr Kind kind() const noexcept { return kind_; }
+    /// The forgotten source, for SourceForgotten only.
+    [[nodiscard]] constexpr std::optional<ClaimId> source() const noexcept { return source_; }
+
+    friend constexpr bool operator==(const RetractionReason&, const RetractionReason&) = default;
+
+private:
+    constexpr RetractionReason(Kind kind, std::optional<ClaimId> source) noexcept : kind_(kind), source_(source) {}
+    Kind kind_;
+    std::optional<ClaimId> source_;
+};
+
+/// The retraction of a Claim: the Claim that retracts it, and why.
+struct RetractionNote {
+    ClaimId retraction;
+    RetractionReason reason;
+};
+
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
 struct WhyStep {
     ClaimId id;
@@ -64,6 +100,8 @@ struct WhyStep {
     /// record, a Judgment's output, or a scope the caller cannot read) only the id is shown.
     std::optional<Claim> claim;
     std::vector<ClaimId> cites;  ///< Its evidence, in its own order; empty for a leaf.
+    /// When the Claim is shown and has been retracted: by which Claim and why (M2.65).
+    std::optional<RetractionNote> retracted = std::nullopt;
 };
 
 /// A Claim object that names another object, for path queries: "@<decimal id>".
@@ -78,6 +116,19 @@ struct ScopeEntry {
     ObjectId parent;                   ///< The object it was created under.
     std::size_t claims{0};             ///< Believed Claims in it now (M2.43).
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
+};
+
+/// One Step of `KnowledgeService::close_tree_plan`: the scope it closes and the believed Claims
+/// it retracts (ascending), in the order of the Step's knowledge.retract effects.
+struct TreeClosing {
+    ObjectId scope;
+    std::vector<ClaimId> targets;
+};
+
+/// A proposed close of a whole scope tree (M2.64): `closings[i]` says what `plan.steps[i]` does.
+struct CloseTreePlan {
+    core::Plan plan;
+    std::vector<TreeClosing> closings;
 };
 
 /// A Claim and the scope it lives in.
@@ -217,9 +268,12 @@ public:
     /// knowledge.retract: adds a Claim superseding `target` with an empty valid interval. Refused
     /// with DependentsLive while any believed Claim, in any scope, still cites `target` as
     /// evidence, so nothing derived outlives its evidence: a Step retracts inferences first. It
-    /// repeats the target's content, so it keeps at least the target's taint.
+    /// repeats the target's content, so it keeps at least the target's taint. `reason` is kept
+    /// for knowledge.why (M2.65); it is the authorised caller's account, and the Step's audit
+    /// record says who gave it. ScopeClosed is refused (NotAuthorized): only close_scope sets it.
     std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
-                                                ClaimId retraction_id, Instant now);
+                                                ClaimId retraction_id, Instant now,
+                                                RetractionReason reason = RetractionReason::user());
 
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
     /// keeping its status and label and citing it, then its own evidence, as evidence. The
@@ -286,6 +340,20 @@ public:
                                                     ObjectId scope, std::span<const ScopeRetraction> retractions,
                                                     Instant now);
 
+    /// knowledge.close_scope over a tree (M2.64): a Plan for `goal` with one close_scope Step per
+    /// open scope in the tree rooted at `scope` (the root included), children before parents
+    /// (post-order, children by id), Step ids counting up from `first`, and an edge from each
+    /// child's Step to its parent's. Each Step carries the Irreversible close_scope effect and one
+    /// knowledge.retract effect per believed Claim, exactly what close_scope checks, so the user
+    /// approves each. It only proposes: nothing changes until the Governor authorises the Steps.
+    /// Refused with UnknownScope or ScopeClosed for the root; NotAuthorized when `caps` cannot read
+    /// some open scope of the tree; DependentsLive (naming the Claim) when a believed Claim would
+    /// still be cited when its Step runs by one neither in that scope nor in a scope closed before;
+    /// PlanTooLarge above kMaxPlanSteps Steps or when one scope needs more effects than a Step holds.
+    [[nodiscard]] std::expected<CloseTreePlan, KnowledgeError> close_tree_plan(const core::CapSet& caps, ObjectId scope,
+                                                                               core::GoalId goal,
+                                                                               core::StepId first) const;
+
     /// With `claim_limit` (M2.43), knowledge.assert and knowledge.promote refuse with QuotaExceeded
     /// a new Claim once the scope holds that many believed Claims; retracting frees room, and
     /// retraction itself is never refused.
@@ -319,8 +387,11 @@ private:
     std::set<ObjectId> closed_;                      ///< Closed scopes (M2.40).
     std::map<ObjectId, std::size_t> claim_limit_;    ///< Scopes created with a Claim limit (M2.43).
     std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
+    std::map<ClaimId, RetractionNote> retracted_;    ///< Retracted Claim -> its retraction (M2.65).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
+    /// The ids of the believed Claims with a non-empty interval in `scope`.
+    [[nodiscard]] std::set<ClaimId> believed_ids(ObjectId scope) const;
     /// Believed Claims per scope, counted in one pass over the log.
     [[nodiscard]] std::map<ObjectId, std::size_t> believed_by_scope() const;
     [[nodiscard]] bool at_limit(ObjectId scope) const;

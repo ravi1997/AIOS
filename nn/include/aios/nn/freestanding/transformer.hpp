@@ -180,6 +180,69 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     return step_floats(m) + (2 * m.vocab);
 }
 
+/// The same model with a shorter context window (at most `max_seq` positions), for callers with
+/// little memory: kv_floats and complete_floats shrink with it, and complete() matches the full
+/// model on every line that ends within the window (positions are absolute, so nothing shifts).
+[[nodiscard]] constexpr TransformerRef with_context(TransformerRef m, std::size_t max_seq) noexcept {
+    if (max_seq < m.max_seq) {
+        m.max_seq = max_seq;
+    }
+    return m;
+}
+
+/// FNV-1a 64 over the bytes save_model writes for this model (magic, version, kind, config, then
+/// each parameter's rank, dims and little-endian floats): equal to model_file_hash of that file, so
+/// a freestanding program can check its baked weights are the model it was told about. The window
+/// is part of the hash, so hash the full model, not a with_context() view of it.
+[[nodiscard]] inline std::uint64_t model_file_hash(const TransformerRef& m) noexcept {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    auto put = [&h](std::uint64_t v, int bytes) {
+        for (int i = 0; i < bytes; ++i) {
+            h = (h ^ (v & 0xffU)) * 0x100000001b3ULL;
+            v >>= 8U;
+        }
+    };
+    auto tensor = [&](const float* v, std::size_t rows, std::size_t cols) {
+        put(rows == 0 ? 1 : 2, 4);
+        if (rows != 0) {
+            put(rows, 8);
+        }
+        put(cols, 8);
+        const std::size_t n = (rows == 0 ? 1 : rows) * cols;
+        for (std::size_t i = 0; i < n; ++i) {
+            put(__builtin_bit_cast(std::uint32_t, v[i]), 4);
+        }
+    };
+    constexpr char kMagic[8] = {'A', 'I', 'O', 'S', 'M', 'D', 'L', '\0'};
+    for (const char c : kMagic) {
+        put(static_cast<std::uint8_t>(c), 1);
+    }
+    put(1, 4);  // file format version
+    put(1, 4);  // kind: TinyTransformer
+    const std::size_t config[6] = {m.vocab, m.d_model, m.n_heads, m.d_ff, m.n_layers, m.max_seq};
+    for (const std::size_t v : config) {
+        put(v, 8);
+    }
+    const std::size_t d = m.d_model;
+    put(2 + (8 * m.n_layers) + 2, 4);  // parameter count
+    tensor(m.tok_emb, m.vocab, d);
+    tensor(m.pos_emb, m.max_seq, d);
+    for (std::size_t l = 0; l < m.n_layers; ++l) {
+        const LayerRef& L = m.layers[l];
+        tensor(L.attn_gain, 0, d);
+        tensor(L.wq, d, d);
+        tensor(L.wk, d, d);
+        tensor(L.wv, d, d);
+        tensor(L.wo, d, d);
+        tensor(L.mlp_gain, 0, d);
+        tensor(L.w1, d, m.d_ff);
+        tensor(L.w2, m.d_ff, d);
+    }
+    tensor(m.final_gain, 0, d);
+    tensor(m.w_out, d, m.vocab);
+    return h;
+}
+
 /// Greedy completion of `prefix` (CommandCompleter::complete): token i is alphabet[i], token 0 ('\n')
 /// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
 /// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when

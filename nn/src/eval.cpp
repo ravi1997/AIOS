@@ -99,6 +99,9 @@ constexpr std::array<std::string_view, 21> kCompleterHeldOut{
     "say find the memo",
 };
 
+// Pinned from the deterministic score: raise it when a training change improves it.
+constexpr std::size_t kCompleterFloor = 20;  // M5.40b: the corpus has varied ids (was 12)
+
 std::size_t argmax_kind(const IntentClassifier& c, std::string_view text) {
     return static_cast<std::size_t>(c.classify(text).kind);
 }
@@ -109,7 +112,6 @@ std::vector<EvalScore> evaluate_default_models() {
     // Pinned from the deterministic scores (M5.39): raise these when a training change improves them.
     constexpr std::size_t kIntentFloor = 32;
     constexpr std::size_t kSlotFloor = 62;
-    constexpr std::size_t kCompleterFloor = 20;  // M5.40b: the corpus has varied ids (was 12)
 
     const IntentClassifier classifier = IntentClassifier::train_default();
     EvalScore intent{.model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentFloor};
@@ -132,16 +134,37 @@ std::vector<EvalScore> evaluate_default_models() {
         slots.total += tags.size();
     }
     const CommandCompleter completer = CommandCompleter::train_default();
-    EvalScore lines{
-        .model = "command_completer", .correct = 0, .total = kCompleterHeldOut.size(), .floor = kCompleterFloor};
-    for (const std::string_view line : kCompleterHeldOut) {
+    const EvalScore lines = evaluate_completer([&completer](std::string_view line) -> std::optional<std::string> {
         const auto done = completer.complete(line);
         if (!done) {
             throw std::logic_error(std::format("eval: the completer cannot read '{}'", line));
         }
-        lines.correct += done->text.empty() ? 1U : 0U;
-    }
+        return done->text;
+    });
     return {intent, slots, lines};
+}
+
+EvalScore evaluate_completer(const std::function<std::optional<std::string>(std::string_view)>& complete) {
+    EvalScore lines{
+        .model = "command_completer", .correct = 0, .total = kCompleterHeldOut.size(), .floor = kCompleterFloor};
+    for (const std::string_view line : kCompleterHeldOut) {
+        const auto rest = complete(line);
+        lines.correct += rest && rest->empty() ? 1U : 0U;
+    }
+    return lines;
+}
+
+std::uint64_t completer_eval_set_hash() noexcept {
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    const auto mix = [&h](std::uint64_t byte) { h = (h ^ byte) * 0x100000001b3ULL; };
+    for (const std::string_view line : kCompleterHeldOut) {
+        for (const char c : line) {
+            mix(static_cast<std::uint8_t>(c));
+        }
+        mix('\n');
+    }
+    mix(kCompleterFloor);
+    return h;
 }
 
 std::string to_json(const std::vector<EvalScore>& scores) {
