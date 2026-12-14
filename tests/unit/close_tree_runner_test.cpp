@@ -1,0 +1,143 @@
+#include "aios/sim/close_tree_runner.hpp"
+
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/core/governor.hpp"
+#include "aios/services/knowledge.hpp"
+
+using namespace aios::core;
+using namespace aios::services;
+using aios::sim::CloseTreeRunner;
+using RunError = CloseTreeRunner::RunError;
+
+namespace {
+
+constexpr ObjectId kParent{7};
+constexpr ObjectId kRoot{70};
+constexpr ObjectId kA{72};
+constexpr ObjectId kB{73};
+constexpr PrincipalId kUser{1};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+constexpr GoalId kGoal{5};
+constexpr StepId kFirst{40};
+
+Claim claim(std::uint64_t id, std::vector<ClaimId> evidence = {}) {
+    Claim c{};
+    c.id = ClaimId{id};
+    c.subject = ObjectId{100 + id};
+    c.predicate = "colour";
+    c.object = "red";
+    c.recorded_at = 10;
+    c.status = EpistemicStatus::Observed;
+    c.provenance.evidence_claims = std::move(evidence);
+    return c;
+}
+
+/// kRoot with children kA and kB; `caps` holds every scope's root.
+struct Tree {
+    ContractRegistry contracts = [] {
+        ContractRegistry r = ContractRegistry::builtin();
+        REQUIRE(KnowledgeService::register_contracts(r));
+        return r;
+    }();
+    CapTable table;
+    AuditLog audit;
+    Governor gov{Policy{}, contracts, table, audit};
+    KnowledgeService knowledge{gov, table};
+    CapSet caps;
+
+    Tree() {
+        CapSet parent;
+        parent.add(*table.mint_root(kUser, kParent, Rights::Create));
+        create(kRoot, parent, kParent);
+        create(kA, caps, kRoot);
+        create(kB, caps, kRoot);
+    }
+
+    void create(ObjectId scope, const CapSet& with, ObjectId under) {
+        const StepSpec spec{StepId{1},
+                            StepName{"create"},
+                            {Effect{Operation::Create, under, ContentRef::of(KnowledgeService::scope_payload(scope)),
+                                    Reversibility::Reversible, kTrusted, "knowledge.create_scope"}},
+                            Budget{1, 0, 0}};
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, with, kPlenty);
+        REQUIRE(auth.has_value());
+        auto cap = knowledge.create_scope(*auth, table, scope);
+        REQUIRE(cap.has_value());
+        caps.add(*cap);
+    }
+
+    void know(const Claim& c, ObjectId scope) {
+        const StepSpec spec{StepId{2},
+                            StepName{"assert"},
+                            {Effect{Operation::Create, scope, ContentRef::of(KnowledgeService::payload_for(c.id)),
+                                    Reversibility::Reversible, kTrusted, "knowledge.assert"}},
+                            Budget{1, 0, 0}};
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, caps, kPlenty);
+        REQUIRE(auth.has_value());
+        REQUIRE(knowledge.assert_claim(*auth, c).has_value());
+    }
+
+    CloseTreeRunner runner() { return CloseTreeRunner{gov, knowledge, table, {caps, ClaimId{900}}}; }
+};
+
+}  // namespace
+
+TEST_CASE("the runner closes a scope tree one approved Step at a time, children first") {
+    Tree t;
+    t.know(claim(1), kRoot);
+    t.know(claim(2), kA);
+    t.know(claim(3), kB);
+    CloseTreeRunner run = t.runner();
+    CHECK(run.approve(UserApproval{kFirst, kUser}, 20).error() == RunError::NothingToRun);
+    REQUIRE(run.start(kRoot, kGoal, kFirst).has_value());
+    CHECK(run.open_scopes() == std::vector{kA, kB, kRoot});
+    CHECK(run.next_scope() == kA);
+
+    // An approval for another Step is denied and changes nothing; the right one goes through.
+    CHECK(run.approve(UserApproval{StepId{kFirst.v + 1}, kUser}, 20).error() == RunError::Denied);
+    CHECK(run.next_step() == kFirst);
+    for (std::uint64_t i = 0; i < 3; ++i) {
+        const auto step = run.next_step();
+        REQUIRE(step.has_value());
+        CHECK(*step == StepId{kFirst.v + i});
+        const std::size_t audited = t.audit.entries().size();
+        REQUIRE(run.approve(UserApproval{*step, kUser}, 20).has_value());
+        const AuditRecord& close = t.audit.entries()[audited];
+        CHECK(close.contract.view() == "knowledge.close_scope");
+        CHECK(close.verdict == Verdict::Approved);
+        CHECK(close.approved_by == std::optional<PrincipalId>{kUser});
+    }
+    CHECK(run.done());
+    CHECK(run.open_scopes().empty());
+    CHECK_FALSE(run.next_step().has_value());
+    CHECK(t.knowledge.close_tree_plan(t.caps, kRoot, kGoal, kFirst).error().code == KnowledgeError::Code::ScopeClosed);
+    // Closing revoked the scopes' roots; a fresh reader still sees what closing removed.
+    CapSet reader;
+    reader.add(*t.table.mint_root(kUser, kB, Rights::Read));
+    const auto gone = t.knowledge.retractions(reader, kB, 0);
+    REQUIRE(gone.has_value());
+    REQUIRE(gone->size() == 1);
+    CHECK(gone->front().note.retraction == ClaimId{901});
+    CHECK(gone->front().note.reason == RetractionReason::scope_closed());
+}
+
+TEST_CASE("the runner stops at the first refused Step and reports what stayed open") {
+    Tree t;
+    t.know(claim(2), kA);
+    CloseTreeRunner run = t.runner();
+    REQUIRE(run.start(kRoot, kGoal, kFirst).has_value());
+    // After planning, a Claim in the root starts citing kA's Claim: closing kA is now refused.
+    t.know(claim(1, {ClaimId{2}}), kRoot);
+    CHECK(run.approve(UserApproval{kFirst, kUser}, 20).error() == RunError::Refused);
+    REQUIRE(run.refusal().has_value());
+    CHECK(run.refusal()->code == KnowledgeError::Code::DependentsLive);
+    CHECK(run.open_scopes() == std::vector{kA, kB, kRoot});
+    CHECK_FALSE(run.done());
+    CHECK_FALSE(run.next_step().has_value());
+    CHECK(run.approve(UserApproval{StepId{kFirst.v + 1}, kUser}, 20).error() == RunError::NothingToRun);
+
+    CHECK(run.start(ObjectId{999}, kGoal, kFirst).error().code == KnowledgeError::Code::UnknownScope);
+}
