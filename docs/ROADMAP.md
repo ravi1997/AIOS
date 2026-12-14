@@ -74,7 +74,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M1.6 Delegation chains and revocation: every `Cap` traces to a user or the boot root; revoking a parent revokes children
 - [ ] M1.7 Signed `UserApproval` and signed `Policy` changes (user principal keys; agents may only draft a Policy as a Proposal)
   - [x] M1.7a In-house SHA-512 (FIPS 180-4 vectors), the hash Ed25519 needs
-  - [ ] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
+  - [x] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
   - [ ] M1.7c `UserApproval` carries an Ed25519 signature over the Step (or Plan) digest by a registered user principal key; the Governor denies and audits an approval with a bad or unknown signature
   - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
@@ -145,8 +145,18 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.56 One approval for a cascade: `ForgetPropagation::approve_all(source, UserApproval)` retracts every pending proposal of one forgotten record in one Step (up to the EffectSet cap), leaves first
 - [x] M2.57 Child scopes block closing: `knowledge.close_scope` refuses a scope that still has child scopes (`ScopeHasChildren`); move or close them first
 - [x] M2.58 Shared with me: `MemoryService::shared_into(caps, space)` lists the records other principals share into a space, with owner and end time, without content
-- [ ] M2.59 Stale views: `ContextService::stale(caps, view)` lists the view's sources that are no longer believed (Knowledge) or no longer live (Memory)
-- [ ] M2.60 Propagation history: `ForgetPropagation::history()` records each proposal's outcome (approved, declined, refused) and time, so the user can review what forgetting removed
+- [x] M2.59 Stale views: `ContextService::stale(caps, view)` lists the view's sources that are no longer believed (Knowledge) or no longer live (Memory)
+- [x] M2.60 Propagation history: `ForgetPropagation::history()` records each proposal's outcome (approved, declined, refused) and time, so the user can review what forgetting removed
+- [x] M2.61 Refresh a stale view: `ContextService::refresh(caps, view, query)` assembles a new view for the same Goal and Step only when `stale` is non-empty, releases the old one, and audits the new digest
+- [x] M2.62 Reconsider a decline: `ForgetPropagation::declined()` lists kept Claims and `reconsider(target)` lets the next sweep propose it again; both appear in `history`
+- [x] M2.63 Export keeps shares: `memory.export` lists each record's live grants (grantee, end) and `memory.import` restores them only under a memory.share effect per grant
+- [x] M2.64 Close a scope tree: `knowledge::close_tree_plan(caps, scope)` proposes a Plan of close_scope Steps, children before parents, refused if the tree needs more than kMaxPlanSteps
+- [x] M2.65 Retraction reasons: a retraction Claim records why (user, forgotten source, closed scope) and `knowledge.why` shows it for a retracted Claim
+- [ ] M2.66 `knowledge.retractions(caps, scope, since)`: the Claims retracted in a scope since a time, with their retraction and reason, so the user can review what was removed
+- [ ] M2.67 ContextService::stale reports why each source went (Memory forgotten, Knowledge retraction reason), so refresh can tell the Goal what changed
+- [ ] M2.68 `sim::CloseTreeRunner`: runs a `close_tree_plan` Step by Step, one user approval each, stopping at the first refusal and reporting which scopes stayed open
+- [ ] M2.69 `knowledge.restore`: under user approval, a new Claim restores a Claim retracted for reason User (never ScopeClosed or SourceForgotten), citing the retraction
+- [ ] M2.70 `memory.unshare_all(space, with)`: one Step drops every grant of a space to one principal (split into Steps of EffectSet::kCapacity), audited per record
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -251,11 +261,19 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.41 Shell `complete` loads a completer model file when one is registered (register_completer_file, GGUF f32/Q8_0), falling back to the built-in model; the suggestion names whichever hash answered
   - [x] M5.41a The shell holds a ModelRegistry; the built-in completer is "completer" v1 and `complete` runs the active version through it, naming hash and version; `Shell::add_completer_file` registers a file as a candidate only (never activates it)
   - [x] M5.41b Shell `model use completer <version>` activates a candidate through GovernedModelRegistry (a Governor-authorised, audited Step with the model.active Claim); `models` lists versions and hashes
-- [ ] M5.42 Freestanding command completer (`fs::complete`): the TinyTransformer forward pass without std or heap, weights baked by `aios-nn-export-intent completer`, bit-identical to CommandCompleter, in the no-runtime link check
+- [x] M5.42 Freestanding command completer (`fs::complete`): the TinyTransformer forward pass without std or heap, weights baked by `aios-nn-export-intent completer`, bit-identical to CommandCompleter, in the no-runtime link check
   - [x] M5.42a `freestanding/transformer.hpp`: `fs::step` (one TinyTransformer decoding step into a caller-owned KV cache) and `fs::complete` (greedy completion with confidence), bit-identical to TinyTransformer::step and CommandCompleter::complete; correctly rounded sqrt via sqrtss, no libm
-  - [ ] M5.42b `aios-nn-export-intent completer` bakes the default completer's weights into `freestanding/completer_model.hpp` (ctest checks it is current); the no-runtime link check completes a fixed prefix
-- [ ] M5.43 `aios-user-complete` kernel user program (domain 17+): completes a fixed prefix on the serial console; ask the kernel thread first if the image needs more than 16 pages
-- [ ] M5.44 Shadow evaluation in the shell: when a candidate model file is registered, `say` also runs it in shadow mode and `audit` lists disagreements, never acting on the candidate
+  - [x] M5.42b `aios-nn-export-intent completer` bakes the default completer's weights into `freestanding/completer_model.hpp` (ctest checks it is current); the no-runtime link check completes a fixed prefix
+- [x] M5.43 `aios-user-complete` kernel user program (domain 17): completes "hist" to "history" on the serial console and exits 1703; 10-page image; `fs::with_context` shortens the window to 9 positions so the KV cache fits the one-page user stack
+- [x] M5.44 Shadow evaluation in the shell: when a candidate model file is registered, `say` also runs it in shadow mode and `audit` lists disagreements, never acting on the candidate
+  - [x] M5.44a `ModelRegistry::shadow(name, view, budget)` runs every inactive version, each Proposal stamped with its registered id; read-only (no activation, no swap)
+  - [x] M5.44b Shell `complete` also runs registered candidate completers in shadow, records where they disagree with the active model, and a `shadow` command lists the disagreements; candidates are never shown as the suggestion
+- [ ] M5.45 `aios-user-complete` reads its prefix from an IPC message instead of a fixed string and replies with the completion (needs a client domain; the full 24-position window once user stacks grow past one page)
+- [ ] M5.46 Q8_0 freestanding transformer: `fs::step` over Q8_0 blocks, bit-identical to the hosted Q8 path, so baked completer weights shrink about 4x
+- [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
+  - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
+  - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
+- [x] M5.48 Freestanding param hash for the transformer (`fs::model_file_hash` over the same bytes as `save_model`), checked by `aios-user-complete` before it answers
 
 ## M6. Deterministic microkernel and HAL
 

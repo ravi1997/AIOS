@@ -92,12 +92,21 @@ struct RecallPage {
     std::optional<RecallCursor> next;
 };
 
-/// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, and
-/// when retention would erase it.
+/// One grant on an exported record (M2.63): who it is shared with, and until when.
+struct ExportedGrant {
+    PrincipalId with;
+    std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
+
+    friend bool operator==(const ExportedGrant&, const ExportedGrant&) = default;
+};
+
+/// One record of `MemoryService::export_space`: the Claim with its provenance, its kind, when
+/// retention would erase it, and the grants it holds (by grantee, ascending).
 struct ExportedRecord {
     Claim claim;
     std::string kind;
     std::optional<Instant> expires_at;
+    std::vector<ExportedGrant> shares;
 };
 
 /// The Memory service: episodes, preferences, conversations and agent histories.
@@ -250,7 +259,10 @@ public:
     /// memory.record effect on `space` per record. Everything is checked before anything is
     /// recorded (authorisation, ids, citations); then plain records go in bundle order and
     /// inferences after the evidence they cite, each through `record`, so labels and owner are
-    /// set exactly as for memory.record. Returns how many were recorded.
+    /// set exactly as for memory.record. Each grant a record carries is restored only under its
+    /// own memory.share effect (`share_payload` with the same grantee and end); a grant without
+    /// one refuses the whole import (NotAuthorized), so a bundle never widens who sees a record
+    /// beyond what the importing Step was authorised for. Returns how many were recorded.
     std::expected<std::size_t, MemoryError> import_bundle(const core::Authorized<core::StepSpec>& auth, ObjectId space,
                                                           std::span<const ExportedRecord> bundle);
 

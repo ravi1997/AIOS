@@ -86,6 +86,7 @@ enum class ContextError : std::uint8_t {
     UnknownSource,
     AuditUnavailable,  ///< record_to's audit log refused the view's record, so no view was made (M2.42).
     NotAViewRecord,    ///< verify was given a record that is not a Committed context.assemble record (M2.46).
+    UnknownView,       ///< refresh named a view that does not exist (released) (M2.61).
 };
 
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
@@ -140,6 +141,19 @@ public:
                                                            const ContextQuery& query) const;
 
     [[nodiscard]] const core::ContextView* view(ViewId id) const;
+
+    /// Refreshes a live view (M2.61): when `stale(caps, id)` is empty it returns `id` and changes
+    /// nothing; otherwise it assembles `query` for the view's Goal and Step (charged and audited
+    /// like any assemble), then releases the old view and returns the new one. If assembling
+    /// fails, the old view stays.
+    std::expected<ViewId, ContextError> refresh(const core::CapSet& caps, ViewId id, const ContextQuery& query);
+
+    /// The Claims of a live view that are no longer current for `caps` (M2.59), by id: Memory
+    /// records that were erased (forgotten, expired, or their space closed), and Knowledge Claims
+    /// that are no longer believed or that `caps` can no longer read. The view itself is a
+    /// snapshot and keeps them; a caller rebuilds it when this is not empty. Nullopt once the
+    /// view is released.
+    [[nodiscard]] std::optional<std::vector<ClaimId>> stale(const core::CapSet& caps, ViewId id) const;
     /// Every candidate the requester could read, in rank order, with why it was kept or cut.
     /// Nullptr once the view is released.
     [[nodiscard]] const std::vector<ContextReason>* explain(ViewId id) const;

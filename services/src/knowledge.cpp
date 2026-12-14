@@ -7,6 +7,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <span>
 #include <string>
@@ -270,7 +271,11 @@ std::optional<ClaimId> KnowledgeService::contradiction(const Claim& claim, Objec
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<StepSpec>& auth, ClaimId target,
-                                                              ClaimId retraction_id, Instant now) {
+                                                              ClaimId retraction_id, Instant now,
+                                                              RetractionReason reason) {
+    if (reason.kind() == RetractionReason::Kind::ScopeClosed) {
+        return fail(Code::NotAuthorized);
+    }
     auto found = authorized(auth, kRetract, payload_for(target));
     if (!found) {
         return std::unexpected(found.error());
@@ -292,7 +297,11 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
     r.provenance = core::Provenance{auth.value().id, {target}, {}};
     r.label = old->label.join(e->argument_label);  // it repeats the target's content
     r.supersedes = target;
-    return append(std::move(r), e->target);
+    if (auto appended = append(std::move(r), e->target); !appended) {
+        return appended;
+    }
+    retracted_.insert_or_assign(target, RetractionNote{retraction_id, reason});
+    return {};
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::promote(const Authorized<StepSpec>& auth, const Claim& source,
@@ -501,6 +510,9 @@ std::expected<std::vector<WhyStep>, KnowledgeError> KnowledgeService::why(const 
         if (in != scope_of_.end() && grants_live(*caps_, caps, in->second, Rights::Read)) {
             step.claim = *log_.find(at);
             step.cites = step.claim->provenance.evidence_claims;
+            if (const auto note = retracted_.find(at); note != retracted_.end()) {
+                step.retracted = note->second;
+            }
             for (const ClaimId cited : step.cites) {
                 if (seen.insert(cited).second) {
                     next.push_back(cited);
@@ -761,14 +773,7 @@ std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authoriz
     if (close == nullptr || close->target != scope) {
         return fail(Code::NotAuthorized);
     }
-    std::set<ClaimId> believed;
-    for (const auto& [id, in] : scope_of_) {
-        const Claim* c = log_.find(id);
-        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
-        if (in == scope && !empty_interval && !log_.superseded_by(id, kEndOfTime)) {
-            believed.insert(id);
-        }
-    }
+    const std::set<ClaimId> believed = believed_ids(scope);
     std::set<ClaimId> targets;
     std::set<ClaimId> new_ids;
     std::vector<const core::Effect*> effects;
@@ -815,10 +820,100 @@ std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authoriz
         if (auto appended = append(std::move(r), scope); !appended) {
             return appended;  // fail closed: the scope stays open, its root live
         }
+        retracted_.insert_or_assign(retractions[i].target,
+                                    RetractionNote{retractions[i].retraction, RetractionReason::scope_closed()});
     }
     closed_.insert(scope);
     table.revoke(root->second);
     return {};
+}
+
+std::set<ClaimId> KnowledgeService::believed_ids(ObjectId scope) const {
+    std::set<ClaimId> believed;
+    for (const auto& [id, in] : scope_of_) {
+        const Claim* c = log_.find(id);
+        const bool empty_interval = c->valid_to && *c->valid_to == c->valid_from;
+        if (in == scope && !empty_interval && !log_.superseded_by(id, kEndOfTime)) {
+            believed.insert(id);
+        }
+    }
+    return believed;
+}
+
+std::expected<CloseTreePlan, KnowledgeError> KnowledgeService::close_tree_plan(const core::CapSet& caps, ObjectId scope,
+                                                                               core::GoalId goal,
+                                                                               core::StepId first) const {
+    if (!root_of_scope_.contains(scope)) {
+        return fail(Code::UnknownScope);
+    }
+    if (closed_.contains(scope)) {
+        return fail(Code::ScopeClosed);
+    }
+    std::map<ObjectId, std::vector<ObjectId>> children;  // parent_of_ is ordered, so each list is by id
+    for (const auto& [child, parent] : parent_of_) {
+        children[parent].push_back(child);
+    }
+    // Post-order with an explicit stack: a scope is emitted once all its children are.
+    std::vector<ObjectId> order;
+    std::vector<std::pair<ObjectId, bool>> stack{{scope, false}};
+    while (!stack.empty()) {
+        auto [at, expanded] = stack.back();
+        stack.pop_back();
+        if (expanded) {
+            order.push_back(at);
+            continue;
+        }
+        stack.emplace_back(at, true);
+        if (const auto it = children.find(at); it != children.end()) {
+            for (const ObjectId c : std::views::reverse(it->second)) {
+                stack.emplace_back(c, false);
+            }
+        }
+    }
+    std::erase_if(order, [&](ObjectId s) { return closed_.contains(s); });
+    if (order.size() > core::kMaxPlanSteps) {
+        return fail(Code::PlanTooLarge);
+    }
+    CloseTreePlan out;
+    out.plan.goal = goal;
+    std::map<ObjectId, std::size_t> step_of;
+    std::set<ClaimId> retracted;  // by Steps before the current one, or by it
+    for (const ObjectId at : order) {
+        if (!grants_live(*caps_, caps, at, Rights::Read)) {
+            return fail(Code::NotAuthorized);
+        }
+        const std::set<ClaimId> targets = believed_ids(at);
+        if (targets.size() + 1 > core::EffectSet::kCapacity) {
+            return fail(Code::PlanTooLarge);
+        }
+        retracted.insert(targets.begin(), targets.end());
+        for (const ClaimId t : targets) {
+            for (const ClaimId d : live_dependents(t)) {
+                if (!retracted.contains(d)) {
+                    return std::unexpected(KnowledgeError{Code::DependentsLive, std::nullopt, d});
+                }
+            }
+        }
+        core::EffectSet effects{core::Effect{core::Operation::Write, at, core::ContentRef::of(close_payload(at)),
+                                             core::Reversibility::Irreversible, core::kTrusted, kCloseScope}};
+        for (const ClaimId t : targets) {
+            effects.push_back(core::Effect{core::Operation::Write, at, core::ContentRef::of(payload_for(t)),
+                                           core::Reversibility::Reversible, core::kTrusted, kRetract});
+        }
+        const std::size_t index = out.plan.steps.size();
+        out.plan.steps.push_back(
+            core::StepSpec{core::StepId{first.v + index}, core::StepName{kCloseScope}, effects, core::Budget{1, 0, 0}});
+        out.closings.push_back(TreeClosing{at, {targets.begin(), targets.end()}});
+        step_of.emplace(at, index);
+        if (const auto it = children.find(at); it != children.end()) {
+            for (const ObjectId c : it->second) {
+                if (const auto child = step_of.find(c); child != step_of.end()) {
+                    out.plan.edges.push_back(core::PlanEdge{child->second, index});
+                }
+            }
+        }
+    }
+    return out;
 }
 
 std::expected<void, KnowledgeError> KnowledgeService::append(Claim claim, ObjectId scope) {

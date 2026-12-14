@@ -30,7 +30,13 @@ void ForgetPropagation::arm() {
 void ForgetPropagation::sweep() {
     ++sweeps_;
     // Drop proposals that no longer apply (someone else retracted the Claim).
-    std::erase_if(pending_, [&](const Pending& p) { return !knowledge_->believed(config_.caps, p.target); });
+    std::erase_if(pending_, [&](const Pending& p) {
+        if (knowledge_->believed(config_.caps, p.target)) {
+            return false;
+        }
+        note(p, Outcome::Withdrawn);
+        return true;
+    });
     for (const core::ClaimId source : knowledge_->promotion_sources(config_.caps)) {
         if (!memory_->erased(source)) {
             continue;
@@ -91,11 +97,14 @@ std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::appro
     if (!auth) {
         return std::unexpected(RetractionError::Denied);
     }
-    if (!knowledge_->retract(*auth, target, next_retraction_, queue_->now())) {
+    if (!knowledge_->retract(*auth, target, next_retraction_, queue_->now(),
+                             services::RetractionReason::forgotten(it->source))) {
+        note(*it, Outcome::Refused);
         return std::unexpected(RetractionError::Refused);
     }
     next_retraction_ = core::ClaimId{next_retraction_.v + 1};
     ++retracted_;
+    note(*it, Outcome::Approved);
     pending_.erase(it);
     refresh_cascades();
     return {};
@@ -135,12 +144,15 @@ std::expected<void, ForgetPropagation::RetractionError> ForgetPropagation::appro
     cascades_.erase(cascade);  // this approval is used; what is left gets a new Step
     bool refused = false;
     for (const Pending& p : batch) {
-        if (!knowledge_->retract(*auth, p.target, next_retraction_, queue_->now())) {
+        if (!knowledge_->retract(*auth, p.target, next_retraction_, queue_->now(),
+                                 services::RetractionReason::forgotten(p.source))) {
+            note(p, Outcome::Refused);
             refused = true;
             break;
         }
         next_retraction_ = core::ClaimId{next_retraction_.v + 1};
         ++retracted_;
+        note(p, Outcome::Approved);
         std::erase_if(pending_, [&](const Pending& q) { return q.target == p.target; });
     }
     refresh_cascades();
@@ -166,9 +178,29 @@ bool ForgetPropagation::decline(core::ClaimId target) {
     if (it == pending_.end()) {
         return false;
     }
-    declined_.insert(target);
+    declined_.emplace(target, it->source);
+    note(*it, Outcome::Declined);
     pending_.erase(it);
     refresh_cascades();
+    return true;
+}
+
+std::vector<core::ClaimId> ForgetPropagation::declined() const {
+    std::vector<core::ClaimId> out;
+    out.reserve(declined_.size());
+    for (const auto& [target, source] : declined_) {
+        out.push_back(target);
+    }
+    return out;
+}
+
+bool ForgetPropagation::reconsider(core::ClaimId target) {
+    const auto it = declined_.find(target);
+    if (it == declined_.end()) {
+        return false;
+    }
+    history_.push_back(HistoryEntry{it->second, target, Outcome::Reconsidered, queue_->now()});
+    declined_.erase(it);
     return true;
 }
 

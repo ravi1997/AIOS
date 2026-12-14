@@ -186,3 +186,33 @@ TEST_CASE("an authorised Step for another object, contract or model cannot activ
     CHECK(step(kModels, "model.activate", "garbage").error() == ActivationError::Malformed);
     CHECK(active(rig).version == 1);
 }
+
+TEST_CASE("an activation can carry evidence, which the Claim records (M5.47b)") {
+    Rig rig;
+    auto p = rig.models.propose_activate("completer", 2, core::StepId{7}, core::JudgeId{9}, core::Budget{10, 0, 0},
+                                         "eval 21/21 floor 20 set 00000000000000ab");
+    REQUIRE(p.has_value());
+    auto auth = rig.gov.authorize(*p, rig.caps(), kPlenty);  // NOLINT(bugprone-unchecked-optional-access)
+    REQUIRE(auth.has_value());
+    auto claim = rig.models.commit(rig.gov, *auth, meta(1));  // NOLINT(bugprone-unchecked-optional-access)
+    REQUIRE(claim.has_value());
+    CHECK(claim->object == "2 0000000000002222 eval 21/21 floor 20 set 00000000000000ab");
+    CHECK(active(rig).id == kV2);
+}
+
+TEST_CASE("evidence cannot hide a line break") {
+    Rig rig;
+    CHECK(rig.models.propose_activate("completer", 2, core::StepId{1}, core::JudgeId{1}, {}, "a\nb").error() ==
+          nn::ActivationError::Malformed);
+}
+
+TEST_CASE("judge_version runs one registered version, active or not, stamped with its id") {
+    Rig rig;
+    const core::ContextView view({}, {});
+    const auto two = rig.models.registry().judge_version("completer", 2, view, {});
+    REQUIRE(two.has_value());
+    CHECK(two->value == 2);
+    CHECK(two->judge == kV2);
+    CHECK(active(rig).id == kV1);  // running a version does not activate it
+    CHECK_FALSE(rig.models.registry().judge_version("completer", 9, view, {}).has_value());
+}

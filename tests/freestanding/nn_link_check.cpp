@@ -2,10 +2,12 @@
 // any hosted dependency (malloc, memset, libstdc++, unwinder) fails the build. When run on x86-64
 // Linux it exits with 10 + the small MLP's class (10 here), or 20 + the intent kind when the baked
 // intent classifier does not say Cancel (4) for a Cancel sentence, or 30 when the slot tagger misses
-// goal 42 in "cancel goal 42"; the test checks for 10.
+// goal 42 in "cancel goal 42", or 40 when the baked command completer does not complete "hist" to
+// "ory" (M5.42b); the test checks for 10.
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/intent.hpp"
 #include "aios/nn/freestanding/mlp.hpp"
 #include "aios/nn/freestanding/slots.hpp"
@@ -23,6 +25,9 @@ constexpr float kB1[2] = {0.0F, 0.0F};
 constexpr float kX[4] = {1.0F, 2.0F, -1.0F, 0.5F};
 constexpr char kCancel[] = "cancel the running job";
 constexpr char kGoal[] = "cancel goal 42";
+constexpr char kHist[] = "hist";
+
+constexpr aios::nn::fs::TransformerRef kCompleter = aios::nn::fs::completer_model();
 
 }  // namespace
 
@@ -47,6 +52,18 @@ _start() {  // NOLINT(bugprone-reserved-identifier,readability-identifier-naming
     if (!aios::nn::fs::extract_slots(kGoal, sizeof kGoal - 1, tokens, tags, 8, slots) || !slots.has_goal ||
         slots.goal != 42) {
         code = 30;
+    }
+    // Left uninitialised on purpose: complete() writes every float before reading it, and zeroing
+    // could compile to a memset call, which a no-runtime image cannot link.
+    float kv[aios::nn::fs::kv_floats(kCompleter)];
+    float work[aios::nn::fs::complete_floats(kCompleter)];
+    char rest[8];
+    float confidence = 0.0F;
+    const long n = aios::nn::fs::complete(kCompleter, aios::nn::fs::kCompleterAlphabet,
+                                          sizeof aios::nn::fs::kCompleterAlphabet - 1, kHist, sizeof kHist - 1, kv,
+                                          work, rest, sizeof rest, &confidence);
+    if (n != 3 || rest[0] != 'o' || rest[1] != 'r' || rest[2] != 'y') {
+        code = 40;
     }
     asm volatile("syscall" : : "a"(60L), "D"(code) : "rcx", "r11", "memory");  // exit(code)
     __builtin_unreachable();

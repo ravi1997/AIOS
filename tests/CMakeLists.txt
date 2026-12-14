@@ -41,6 +41,7 @@ aios_add_test(unit_tests
   unit/governor_rules_test.cpp
   unit/sha256_test.cpp
   unit/sha512_test.cpp
+  unit/ed25519_test.cpp
   unit/cap_table_test.cpp
   unit/effect_content_test.cpp
   unit/effect_set_test.cpp
@@ -55,6 +56,7 @@ aios_add_test(unit_tests
   unit/shell_say_test.cpp
   unit/shell_complete_test.cpp
   unit/shell_model_test.cpp
+  unit/shell_shadow_test.cpp
   unit/intent_test.cpp
   unit/names_test.cpp
   unit/agent_test.cpp
@@ -111,6 +113,9 @@ add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # The baked freestanding slot tagger weights (M5.34) too.
 add_test(NAME nn_slot_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> slots | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp")
+# The baked freestanding command completer (M5.42b) too.
+add_test(NAME nn_completer_blob_current
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp")
 # The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
 add_test(NAME nn_intent_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
@@ -175,6 +180,7 @@ aios_add_test(services_tests
   unit/knowledge_why_test.cpp
   unit/knowledge_retract_test.cpp
   unit/knowledge_close_scope_test.cpp
+  unit/knowledge_close_tree_test.cpp
   unit/knowledge_scope_quota_test.cpp
   unit/knowledge_promoted_from_test.cpp
   unit/knowledge_move_scope_test.cpp
@@ -185,12 +191,14 @@ aios_add_test(services_tests
   unit/context_digest_test.cpp
   unit/context_kind_test.cpp
   unit/context_verify_test.cpp
+  unit/context_stale_test.cpp
   unit/knowledge_list_scopes_test.cpp
   unit/memory_test.cpp
   unit/memory_quota_test.cpp
   unit/memory_kind_test.cpp
   unit/memory_export_test.cpp
   unit/memory_import_test.cpp
+  unit/memory_import_shares_test.cpp
   unit/memory_share_until_test.cpp
   unit/memory_page_test.cpp
   unit/memory_close_test.cpp
