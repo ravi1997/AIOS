@@ -1,0 +1,26 @@
+# Autonomous checkpoint — M1.7c1 (2026-12-17 IST)
+
+Baseline main: bc87c0949b7f9bf44e5036f0e845c24634d2fbff. Prior checkpoint: PR #236.
+
+## Completed
+
+- Split M1.7c into the independently testable approval-message digest (c1) and actual Governor enforcement (c2).
+- Reused the existing Step encoding, retaining the existing Plan identity digest byte-for-byte. Domain/version-separated approval messages bind the principal and the complete Step or Plan.
+- Added doctest fixed vectors independently calculated using Python hashlib and little-endian struct encoding; mutation tests cover every current Step field, effect ordering, Plan goal, edges and Step ordering. Verified Ed25519 signature isolation between users and Step/Plan domains.
+- No Governor or policy acceptance rules changed; digest data is not authority, and unsigned approvals remain an open milestone.
+
+## Verification
+
+- Fetched pinned main core source via GitHub connector; verified Git blob SHA-1s before local materialization. Fetched upstream doctest 2.4.11 header for local execution; no vendor source committed.
+- Test-first RED: new test compilation failed because approval_digest was not declared.
+- GCC 14.2, C++23, strict repository warning flags, -Werror, -O2, -ffp-contract=off: new tests 4/4, 31/31 assertions.
+- Same GCC flags, all eight core .cpp sources and seven test files (approval_digest, plan, governor, governor_rules, sha256, sha512, ed25519): 56/56 test cases, 621/621 assertions.
+- Targeted GCC UBSan (undefined, -fno-sanitize-recover=all): 4/4 cases, 31/31 assertions.
+- Targeted ASan+UBSan assertions passed but LeakSanitizer reported fatal environment ptrace limitation and process exited 1; not a passing sanitizer run.
+- Full scripts/check.sh, Clang 19, formatting, QEMU and Docker are UNVERIFIED here. Full CI required; draft PR only.
+
+## Next
+
+- Recheck the baseline draft, this PR's CI and conflicting active branches before continuing. The original six workstream PRs report green CI at observed heads, but #234 has two unresolved CodeRabbit findings (Outbox capacity growth and release of retained content); do not duplicate or alter its branch without coordinating.
+- M1.7c2 is still open: trusted principal key registry, signed approval producers, strict Governor enforcement and anti-replay semantics. Review the living design and choose explicit trust/key-rotation/replay rules before integrating. Do not add an optional validation path that preserves unsigned approvals.
+- Continue independent core work only if it does not overlap active PRs. Keep main untouched and never auto-merge.

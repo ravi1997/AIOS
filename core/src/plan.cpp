@@ -114,6 +114,24 @@ void put(Sha256& h, std::string_view text) {
     h.update(text);
 }
 
+void put_step(Sha256& h, const StepSpec& s) {
+    put(h, s.id.v);
+    put(h, s.name);
+    put(h, s.budget.cpu_ns);
+    put(h, s.budget.memory_bytes);
+    put(h, s.budget.tokens);
+    put(h, s.effects.size());
+    for (const auto& e : s.effects) {
+        put(h, static_cast<std::uint64_t>(e.op));
+        put(h, e.target.v);
+        put(h, e.payload.size);
+        h.update(e.payload.digest);
+        put(h, static_cast<std::uint64_t>(e.reversibility));
+        put(h, static_cast<std::uint64_t>(e.argument_label.integrity));
+        put(h, e.contract);
+    }
+}
+
 }  // namespace
 
 Digest plan_digest(const Plan& plan) {
@@ -121,27 +139,29 @@ Digest plan_digest(const Plan& plan) {
     put(h, plan.goal.v);
     put(h, plan.steps.size());
     for (const auto& s : plan.steps) {
-        put(h, s.id.v);
-        put(h, s.name);
-        put(h, s.budget.cpu_ns);
-        put(h, s.budget.memory_bytes);
-        put(h, s.budget.tokens);
-        put(h, s.effects.size());
-        for (const auto& e : s.effects) {
-            put(h, static_cast<std::uint64_t>(e.op));
-            put(h, e.target.v);
-            put(h, e.payload.size);
-            h.update(e.payload.digest);
-            put(h, static_cast<std::uint64_t>(e.reversibility));
-            put(h, static_cast<std::uint64_t>(e.argument_label.integrity));
-            put(h, e.contract);
-        }
+        put_step(h, s);
     }
     put(h, plan.edges.size());
     for (const auto& e : plan.edges) {
         put(h, e.before);
         put(h, e.after);
     }
+    return h.finish();
+}
+
+Digest approval_digest(PrincipalId user, const StepSpec& step) {
+    Sha256 h;
+    put(h, "AIOS/approval/step/v1");
+    put(h, user.v);
+    put_step(h, step);
+    return h.finish();
+}
+
+Digest approval_digest(PrincipalId user, const Plan& plan) {
+    Sha256 h;
+    put(h, "AIOS/approval/plan/v1");
+    put(h, user.v);
+    h.update(plan_digest(plan));
     return h.finish();
 }
 
