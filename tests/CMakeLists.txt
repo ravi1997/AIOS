@@ -48,6 +48,7 @@ aios_add_test(unit_tests
   unit/executor_test.cpp
   unit/goal_test.cpp
   unit/plan_test.cpp
+  unit/approval_digest_test.cpp
   unit/resume_test.cpp
   unit/planner_test.cpp
   unit/intent_resolver_test.cpp

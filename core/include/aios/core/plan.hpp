@@ -43,4 +43,10 @@ inline constexpr std::size_t kMaxPlanSteps = 64;
 /// edges), with an unambiguous encoding, so two different Plans never share one.
 [[nodiscard]] Digest plan_digest(const Plan& plan);
 
+/// Versioned, domain-separated approval messages (M1.7c1). They bind the approving principal
+/// and every field of the Step or Plan, without changing the existing Plan identity digest.
+/// A digest is data only: it neither verifies a signature nor authorizes an effect.
+[[nodiscard]] Digest approval_digest(PrincipalId user, const StepSpec& step);
+[[nodiscard]] Digest approval_digest(PrincipalId user, const Plan& plan);
+
 }  // namespace aios::core
