@@ -1,10 +1,9 @@
-#include "aios/core/plan.hpp"
-
 #include <utility>
 
 #include <doctest/doctest.h>
 
 #include "aios/core/ed25519.hpp"
+#include "aios/core/plan.hpp"
 
 using namespace aios::core;
 
