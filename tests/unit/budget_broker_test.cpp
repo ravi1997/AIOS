@@ -91,3 +91,39 @@ TEST_CASE("M8.2a: the same requests always yield the same grants") {
         CHECK(a[i].budget == b[i].budget);
     }
 }
+
+TEST_CASE("M8.2b1: waiting Goals age ahead of new higher-priority requests") {
+    BudgetBroker broker{Budget{10, 0, 0}};
+    REQUIRE(broker.submit({GoalId{1}, Priority::Background, Budget{10, 0, 0}}).has_value());
+    for (std::uint64_t g = 2; g <= 3; ++g) {
+        REQUIRE(broker.submit({GoalId{g}, Priority::Interactive, Budget{10, 0, 0}}).has_value());
+        const auto grants = broker.allocate();
+        REQUIRE(grants.size() == 1);
+        CHECK(grants[0].goal == GoalId{g});
+        CHECK(broker.release(GoalId{g}, Budget{10, 0, 0}) == Budget{10, 0, 0});
+    }
+    REQUIRE(broker.submit({GoalId{4}, Priority::Interactive, Budget{10, 0, 0}}).has_value());
+    const auto grants = broker.allocate();
+    REQUIRE(grants.size() == 1);
+    CHECK(grants[0].goal == GoalId{1});
+    CHECK(broker.pending() == 1);
+}
+
+TEST_CASE("M8.2b1: an aged request reserves returned capacity until it fits") {
+    BudgetBroker broker{Budget{10, 0, 0}};
+    REQUIRE(broker.submit({GoalId{1}, Priority::Interactive, Budget{8, 0, 0}}).has_value());
+    REQUIRE(broker.allocate().size() == 1);
+    REQUIRE(broker.submit({GoalId{2}, Priority::Background, Budget{10, 0, 0}}).has_value());
+    for (int i = 0; i < 300; ++i) {
+        CHECK(broker.allocate().empty());  // wait age saturates rather than wrapping
+    }
+    REQUIRE(broker.submit({GoalId{3}, Priority::Interactive, Budget{2, 0, 0}}).has_value());
+    CHECK(broker.allocate().empty());  // do not let the new request spend the reserved capacity
+    CHECK(broker.available() == Budget{2, 0, 0});
+    CHECK(broker.release(GoalId{1}, Budget{8, 0, 0}) == Budget{8, 0, 0});
+    const auto grants = broker.allocate();
+    REQUIRE(grants.size() == 1);
+    CHECK(grants[0].goal == GoalId{2});
+    CHECK(broker.available() == Budget{});
+    CHECK(broker.pending() == 1);
+}
