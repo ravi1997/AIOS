@@ -31,8 +31,9 @@ enum class DenialReason : std::uint8_t {
     OverBudget,
     NeedsApproval,
     AuditUnavailable,
-    MalformedPlan,  ///< A Plan that is not a DAG of distinct Steps.
-    MixedHolders,   ///< Delegated capabilities held by different domains (one actor per request).
+    MalformedPlan,         ///< A Plan that is not a DAG of distinct Steps.
+    MixedHolders,          ///< Delegated capabilities held by different domains (one actor per request).
+    InvalidAuthorization,  ///< The authorisation was already consumed or came from another Governor.
 };
 
 /// One fixed-schema audit record (design doc, "Audit record format").

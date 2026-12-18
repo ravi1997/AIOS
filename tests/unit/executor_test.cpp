@@ -7,6 +7,23 @@
 
 using namespace aios;
 
+namespace {
+
+constexpr core::Budget kPlenty{1'000'000, 0, 0};
+
+core::Proposal<core::StepSpec> proposal(core::StepId id, core::EffectSet effects) {
+    return core::Proposal<core::StepSpec>{
+        core::StepSpec{id, "execute", std::move(effects), core::Budget{}}, {}, {}, core::kTrusted, {}, core::JudgeId{1},
+    };
+}
+
+core::Effect write(core::ObjectId target, core::ContentRef content) {
+    return core::Effect{core::Operation::Write,          target,         content,
+                        core::Reversibility::Reversible, core::kTrusted, "object.write"};
+}
+
+}  // namespace
+
 TEST_CASE("an authorised Step does not commit once its capability is revoked") {
     constexpr core::PrincipalId kUser{1};
     constexpr core::ObjectId kDoc{5};
@@ -79,4 +96,123 @@ TEST_CASE("M1.8: an abort after the revoked slots are reused is still audited un
     CHECK(store.get(kDoc) == "before");
     CHECK(log.entries().back().verdict == core::Verdict::Aborted);
     CHECK(log.entries().back().actor == kUser);
+}
+
+TEST_CASE("an authorised Step commits at most once") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    store.put(kDoc, "before");
+    const auto content = store.content().put("after");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
+    auto authorized = gov.authorize(proposal(core::StepId{1}, {write(kDoc, content)}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+
+    REQUIRE(executor.run(*authorized).has_value());
+    const auto records_after_commit = log.entries().size();
+    auto repeated = executor.run(*authorized);
+
+    REQUIRE_FALSE(repeated.has_value());
+    CHECK(repeated.error() == sim::ExecError::InvalidAuthorization);
+    CHECK(store.get(kDoc) == "after");
+    CHECK(executor.effects_committed() == 1);
+    REQUIRE(log.entries().size() > records_after_commit);
+    CHECK(log.entries().back().verdict == core::Verdict::Aborted);
+    CHECK(log.entries().back().reason == core::DenialReason::InvalidAuthorization);
+}
+
+TEST_CASE("an executor refuses an authorisation minted by another Governor") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    store.put(kDoc, "before");
+    const auto content = store.content().put("after");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor issuer{core::Policy{}, contracts, table, log};
+    core::Governor executor_governor{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, executor_governor};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
+    auto authorized = issuer.authorize(proposal(core::StepId{1}, {write(kDoc, content)}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+
+    auto ran = executor.run(*authorized);
+
+    REQUIRE_FALSE(ran.has_value());
+    CHECK(ran.error() == sim::ExecError::InvalidAuthorization);
+    CHECK(store.get(kDoc) == "before");
+    CHECK(executor.effects_committed() == 0);
+    CHECK(log.entries().back().verdict == core::Verdict::Aborted);
+    CHECK(log.entries().back().reason == core::DenialReason::InvalidAuthorization);
+}
+
+TEST_CASE("a staging failure does not consume an authorisation") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kMissing{9};
+    sim::ObjectStore store;
+    const auto content = store.content().put("after");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kMissing, core::Rights::Write));
+    auto authorized = gov.authorize(proposal(core::StepId{1}, {write(kMissing, content)}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+
+    auto failed = executor.run(*authorized);
+    REQUIRE_FALSE(failed.has_value());
+    CHECK(failed.error() == sim::ExecError::EffectFailed);
+    store.put(kMissing, "before");
+
+    REQUIRE(executor.run(*authorized).has_value());
+    CHECK(store.get(kMissing) == "after");
+    CHECK(executor.effects_committed() == 1);
+}
+
+TEST_CASE("a mixed local and outbound Step publishes only once") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    constexpr core::ObjectId kMail{6};
+    sim::ObjectStore store;
+    store.put(kDoc, "before");
+    const auto local = store.content().put("after");
+    const auto body = store.content().put("hello");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Policy policy;
+    policy.standing_grants.push_back(core::StandingGrant{"mail.send", {body}});
+    core::Governor gov{std::move(policy), contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
+    held.add(*table.mint_root(kUser, kMail, core::Rights::Send));
+    const core::Effect send{core::Operation::Send, kMail,      body, core::Reversibility::Irreversible,
+                            core::kTrusted,        "mail.send"};
+    auto authorized = gov.authorize(proposal(core::StepId{1}, {write(kDoc, local), send}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+
+    REQUIRE(executor.run(*authorized).has_value());
+    auto repeated = executor.run(*authorized);
+
+    REQUIRE_FALSE(repeated.has_value());
+    CHECK(repeated.error() == sim::ExecError::InvalidAuthorization);
+    CHECK(store.get(kDoc) == "after");
+    REQUIRE(outbox.sent.size() == 1);
+    CHECK(outbox.sent.front().payload == body);
+    CHECK(executor.effects_committed() == 2);
 }

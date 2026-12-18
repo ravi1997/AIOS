@@ -20,8 +20,9 @@ struct Outbox {
 
 enum class ExecError : std::uint8_t {
     EffectFailed,
-    Revoked,         ///< A capability behind the authorisation was revoked before commit.
-    MissingContent,  ///< An effect references content the store's ContentStore does not hold.
+    Revoked,               ///< A capability behind the authorisation was revoked before commit.
+    MissingContent,        ///< An effect references content the store's ContentStore does not hold.
+    InvalidAuthorization,  ///< Already consumed, or minted by a different Governor.
 };
 
 /// Runs an Authorized Step: local effects commit atomically, outbound effects go to the Outbox

@@ -28,6 +28,12 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
     }
     // Reserve first, so nothing after the commit can throw and lose a sent effect's hold.
     outbox_->sent.reserve(outbox_->sent.size() + outbound.size());
+    // Spend the authorisation only after every effect has validated and staged. From here to
+    // publication all required storage is already reserved, so the Step commits exactly once.
+    if (!governor_->consume(step)) {
+        txn.rollback();
+        return std::unexpected(ExecError::InvalidAuthorization);
+    }
     txn.commit();
     for (const auto& e : outbound) {
         // The Outbox keeps what it sent readable after the proposer lets its content go
