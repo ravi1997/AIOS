@@ -134,10 +134,11 @@ public:
     /// closed). Read-only, so services can report why a revalidation failed (roadmap M2.22).
     [[nodiscard]] bool audit_exhausted() const noexcept { return log_->exhausted(); }
 
-    /// Marks an authorised Step as used. Returns false if it was already consumed, or if another
-    /// Governor minted it (even one sharing this audit log), so one authorisation commits at most
-    /// once whichever component holds it. Call it after
-    /// revalidate() and before the first change; it may throw std::bad_alloc, changing nothing.
+    /// Marks an authorised Step as used. Returns false and audits an abort if it was already
+    /// consumed, or if another Governor minted it (even one sharing this audit log), so one
+    /// authorisation commits at most once whichever component holds it. Call it after all
+    /// fallible staging and immediately before the first change; it may throw std::bad_alloc,
+    /// changing nothing.
     /// The seen-set grows by one AuditId per committed authorisation. It is not on the allocation-free
     /// authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
     [[nodiscard]] bool consume(const Authorized<StepSpec>& authorized);
@@ -153,6 +154,7 @@ private:
                                           const CapSet& delegated, const Budget& available,
                                           std::optional<PrincipalId> approver, std::optional<Denial> forced);
     [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
+    void audit_abort(const Authorized<StepSpec>& authorized, DenialReason reason);
 
     Policy policy_;
     const ContractRegistry* contracts_;
