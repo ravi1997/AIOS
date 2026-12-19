@@ -44,6 +44,7 @@ struct KnowledgeError {
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
         ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
         ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
+        NotRestorable,        ///< restore: not retracted by a user, already restored, or its evidence is gone (M2.69).
         PlanTooLarge,         ///< close_tree_plan: more than kMaxPlanSteps Steps, or a Step over EffectSet's capacity.
     };
     Code code{Code::NotAuthorized};
@@ -174,8 +175,8 @@ public:
     KnowledgeService(core::Governor& governor, const core::CapTable& caps, const Embedder& embedder)
         : governor_(&governor), caps_(&caps), index_(std::in_place, embedder) {}
 
-    /// Adds knowledge.query, knowledge.assert, knowledge.retract, knowledge.promote and
-    /// knowledge.create_scope.
+    /// Adds knowledge.query, knowledge.assert, knowledge.retract, knowledge.promote,
+    /// knowledge.create_scope and the other knowledge.* contracts (knowledge.restore since M2.69).
     /// Returns false if any of them is already registered.
     static bool register_contracts(core::ContractRegistry& registry);
 
@@ -294,6 +295,18 @@ public:
                                                 ClaimId retraction_id, Instant now,
                                                 RetractionReason reason = RetractionReason::user());
 
+    /// The payload of a knowledge.restore effect: binds the retracted Claim and the new id.
+    [[nodiscard]] static std::string restore_payload(ClaimId target, ClaimId new_id);
+
+    /// knowledge.restore (M2.69): undoes a retraction whose reason is User by recording `new_id`,
+    /// a copy of `target` that cites the retraction, then the target's own evidence. The contract
+    /// is Compensable, so the user approves it. Refused with NotRestorable when the target was
+    /// retracted for another reason (a closed scope or a forgotten source stays gone), was
+    /// already restored, or cites a Knowledge Claim no longer believed; Contradiction and
+    /// QuotaExceeded apply as for assert. The retraction itself stays in the log.
+    std::expected<void, KnowledgeError> restore(const core::Authorized<core::StepSpec>& auth, ClaimId target,
+                                                ClaimId new_id, Instant now);
+
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
     /// keeping its status and label and citing it, then its own evidence, as evidence. The
     /// authorization names both ids (promote_payload), so it creates exactly one Claim.
@@ -407,6 +420,7 @@ private:
     std::map<ObjectId, std::size_t> claim_limit_;    ///< Scopes created with a Claim limit (M2.43).
     std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
     std::map<ClaimId, RetractionNote> retracted_;    ///< Retracted Claim -> its retraction (M2.65).
+    std::set<ClaimId> restored_;                     ///< Retracted Claims restored once (M2.69).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
     /// The ids of the believed Claims with a non-empty interval in `scope`.
