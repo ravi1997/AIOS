@@ -43,6 +43,8 @@ extern "C" const std::byte aios_intent_image_start[];
 extern "C" const std::byte aios_intent_image_end[];
 extern "C" const std::byte aios_complete_image_start[];
 extern "C" const std::byte aios_complete_image_end[];
+extern "C" const std::byte aios_complete_client_image_start[];
+extern "C" const std::byte aios_complete_client_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
@@ -412,26 +414,45 @@ bool run_intent_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
-// Domain 17 runs the native command completer (kernel/user/complete.cpp, roadmap M5.43): it completes
-// "hist" to "history" with the baked CommandCompleter and exits with 1700 + the characters it added.
+// Domain 17 serves the native command completer (kernel/user/complete.cpp, roadmap M5.43/M5.45) on
+// endpoint 5; domain 20 (kernel/user/complete_client.cpp) asks it to complete "hist", checks its
+// refusals, stops it, and exits with 1700 + the characters added (1703 for "ory").
 bool run_complete_domain() noexcept {
     namespace cap = aios::kernel::cap;
-    constexpr cap::SpaceId kSpace = 17;
+    constexpr cap::SpaceId kServer = 17;
+    constexpr cap::SpaceId kClient = 20;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 5};
     constexpr std::uint64_t kExpectedStatus = 1703;
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
-    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto domain = aios::kernel::create_domain(17, kSpace, aios_complete_image_start,
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_console = console ? t.delegate(cap::kBootRootSpace, *console, kServer, cap::KRights::Write) : console;
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kServer, cap::KRights::Receive) : ep;
+    auto client_console = console ? t.delegate(cap::kBootRootSpace, *console, kClient, cap::KRights::Write) : console;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kClient, cap::KRights::Send) : ep;
+    auto server = aios::kernel::create_domain(17, kServer, aios_complete_image_start,
                                               image_size(aios_complete_image_start, aios_complete_image_end));
-    auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
-        aios::kernel::run_until_idle() != 0) {
-        return false;
+    auto client =
+        aios::kernel::create_domain(20, kClient, aios_complete_client_image_start,
+                                    image_size(aios_complete_client_image_start, aios_complete_client_image_end));
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops both if the server never answers.
+    const bool ok = server_console && server_ep && client_console && client_ep && server && client && server_sc &&
+                    client_sc && aios::kernel::spawn(*server, *server_console, *server_ep, *server_sc) &&
+                    aios::kernel::spawn(*client, *client_console, *client_ep, *client_sc) &&
+                    aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
+    if (console) {
+        (void)t.remove(cap::kBootRootSpace, *console);
     }
-    (void)t.remove(cap::kBootRootSpace, *console);
-    const auto exit = aios::kernel::exit_of(17);
-    return !exit.faulted && exit.status == kExpectedStatus;
+    if (ep) {
+        (void)t.remove(cap::kBootRootSpace, *ep);
+    }
+    const auto s = aios::kernel::exit_of(17);
+    const auto c = aios::kernel::exit_of(20);
+    return ok && !s.faulted && s.status == 0 && !c.faulted && c.status == kExpectedStatus;
 }
 
 // Domain 11 runs the same C++ program on application processor 1: its creator picked that CPU in
