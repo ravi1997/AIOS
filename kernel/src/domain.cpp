@@ -280,6 +280,10 @@ sys::SysError map_frame(std::uint64_t handle, std::uint64_t virt) noexcept {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
     }
+    if (virt == kUserStackBottom - mm::kPageSize) {
+        deny("reserved user stack guard page");
+        return sys::SysError::BadUserPointer;
+    }
     auto flags = mm::PageFlags::NoExecute;
     if (cap::includes(frame->rights, cap::KRights::Write)) {
         flags = flags | mm::PageFlags::Writable;

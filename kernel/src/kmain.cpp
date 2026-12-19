@@ -322,21 +322,31 @@ bool run_cxx_domain() noexcept {
 // one byte below its stack and must be killed by a page fault, not corrupt anything.
 bool run_stack_domains() noexcept {
     namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
     constexpr cap::SpaceId kSpace = 18;
     constexpr cap::SpaceId kGuardSpace = 19;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
     auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    // Give the guard-test domain a valid writable frame so the mapping refusal tests the
+    // reserved address, not a missing capability.
+    auto frame = aios::kernel::create_dma_frame();
+    auto guard_frame =
+        frame ? t.delegate(cap::kBootRootSpace, *frame, kGuardSpace, cap::KRights::Read | cap::KRights::Write)
+              : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle));
     const auto size = image_size(aios_stack_image_start, aios_stack_image_end);
     auto deep = aios::kernel::create_domain(18, kSpace, aios_stack_image_start, size);
     auto guard = aios::kernel::create_domain(19, kGuardSpace, aios_stack_image_start, size);
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !deep || !guard || !sc || !aios::kernel::spawn(*deep, *mine, 0, *sc) ||
-        !aios::kernel::spawn(*guard, 0, 1, *sc) || aios::kernel::run_until_idle() != 0) {
+    if (!mine || !guard_frame || !deep || !guard || !sc || !aios::kernel::spawn(*deep, *mine, 0, *sc) ||
+        !aios::kernel::spawn(*guard, *guard_frame, 1, *sc) || aios::kernel::run_until_idle() != 0) {
         return false;
     }
     (void)t.remove(cap::kBootRootSpace, *console);
+    const auto frame_phys = t.lookup(cap::kBootRootSpace, *frame, cap::KRights::Read)->object.id;
+    (void)t.remove(cap::kBootRootSpace, *frame);
+    (void)mm::frames().free(mm::PhysAddr{frame_phys});
     const auto deep_exit = aios::kernel::exit_of(18);
     const auto guard_exit = aios::kernel::exit_of(19);
     constexpr std::uint64_t kPageFault = 14;
