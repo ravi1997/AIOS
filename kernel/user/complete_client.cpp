@@ -2,7 +2,7 @@
 // endpoint (Send). Asks for "hist" and prints the completion, checks that a prefix outside the
 // alphabet is refused and a malformed request is rejected, then stops the server. Exits 1700 + the
 // characters added to "hist" (1703 for "ory"), or 10 + the step that failed. A 12-character prefix
-// checks that the server uses the full window.
+// checks that the server uses the full window; one-way sends first check that they do not stop it.
 
 #include <cstddef>
 #include <cstdint>
@@ -42,6 +42,11 @@ svc::Request request(const char* prefix, std::uint32_t length) noexcept {
 
 extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
+    // One-way requests, well formed or not, owe no reply: the server must keep serving after them.
+    if (user::send(service, user::Message::of(svc::kCompleteTag, request("hist", 4))) != user::SysError::Ok ||
+        user::send(service, user::Message::of(svc::kCompleteTag, std::uint64_t{4})) != user::SysError::Ok) {
+        return 15;
+    }
     svc::Reply r;
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("hist", 4)), r) || r.status != svc::kOk ||
         r.length != 3 || r.rest[0] != 'o' || r.rest[1] != 'r' || r.rest[2] != 'y') {
