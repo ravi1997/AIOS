@@ -22,18 +22,21 @@ jobs:
   sync:
     runs-on: ubuntu-24.04
     steps:
+      # Writes always mirror the current main, whatever ref triggered the run, so a dispatch
+      # from another branch or a late queued run cannot sync an older roadmap.
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+          ref: ${{ github.event_name != 'pull_request' && 'refs/heads/main' || '' }}
       - name: Test the sync script
         run: python3 -m unittest discover -s tests/tools -p '*_test.py'
-      - name: Dry run (pull requests)
-        if: github.event_name == 'pull_request'
-        run: python3 scripts/roadmap_sync.py --repo "$GITHUB_REPOSITORY" --dry-run --pace 0 | tail -1
+      - name: Dry run (pull requests and dispatches from other branches)
+        if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+        run: python3 scripts/roadmap_sync.py --repo "$GITHUB_REPOSITORY" --dry-run --pace 0
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Sync milestones and issues
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         run: python3 scripts/roadmap_sync.py --repo "$GITHUB_REPOSITORY"
         env:
           GH_TOKEN: ${{ github.token }}

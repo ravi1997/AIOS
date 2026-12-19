@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-MARKER = re.compile(r"<!-- roadmap-item: (\S+)")
+MARKER = re.compile(r"<!-- roadmap-item: (\S+) -->")
+MANAGED_MILESTONE = re.compile(r"Roadmap (M\d+), synced from docs/ROADMAP\.md\.")
 SECTION = re.compile(r"^## (M\d+)\. (.+)$")
 ITEM = re.compile(r"^(\s*)- \[( |x)\] (M\d+\.[0-9a-z]+) (.+)$")
 COMMIT = re.compile(r"^(M\d+\.[0-9a-z]+)\b.*\(#(\d+)\)$")
@@ -200,6 +201,20 @@ class GitHub:
         return out
 
 
+def retire(gh, issues: dict[str, dict], current: set[str]) -> None:
+    """An item that left the roadmap's top level (removed, renamed or split) keeps its issue as
+    history, but closed as not planned and out of its milestone, so progress counts only the
+    current plan. If the id comes back, sync reopens and re-files it."""
+    for item_id, issue in sorted(issues.items()):
+        if item_id in current or (issue["state"] == "closed" and issue.get("milestone") is None):
+            continue
+        gh.api(
+            "PATCH",
+            f"issues/{issue['number']}",
+            {"state": "closed", "state_reason": "not_planned", "milestone": None},
+        )
+
+
 def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> None:
     existing_labels = {l["name"] for l in gh.all_pages("labels")}
     wanted = dict(LABEL_COLOURS) | {f"workstream: {w}": "1d76db" for w in WORKSTREAMS}
@@ -207,14 +222,17 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
         if name not in existing_labels:
             gh.api("POST", "labels", {"name": name, "color": colour})
 
+    # Only touch what this script made: milestones whose description starts with its stamp,
+    # issues labelled roadmap whose body starts with the item marker.
     by_key = {}
     for ms in gh.all_pages("milestones?state=all"):
-        if m := re.match(r"(M\d+)\.", ms["title"]):
+        if m := MANAGED_MILESTONE.match(ms.get("description") or ""):
             by_key[m[1]] = ms
     issues = {}
     for issue in gh.all_pages("issues?state=all&labels=roadmap"):
-        if "pull_request" not in issue and (m := MARKER.search(issue.get("body") or "")):
+        if "pull_request" not in issue and (m := MARKER.match(issue.get("body") or "")):
             issues[m[1]] = issue
+    retire(gh, issues, {item.id for ms in milestones for item in ms.items})
 
     for ms in milestones:
         if not ms.items:
@@ -257,8 +275,7 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
             )
             if changed:
                 patch = want | {"state": state}
-                if item.done:
-                    patch["state_reason"] = "completed"
+                patch["state_reason"] = "completed" if item.done else "reopened"
                 gh.api("PATCH", f"issues/{have['number']}", patch)
 
 

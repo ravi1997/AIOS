@@ -76,5 +76,83 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(len(rs.issue_title(item)), 120)
 
 
+class FakeGitHub:
+    """In-memory stand-in for the REST endpoints sync uses; records every write."""
+
+    def __init__(self):
+        self.repo = "o/r"
+        self.labels, self.milestones, self.issues, self.writes = [], [], [], []
+        # Things the script did not make and must never touch.
+        self.milestones.append({"number": 1, "title": "M1. Hand-made", "state": "open",
+                                "description": "a person's milestone"})
+        self.issues.append({"number": 1, "title": "bug", "state": "open", "milestone": None,
+                            "labels": [{"name": "roadmap"}],
+                            "body": "quotes <!-- roadmap-item: M1.1 --> in passing"})
+
+    def all_pages(self, path):
+        if path.startswith("labels"):
+            return list(self.labels)
+        if path.startswith("milestones"):
+            return list(self.milestones)
+        return [i for i in self.issues if any(l["name"] == "roadmap" for l in i["labels"])]
+
+    def api(self, method, path, payload=None):
+        self.writes.append((method, path))
+        kind, _, number = path.partition("/")
+        store = {"labels": self.labels, "milestones": self.milestones, "issues": self.issues}[kind]
+        if method == "POST":
+            obj = {"number": len(store) + 1, "state": "open", **payload}
+            store.append(obj)
+        else:
+            obj = next(o for o in store if o["number"] == int(number))
+            obj.update(payload)
+        if kind == "issues":
+            if isinstance(obj.get("labels", [None])[0], str):
+                obj["labels"] = [{"name": n} for n in obj["labels"]]
+            if isinstance(obj.get("milestone"), int):
+                obj["milestone"] = {"number": obj["milestone"]}
+        return obj
+
+    def issue(self, item_id):
+        return next(i for i in self.issues if i["body"].startswith(f"<!-- roadmap-item: {item_id} -->"))
+
+
+class SyncTest(unittest.TestCase):
+    def run_sync(self, gh, text):
+        gh.writes.clear()
+        rs.sync(gh, rs.parse(text), {})
+
+    def test_creates_closes_and_is_idempotent(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        self.assertEqual(gh.issue("M1.1")["state"], "closed")
+        self.assertEqual(gh.issue("M1.5")["state"], "open")
+        self.assertEqual(gh.issue("M7.1")["milestone"]["number"], gh.issue("M7.2")["milestone"]["number"])
+        self.run_sync(gh, ROADMAP)
+        self.assertEqual(gh.writes, [])
+
+    def test_leaves_unmanaged_milestones_and_issues_alone(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        self.assertEqual(gh.milestones[0]["title"], "M1. Hand-made")
+        self.assertEqual(gh.issues[0]["state"], "open")
+        self.assertNotIn(("PATCH", "issues/1"), gh.writes)
+        self.assertNotIn(("PATCH", "milestones/1"), gh.writes)
+
+    def test_split_item_retires_old_issue_and_a_return_restores_it(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        split = ROADMAP.replace("- [ ] M7.1 Core item", "- [ ] M7.1a First half\n- [x] M7.1b Second half")
+        self.run_sync(gh, split)
+        old = gh.issue("M7.1")
+        self.assertEqual((old["state"], old["state_reason"], old["milestone"]), ("closed", "not_planned", None))
+        self.assertEqual(gh.issue("M7.1b")["state"], "closed")
+        self.run_sync(gh, split)
+        self.assertEqual(gh.writes, [])
+        self.run_sync(gh, ROADMAP)
+        self.assertEqual(gh.issue("M7.1")["state"], "open")
+        self.assertIsNotNone(gh.issue("M7.1")["milestone"])
+
+
 if __name__ == "__main__":
     unittest.main()
