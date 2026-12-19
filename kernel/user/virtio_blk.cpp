@@ -9,6 +9,7 @@
 
 #include <cstdint>
 
+#include "aios/kernel/virtio/block_read.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 #include "aios/kernel/virtio/split_queue.hpp"
 #include "aios/user/block.hpp"
@@ -76,14 +77,6 @@ struct BlkRequest {
     std::uint64_t sector = 0;
 };
 
-std::uint64_t checksum(const char* s, std::uint64_t n) noexcept {
-    std::uint64_t h = 1469598103934665603ULL;
-    for (std::uint64_t i = 0; i < n; ++i) {
-        h = (h ^ static_cast<std::uint8_t>(s[i])) * 1099511628211ULL;
-    }
-    return h;
-}
-
 }  // namespace
 
 extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_index) noexcept {
@@ -148,6 +141,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     virtio::SplitQueue<kQueueSize> queue(reinterpret_cast<virtio::Descriptor*>(kDma + kDescOff),
                                          reinterpret_cast<virtio::AvailRing<kQueueSize>*>(kDma + kAvailOff),
                                          reinterpret_cast<virtio::UsedRing<kQueueSize>*>(kDma + kUsedOff));
+    virtio::SingleSectorRead<kQueueSize> read{queue};
     const std::uint64_t notify_addr = kBar + caps->notify.offset + std::uint64_t{notify_off} * caps->notify_multiplier;
     const std::uint64_t irq_endpoint = kFirstBarCap + bar_pages;
     const std::uint64_t service_endpoint = irq_endpoint + 1;
@@ -160,6 +154,10 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
         if (sector >= capacity) {
             return block::kOutOfRange;
         }
+        // A failed/abandoned request may still own the DMA page. Check before writing it.
+        if (!read.ready()) {
+            return block::kDeviceError;
+        }
         *reinterpret_cast<BlkRequest*>(kDma + kHeaderOff) = BlkRequest{.type = 0, .reserved = 0, .sector = sector};
         mmio_write<std::uint8_t>(kDma + kStatusOff, 0xFF);
         const virtio::Buffer chain[] = {
@@ -167,7 +165,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
             {.addr = dma_phys + kDataOff, .len = 512, .device_writes = true},
             {.addr = dma_phys + kStatusOff, .len = 1, .device_writes = true},
         };
-        if (!queue.submit(chain)) {
+        if (!read.submit(chain)) {
             return block::kDeviceError;
         }
         mmio_write<std::uint16_t>(notify_addr, 0);
@@ -175,15 +173,14 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
             user::Message note;
             if (waits == 8 || user::wait(irq_endpoint, note) != user::SysError::Ok ||
                 note.tag != aios::kernel::ipc::kNotificationTag) {
+                read.abandon();
                 return block::kDeviceError;
             }
-            if (auto done = queue.poll(); done) {
-                break;
-            } else if (done.error() != virtio::QueueError::NothingUsed) {
-                return block::kDeviceError;
+            const auto result = read.poll([] { return mmio_read<std::uint8_t>(kDma + kStatusOff); });
+            if (result != virtio::ReadResult::Pending) {
+                return result == virtio::ReadResult::Ok ? block::kOk : block::kDeviceError;
             }
         }
-        return mmio_read<std::uint8_t>(kDma + kStatusOff) == 0 ? block::kOk : block::kDeviceError;
     };
 
     if (read_sector(0) != block::kOk) {
@@ -214,13 +211,16 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
         if (auto r = request.as<block::ReadRequest>(block::kReadTag); r) {
             out.status = read_sector(r->sector);
             if (out.status == block::kOk) {
-                out.checksum = checksum(data, 512);
+                out.checksum = block::checksum(data, 512);
                 for (std::size_t i = 0; i < sizeof out.head; ++i) {
                     out.head[i] = data[i];
                 }
             }
         }
-        if (user::reply(user::Message::of(block::kReadTag, out)) != user::SysError::Ok) {
+        const auto replied = user::reply(user::Message::of(block::kReadTag, out));
+        // Send and Call use the same endpoint right, so a one-way request may have no caller.
+        // It must not kill the service.
+        if (replied != user::SysError::Ok && replied != user::SysError::NoCaller) {
             return 23;
         }
     }

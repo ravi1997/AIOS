@@ -15,6 +15,15 @@ inline constexpr std::uint64_t kOutOfRange = 1;  ///< the sector is past the end
 inline constexpr std::uint64_t kDeviceError = 2;
 inline constexpr std::uint64_t kBadRequest = 3;
 
+/// The FNV-1a hash used in a successful ReadReply.
+constexpr std::uint64_t checksum(const char* s, std::uint64_t n) noexcept {
+    std::uint64_t h = 14695981039346656037ULL;
+    for (std::uint64_t i = 0; i < n; ++i) {
+        h = (h ^ static_cast<std::uint8_t>(s[i])) * 1099511628211ULL;
+    }
+    return h;
+}
+
 struct ReadRequest {
     std::uint64_t sector = 0;
 };
