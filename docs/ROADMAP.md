@@ -4,6 +4,10 @@ Each milestone maps to one or more layers of the architecture below. Each checkb
 **one small, test-first pull request** (aim for under ~400 changed lines). Work proceeds top to
 bottom; the daily automation takes the first unchecked item (see [CLAUDE.md](../CLAUDE.md)).
 
+Progress is mirrored on GitHub as [milestones](https://github.com/ravi1997/AIOS/milestones) and
+issues labelled `roadmap`, synced from this file on every push to main
+([scripts/roadmap_sync.py](../scripts/roadmap_sync.py)). Edit this file, not the issues.
+
 ```
 Human Interaction            -> M9
 Intent System                -> M4

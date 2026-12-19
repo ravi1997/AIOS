@@ -1,0 +1,278 @@
+#!/usr/bin/env python3
+"""Mirror docs/ROADMAP.md onto GitHub milestones and issues.
+
+docs/ROADMAP.md stays the plan of record. Each "## Mn." section becomes a milestone and each
+top-level "- [ ] Mn.x" item becomes one issue (its nested sub-items are a task list in the body).
+A ticked item's issue is closed, an unticked one is open, so each milestone's progress bar
+shows how far that part of the plan has come. Merged commits named "Mn.x...: ... (#123)" are
+listed on the item they belong to.
+
+Idempotent: run it after every change to the roadmap (the roadmap-sync workflow does).
+Needs the GitHub CLI (`gh`) with a token that may write issues.
+
+  scripts/roadmap_sync.py [--repo owner/name] [--dry-run] [--pace SECONDS]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+MARKER = re.compile(r"<!-- roadmap-item: (\S+)")
+SECTION = re.compile(r"^## (M\d+)\. (.+)$")
+ITEM = re.compile(r"^(\s*)- \[( |x)\] (M\d+\.[0-9a-z]+) (.+)$")
+COMMIT = re.compile(r"^(M\d+\.[0-9a-z]+)\b.*\(#(\d+)\)$")
+
+WORKSTREAMS = {
+    "core": "Core: roadmap, shared core types, governance, goals, agents, shell",
+    "services": "Knowledge, Memory and Context services",
+    "nn": "Native tensor and inference engine",
+    "kernel": "x86-64 microkernel",
+}
+LABEL_COLOURS = {"roadmap": "0e8a16", "v0.1": "d93f0b"}
+
+
+def workstream(item_id: str) -> str:
+    """The workstream that owns an item (the Workstreams table in ROADMAP.md)."""
+    milestone = item_id.split(".")[0]
+    if milestone == "M2":
+        return "services"
+    if milestone == "M5":
+        return "nn"
+    if milestone == "M6" or re.match(r"M7\.[23](?![0-9])", item_id):
+        return "kernel"
+    return "core"
+
+
+@dataclass
+class Item:
+    id: str
+    text: str
+    done: bool
+    depth: int = 0
+    children: list[Item] = field(default_factory=list)
+
+    def ids(self) -> list[str]:
+        return [self.id] + [i for c in self.children for i in c.ids()]
+
+
+@dataclass
+class Milestone:
+    key: str
+    title: str
+    items: list[Item] = field(default_factory=list)
+
+
+def parse(text: str) -> list[Milestone]:
+    milestones: list[Milestone] = []
+    stack: list[Item] = []
+    for line in text.splitlines():
+        if m := SECTION.match(line):
+            milestones.append(Milestone(m[1], f"{m[1]}. {m[2]}"))
+            stack = []
+            continue
+        m = ITEM.match(line)
+        if not m or not milestones:
+            continue
+        item = Item(m[3], m[4].strip(), m[2] == "x", len(m[1]))
+        while stack and stack[-1].depth >= item.depth:
+            stack.pop()
+        (stack[-1].children if stack else milestones[-1].items).append(item)
+        stack.append(item)
+    return milestones
+
+
+def pull_requests(subjects: list[str], milestones: list[Milestone]) -> dict[str, list[int]]:
+    """Top-level item id -> merged PR numbers, from commit subjects like "M3.2b1: ... (#241)".
+
+    A commit naming an id that is not in the roadmap (e.g. M3.2b1a) goes to the longest roadmap
+    id it extends with a letter, so M3.2b1a counts for M3.2 but M2.10 never counts for M2.1.
+    """
+    owner: dict[str, str] = {}
+    for ms in milestones:
+        for item in ms.items:
+            for i in item.ids():
+                owner[i] = item.id
+    prs: dict[str, list[int]] = {}
+    for subject in subjects:
+        m = COMMIT.match(subject.strip())
+        if not m:
+            continue
+        cid, number = m[1], int(m[2])
+        top = owner.get(cid)
+        if top is None:
+            for known in sorted(owner, key=len, reverse=True):
+                if cid.startswith(known) and cid[len(known)].isalpha():
+                    top = owner[known]
+                    break
+        if top is not None and number not in prs.setdefault(top, []):
+            prs[top].append(number)
+    return {k: sorted(v) for k, v in prs.items()}
+
+
+def checklist(items: list[Item], indent: int = 0) -> list[str]:
+    lines = []
+    for item in items:
+        lines.append(f"{'  ' * indent}- [{'x' if item.done else ' '}] **{item.id}** {item.text}")
+        lines.extend(checklist(item.children, indent + 1))
+    return lines
+
+
+def issue_title(item: Item) -> str:
+    title = f"{item.id}: {item.text}"
+    return title if len(title) <= 120 else title[:119].rstrip() + "…"
+
+
+def issue_body(item: Item, repo: str, prs: list[int]) -> str:
+    ws = workstream(item.id)
+    lines = [
+        f"<!-- roadmap-item: {item.id} -->",
+        f"**{item.id}** · workstream: {WORKSTREAMS[ws]} · "
+        f"[docs/ROADMAP.md](https://github.com/{repo}/blob/main/docs/ROADMAP.md)",
+        "",
+        item.text,
+    ]
+    if item.children:
+        lines += ["", "### Sub-items", "", *checklist(item.children)]
+    if prs:
+        lines += ["", "### Merged pull requests", "", ", ".join(f"#{n}" for n in prs)]
+    lines += [
+        "",
+        "_Synced from docs/ROADMAP.md by scripts/roadmap_sync.py: change the roadmap, "
+        "not this issue. Ticking the item there closes this issue._",
+    ]
+    return "\n".join(lines)
+
+
+def labels_for(item: Item) -> list[str]:
+    labels = ["roadmap", f"workstream: {workstream(item.id)}"]
+    if "(v0.1)" in item.text:
+        labels.append("v0.1")
+    return labels
+
+
+class GitHub:
+    def __init__(self, repo: str, dry_run: bool, pace: float):
+        self.repo, self.dry_run, self.pace, self.writes = repo, dry_run, pace, 0
+
+    def api(self, method: str, path: str, payload: dict | None = None):
+        if method != "GET" and self.dry_run:
+            print(f"[dry-run] {method} {path} {json.dumps(payload)[:150]}")
+            return {"number": 0}
+        cmd = ["gh", "api", "-X", method, f"repos/{self.repo}/{path}"]
+        for attempt in range(6):
+            if method != "GET" and self.pace:
+                time.sleep(self.pace)
+            run = subprocess.run(
+                cmd + (["--input", "-"] if payload is not None else []),
+                input=json.dumps(payload) if payload is not None else None,
+                capture_output=True,
+                text=True,
+            )
+            if run.returncode == 0:
+                if method != "GET":
+                    self.writes += 1
+                return json.loads(run.stdout) if run.stdout.strip() else None
+            if "rate limit" in (run.stdout + run.stderr).lower() and attempt < 5:
+                print("rate limited, waiting 90 s", file=sys.stderr)
+                time.sleep(90)
+                continue
+            raise RuntimeError(f"{method} {path}: {run.stderr.strip() or run.stdout.strip()}")
+
+    def all_pages(self, path: str) -> list[dict]:
+        out, page = [], 1
+        sep = "&" if "?" in path else "?"
+        while batch := self.api("GET", f"{path}{sep}per_page=100&page={page}"):
+            out += batch
+            page += 1
+        return out
+
+
+def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> None:
+    existing_labels = {l["name"] for l in gh.all_pages("labels")}
+    wanted = dict(LABEL_COLOURS) | {f"workstream: {w}": "1d76db" for w in WORKSTREAMS}
+    for name, colour in wanted.items():
+        if name not in existing_labels:
+            gh.api("POST", "labels", {"name": name, "color": colour})
+
+    by_key = {}
+    for ms in gh.all_pages("milestones?state=all"):
+        if m := re.match(r"(M\d+)\.", ms["title"]):
+            by_key[m[1]] = ms
+    issues = {}
+    for issue in gh.all_pages("issues?state=all&labels=roadmap"):
+        if "pull_request" not in issue and (m := MARKER.search(issue.get("body") or "")):
+            issues[m[1]] = issue
+
+    for ms in milestones:
+        if not ms.items:
+            continue
+        done = all(i.done for i in ms.items)
+        state = "closed" if done else "open"
+        ws = sorted({WORKSTREAMS[workstream(i.id)] for i in ms.items})
+        desc = f"Roadmap {ms.key}, synced from docs/ROADMAP.md. Workstream: {'; '.join(ws)}."
+        want = {"title": ms.title, "state": state, "description": desc}
+        have = by_key.get(ms.key)
+        if have is None:
+            have = gh.api("POST", "milestones", want)
+        elif any(have.get(k) != v for k, v in want.items()):
+            gh.api("PATCH", f"milestones/{have['number']}", want)
+        number = have["number"]
+
+        for item in ms.items:
+            want = {
+                "title": issue_title(item),
+                "body": issue_body(item, gh.repo, prs.get(item.id, [])),
+                "milestone": number,
+                "labels": labels_for(item),
+            }
+            state = "closed" if item.done else "open"
+            have = issues.get(item.id)
+            if have is None:
+                created = gh.api("POST", "issues", want)
+                if item.done:
+                    gh.api("PATCH", f"issues/{created['number']}",
+                           {"state": "closed", "state_reason": "completed"})
+                continue
+            changed = (
+                have["title"] != want["title"]
+                or (have.get("body") or "") != want["body"]
+                or (have.get("milestone") or {}).get("number") != number
+                or sorted(l["name"] for l in have["labels"]) != sorted(want["labels"])
+                or have["state"] != state
+            )
+            if changed:
+                patch = want | {"state": state}
+                if item.done:
+                    patch["state_reason"] = "completed"
+                gh.api("PATCH", f"issues/{have['number']}", patch)
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--repo", default="ravi1997/AIOS")
+    ap.add_argument("--roadmap", default=str(ROOT / "docs" / "ROADMAP.md"))
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--pace", type=float, default=1.0, help="seconds between writes")
+    args = ap.parse_args()
+
+    milestones = parse(Path(args.roadmap).read_text(encoding="utf-8"))
+    log = subprocess.run(["git", "-C", str(ROOT), "log", "--format=%s", "HEAD"],
+                         capture_output=True, text=True, check=True).stdout.splitlines()
+    gh = GitHub(args.repo, args.dry_run, args.pace)
+    sync(gh, milestones, pull_requests(log, milestones))
+    total = sum(len(ms.items) for ms in milestones)
+    done = sum(i.done for ms in milestones for i in ms.items)
+    print(f"{done}/{total} roadmap items done; {gh.writes} GitHub writes")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

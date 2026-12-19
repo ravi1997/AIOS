@@ -1,0 +1,39 @@
+name: Roadmap sync
+
+# Mirrors docs/ROADMAP.md onto GitHub milestones and issues (scripts/roadmap_sync.py), so the
+# plan and its progress are visible on GitHub. The roadmap file stays the plan of record.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [docs/ROADMAP.md, scripts/roadmap_sync.py, tests/tools/**]
+  workflow_dispatch:
+
+concurrency:
+  group: roadmap-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Test the sync script
+        run: python3 -m unittest discover -s tests/tools -p '*_test.py'
+      - name: Dry run (pull requests)
+        if: github.event_name == 'pull_request'
+        run: python3 scripts/roadmap_sync.py --repo "$GITHUB_REPOSITORY" --dry-run --pace 0 | tail -1
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Sync milestones and issues
+        if: github.event_name != 'pull_request'
+        run: python3 scripts/roadmap_sync.py --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
