@@ -1,5 +1,9 @@
 #include "aios/sim/executor.hpp"
 
+#include <algorithm>
+#include <stdexcept>
+#include <utility>
+
 namespace aios::sim {
 
 std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSpec>& step) {
@@ -15,10 +19,15 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
         }
     }
     auto txn = store_->begin();
-    std::vector<core::Effect> outbound;
+    std::vector<Outbox::Entry> outbound;
     for (const auto& effect : step.value().effects) {
         if (effect.op == core::Operation::Send || effect.op == core::Operation::Export) {
-            outbound.push_back(effect);
+            auto hold = store_->content().retain_hold(effect.payload);
+            if (!hold) {
+                txn.rollback();
+                return std::unexpected(ExecError::MissingContent);
+            }
+            outbound.push_back(Outbox::Entry{effect, std::move(*hold)});
             continue;
         }
         if (!txn.apply(effect)) {
@@ -26,9 +35,21 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
             return std::unexpected(ExecError::EffectFailed);
         }
     }
+    // Stage the holds above and reserve geometrically before committing. No allocations or
+    // new holds are needed during publication, even when the Step emits several effects.
+    auto& sent = outbox_->sent_;
+    const auto limit = sent.max_size();
+    if (outbound.size() > limit - sent.size()) {
+        throw std::length_error("Outbox capacity exceeded");
+    }
+    const auto required = sent.size() + outbound.size();
+    if (required > sent.capacity()) {
+        const auto growth = sent.capacity() + std::min(sent.capacity(), limit - sent.capacity());
+        sent.reserve(std::max(required, growth));
+    }
     txn.commit();
-    for (const auto& e : outbound) {
-        outbox_->sent.push_back(e);
+    for (auto& entry : outbound) {
+        sent.push_back(std::move(entry));
     }
     committed_ += step.value().effects.size();
     return {};
