@@ -1,7 +1,8 @@
 // A client of the completer service (roadmap M5.45). rdi is the console, rsi the completer's service
 // endpoint (Send). Asks for "hist" and prints the completion, checks that a prefix outside the
 // alphabet is refused and a malformed request is rejected, then stops the server. Exits 1700 + the
-// characters added to "hist" (1703 for "ory"), or 10 + the step that failed.
+// characters added to "hist" (1703 for "ory"), or 10 + the step that failed. A 12-character prefix
+// checks that the server uses the full window.
 
 #include <cstddef>
 #include <cstdint>
@@ -56,6 +57,11 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     (void)user::debug_write(console, line, at);
     const std::uint32_t added = r.length;
 
+    // A 12-character prefix needs the full 24-position window: a 9-position one (M5.43) refuses it.
+    if (!ask(service, user::Message::of(svc::kCompleteTag, request("say cancel g", 12)), r) || r.status != svc::kOk) {
+        return 14;
+    }
+    (void)user::print(console, "AIOS user: completer answered a 12-character prefix\n");
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("DO", 2)), r) || r.status != svc::kRefused) {
         return 11;
     }
