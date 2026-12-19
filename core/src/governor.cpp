@@ -38,6 +38,13 @@ Digest hash_effects(const Effects& effects) {
         h.update(e.contract);
         h.update(e.payload.digest);
         put_u64(h, e.payload.size);
+        const std::array<std::uint8_t, 2> precondition{
+            static_cast<std::uint8_t>(e.expected_version.required),
+            static_cast<std::uint8_t>(e.expected_version.version.has_value())};
+        h.update(precondition);
+        if (e.expected_version.version) {
+            h.update(*e.expected_version.version);
+        }
     }
     return h.finish();
 }

@@ -135,6 +135,11 @@ Digest plan_digest(const Plan& plan) {
             put(h, static_cast<std::uint64_t>(e.reversibility));
             put(h, static_cast<std::uint64_t>(e.argument_label.integrity));
             put(h, e.contract);
+            put(h, static_cast<std::uint64_t>(e.expected_version.required));
+            put(h, static_cast<std::uint64_t>(e.expected_version.version.has_value()));
+            if (e.expected_version.version) {
+                h.update(*e.expected_version.version);
+            }
         }
     }
     put(h, plan.edges.size());
