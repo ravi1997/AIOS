@@ -81,6 +81,18 @@ struct ContextReason {
     bool included{false};  ///< False when it was cut for budget.
 };
 
+/// One stale source of a view (M2.67) and why it went, so a refresh can tell the Goal what changed.
+struct StaleSource {
+    enum class Why : std::uint8_t {
+        Forgotten,    ///< A Memory record that was erased (forgotten, expired, or its space closed).
+        Retracted,    ///< A Knowledge Claim that was retracted; `reason` says why.
+        Unavailable,  ///< A Knowledge Claim no longer believed for a reason `caps` cannot see (e.g. lost Read).
+    };
+    ClaimId id;
+    Why why{Why::Unavailable};
+    std::optional<RetractionReason> reason = std::nullopt;  ///< Retracted only.
+};
+
 enum class ContextError : std::uint8_t {
     MissingCapability,
     UnknownSource,
@@ -154,6 +166,8 @@ public:
     /// snapshot and keeps them; a caller rebuilds it when this is not empty. Nullopt once the
     /// view is released.
     [[nodiscard]] std::optional<std::vector<ClaimId>> stale(const core::CapSet& caps, ViewId id) const;
+    /// The same stale sources as `stale`, in the same order, each with why it went (M2.67).
+    [[nodiscard]] std::optional<std::vector<StaleSource>> stale_sources(const core::CapSet& caps, ViewId id) const;
     /// Every candidate the requester could read, in rank order, with why it was kept or cut.
     /// Nullptr once the view is released.
     [[nodiscard]] const std::vector<ContextReason>* explain(ViewId id) const;
