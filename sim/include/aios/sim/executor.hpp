@@ -28,6 +28,7 @@ public:
     Outbox& operator=(const Outbox&) = delete;
     Outbox(Outbox&&) noexcept = default;
     Outbox& operator=(Outbox&&) noexcept = default;
+    ~Outbox() = default;
 
     [[nodiscard]] const std::vector<Entry>& sent() const noexcept { return sent_; }
     void clear() noexcept { sent_.clear(); }
