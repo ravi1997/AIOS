@@ -8,10 +8,11 @@ kernel="$1"
 out="$2"
 limit="${3:-60}"
 mkdir -p "${out}"
-# A 1 MiB disk whose sector 0 the virtio-blk driver domain prints.
+# A 1 MiB disk: the virtio-blk driver domain prints sector 0 and serves sector 1 to a client.
 export AIOS_DISK="${out}/disk.img"
 printf 'AIOS disk: sector 0 read by an unprivileged driver\n' >"${AIOS_DISK}"
 truncate -s 1M "${AIOS_DISK}"
+printf 'AIOS disk: sector 1 served over IPC\n' | dd of="${AIOS_DISK}" bs=512 seek=1 conv=notrunc status=none
 
 run() {
   run_image "${kernel}" "$@"
@@ -53,7 +54,10 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
   "AIOS user: virtio-blk request completed by its interrupt" \
   "AIOS user: virtio-blk sector 0: AIOS disk: sector 0 read by an unprivileged driver" \
-  "AIOS kernel: domain 10 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
+  "AIOS kernel: domain 10 exited with code 0" \
+  "AIOS user: block client got sector 1: AIOS disk: sector 1 served over IPC" \
+  "AIOS user: block client checksum: 7fe485168f3879d4" \
+  "AIOS user: block client: a sector past the end was refused" "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
   "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" \
   "AIOS kernel: domain 12 exited with code 0" "AIOS kernel: domain 13 exited with code 0" \
   "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \

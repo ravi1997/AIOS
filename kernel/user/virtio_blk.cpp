@@ -4,17 +4,21 @@
 //   then the endpoint the kernel notifies on the device's MSI-X entry 0 (Receive).
 // It finds the virtio structures, sets the device up with one 8-entry queue on MSI-X entry 0, reads
 // sector 0, waits on the endpoint for the completion interrupt, and prints the sector's first line.
-// Exits 0, or the step that failed.
+// Then it serves sector reads (aios/user/block.hpp) on the next endpoint (Receive) until told to
+// stop. Exits 0, or the step that failed.
 
 #include <cstdint>
 
+#include "aios/kernel/virtio/block_read.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 #include "aios/kernel/virtio/split_queue.hpp"
+#include "aios/user/block.hpp"
 #include "aios/user/sys.hpp"
 
 namespace {
 
 namespace user = aios::user;
+namespace block = aios::user::block;
 namespace virtio = aios::kernel::virtio;
 
 constexpr std::uint64_t kConsole = 0;
@@ -137,37 +141,52 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     virtio::SplitQueue<kQueueSize> queue(reinterpret_cast<virtio::Descriptor*>(kDma + kDescOff),
                                          reinterpret_cast<virtio::AvailRing<kQueueSize>*>(kDma + kAvailOff),
                                          reinterpret_cast<virtio::UsedRing<kQueueSize>*>(kDma + kUsedOff));
-    *reinterpret_cast<BlkRequest*>(kDma + kHeaderOff) = BlkRequest{};
-    mmio_write<std::uint8_t>(kDma + kStatusOff, 0xFF);
-    const virtio::Buffer chain[] = {
-        {.addr = dma_phys + kHeaderOff, .len = sizeof(BlkRequest), .device_writes = false},
-        {.addr = dma_phys + kDataOff, .len = 512, .device_writes = true},
-        {.addr = dma_phys + kStatusOff, .len = 1, .device_writes = true},
-    };
-    if (!queue.submit(chain)) {
-        return 18;
-    }
-    mmio_write<std::uint16_t>(kBar + caps->notify.offset + std::uint64_t{notify_off} * caps->notify_multiplier, 0);
-
-    // No polling: block on the endpoint until the kernel turns the device's interrupt into a
-    // notification, then look at the used ring.
+    virtio::SingleSectorRead<kQueueSize> read{queue};
+    const std::uint64_t notify_addr = kBar + caps->notify.offset + std::uint64_t{notify_off} * caps->notify_multiplier;
     const std::uint64_t irq_endpoint = kFirstBarCap + bar_pages;
-    for (int waits = 0;; ++waits) {
-        user::Message note;
-        if (waits == 8 || user::wait(irq_endpoint, note) != user::SysError::Ok ||
-            note.tag != aios::kernel::ipc::kNotificationTag) {
-            return 19;
+    const std::uint64_t service_endpoint = irq_endpoint + 1;
+    const auto capacity = mmio_read<std::uint64_t>(kBar + caps->device.offset);  // in 512-byte sectors
+
+    // Reads one sector into the DMA page's data area. No polling: blocks on the interrupt endpoint
+    // until the kernel turns the device's interrupt into a notification. Wait (not Recv) works
+    // while a client's call is still owed its reply.
+    auto read_sector = [&](std::uint64_t sector) -> std::uint64_t {
+        if (sector >= capacity) {
+            return block::kOutOfRange;
         }
-        if (auto done = queue.poll(); done) {
-            break;
-        } else if (done.error() != virtio::QueueError::NothingUsed) {
-            return 19;
+        // A failed/abandoned request may still own the DMA page. Check before writing it.
+        if (!read.ready()) {
+            return block::kDeviceError;
         }
+        *reinterpret_cast<BlkRequest*>(kDma + kHeaderOff) = BlkRequest{.type = 0, .reserved = 0, .sector = sector};
+        mmio_write<std::uint8_t>(kDma + kStatusOff, 0xFF);
+        const virtio::Buffer chain[] = {
+            {.addr = dma_phys + kHeaderOff, .len = sizeof(BlkRequest), .device_writes = false},
+            {.addr = dma_phys + kDataOff, .len = 512, .device_writes = true},
+            {.addr = dma_phys + kStatusOff, .len = 1, .device_writes = true},
+        };
+        if (!read.submit(chain)) {
+            return block::kDeviceError;
+        }
+        mmio_write<std::uint16_t>(notify_addr, 0);
+        for (int waits = 0;; ++waits) {
+            user::Message note;
+            if (waits == 8 || user::wait(irq_endpoint, note) != user::SysError::Ok ||
+                note.tag != aios::kernel::ipc::kNotificationTag) {
+                read.abandon();
+                return block::kDeviceError;
+            }
+            const auto result = read.poll([] { return mmio_read<std::uint8_t>(kDma + kStatusOff); });
+            if (result != virtio::ReadResult::Pending) {
+                return result == virtio::ReadResult::Ok ? block::kOk : block::kDeviceError;
+            }
+        }
+    };
+
+    if (read_sector(0) != block::kOk) {
+        return 19;
     }
     (void)user::print(kConsole, "AIOS user: virtio-blk request completed by its interrupt\n");
-    if (mmio_read<std::uint8_t>(kDma + kStatusOff) != 0) {
-        return 20;
-    }
     const auto* data = reinterpret_cast<const char*>(kDma + kDataOff);
     std::size_t len = 0;
     while (len < 128 && data[len] != '\n' && data[len] != '\0') {
@@ -177,5 +196,32 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     (void)user::print(kConsole, kPrefix);
     (void)user::debug_write(kConsole, data, len);
     (void)user::print(kConsole, "\n");
-    return 0;
+
+    // Serve reads until a client asks us to stop.
+    for (;;) {
+        user::Message request;
+        if (user::recv(service_endpoint, request) != user::SysError::Ok) {
+            return 22;
+        }
+        if (request.tag == block::kStopTag) {
+            (void)user::reply(user::Message::of(block::kStopTag, std::uint64_t{0}));
+            return 0;
+        }
+        block::ReadReply out{};
+        if (auto r = request.as<block::ReadRequest>(block::kReadTag); r) {
+            out.status = read_sector(r->sector);
+            if (out.status == block::kOk) {
+                out.checksum = block::checksum(data, 512);
+                for (std::size_t i = 0; i < sizeof out.head; ++i) {
+                    out.head[i] = data[i];
+                }
+            }
+        }
+        const auto replied = user::reply(user::Message::of(block::kReadTag, out));
+        // Send and Call use the same endpoint right, so a one-way request may have no caller.
+        // It must not kill the service.
+        if (replied != user::SysError::Ok && replied != user::SysError::NoCaller) {
+            return 23;
+        }
+    }
 }

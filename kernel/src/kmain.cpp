@@ -43,6 +43,8 @@ extern "C" const std::byte aios_complete_image_start[];
 extern "C" const std::byte aios_complete_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
+extern "C" const std::byte aios_blkclient_image_start[];
+extern "C" const std::byte aios_blkclient_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
 extern "C" const std::byte aios_dma_image_end[];
 extern "C" const std::byte aios_waiter_image_start[];
@@ -563,7 +565,7 @@ bool run_virtio_blk_domain() noexcept {
     const auto rw = cap::KRights::Read | cap::KRights::Write;
     auto& t = cap::tables();
     // Delegated in this order, so the driver finds them at handles 0, 1, 2, 3..., then the endpoint.
-    cap::CapHandle roots[4 + kMaxBarPages] = {};
+    cap::CapHandle roots[5 + kMaxBarPages] = {};
     std::size_t root_count = 0;
     bool ok = true;
     auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
@@ -586,11 +588,26 @@ bool run_virtio_blk_domain() noexcept {
     give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
                   cap::KRights::Receive | cap::KRights::Delegate),
          cap::KRights::Receive);
+    // The driver serves block reads on endpoint 4 (Receive); domain 15, on CPU 1, is its client.
+    constexpr std::uint32_t kServiceEndpoint = 4;
+    constexpr cap::SpaceId kClientSpace = 15;
+    auto service =
+        t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
+                 cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    give(service, cap::KRights::Receive);
+    auto client_service =
+        service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
+    auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
+    auto client = aios::kernel::create_domain(15, kClientSpace, aios_blkclient_image_start,
+                                              image_size(aios_blkclient_image_start, aios_blkclient_image_end));
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, aios::kernel::arch::smp::cpus_online() > 1 ? 1 : 0);
     auto domain = aios::kernel::create_domain(10, kSpace, aios_virtio_blk_image_start,
                                               image_size(aios_virtio_blk_image_start, aios_virtio_blk_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
     // The deadline (5 s) stops the driver if its interrupt never comes.
-    if (!ok || !domain || !sc || !aios::kernel::spawn(*domain, pages, bar, *sc) ||
+    if (!ok || !domain || !sc || !client_service || !client_console || !client || !client_sc ||
+        !aios::kernel::spawn(*domain, pages, bar, *sc) ||
+        !aios::kernel::spawn(*client, *client_console, *client_service, *client_sc) ||
         aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) != 0) {
         return false;
     }
@@ -600,7 +617,8 @@ bool run_virtio_blk_domain() noexcept {
     }
     (void)mm::frames().free(mm::PhysAddr{dma_phys});
     const auto exit = aios::kernel::exit_of(10);
-    return !exit.faulted && exit.status == 0;
+    const auto client_exit = aios::kernel::exit_of(15);
+    return !exit.faulted && exit.status == 0 && !client_exit.faulted && client_exit.status == 0;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
