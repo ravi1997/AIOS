@@ -36,14 +36,21 @@ public:
 
 private:
     friend class Governor;
-    Authorized(T value, const CapSet& caps, AuditId audit, PrincipalId actor, std::uint64_t issuer)
-        : value_(std::move(value)), caps_(caps), audit_(audit), actor_(actor), issuer_(issuer) {}
+    Authorized(T value, const CapSet& caps, AuditId audit, PrincipalId actor, std::uint64_t issuer,
+               std::uint64_t authorization)
+        : value_(std::move(value)),
+          caps_(caps),
+          audit_(audit),
+          actor_(actor),
+          issuer_(issuer),
+          authorization_(authorization) {}
 
     T value_;
     CapSet caps_;
     AuditId audit_;
     PrincipalId actor_;
-    std::uint64_t issuer_;  ///< the minting Governor's instance id; only it can consume this
+    std::uint64_t issuer_;         ///< the minting Governor's instance id; only it can consume this
+    std::uint64_t authorization_;  ///< unique within the issuer, even when no audit record exists
 };
 
 /// A user's standing permission for one contract over an exact set of argument values,
@@ -134,13 +141,18 @@ public:
     /// closed). Read-only, so services can report why a revalidation failed (roadmap M2.22).
     [[nodiscard]] bool audit_exhausted() const noexcept { return log_->exhausted(); }
 
+    /// Checks that an authorised Step came from this Governor and has not committed. A refusal
+    /// is audited but a successful check does not spend the token; Executor calls this before
+    /// content validation and staging, then consume() at the commit boundary.
+    [[nodiscard]] bool validate_authorization(const Authorized<StepSpec>& authorized);
+
     /// Marks an authorised Step as used. Returns false and audits an abort if it was already
     /// consumed, or if another Governor minted it (even one sharing this audit log), so one
     /// authorisation commits at most once whichever component holds it. Call it after all
     /// fallible staging and immediately before the first change; it may throw std::bad_alloc,
     /// changing nothing.
-    /// The seen-set grows by one AuditId per committed authorisation. It is not on the allocation-free
-    /// authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
+    /// The seen-set grows by one issuer-local id per committed authorisation. It is not on the
+    /// allocation-free authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
     [[nodiscard]] bool consume(const Authorized<StepSpec>& authorized);
 
 private:
@@ -163,7 +175,8 @@ private:
     [[nodiscard]] static std::uint64_t next_instance() noexcept;
 
     std::uint64_t instance_;
-    std::vector<AuditId> consumed_;  ///< authorisations already committed, append-only
+    std::uint64_t next_authorization_{1};
+    std::vector<std::uint64_t> consumed_;  ///< issuer-local ids already committed, append-only
 };
 
 }  // namespace aios::core

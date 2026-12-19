@@ -3,6 +3,11 @@
 namespace aios::sim {
 
 std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSpec>& step) {
+    // Reject copied/replayed and foreign tokens before content or store state can disguise the
+    // authority error. This check does not spend a fresh token; consume() does that at commit.
+    if (!governor_->validate_authorization(step)) {
+        return std::unexpected(ExecError::InvalidAuthorization);
+    }
     if (!governor_->revalidate(step)) {
         return std::unexpected(ExecError::Revoked);
     }

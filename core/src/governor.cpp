@@ -117,16 +117,23 @@ std::uint64_t Governor::next_instance() noexcept {
     return ++counter;
 }
 
-bool Governor::consume(const Authorized<StepSpec>& authorized) {
+bool Governor::validate_authorization(const Authorized<StepSpec>& authorized) {
     if (authorized.issuer_ != instance_) {
         audit_abort(authorized, DenialReason::InvalidAuthorization);
         return false;
     }
-    if (std::ranges::find(consumed_, authorized.audit()) != consumed_.end()) {
+    if (std::ranges::find(consumed_, authorized.authorization_) != consumed_.end()) {
         audit_abort(authorized, DenialReason::InvalidAuthorization);
         return false;
     }
-    consumed_.push_back(authorized.audit());
+    return true;
+}
+
+bool Governor::consume(const Authorized<StepSpec>& authorized) {
+    if (!validate_authorization(authorized)) {
+        return false;
+    }
+    consumed_.push_back(authorized.authorization_);
     return true;
 }
 
@@ -345,8 +352,8 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<StepSpec>{step, delegated, *id, actor_of(delegated),
-                                instance_};  // a private copy; see the header
+    return Authorized<StepSpec>{
+        step, delegated, *id, actor_of(delegated), instance_, next_authorization_++};  // a private copy; see the header
 }
 
 std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
@@ -377,7 +384,7 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated), instance_};
+    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated), instance_, 0};
 }
 
 }  // namespace aios::core

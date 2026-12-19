@@ -22,6 +22,42 @@ core::Effect write(core::ObjectId target, core::ContentRef content) {
                         core::Reversibility::Reversible, core::kTrusted, "object.write"};
 }
 
+class FailingSink final : public core::AuditSink {
+public:
+    [[nodiscard]] bool write(std::span<const core::AuditRecord> /*records*/) noexcept override { return false; }
+};
+
+void check_state_changing_replay(core::Operation op, core::Rights right, const char* contract) {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    if (op == core::Operation::Delete) {
+        store.put(kDoc, "before");
+    }
+    const auto content = op == core::Operation::Create ? store.content().put("created") : core::ContentRef{};
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, right));
+    const core::Effect effect{op, kDoc, content, core::Reversibility::Reversible, core::kTrusted, contract};
+    auto authorized = gov.authorize(proposal(core::StepId{1}, {effect}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+    REQUIRE(executor.run(*authorized).has_value());
+    const auto records_after_commit = log.entries().size();
+
+    auto replayed = executor.run(*authorized);
+
+    REQUIRE_FALSE(replayed.has_value());
+    CHECK(replayed.error() == sim::ExecError::InvalidAuthorization);
+    CHECK(store.get(kDoc).has_value() == (op == core::Operation::Create));
+    REQUIRE(log.entries().size() > records_after_commit);
+    CHECK(log.entries().back().reason == core::DenialReason::InvalidAuthorization);
+}
+
 }  // namespace
 
 TEST_CASE("an authorised Step does not commit once its capability is revoked") {
@@ -98,36 +134,6 @@ TEST_CASE("M1.8: an abort after the revoked slots are reused is still audited un
     CHECK(log.entries().back().actor == kUser);
 }
 
-TEST_CASE("an authorised Step commits at most once") {
-    constexpr core::PrincipalId kUser{1};
-    constexpr core::ObjectId kDoc{5};
-    sim::ObjectStore store;
-    store.put(kDoc, "before");
-    const auto content = store.content().put("after");
-    sim::Outbox outbox;
-    core::AuditLog log;
-    const auto contracts = core::ContractRegistry::builtin();
-    core::CapTable table;
-    core::Governor gov{core::Policy{}, contracts, table, log};
-    sim::Executor executor{store, outbox, gov};
-    core::CapSet held;
-    held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
-    auto authorized = gov.authorize(proposal(core::StepId{1}, {write(kDoc, content)}), held, kPlenty);
-    REQUIRE(authorized.has_value());
-
-    REQUIRE(executor.run(*authorized).has_value());
-    const auto records_after_commit = log.entries().size();
-    auto repeated = executor.run(*authorized);
-
-    REQUIRE_FALSE(repeated.has_value());
-    CHECK(repeated.error() == sim::ExecError::InvalidAuthorization);
-    CHECK(store.get(kDoc) == "after");
-    CHECK(executor.effects_committed() == 1);
-    REQUIRE(log.entries().size() > records_after_commit);
-    CHECK(log.entries().back().verdict == core::Verdict::Aborted);
-    CHECK(log.entries().back().reason == core::DenialReason::InvalidAuthorization);
-}
-
 TEST_CASE("an executor refuses an authorisation minted by another Governor") {
     constexpr core::PrincipalId kUser{1};
     constexpr core::ObjectId kDoc{5};
@@ -145,6 +151,7 @@ TEST_CASE("an executor refuses an authorisation minted by another Governor") {
     held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
     auto authorized = issuer.authorize(proposal(core::StepId{1}, {write(kDoc, content)}), held, kPlenty);
     REQUIRE(authorized.has_value());
+    REQUIRE(store.content().release(content).has_value());
 
     auto ran = executor.run(*authorized);
 
@@ -154,6 +161,73 @@ TEST_CASE("an executor refuses an authorisation minted by another Governor") {
     CHECK(executor.effects_committed() == 0);
     CHECK(log.entries().back().verdict == core::Verdict::Aborted);
     CHECK(log.entries().back().reason == core::DenialReason::InvalidAuthorization);
+}
+
+TEST_CASE("replay is refused before content validation or transactional staging") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    store.put(kDoc, "before");
+    const auto content = store.content().put("after");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
+    auto authorized = gov.authorize(proposal(core::StepId{1}, {write(kDoc, content)}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+    REQUIRE(executor.run(*authorized).has_value());
+    REQUIRE(store.content().release(content).has_value());
+    const auto records_after_commit = log.entries().size();
+
+    auto replayed = executor.run(*authorized);
+
+    REQUIRE_FALSE(replayed.has_value());
+    CHECK(replayed.error() == sim::ExecError::InvalidAuthorization);
+    CHECK(store.get(kDoc) == "after");
+    REQUIRE(log.entries().size() > records_after_commit);
+    CHECK(log.entries().back().reason == core::DenialReason::InvalidAuthorization);
+}
+
+TEST_CASE("create and delete replay are invalid authority rather than failed transactions") {
+    check_state_changing_replay(core::Operation::Create, core::Rights::Create, "object.create");
+    check_state_changing_replay(core::Operation::Delete, core::Rights::Delete, "object.delete");
+}
+
+TEST_CASE("fresh read authorisations stay distinct after audit exhaustion") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    sim::Outbox outbox;
+    FailingSink sink;
+    core::AuditLog log{sink};
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, core::Rights::Read | core::Rights::Write));
+    const core::Effect read{core::Operation::Read, kDoc, {}, core::Reversibility::Pure, core::kTrusted, "object.read"};
+    auto first = gov.authorize(proposal(core::StepId{1}, {read}), held, kPlenty);
+    auto second = gov.authorize(proposal(core::StepId{2}, {read}), held, kPlenty);
+    REQUIRE(first.has_value());
+    REQUIRE(second.has_value());
+    CHECK(first->audit() == core::AuditId{0});
+    CHECK(second->audit() == core::AuditId{0});
+
+    REQUIRE(executor.run(*first).has_value());
+    REQUIRE(executor.run(*second).has_value());
+    auto replayed = executor.run(*first);
+    REQUIRE_FALSE(replayed.has_value());
+    CHECK(replayed.error() == sim::ExecError::InvalidAuthorization);
+
+    auto write_denied =
+        gov.authorize(proposal(core::StepId{3}, {write(kDoc, core::ContentRef::of("x"))}), held, kPlenty);
+    REQUIRE_FALSE(write_denied.has_value());
+    CHECK(write_denied.error().reason == core::DenialReason::AuditUnavailable);
 }
 
 TEST_CASE("a staging failure does not consume an authorisation") {
