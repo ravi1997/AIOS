@@ -699,11 +699,12 @@ std::string Shell::audit(std::string_view arg) const {
 }
 
 std::string Shell::outbox() const {
-    if (outbox_.sent.empty()) {
+    if (outbox_.sent().empty()) {
         return "outbox empty\n";
     }
     std::string out;
-    for (const auto& e : outbox_.sent) {
+    for (const auto& entry : outbox_.sent()) {
+        const auto& e = entry.effect;
         out += "  " + e.contract + " object#" + std::to_string(e.target.v) + " \"" +
                std::string(store_.content().get(e.payload).value_or("<content missing>")) + "\"\n";
     }

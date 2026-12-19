@@ -99,6 +99,9 @@ public:
         return {};
     }
 
+    /// Retains existing content with a move-only owner; never creates content.
+    [[nodiscard]] std::expected<ContentHold, ContentError> retain_hold(const ContentRef& ref);
+
     /// Gives up one hold. NotFound if the content is not held (never a negative count).
     std::expected<Released, ContentError> release(const ContentRef& ref) {
         const auto it = blobs_.find(Key{ref.digest, ref.size});
@@ -201,6 +204,13 @@ private:
 
 inline ContentHold ContentStore::hold(std::string_view bytes) {
     return ContentHold{*this, put(bytes)};
+}
+
+inline std::expected<ContentHold, ContentError> ContentStore::retain_hold(const ContentRef& ref) {
+    if (const auto retained = retain(ref); !retained) {
+        return std::unexpected(retained.error());
+    }
+    return ContentHold{*this, ref};
 }
 
 }  // namespace aios::core
