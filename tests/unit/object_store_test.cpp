@@ -144,3 +144,34 @@ TEST_CASE("M1.5c2b2: a write whose content reference resolves nowhere is refused
                                  core::Reversibility::Reversible, core::kTrusted, "object.write"})
               .error() == sim::ObjectStore::Txn::Error::MissingContent);
 }
+
+TEST_CASE("M3.2b1a: version preconditions reject stale and unexpectedly existing objects") {
+    sim::ObjectStore store;
+    store.put(core::ObjectId{1}, "current");
+    const auto current = store.version(core::ObjectId{1});
+    const auto replacement = store.content().put("replacement");
+
+    auto stale = store.begin();
+    const core::Effect stale_write{core::Operation::Write,
+                                   core::ObjectId{1},
+                                   replacement,
+                                   core::Reversibility::Reversible,
+                                   core::kTrusted,
+                                   "object.write",
+                                   core::VersionPrecondition::matching(core::Sha256::hash("old"))};
+    CHECK(stale.apply(stale_write).error() == sim::ObjectStore::Txn::Error::VersionConflict);
+    stale.rollback();
+    CHECK(store.version(core::ObjectId{1}) == current);
+
+    auto occupied = store.begin();
+    const core::Effect create{core::Operation::Create,
+                              core::ObjectId{1},
+                              replacement,
+                              core::Reversibility::Reversible,
+                              core::kTrusted,
+                              "object.create",
+                              core::VersionPrecondition::missing()};
+    CHECK(occupied.apply(create).error() == sim::ObjectStore::Txn::Error::VersionConflict);
+    occupied.rollback();
+    CHECK(store.version(core::ObjectId{1}) == current);
+}

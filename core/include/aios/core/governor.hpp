@@ -141,6 +141,9 @@ public:
     /// closed). Read-only, so services can report why a revalidation failed (roadmap M2.22).
     [[nodiscard]] bool audit_exhausted() const noexcept { return log_->exhausted(); }
 
+    /// Read-only contract metadata for deterministic executors and receipt construction.
+    [[nodiscard]] const ServiceContract* contract(std::string_view id) const { return contracts_->find(id); }
+
     /// Checks that an authorised Step came from this Governor and has not committed. A refusal
     /// is audited but a successful check does not spend the token; Executor calls this before
     /// content validation and staging, then consume() at the commit boundary.

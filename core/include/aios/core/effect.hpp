@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <expected>
 #include <initializer_list>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -21,6 +22,19 @@
 namespace aios::core {
 
 enum class Operation : std::uint8_t { Read, Create, Write, Delete, Send, Export };
+
+/// Optional compare-and-swap guard for a local effect. `missing()` is distinct from no guard:
+/// it requires the target not to exist. Undo proposals use this to refuse stale receipts rather
+/// than overwrite work committed after the original transaction.
+struct VersionPrecondition {
+    bool required{false};
+    std::optional<Digest> version;
+
+    [[nodiscard]] static VersionPrecondition matching(const Digest& expected) { return {true, expected}; }
+    [[nodiscard]] static VersionPrecondition missing() { return {true, std::nullopt}; }
+
+    friend bool operator==(const VersionPrecondition&, const VersionPrecondition&) = default;
+};
 
 /// Whether a simulator primitive matches what its contract declares.
 constexpr bool consistent(EffectClass effect, Operation op) noexcept {
@@ -52,6 +66,17 @@ constexpr Rights primitive_rights(Operation op) noexcept {
 
 /// One effect a Step wants, described as data. Steps never perform effects directly.
 struct Effect {
+    constexpr Effect() = default;
+    constexpr Effect(Operation operation, ObjectId object, ContentRef content, Reversibility declared, Label label,
+                     ContractId service, VersionPrecondition precondition = {})
+        : op(operation),
+          target(object),
+          payload(content),
+          reversibility(declared),
+          argument_label(label),
+          contract(service),
+          expected_version(precondition) {}
+
     Operation op{Operation::Write};
     ObjectId target;
     /// The effect's argument, by reference (M1.5c2b2): the bytes live in a ContentStore, so an
@@ -60,8 +85,9 @@ struct Effect {
     ContentRef payload;
     /// As declared by the Proposal. The Governor raises it to the contract's floor.
     Reversibility reversibility{Reversibility::Reversible};
-    Label argument_label;  ///< Taint of the data flowing into this effect.
-    ContractId contract;   ///< The service operation invoked, e.g. "mail.send".
+    Label argument_label;                  ///< Taint of the data flowing into this effect.
+    ContractId contract;                   ///< The service operation invoked, e.g. "mail.send".
+    VersionPrecondition expected_version;  ///< Optional local-state guard, checked atomically.
 
     friend bool operator==(const Effect&, const Effect&) = default;
 };
