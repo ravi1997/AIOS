@@ -171,10 +171,24 @@ std::expected<void, KnowledgeError> KnowledgeService::restore(const Authorized<S
     r.provenance.step = auth.value().id;
     r.provenance.evidence_claims.insert(r.provenance.evidence_claims.begin(), note->second.retraction);
     r.label = old->label.join((*found)->argument_label);
+    // A restored promotion retains the original Memory source, not the retraction's ID.
+    // Each promoted Claim ID is unique in the log, so it has at most one promotion source.
+    const auto origin =
+        std::ranges::find_if(promoted_, [target](const auto& entry) { return entry.second.contains(target); });
+    // Allocate the new index nodes before committing the Claim. A rejected append leaves
+    // both indexes untouched; a committed Claim cannot lose its lineage through allocation.
+    std::set<ClaimId> restored_entry{target};
+    std::set<ClaimId> promoted_entry;
+    if (origin != promoted_.end()) {
+        promoted_entry.insert(new_id);
+    }
     if (auto appended = append(std::move(r), named->target); !appended) {
         return appended;
     }
-    restored_.insert(target);
+    if (origin != promoted_.end()) {
+        origin->second.merge(promoted_entry);
+    }
+    restored_.merge(restored_entry);
     return {};
 }
 
