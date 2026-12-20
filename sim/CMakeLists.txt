@@ -13,6 +13,7 @@ add_library(aios_sim
   src/share_review.cpp
   src/scope_review.cpp
   src/retention_review.cpp
+  src/review_inbox.cpp
   src/forget_propagation.cpp
   src/retention_sweeper.cpp)
 add_library(aios::sim ALIAS aios_sim)
