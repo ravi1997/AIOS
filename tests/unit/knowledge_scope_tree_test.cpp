@@ -204,3 +204,16 @@ TEST_CASE("scope_activity_tree gives the latest activity over a scope and the sc
     CHECK(h.knowledge.scope_activity_tree(h.mine(child), kScope).error().code == Code::MissingCapability);
     CHECK(h.knowledge.scope_activity_tree(all, ObjectId{999}).error().code == Code::UnknownScope);
 }
+
+TEST_CASE("create_scope refuses to make an ancestor a scope under its own descendant") {
+    Harness h;
+    const Cap child = h.create(kChild, h.mine(h.root), kScope);  // kParent > kScope > kChild
+    // kParent is only an outside object so far; making it a scope under kChild would close a loop.
+    auto auth = h.authorize({Harness::effect("knowledge.create_scope", Operation::Create, kChild,
+                                             KnowledgeService::scope_payload(kParent))},
+                            h.mine(child));
+    REQUIRE(auth.has_value());
+    CHECK(h.knowledge.create_scope(*auth, h.table, kParent).error().code == Code::ScopeCycle);
+    // The tree walk still ends and lists the tree as it was.
+    CHECK(ids(h.knowledge.list_scopes(h.mine(h.root), kParent)) == std::vector<std::uint64_t>{70});
+}

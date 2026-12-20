@@ -36,9 +36,11 @@ public:
     [[nodiscard]] std::vector<Item> items() const;
     /// Every dismissal still in force, in the same order.
     [[nodiscard]] std::vector<Item> dismissed() const;
-    /// Dismisses `item` in its review. False if that review is absent or does not have it pending.
+    /// Dismisses `item` in its review. False if that review is absent or does not have exactly
+    /// this item pending (same kind, ids and `since`), e.g. it lapsed and was suggested anew.
     bool dismiss(const Item& item);
-    /// Takes back the dismissal of `item` in its review. False if it is not dismissed there.
+    /// Takes back the dismissal of `item` in its review. False if exactly this item is not
+    /// dismissed there.
     bool reconsider(const Item& item);
 
 private:
