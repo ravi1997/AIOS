@@ -36,7 +36,10 @@ struct Host {
     Governor gov{Policy{}, contracts, table, audit};
     MemoryService memory{audit, gov, table, aios::test::kMemorySecret};
 
+    Instant now = 0;  ///< The audit clock: when each grant is made.
+
     Host() {
+        audit.set_clock([this] { return now; });
         REQUIRE(memory.open_space(kSpace, kAlice));
         REQUIRE(memory.open_space(kBobSpace, kBob));
         REQUIRE(memory.open_space(kCarolSpace, kCarol));
@@ -85,33 +88,37 @@ TEST_CASE("ShareReview names the grantees who have not recalled anything shared 
     Host h;
     h.record(1);
     h.record(2);
+    h.now = 10;
     h.share(1, kBob);
     h.share(2, kCarol);
     ShareReview review{h.memory, h.caps(kSpace, kAlice, Rights::Read), 100};
 
-    // First seen at 10: nobody has been idle for 100 yet.
-    auto idle = review.review(kSpace, 10);
+    // Granted at 10: nobody has been idle for 100 yet.
+    auto idle = review.review(kSpace, 100);
     REQUIRE(idle.has_value());
     CHECK(idle->empty());
 
-    // Carol recalls at 60; Bob never does.
+    // Carol recalls at 60; Bob never does. The first review comes late, and still counts from
+    // the grant (M2.87), not from when it first looked.
     REQUIRE(h.memory.recall(h.caps(kCarolSpace, kCarol, Rights::Read), kCarolSpace, {}, 60).has_value());
-    idle = review.review(kSpace, 110);
+    ShareReview late{h.memory, h.caps(kSpace, kAlice, Rights::Read), 100};
+    idle = late.review(kSpace, 110);
     REQUIRE(idle.has_value());
     CHECK(*idle == std::vector{kBob});
     idle = review.review(kSpace, 160);
     REQUIRE(idle.has_value());
     CHECK(*idle == std::vector{kBob, kCarol});  // by principal
 
-    // The grant to Bob ends and comes back: the review starts counting again.
+    // The grant to Bob ends and comes back at 180: the review counts from the new grant.
     h.apply("memory.unshare", Operation::Write, MemoryService::share_payload(ClaimId{1}, kBob),
             Rights::Write | Rights::Delegate,
             [&](const Authorized<StepSpec>& a) { REQUIRE(h.memory.unshare(a, ClaimId{1}, kBob).has_value()); });
     idle = review.review(kSpace, 170);
     REQUIRE(idle.has_value());
     CHECK(*idle == std::vector{kCarol});
+    h.now = 180;
     h.share(1, kBob);
-    idle = review.review(kSpace, 180);
+    idle = review.review(kSpace, 270);
     REQUIRE(idle.has_value());
     CHECK(*idle == std::vector{kCarol});
     idle = review.review(kSpace, 280);
