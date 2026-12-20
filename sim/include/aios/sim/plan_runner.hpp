@@ -25,7 +25,9 @@ public:
     using Apply = std::function<bool(const core::Authorized<core::StepSpec>& step, std::size_t index)>;
 
     enum class StartError : std::uint8_t {
-        Malformed,  ///< Duplicate Step ids, a bad edge or a cycle: no topological order.
+        Malformed,   ///< Duplicate Step ids, a bad edge, a cycle or more than kMaxPlanSteps Steps.
+        OverBudget,  ///< The Steps' budgets together exceed what the runner offers (or overflow).
+        Busy,        ///< Called from inside an apply callback.
     };
 
     enum class RunError : std::uint8_t {
@@ -33,9 +35,10 @@ public:
         WrongApproval,  ///< The approval is not for exactly the next Step (it names another, or a Goal).
         Denied,         ///< The Governor refused the Step; see `denial()`. It can be tried again.
         Refused,        ///< apply refused the authorised Step. The run stops.
+        Busy,           ///< Called from inside an apply callback; changes nothing.
     };
 
-    /// Acts with `caps`, offering each Step `available` budget.
+    /// Acts with `caps`; `available` is the budget for a whole Plan, spent Step by Step.
     PlanRunner(core::Governor& governor, const core::CapSet& caps, core::Budget available);
 
     /// Orders the proposed Plan and makes its first Step next; replaces any earlier Plan. Each
@@ -48,8 +51,10 @@ public:
     /// Its index in the Plan's Steps, while the Plan runs.
     [[nodiscard]] std::optional<std::size_t> next_index() const;
 
-    /// Proposes the next Step to the Governor with `approval` (if any), then applies it. A
-    /// WrongApproval or Denied Step changes nothing and can be run again.
+    /// Proposes the next Step to the Governor with `approval` (if any) and the budget the Plan has
+    /// left, then applies it. A WrongApproval or Denied Step changes nothing and can be run again.
+    /// apply must not call back into this runner (Busy). If apply throws, the run stops (it may
+    /// have committed part of the Step) and the exception propagates.
     std::expected<void, RunError> run_next(const std::optional<core::UserApproval>& approval, const Apply& apply);
 
     /// True once every Step was applied.
@@ -67,6 +72,8 @@ private:
     core::Governor* governor_;
     core::CapSet caps_;
     core::Budget available_;
+    core::Budget remaining_{};  ///< What the running Plan has left; each authorised Step spends its own.
+    bool applying_{false};
     std::optional<core::Proposal<core::Plan>> plan_;
     std::vector<std::size_t> order_;
     std::size_t next_{0};

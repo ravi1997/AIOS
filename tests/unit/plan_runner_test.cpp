@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <optional>
+#include <stdexcept>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -157,4 +158,57 @@ TEST_CASE("a Plan with no order is refused at start") {
     // An empty Plan is trivially done.
     REQUIRE(run.start(proposed(Plan{kGoal, {}, {}})).has_value());
     CHECK(run.done());
+}
+
+TEST_CASE("a Plan the Governor's whole-Plan check would deny is refused at start") {
+    Host h;
+    Plan big{kGoal, {}, {}};
+    for (std::uint64_t i = 0; i <= kMaxPlanSteps; ++i) {
+        big.steps.push_back(Host::assert_step(100 + i, 100 + i));
+    }
+    PlanRunner run = h.runner();
+    CHECK(run.start(proposed(big)).error() == PlanRunner::StartError::Malformed);
+    big.steps.pop_back();
+    CHECK(run.start(proposed(big)).has_value());  // exactly kMaxPlanSteps is fine
+
+    // The budget is for the whole Plan: the Steps' own budgets must fit together, and each Step
+    // is then authorised against what is left (the Governor adds each contract's cost bound).
+    PlanRunner tight{h.gov, h.caps, Budget{4, 0, 0}};
+    Plan five{kGoal, {}, {}};
+    for (std::uint64_t i = 0; i < 5; ++i) {
+        five.steps.push_back(Host::assert_step(60 + i, 1 + i));
+    }
+    CHECK(tight.start(proposed(five)).error() == PlanRunner::StartError::OverBudget);
+    five.steps.resize(3);
+    REQUIRE(tight.start(proposed(five)).has_value());
+    const auto ok = [](const auto&, std::size_t) { return true; };
+    REQUIRE(tight.run_next(std::nullopt, ok).has_value());  // needs 2 of 4, leaves 3
+    REQUIRE(tight.run_next(std::nullopt, ok).has_value());  // needs 2 of 3, leaves 2
+    REQUIRE(tight.run_next(std::nullopt, ok).has_value());  // needs 2 of 2
+    CHECK(tight.done());
+    StepSpec huge = Host::assert_step(70, 1);
+    huge.budget = Budget{UINT64_MAX, 0, 0};
+    PlanRunner wide{h.gov, h.caps, Budget{UINT64_MAX, 0, 0}};
+    CHECK(wide.start(proposed(Plan{kGoal, {huge, Host::assert_step(71, 2)}, {}})).error() ==
+          PlanRunner::StartError::OverBudget);  // the sum overflows
+}
+
+TEST_CASE("apply cannot re-enter the runner, and a throwing apply stops the run") {
+    Host h;
+    PlanRunner run = h.runner();
+    REQUIRE(run.start(proposed(Plan{kGoal, {Host::assert_step(80, 1), Host::assert_step(81, 2)}, {}})).has_value());
+    REQUIRE(run.run_next(std::nullopt,
+                         [&](const auto&, std::size_t) {
+                             CHECK(run.start(proposed(Plan{kGoal, {}, {}})).error() == PlanRunner::StartError::Busy);
+                             CHECK(run.run_next(std::nullopt, [](const auto&, std::size_t) { return true; }).error() ==
+                                   RunError::Busy);
+                             return true;
+                         })
+                .has_value());
+    CHECK(run.pending() == std::vector<std::size_t>{1});
+    CHECK_THROWS_AS(run.run_next(std::nullopt, [](const auto&, std::size_t) -> bool { throw std::runtime_error{"x"}; }),
+                    std::runtime_error);
+    CHECK(run.stopped());
+    CHECK(run.pending() == std::vector<std::size_t>{1});
+    CHECK(run.run_next(std::nullopt, [](const auto&, std::size_t) { return true; }).error() == RunError::NothingToRun);
 }
