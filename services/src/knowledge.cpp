@@ -607,16 +607,16 @@ std::optional<RetractionNote> KnowledgeService::retraction(const core::CapSet& c
     return note->second;
 }
 
-std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions(const core::CapSet& caps,
-                                                                                         ObjectId scope,
-                                                                                         Instant since) const {
+std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions(
+    const core::CapSet& caps, ObjectId scope, Instant since, std::span<const RetractionReason::Kind> kinds) const {
     if (!grants_live(*caps_, caps, scope, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
     std::vector<RetractedClaim> out;
     for (const auto& [target, note] : retracted_) {
         const Claim* by = log_.find(note.retraction);
-        if (scope_of_.at(target) == scope && by->recorded_at >= since) {
+        const bool wanted = kinds.empty() || std::ranges::find(kinds, note.reason.kind()) != kinds.end();
+        if (scope_of_.at(target) == scope && by->recorded_at >= since && wanted) {
             out.push_back(RetractedClaim{*log_.find(target), note, by->recorded_at});
         }
     }
@@ -627,9 +627,9 @@ std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::ret
 }
 
 std::expected<RetractionPage, KnowledgeError> KnowledgeService::retractions_page(
-    const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
-    std::optional<RetractionCursor> after) const {
-    auto all = retractions(caps, scope, since);
+    const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit, std::optional<RetractionCursor> after,
+    std::span<const RetractionReason::Kind> kinds) const {
+    auto all = retractions(caps, scope, since, kinds);
     if (!all) {
         return std::unexpected(all.error());
     }

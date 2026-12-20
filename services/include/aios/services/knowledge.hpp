@@ -284,18 +284,20 @@ public:
 
     /// knowledge.retractions (M2.66): the Claims of `scope` retracted at or after `since`, each
     /// with its retraction and reason, oldest retraction first (ties by Claim id), so the user
-    /// can review what was removed. Needs Read on the scope; the scope may be closed.
-    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions(const core::CapSet& caps,
-                                                                                         ObjectId scope,
-                                                                                         Instant since) const;
+    /// can review what was removed. With `kinds`, only retractions whose reason is one of them
+    /// (M2.79), e.g. what the system removed on its own; empty lists every reason. Needs Read on
+    /// the scope; the scope may be closed.
+    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions(
+        const core::CapSet& caps, ObjectId scope, Instant since,
+        std::span<const RetractionReason::Kind> kinds = {}) const;
 
     /// knowledge.retractions in pages (M2.73): the same entries as `retractions`, in (retraction
     /// time, Claim id) order, at most `limit` of them, starting after `after`. The cursor names a
     /// position, not an entry, so retractions recorded later land on a later page. With `limit` 0
-    /// a non-empty remainder gives back a cursor that does not move.
+    /// a non-empty remainder gives back a cursor that does not move. `kinds` filters before paging.
     [[nodiscard]] std::expected<RetractionPage, KnowledgeError> retractions_page(
         const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
-        std::optional<RetractionCursor> after) const;
+        std::optional<RetractionCursor> after, std::span<const RetractionReason::Kind> kinds = {}) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.

@@ -1,3 +1,4 @@
+#include <array>
 #include <optional>
 #include <string>
 #include <vector>
@@ -180,4 +181,34 @@ TEST_CASE("retractions_page needs Read on the scope") {
     Harness h;
     CHECK(h.knowledge.retractions_page(h.caps(kOther, Rights::Read), kScope, 0, 5, std::nullopt).error().code ==
           KnowledgeError::Code::MissingCapability);
+}
+
+TEST_CASE("retractions filters by reason kind before paging; no kinds lists every reason") {
+    Harness h;
+    for (const std::uint64_t id : {1U, 2U, 3U, 4U}) {
+        h.know(id);
+    }
+    h.retract(1, 20);
+    h.retract(2, 21, RetractionReason::forgotten(ClaimId{77}));
+    h.retract(3, 22);
+    h.retract(4, 23, RetractionReason::forgotten(ClaimId{78}));
+    const CapSet read = h.caps(kScope, Rights::Read);
+
+    constexpr std::array kSystem{RetractionReason::Kind::SourceForgotten, RetractionReason::Kind::ScopeClosed};
+    const auto system = h.knowledge.retractions(read, kScope, 0, kSystem);
+    REQUIRE(system.has_value());
+    REQUIRE(system->size() == 2);
+    CHECK((*system)[0].claim.id == ClaimId{2});
+    CHECK((*system)[1].claim.id == ClaimId{4});
+    CHECK(h.knowledge.retractions(read, kScope, 0)->size() == 4);
+
+    const auto page = h.knowledge.retractions_page(read, kScope, 0, 1, std::nullopt, kSystem);
+    REQUIRE(page.has_value());
+    REQUIRE(page->entries.size() == 1);
+    CHECK(page->entries[0].claim.id == ClaimId{2});
+    const auto rest = h.knowledge.retractions_page(read, kScope, 0, 5, page->next, kSystem);
+    REQUIRE(rest.has_value());
+    REQUIRE(rest->entries.size() == 1);
+    CHECK(rest->entries[0].claim.id == ClaimId{4});
+    CHECK_FALSE(rest->next.has_value());
 }
