@@ -602,14 +602,16 @@ std::expected<std::vector<ShareEvent>, MemoryError> MemoryService::share_history
 std::size_t MemoryService::expire(Instant now) {
     // Ended shares first (M2.38): dropping a grant erases nothing, so it needs no tombstone.
     for (auto& [id, r] : records_) {
-        std::erase_if(r.shared_with, [&](const auto& grant) {
-            if (!grant.second || *grant.second > now) {
-                return false;
+        for (auto grant = r.shared_with.begin(); grant != r.shared_with.end();) {
+            const std::optional<Instant> until = grant->second;
+            if (until && *until <= now) {
+                share_history_[r.space].push_back(
+                    ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
+                grant = r.shared_with.erase(grant);
+            } else {
+                ++grant;
             }
-            share_history_[r.space].push_back(
-                ShareEvent{ShareEvent::Kind::Expired, id, grant.first, {}, {}, *grant.second});
-            return true;
-        });
+        }
     }
     // Collect first: erasing a record also erases the inferences citing it (M2.26).
     std::vector<ClaimId> due;
