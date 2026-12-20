@@ -358,6 +358,33 @@ bool run_stack_domains() noexcept {
     return true;
 }
 
+// Domain 20 runs 40 times in a row (roadmap M6.18a): more than the kernel has thread slots, so each
+// run must reuse the slot of a domain that was torn down. It has no console capability, so
+// kernel/user/hello.cpp fails to print and exits with 1.
+bool run_slot_reuse() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr int kRuns = 40;
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!sc) {
+        return false;
+    }
+    for (int i = 0; i < kRuns; ++i) {
+        auto domain = aios::kernel::create_domain(20, 20, aios_hello_image_start,
+                                                  image_size(aios_hello_image_start, aios_hello_image_end));
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc) || aios::kernel::run_until_idle() != 0) {
+            aios::kernel::serial::write("AIOS kernel: run of domain 20 could not start\n");
+            return false;
+        }
+        const auto exit = aios::kernel::exit_of(20);
+        if (exit.faulted || exit.status != 1) {
+            return false;
+        }
+    }
+    (void)cap::tables().remove(cap::kBootRootSpace, *sc);
+    aios::kernel::serial::write("AIOS kernel: 40 domains ran one after another in reused thread slots\n");
+    return true;
+}
+
 // Domain 14 runs the native intent classifier (kernel/user/classify.cpp, roadmap M5.24c) on a fixed
 // request: floating-point inference in an unprivileged domain, using only SSE state the kernel saves.
 // It exits with 40 + the intent kind; "cancel the running job" is Cancel (4).
@@ -993,8 +1020,8 @@ extern "C" [[noreturn]] void kmain() {
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
-        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
-        !run_ap_domain() || !run_cross_cpu_ipc()) {
+        !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
