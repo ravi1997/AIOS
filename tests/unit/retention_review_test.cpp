@@ -159,12 +159,18 @@ TEST_CASE("RetentionReview does not suggest a record whose forgetting would take
     CHECK(review.pending()[1] == RetentionReview::Idle{kSpace, ClaimId{1}, 0});
     CHECK(review.pending()[2] == RetentionReview::Idle{kSpace, ClaimId{2}, 0});
     CHECK(review.pending()[3] == RetentionReview::Idle{kSpace, ClaimId{3}, 60});
+    // Each suggestion shows what its forgetting takes along (M2.102).
+    CHECK(review.takes(ClaimId{1}) == std::vector{ClaimId{2}, ClaimId{3}});
+    CHECK(review.takes(ClaimId{2}) == std::vector{ClaimId{3}});
+    CHECK(review.takes(ClaimId{3}).empty());
+    CHECK(review.takes(ClaimId{4}).empty());
     // Using a dependent again withdraws what would cascade into it.
     h.recall(2, 210);
     review.sweep(250);
     REQUIRE(review.pending().size() == 2);
     CHECK(review.pending()[0].record == ClaimId{4});
     CHECK(review.pending()[1].record == ClaimId{3});
+    CHECK(review.takes(ClaimId{1}).empty());  // no longer pending
 }
 
 TEST_CASE("a RetentionReview destroyed while a sweep is queued is not touched by it (review of #662)") {
