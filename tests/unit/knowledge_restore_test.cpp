@@ -120,6 +120,44 @@ TEST_CASE("a Claim the user retracted can be restored once, with the user's appr
     CHECK(h.restore(2, 13, 40).error().code == KnowledgeError::Code::NotRestorable);
 }
 
+TEST_CASE("restoring a trusted Claim needs approval unless the user's own policy waives it") {
+    SUBCASE("default policy: asked, then allowed with the approver audited") {
+        Harness h;
+        h.know(2);
+        h.retract(2, 20);
+        CHECK(h.restore_auth(2, 12, false).error().reason == DenialReason::NeedsApproval);
+        const std::size_t audited = h.audit.entries().size();
+        REQUIRE(h.restore(2, 12, 30).has_value());
+        CHECK(h.audit.entries()[audited].verdict == Verdict::Approved);
+        CHECK(h.audit.entries()[audited].approved_by == std::optional<PrincipalId>{kUser});
+    }
+    SUBCASE("a policy auto-approving Compensable effects: allowed, audited as Allowed") {
+        Harness h{Policy{Reversibility::Compensable, {}}};
+        h.know(2);
+        h.retract(2, 20);
+        const std::size_t audited = h.audit.entries().size();
+        auto auth = h.restore_auth(2, 12, false);
+        REQUIRE(auth.has_value());
+        CHECK(h.audit.entries()[audited].verdict == Verdict::Allowed);
+        CHECK(h.knowledge.restore(*auth, ClaimId{2}, ClaimId{12}, 30).has_value());
+    }
+    SUBCASE("a standing grant for exactly this restore: allowed without asking") {
+        Harness h{
+            Policy{Reversibility::Reversible,
+                   {StandingGrant{ContractId{"knowledge.restore"},
+                                  {ContentRef::of(KnowledgeService::restore_payload(ClaimId{2}, ClaimId{12}))}}}}};
+        h.know(2);
+        h.know(3);
+        h.retract(2, 20);
+        h.retract(3, 21);
+        auto auth = h.restore_auth(2, 12, false);
+        REQUIRE(auth.has_value());
+        CHECK(h.knowledge.restore(*auth, ClaimId{2}, ClaimId{12}, 30).has_value());
+        // The grant covers only that call.
+        CHECK(h.restore_auth(3, 13, false).error().reason == DenialReason::NeedsApproval);
+    }
+}
+
 TEST_CASE("restore refuses a tainted Claim the Governor was told is trusted, even under a permissive policy") {
     Harness h{Policy{Reversibility::Compensable, {}}};
     Claim tainted = fact(4);
