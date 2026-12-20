@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -14,6 +15,10 @@ using namespace aios::core;
 using namespace aios::services;
 using aios::sim::PlanRunner;
 using RunError = PlanRunner::RunError;
+
+// An apply callback could otherwise replace the runner it is running inside.
+static_assert(!std::is_copy_assignable_v<PlanRunner> && !std::is_move_assignable_v<PlanRunner>);
+static_assert(!std::is_copy_constructible_v<PlanRunner> && !std::is_move_constructible_v<PlanRunner>);
 
 namespace {
 

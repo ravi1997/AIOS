@@ -47,6 +47,14 @@ public:
     PlanRunner(core::Governor& governor, const core::ContractRegistry& contracts, const core::CapSet& caps,
                core::Budget available);
 
+    // Neither copied nor moved: an assignment from inside an apply callback would replace the
+    // cursor the running call still advances.
+    PlanRunner(const PlanRunner&) = delete;
+    PlanRunner& operator=(const PlanRunner&) = delete;
+    PlanRunner(PlanRunner&&) = delete;
+    PlanRunner& operator=(PlanRunner&&) = delete;
+    ~PlanRunner() = default;
+
     /// Orders the proposed Plan and makes its first Step next; replaces any earlier Plan. Each
     /// Step is proposed with this Proposal's label, justification and judge, so its taint
     /// reaches the Governor.
