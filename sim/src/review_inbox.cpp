@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <tuple>
+#include <utility>
 
 namespace aios::sim {
 
@@ -61,6 +62,53 @@ bool ReviewInbox::reconsider(const Item& item) {
         case Item::Kind::Retention: return retention_ != nullptr && item.record && retention_->reconsider(*item.record);
     }
     return false;
+}
+
+std::expected<core::Plan, ReviewInbox::ProposeError> ReviewInbox::propose(const Item& item, core::GoalId goal,
+                                                                          core::StepId first) const {
+    using Code = ProposeError::Code;
+    // Like dismiss: only exactly the suggestion standing now, so a stale listing acts on nothing.
+    if (!std::ranges::contains(items(), item)) {
+        return std::unexpected(ProposeError{Code::NotPending});
+    }
+    const auto memory_error = [](const services::MemoryError& e) {
+        return std::unexpected(ProposeError{Code::Memory, e});
+    };
+    switch (item.kind) {
+        case Item::Kind::Share: {
+            if (shares_ == nullptr || !item.with) {
+                break;
+            }
+            auto plan = shares_->memory().unshare_all_plan(shares_->caps(), item.target, *item.with, goal, first);
+            if (!plan) {
+                return memory_error(plan.error());
+            }
+            return std::move(plan->plan);
+        }
+        case Item::Kind::Scope: {
+            if (scopes_ == nullptr) {
+                break;
+            }
+            auto plan = scopes_->knowledge().close_tree_plan(scopes_->caps(), item.target, goal, first);
+            if (!plan) {
+                return std::unexpected(ProposeError{Code::Knowledge, std::nullopt, plan.error()});
+            }
+            return std::move(plan->plan);
+        }
+        case Item::Kind::Retention: {
+            if (retention_ == nullptr || !item.record) {
+                break;
+            }
+            // The Effect memory.forget checks; its Irreversible floor makes the Governor ask the user.
+            core::StepSpec step{first, core::StepName{"memory.forget"}, {}, core::Budget{1, 0, 0}};
+            step.effects.push_back(
+                core::Effect{core::Operation::Delete, item.target,
+                             core::ContentRef::of(services::MemoryService::payload_for(*item.record)),
+                             core::Reversibility::Irreversible, core::kTrusted, "memory.forget"});
+            return core::Plan{goal, {step}, {}};
+        }
+    }
+    return std::unexpected(ProposeError{Code::NotPending});
 }
 
 }  // namespace aios::sim

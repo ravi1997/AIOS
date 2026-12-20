@@ -210,3 +210,55 @@ TEST_CASE("ReviewInbox refuses a decision on an item that has since been replace
     CHECK_FALSE(inbox.reconsider(stale));
     CHECK(inbox.reconsider(fresh));
 }
+
+TEST_CASE("ReviewInbox proposes the Plan that acts on a pending item, and nothing for a stale one (M2.103)") {
+    Host h;
+    Reviews r{Reviews::seed(h)};
+    r.sweep(200);
+    ReviewInbox inbox{&r.shares, &r.scopes, &r.retention};
+    const auto items = inbox.items();
+    REQUIRE(items.size() == 4);
+
+    // Scope: close the tree, retracting its believed Claim.
+    const auto scope = inbox.propose(items[0], GoalId{9}, StepId{40});
+    REQUIRE(scope.has_value());
+    CHECK(scope->goal == GoalId{9});
+    REQUIRE(scope->steps.size() == 1);
+    CHECK(scope->steps[0].id == StepId{40});
+    CHECK(scope->steps[0].effects.size() == 2);  // close_scope + one retract
+
+    // Share: drop every grant to Bob.
+    const auto share = inbox.propose(items[2], GoalId{9}, StepId{50});
+    REQUIRE(share.has_value());
+    REQUIRE(share->steps.size() == 1);
+    REQUIRE(share->steps[0].effects.size() == 1);
+    CHECK(share->steps[0].effects[0].contract == "memory.unshare");
+    CHECK(share->steps[0].effects[0].payload == ContentRef::of(MemoryService::share_payload(ClaimId{5}, kBob)));
+
+    // Retention: one memory.forget Step, which only the user's approval lets through.
+    const auto forget = inbox.propose(items[1], GoalId{9}, StepId{60});
+    REQUIRE(forget.has_value());
+    REQUIRE(forget->steps.size() == 1);
+    const StepSpec& step = forget->steps[0];
+    CHECK(step.id == StepId{60});
+    REQUIRE(step.effects.size() == 1);
+    CHECK(step.effects[0].contract == "memory.forget");
+    CHECK(step.effects[0].target == kSpace);
+    CHECK(step.effects[0].reversibility == Reversibility::Irreversible);
+    const CapSet del = h.caps(kSpace, kAlice, Rights::Delete);
+    const Proposal<StepSpec> proposal{step, {}, {}, kTrusted, {}, JudgeId{1}};
+    CHECK_FALSE(h.gov.authorize(proposal, del, kPlenty).has_value());
+    const auto auth = h.gov.authorize(proposal, del, kPlenty, UserApproval{StepId{60}, kAlice});
+    REQUIRE(auth.has_value());
+    REQUIRE(h.memory.forget(*auth, ClaimId{5}).has_value());
+
+    // Nothing for an item that is not pending now: dismissed, or gone at the next sweep.
+    CHECK(inbox.dismiss(items[3]));
+    const auto dismissed = inbox.propose(items[3], GoalId{9}, StepId{70});
+    REQUIRE_FALSE(dismissed.has_value());
+    CHECK(dismissed.error().code == ReviewInbox::ProposeError::Code::NotPending);
+    r.sweep(250);
+    CHECK_FALSE(inbox.propose(items[1], GoalId{9}, StepId{70}).has_value());  // record 5 forgotten
+    ReviewInbox none{nullptr, nullptr, nullptr};
+    CHECK_FALSE(none.propose(items[0], GoalId{9}, StepId{70}).has_value());
+}

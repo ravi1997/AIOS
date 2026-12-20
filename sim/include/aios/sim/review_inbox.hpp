@@ -1,10 +1,14 @@
 #pragma once
 
 #include <cstdint>
+#include <expected>
 #include <optional>
 #include <vector>
 
 #include "aios/core/id.hpp"
+#include "aios/core/plan.hpp"
+#include "aios/services/knowledge.hpp"
+#include "aios/services/memory.hpp"
 #include "aios/sim/retention_review.hpp"
 #include "aios/sim/scope_review.hpp"
 #include "aios/sim/share_review.hpp"
@@ -42,6 +46,27 @@ public:
     /// Takes back the dismissal of `item` in its review. False if exactly this item is not
     /// dismissed there.
     bool reconsider(const Item& item);
+
+    /// Why `propose` made no Plan.
+    struct ProposeError {
+        enum class Code : std::uint8_t {
+            NotPending,  ///< Exactly this item is not pending now (or its review is absent).
+            Memory,      ///< Memory refused to plan it; see `memory`.
+            Knowledge,   ///< Knowledge refused to plan it; see `knowledge`.
+        };
+        Code code{Code::NotPending};
+        std::optional<services::MemoryError> memory = std::nullopt;
+        std::optional<services::KnowledgeError> knowledge = std::nullopt;
+    };
+    /// The Plan for `goal` (Step ids from `first`) that acts on a pending `item` (M2.103): for
+    /// Share, `unshare_all_plan` of the grantee; for Scope, `close_tree_plan` of the scope; for
+    /// Retention, one memory.forget Step (forgetting also erases the records citing it, see
+    /// RetentionReview::takes). It is planned with the reading capabilities of the review that
+    /// made the item. It only proposes: the Governor authorises each Step, and forgetting,
+    /// closing and retracting need the user's approval there. Refused with NotPending unless
+    /// exactly this item is in `items()`, so a decision made on a stale listing acts on nothing.
+    [[nodiscard]] std::expected<core::Plan, ProposeError> propose(const Item& item, core::GoalId goal,
+                                                                  core::StepId first) const;
 
 private:
     [[nodiscard]] std::vector<Item> collect(bool pending) const;
