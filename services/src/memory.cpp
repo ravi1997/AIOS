@@ -652,6 +652,7 @@ std::size_t MemoryService::expire(Instant now) {
             if (until && *until <= now) {
                 note_share(r.space, ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
                 grant = r.shared_with.erase(grant);
+                ++expired_grants_;
             } else {
                 ++grant;
             }

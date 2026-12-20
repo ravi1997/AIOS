@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 
 #include "aios/services/memory.hpp"
@@ -27,6 +28,8 @@ public:
 
     /// Records erased by sweeps so far.
     [[nodiscard]] std::size_t erased() const noexcept { return erased_; }
+    /// Timed grants dropped by sweeps so far (M2.80); each is an Expired event in share_history.
+    [[nodiscard]] std::uint64_t dropped_grants() const noexcept { return dropped_grants_; }
     /// True once a sweep left a due record in place (its tombstone could not be written). The
     /// sweeper then stops rather than spin; Memory has already failed closed.
     /// TODO(roadmap M1.7): resume after a user-signed recovery from audit exhaustion.
@@ -39,6 +42,7 @@ private:
     services::MemoryService* memory_;
     std::optional<core::Instant> armed_;
     std::size_t erased_{0};
+    std::uint64_t dropped_grants_{0};
     bool stalled_{false};
 };
 
