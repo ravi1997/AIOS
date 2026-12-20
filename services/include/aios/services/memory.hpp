@@ -131,6 +131,7 @@ struct ShareCursor {
 struct ShareHistoryPage {
     std::vector<ShareEvent> events;
     std::optional<ShareCursor> next;
+    bool more{false};  ///< Whether events remain after this page (M2.101), as on the other pages.
 };
 
 /// One grant of `MemoryService::shared_with` (M2.78): the record and when the grant ends.

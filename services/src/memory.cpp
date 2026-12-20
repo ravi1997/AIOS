@@ -749,7 +749,9 @@ std::expected<ShareHistoryPage, MemoryError> MemoryService::share_history_page(c
     const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
     const std::size_t take = std::min(limit, remaining);
     page.events.assign(first, first + static_cast<std::ptrdiff_t>(take));
-    if (take < remaining) {
+    page.more = take < remaining;
+    if (page.more) {
+        // Seqs start at 1, so ShareCursor{0} is "before the first event", never a real one.
         page.next = take > 0 ? ShareCursor{page.events.back().seq} : after.value_or(ShareCursor{0});
     }
     return page;

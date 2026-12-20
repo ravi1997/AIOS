@@ -242,12 +242,19 @@ TEST_CASE("share_history_page walks the history after a cursor that survives the
     REQUIRE(last->events.size() == 1);
     CHECK(last->events[0].seq == 5);
     CHECK_FALSE(last->next.has_value());
+    CHECK(first->more);
+    CHECK(second->more);
+    CHECK_FALSE(last->more);
 
-    // limit 0: no events, a cursor that does not move.
+    // limit 0: no events, a cursor that does not move, and `more` says events remain (M2.101).
     const auto none = h.memory.share_history_page(read, kAliceSpace, 0, std::nullopt);
     REQUIRE(none.has_value());
     CHECK(none->events.empty());
     CHECK(none->next == ShareCursor{0});
+    CHECK(none->more);
+    const auto past = h.memory.share_history_page(read, kAliceSpace, 0, ShareCursor{5});
+    REQUIRE(past.has_value());
+    CHECK_FALSE(past->more);
 
     CHECK(h.memory.share_history_page(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, 2, std::nullopt).error().code ==
           MemoryError::Code::MissingCapability);

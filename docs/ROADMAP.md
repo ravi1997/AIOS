@@ -190,6 +190,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.98 Knowledge `scope_activity_tree(caps, scope)`: the latest activity over a scope and the scopes under it it can read, so ScopeReview can suggest whole unused subtrees for close_tree_plan
 - [x] M2.99 ScopeReview suggests a subtree once (its root) instead of each unused scope in it (uses M2.98)
 - [x] M2.100 The simulator shell's `reviews` command lists the ReviewInbox and `keep <n>` dismisses a suggestion
+- [x] M2.101 `share_history_page` reports `more`, like the retraction and recall-stats pages, so a zero-limit page is never mistaken for the last
+- [ ] M2.102 RetentionReview lists, with each suggestion, the records its forgetting would take along (the cascade), so the user sees them before approving
+- [ ] M2.103 sim::ReviewInbox::propose(item): the Proposal that acts on an item (unshare_all_plan, close_tree_plan, or a memory.forget Step); it only proposes, each Step is approved
+- [ ] M2.104 The shell's `reviews` sweeps before listing, and `keep <n>` refuses when the listing changed since it was shown (full Item match, as ReviewInbox::dismiss)
+- [ ] M2.105 One sim::Review<Idle> base for the three reviews' scheduling, dismissal and saved state, replacing the three copies
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
