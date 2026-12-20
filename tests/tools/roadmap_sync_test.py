@@ -40,7 +40,8 @@ class ParseTest(unittest.TestCase):
     def test_nesting(self):
         parent = self.ms[0].items[1]
         self.assertEqual(parent.ids(), ["M1.5", "M1.5a", "M1.5b", "M1.5b1"])
-        self.assertEqual(rs.checklist(parent.children)[2], "  - [ ] **M1.5b1** Grandchild")
+        pairs = [(i.id, p and p.id) for i, p in rs.walk(self.ms[0].items)]
+        self.assertEqual(pairs[1:5], [("M1.5", None), ("M1.5a", "M1.5"), ("M1.5b", "M1.5"), ("M1.5b1", "M1.5b")])
 
     def test_workstreams_and_labels(self):
         self.assertEqual(rs.workstream("M7.1"), "core")
@@ -49,7 +50,7 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(rs.workstream("M2.3b"), "services")
         self.assertIn("v0.1", rs.labels_for(self.ms[0].items[2]))
 
-    def test_pull_requests_go_to_their_top_level_item(self):
+    def test_pull_requests_go_to_their_item(self):
         log = [
             "M1.5b1: grandchild (#7)",
             "M1.5c: not in roadmap but extends M1.5 (#8)",
@@ -58,12 +59,12 @@ class ParseTest(unittest.TestCase):
             "Merge branch main",
             "M1.11: unknown, never M1.1 (#10)",
         ]
-        self.assertEqual(rs.pull_requests(log, self.ms), {"M1.5": [7, 8], "M1.10": [9], "M1.1": [3]})
+        self.assertEqual(rs.pull_requests(log, self.ms), {"M1.5b1": [7], "M1.5": [8], "M1.10": [9], "M1.1": [3]})
 
     def test_body_has_marker_subitems_and_prs(self):
         body = rs.issue_body(self.ms[0].items[1], "o/r", [7, 8])
         self.assertTrue(body.startswith("<!-- roadmap-item: M1.5 -->"))
-        self.assertIn("- [x] **M1.5a** First child", body)
+        self.assertIn("sub-issues", body)
         self.assertIn("#7, #8", body)
 
     def test_footer_added_on_write_is_ignored(self):
@@ -85,11 +86,14 @@ class FakeGitHub:
         # Things the script did not make and must never touch.
         self.milestones.append({"number": 1, "title": "M1. Hand-made", "state": "open",
                                 "description": "a person's milestone"})
-        self.issues.append({"number": 1, "title": "bug", "state": "open", "milestone": None,
+        self.issues.append({"number": 1, "id": 1001, "title": "bug", "state": "open", "milestone": None,
                             "labels": [{"name": "roadmap"}],
                             "body": "quotes <!-- roadmap-item: M1.1 --> in passing"})
 
     def all_pages(self, path):
+        if path.endswith("/sub_issues"):
+            parent = int(path.split("/")[1])
+            return [i for i in self.issues if i.get("parent") == parent]
         if path.startswith("labels"):
             return list(self.labels)
         if path.startswith("milestones"):
@@ -99,9 +103,13 @@ class FakeGitHub:
     def api(self, method, path, payload=None):
         self.writes.append((method, path))
         kind, _, number = path.partition("/")
+        if path.endswith("/sub_issues"):
+            child = next(i for i in self.issues if i["id"] == payload["sub_issue_id"])
+            child["parent"] = int(path.split("/")[1])
+            return child
         store = {"labels": self.labels, "milestones": self.milestones, "issues": self.issues}[kind]
         if method == "POST":
-            obj = {"number": len(store) + 1, "state": "open", **payload}
+            obj = {"number": len(store) + 1, "id": 1000 + len(store) + 1, "state": "open", **payload}
             store.append(obj)
         else:
             obj = next(o for o in store if o["number"] == int(number))
@@ -130,6 +138,17 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(gh.issue("M7.1")["milestone"]["number"], gh.issue("M7.2")["milestone"]["number"])
         self.run_sync(gh, ROADMAP)
         self.assertEqual(gh.writes, [])
+
+    def test_sub_items_are_sub_issues_outside_the_milestone(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        parent, child, grandchild = gh.issue("M1.5"), gh.issue("M1.5b"), gh.issue("M1.5b1")
+        self.assertEqual(child["parent"], parent["number"])
+        self.assertEqual(grandchild["parent"], child["number"])
+        self.assertEqual(gh.issue("M1.5a")["state"], "closed")
+        self.assertIsNotNone(parent["milestone"])
+        self.assertIsNone(child["milestone"])
+        self.assertIsNone(gh.issue("M7.2a")["milestone"])
 
     def test_leaves_unmanaged_milestones_and_issues_alone(self):
         gh = FakeGitHub()

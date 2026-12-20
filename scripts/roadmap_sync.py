@@ -2,7 +2,9 @@
 """Mirror docs/ROADMAP.md onto GitHub milestones and issues.
 
 docs/ROADMAP.md stays the plan of record. Each "## Mn." section becomes a milestone and each
-top-level "- [ ] Mn.x" item becomes one issue (its nested sub-items are a task list in the body).
+top-level "- [ ] Mn.x" item becomes one issue in that milestone. Each nested sub-item gets its own
+issue too, linked to its parent item's issue as a GitHub sub-issue (not in the milestone, so the
+milestone counts each top-level item once and the parent shows its sub-items' progress).
 A ticked item's issue is closed, an unticked one is open, so each milestone's progress bar
 shows how far that part of the plan has come. Merged commits named "Mn.x...: ... (#123)" are
 listed on the item they belong to.
@@ -64,6 +66,13 @@ class Item:
         return [self.id] + [i for c in self.children for i in c.ids()]
 
 
+def walk(items: list[Item], parent: Item | None = None):
+    """Every item with its parent (None at top level), parents before their children."""
+    for item in items:
+        yield item, parent
+        yield from walk(item.children, item)
+
+
 @dataclass
 class Milestone:
     key: str
@@ -91,16 +100,12 @@ def parse(text: str) -> list[Milestone]:
 
 
 def pull_requests(subjects: list[str], milestones: list[Milestone]) -> dict[str, list[int]]:
-    """Top-level item id -> merged PR numbers, from commit subjects like "M3.2b1: ... (#241)".
+    """Item id -> merged PR numbers, from commit subjects like "M3.2b1: ... (#241)".
 
     A commit naming an id that is not in the roadmap (e.g. M3.2b1a) goes to the longest roadmap
-    id it extends with a letter, so M3.2b1a counts for M3.2 but M2.10 never counts for M2.1.
+    id it extends with a letter, so M3.2b1a counts for M3.2b1 but M2.10 never counts for M2.1.
     """
-    owner: dict[str, str] = {}
-    for ms in milestones:
-        for item in ms.items:
-            for i in item.ids():
-                owner[i] = item.id
+    owner = {i: i for ms in milestones for item in ms.items for i in item.ids()}
     prs: dict[str, list[int]] = {}
     for subject in subjects:
         m = COMMIT.match(subject.strip())
@@ -118,14 +123,6 @@ def pull_requests(subjects: list[str], milestones: list[Milestone]) -> dict[str,
     return {k: sorted(v) for k, v in prs.items()}
 
 
-def checklist(items: list[Item], indent: int = 0) -> list[str]:
-    lines = []
-    for item in items:
-        lines.append(f"{'  ' * indent}- [{'x' if item.done else ' '}] **{item.id}** {item.text}")
-        lines.extend(checklist(item.children, indent + 1))
-    return lines
-
-
 def issue_title(item: Item) -> str:
     title = f"{item.id}: {item.text}"
     return title if len(title) <= 120 else title[:119].rstrip() + "…"
@@ -141,7 +138,7 @@ def issue_body(item: Item, repo: str, prs: list[int]) -> str:
         item.text,
     ]
     if item.children:
-        lines += ["", "### Sub-items", "", *checklist(item.children)]
+        lines += ["", "Its sub-items are this issue's sub-issues."]
     if prs:
         lines += ["", "### Merged pull requests", "", ", ".join(f"#{n}" for n in prs)]
     lines += [
@@ -171,9 +168,9 @@ class GitHub:
     def api(self, method: str, path: str, payload: dict | None = None):
         if method != "GET" and self.dry_run:
             print(f"[dry-run] {method} {path} {json.dumps(payload)[:150]}")
-            return {"number": 0}
+            return {"number": 0, "id": 0}
         cmd = ["gh", "api", "-X", method, f"repos/{self.repo}/{path}"]
-        for attempt in range(6):
+        for attempt in range(16):
             if method != "GET" and self.pace:
                 time.sleep(self.pace)
             run = subprocess.run(
@@ -186,9 +183,9 @@ class GitHub:
                 if method != "GET":
                     self.writes += 1
                 return json.loads(run.stdout) if run.stdout.strip() else None
-            if "rate limit" in (run.stdout + run.stderr).lower() and attempt < 5:
-                print("rate limited, waiting 90 s", file=sys.stderr)
-                time.sleep(90)
+            if "rate limit" in (run.stdout + run.stderr).lower() and attempt < 15:
+                print("rate limited, waiting 2 min", file=sys.stderr)
+                time.sleep(120)
                 continue
             raise RuntimeError(f"{method} {path}: {run.stderr.strip() or run.stdout.strip()}")
 
@@ -232,7 +229,7 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
     for issue in gh.all_pages("issues?state=all&labels=roadmap"):
         if "pull_request" not in issue and (m := MARKER.match(issue.get("body") or "")):
             issues[m[1]] = issue
-    retire(gh, issues, {item.id for ms in milestones for item in ms.items})
+    retire(gh, issues, {i for ms in milestones for item in ms.items for i in item.ids()})
 
     for ms in milestones:
         if not ms.items:
@@ -251,25 +248,25 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
             gh.api("PATCH", f"milestones/{have['number']}", want)
         number = have["number"]
 
-        for item in ms.items:
+        for item, parent in walk(ms.items):
             want = {
                 "title": issue_title(item),
                 "body": issue_body(item, gh.repo, prs.get(item.id, [])),
-                "milestone": number,
+                "milestone": number if parent is None else None,
                 "labels": labels_for(item),
             }
             state = "closed" if item.done else "open"
             have = issues.get(item.id)
             if have is None:
-                created = gh.api("POST", "issues", want)
+                issues[item.id] = gh.api("POST", "issues", want)
                 if item.done:
-                    gh.api("PATCH", f"issues/{created['number']}",
+                    gh.api("PATCH", f"issues/{issues[item.id]['number']}",
                            {"state": "closed", "state_reason": "completed"})
                 continue
             changed = (
                 have["title"] != want["title"]
                 or not same_body(have.get("body"), want["body"])
-                or (have.get("milestone") or {}).get("number") != number
+                or (have.get("milestone") or {}).get("number") != want["milestone"]
                 or sorted(l["name"] for l in have["labels"]) != sorted(want["labels"])
                 or have["state"] != state
             )
@@ -277,6 +274,21 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
                 patch = want | {"state": state}
                 patch["state_reason"] = "completed" if item.done else "reopened"
                 gh.api("PATCH", f"issues/{have['number']}", patch)
+
+        link_sub_issues(gh, ms.items, issues)
+
+
+def link_sub_issues(gh, items: list[Item], issues: dict[str, dict]) -> None:
+    """Attach each sub-item's issue to its parent item's issue, in roadmap order."""
+    for item, _ in walk(items):
+        if not item.children or not (parent := issues[item.id])["number"]:
+            continue  # nothing to link, or a parent only created in a dry run
+        linked = {i["number"] for i in gh.all_pages(f"issues/{parent['number']}/sub_issues")}
+        for child in item.children:
+            issue = issues[child.id]
+            if issue["number"] and issue["number"] not in linked:
+                gh.api("POST", f"issues/{parent['number']}/sub_issues",
+                       {"sub_issue_id": issue["id"], "replace_parent": True})
 
 
 def main() -> int:
