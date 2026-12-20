@@ -87,7 +87,8 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 18;
     }
     const auto top = top_answer.as<svc::TopReply>(svc::kTopTag);
-    if (!top || top->status != svc::kOk || top->count != svc::kTop || top->alternatives[0].length != added) {
+    // Every length comes from the peer: check them all before printing (svc::valid).
+    if (!top || !svc::valid(*top) || top->count != svc::kTop || top->alternatives[0].length != added) {
         return 19;
     }
     (void)user::print(console, "AIOS user: completer's top 3 for 'hist':");

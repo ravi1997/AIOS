@@ -315,6 +315,12 @@ TEST_CASE("freestanding complete_k matches the hosted complete_k, text and confi
     CHECK(run("hist", fs::kMaxTop + 1, 1) == -1);  // more than the fixed pick storage
     CHECK(run("hist", 3, 1) == -1);                // "ory" does not fit a 1-char slot
     CHECK(run("hist", 0, kStride) == 0);
+    // k == 0 still refuses what the hosted complete_k refuses, without running the model.
+    CHECK(run("DO", 0, kStride) == -1);
+    CHECK_FALSE(completer().complete_k("DO", 0).has_value());
+    const std::string too_long(completer().max_prefix() + 1, 'a');
+    CHECK(run(too_long, 0, kStride) == -1);
+    CHECK_FALSE(completer().complete_k(too_long, 0).has_value());
 }
 
 TEST_CASE("the completion service answers top-3 requests like the hosted complete_k (M5.52b)") {
@@ -351,4 +357,32 @@ TEST_CASE("the completion service answers top-3 requests like the hosted complet
     CHECK(ask("hist", svc::kMaxText + 1).status == svc::kBadRequest);
     CHECK(svc::TopReply{}.status == svc::kBadRequest);
     CHECK(svc::TopReply{}.count == 0);
+}
+
+TEST_CASE("a client accepts only completion replies whose lengths fit their buffers (M5.52b review)") {
+    namespace svc = fs::completion;
+    svc::Reply one;
+    CHECK_FALSE(svc::valid(one));  // the default is kBadRequest: not an answer
+    one.status = svc::kOk;
+    one.length = svc::kMaxText;  // boundary: fills the buffer exactly
+    CHECK(svc::valid(one));
+    one.length = svc::kMaxText + 1;
+    CHECK_FALSE(svc::valid(one));
+    one.length = 0xFFFF'FFFFU;
+    CHECK_FALSE(svc::valid(one));
+
+    svc::TopReply top;
+    top.status = svc::kOk;
+    top.count = svc::kTop;
+    top.alternatives[2].length = svc::kTopText;  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+    CHECK(svc::valid(top));
+    top.alternatives[2].length = svc::kTopText + 1;  // an oversized last alternative
+    CHECK_FALSE(svc::valid(top));
+    top.alternatives[2].length = 0;
+    top.count = svc::kTop + 1;
+    CHECK_FALSE(svc::valid(top));
+    top.count = 1;
+    top.alternatives[2].length = 0xFFFF'FFFFU;  // past count: never read, so harmless
+    CHECK(svc::valid(top));
+    CHECK_FALSE(svc::valid(svc::TopReply{}));
 }
