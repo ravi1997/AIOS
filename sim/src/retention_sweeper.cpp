@@ -1,5 +1,7 @@
 #include "aios/sim/retention_sweeper.hpp"
 
+#include <cstdint>
+
 namespace aios::sim {
 
 void RetentionSweeper::arm() {
@@ -19,7 +21,9 @@ void RetentionSweeper::sweep() {
     if (armed_ && *armed_ <= now) {
         armed_.reset();
     }
+    const std::uint64_t grants_before = memory_->expired_grants();
     erased_ += memory_->expire(now);
+    dropped_grants_ += memory_->expired_grants() - grants_before;
     if (const auto due = memory_->next_expiry(); due && *due <= now) {
         stalled_ = true;
         return;
