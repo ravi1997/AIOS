@@ -4,7 +4,6 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
-#include <set>
 #include <vector>
 
 #include "aios/core/capability.hpp"
@@ -22,7 +21,7 @@ class UnshareAllRunner {
 public:
     enum class RunError : std::uint8_t {
         NothingToRun,   ///< No plan, or it is finished or stopped.
-        WrongApproval,  ///< The approval is not for exactly the next Step.
+        WrongApproval,  ///< The approval is not for exactly the next Step (or a re-entrant call).
         Denied,         ///< The Governor refused the Step; see `denial()`. It can be tried again.
         Refused,        ///< Memory refused a record; see `refusal()`. The run stops.
     };
@@ -53,7 +52,7 @@ private:
     core::PrincipalId with_{};
     PlanRunner steps_;
     std::vector<std::vector<core::ClaimId>> records_;  ///< By Step index.
-    std::set<core::ClaimId> dropped_;                  ///< Records whose grant this run dropped.
+    std::size_t dropped_in_step_{0};  ///< Records of the Step being applied (or stopped in) already dropped.
     std::optional<services::MemoryError> refusal_;
 };
 

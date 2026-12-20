@@ -71,7 +71,8 @@ std::expected<void, CloseTreeRunner::RunError> CloseTreeRunner::approve(core::Us
         case PlanRunner::RunError::NothingToRun: return std::unexpected(RunError::NothingToRun);
         case PlanRunner::RunError::Refused: return std::unexpected(RunError::Refused);
         case PlanRunner::RunError::WrongApproval:
-        case PlanRunner::RunError::Denied: break;
+        case PlanRunner::RunError::Denied:
+        case PlanRunner::RunError::Busy: break;
     }
     return std::unexpected(RunError::Denied);
 }

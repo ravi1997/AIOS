@@ -26,7 +26,7 @@ std::expected<void, services::MemoryError> UnshareAllRunner::start(core::ObjectI
     }
     with_ = with;
     records_ = std::move(planned->records);
-    dropped_.clear();
+    dropped_in_step_ = 0;
     refusal_.reset();
     return {};
 }
@@ -34,13 +34,15 @@ std::expected<void, services::MemoryError> UnshareAllRunner::start(core::ObjectI
 std::expected<void, UnshareAllRunner::RunError> UnshareAllRunner::run_next(
     const std::optional<core::UserApproval>& approval) {
     const auto ran = steps_.run_next(approval, [&](const core::Authorized<core::StepSpec>& auth, std::size_t index) {
+        dropped_in_step_ = 0;
         for (const core::ClaimId id : records_[index]) {
             if (auto dropped = memory_->unshare(auth, id, with_); !dropped) {
                 refusal_ = dropped.error();
                 return false;
             }
-            dropped_.insert(id);
+            ++dropped_in_step_;  // cannot throw, so progress is never lost after a commit
         }
+        dropped_in_step_ = 0;  // the Step is done; PlanRunner moves past it
         return true;
     });
     if (ran) {
@@ -48,7 +50,8 @@ std::expected<void, UnshareAllRunner::RunError> UnshareAllRunner::run_next(
     }
     switch (ran.error()) {
         case PlanRunner::RunError::NothingToRun: return std::unexpected(RunError::NothingToRun);
-        case PlanRunner::RunError::WrongApproval: return std::unexpected(RunError::WrongApproval);
+        case PlanRunner::RunError::WrongApproval:
+        case PlanRunner::RunError::Busy: return std::unexpected(RunError::WrongApproval);
         case PlanRunner::RunError::Denied: return std::unexpected(RunError::Denied);
         case PlanRunner::RunError::Refused: break;
     }
@@ -57,12 +60,13 @@ std::expected<void, UnshareAllRunner::RunError> UnshareAllRunner::run_next(
 
 std::vector<core::ClaimId> UnshareAllRunner::pending_records() const {
     std::vector<core::ClaimId> out;
+    bool first = true;
     for (const std::size_t index : steps_.pending()) {
-        for (const core::ClaimId id : records_[index]) {
-            if (!dropped_.contains(id)) {
-                out.push_back(id);
-            }
-        }
+        // Only the first pending Step can be part done (the one a refusal or exception stopped in).
+        const std::size_t skip = first ? dropped_in_step_ : 0;
+        first = false;
+        const std::vector<core::ClaimId>& ids = records_[index];
+        out.insert(out.end(), ids.begin() + static_cast<std::ptrdiff_t>(skip), ids.end());
     }
     return out;
 }
