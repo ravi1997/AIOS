@@ -282,7 +282,13 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     const ClaimId id = claim.id;
     const core::ContentRef content = content_.put(claim.object);
     claim.object = std::string{};  // the content lives in content_ only
-    records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content});
+    try {
+        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content});
+    } catch (...) {
+        // No record owns the hold put just took: give it back so the bytes cannot outlive it.
+        [[maybe_unused]] const auto released = content_.release(content);
+        throw;
+    }
     used += bytes;
     return {};
 }
