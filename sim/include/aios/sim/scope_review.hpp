@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -19,8 +20,8 @@ namespace aios::sim {
 /// Knowledge has a read clock. A scope never written nor read has nothing to measure from and is
 /// not suggested. The user can dismiss a suggestion to keep the scope: it is not suggested again
 /// while the scope stays unused from the same time. Using the scope drops its suggestion or
-/// dismissal at the next sweep. The review must outlive the queue's pending events, or be stopped
-/// first.
+/// dismissal at the next sweep. It may be destroyed with a sweep still queued: that sweep then does
+/// nothing.
 class ScopeReview {
 public:
     /// One unused scope, unused since `since`.
@@ -40,9 +41,11 @@ public:
     ScopeReview& operator=(ScopeReview&&) = delete;
     ~ScopeReview() = default;
 
-    /// Schedules a sweep every `period` from now, until `stop`. Starting twice changes nothing.
+    /// Schedules a sweep every `period` from now, until `stop` or destruction. Starting twice
+    /// changes nothing.
     void start();
-    /// No further sweeps; the one already scheduled does nothing when it runs.
+    /// No further sweeps; the one already scheduled does nothing when it runs, even if this
+    /// review has been destroyed by then.
     void stop() noexcept { running_ = false; }
     /// Reviews every scope `caps` can read at `now`, updating `pending()` and `dismissed()`.
     void sweep(core::Instant now);
@@ -68,12 +71,10 @@ public:
         friend bool operator==(const State&, const State&) = default;
     };
     [[nodiscard]] State state() const { return State{pending_, dismissed_}; }
-    /// Replaces the suggestions and dismissals with a saved `state`. Nothing is trusted from it:
-    /// the next sweep drops what no longer holds, by the same lapse rule as always.
-    void restore(State state) {
-        pending_ = std::move(state.pending);
-        dismissed_ = std::move(state.dismissed);
-    }
+    /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
+    /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
+    /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
+    void restore(State state, core::Instant now);
 
 private:
     void tick();
@@ -87,6 +88,9 @@ private:
     bool scheduled_{false};
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
+    /// Queued ticks hold a weak reference to this, so one that runs after destruction does
+    /// nothing instead of touching a dead object (review of #661).
+    std::shared_ptr<ScopeReview*> self_ = std::make_shared<ScopeReview*>(this);
 };
 
 }  // namespace aios::sim

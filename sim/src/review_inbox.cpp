@@ -38,6 +38,11 @@ std::vector<ReviewInbox::Item> ReviewInbox::dismissed() const {
 }
 
 bool ReviewInbox::dismiss(const Item& item) {
+    // Only the suggestion standing now, all of it: one that lapsed and came back with a new
+    // `since` is a different suggestion (review of #666).
+    if (!std::ranges::contains(items(), item)) {
+        return false;
+    }
     switch (item.kind) {
         case Item::Kind::Share: return shares_ != nullptr && item.with && shares_->dismiss(item.target, *item.with);
         case Item::Kind::Scope: return scopes_ != nullptr && scopes_->dismiss(item.target);
@@ -47,6 +52,9 @@ bool ReviewInbox::dismiss(const Item& item) {
 }
 
 bool ReviewInbox::reconsider(const Item& item) {
+    if (!std::ranges::contains(dismissed(), item)) {
+        return false;
+    }
     switch (item.kind) {
         case Item::Kind::Share: return shares_ != nullptr && item.with && shares_->reconsider(item.target, *item.with);
         case Item::Kind::Scope: return scopes_ != nullptr && scopes_->reconsider(item.target);
