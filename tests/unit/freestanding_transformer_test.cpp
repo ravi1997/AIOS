@@ -1,6 +1,7 @@
 // M5.42a: the freestanding transformer step and greedy completion are bit-identical to the hosted
 // TinyTransformer::step and CommandCompleter::complete.
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -277,4 +278,41 @@ TEST_CASE("the completion service handles any request like the hosted completer,
     }
     CHECK(answered >= 100);  // the property covered both outcomes
     CHECK(refused >= 100);
+}
+
+TEST_CASE("freestanding complete_k matches the hosted complete_k, text and confidence bits (M5.52)") {
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    constexpr std::size_t kStride = 32;
+    for (const std::string_view prefix : {"hist", "appr", "do r", "", "say cancel g", "explain"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete_k(prefix, 3);
+        REQUIRE(hosted.has_value());
+        std::string out(3 * kStride, '?');
+        std::array<long, 3> lengths{};
+        std::array<float, 3> confidences{};
+        const long n = fs::complete_k(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                                      sizeof fs::kCompleterAlphabet - 1, prefix.data(), prefix.size(), kv.data(),
+                                      work.data(), 3, out.data(), kStride, lengths.data(), confidences.data());
+        REQUIRE(n == 3);
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(out.substr(i * kStride, static_cast<std::size_t>(lengths.at(i))) ==
+                  (*hosted)[i].text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(std::bit_cast<std::uint32_t>(confidences.at(i)) ==
+                  std::bit_cast<std::uint32_t>((*hosted)[i].confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        }
+    }
+    std::string out(3 * kStride, '?');
+    std::array<long, fs::kMaxTop + 1> lengths{};
+    std::array<float, fs::kMaxTop + 1> confidences{};
+    const auto run = [&](std::string_view prefix, std::size_t k, std::size_t stride) {
+        return fs::complete_k(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                              sizeof fs::kCompleterAlphabet - 1, prefix.data(), prefix.size(), kv.data(), work.data(),
+                              k, out.data(), stride, lengths.data(), confidences.data());
+    };
+    CHECK(run("DO", 3, kStride) == -1);            // refused like the hosted completer
+    CHECK(run("hist", fs::kMaxTop + 1, 1) == -1);  // more than the fixed pick storage
+    CHECK(run("hist", 3, 1) == -1);                // "ory" does not fit a 1-char slot
+    CHECK(run("hist", 0, kStride) == 0);
 }

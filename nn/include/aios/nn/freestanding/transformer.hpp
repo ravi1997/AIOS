@@ -243,14 +243,15 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     return h;
 }
 
-/// Greedy completion of `prefix` (CommandCompleter::complete): token i is alphabet[i], token 0 ('\n')
-/// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
-/// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
-/// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
-/// too small. kv holds kv_floats(m) floats and work complete_floats(m).
-[[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                   const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
-                                   std::size_t out_cap, float* confidence) noexcept {
+namespace detail {
+
+/// complete() whose first token is the best one not in skip[0..skip_n) (lowest id on ties; with
+/// skip_n == 0 that is argmax()), and which reports that token in *lead when lead is not null.
+[[nodiscard]] inline long complete_after(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                         const char* prefix, std::size_t prefix_len, float* kv, float* work,
+                                         const std::uint32_t* skip, std::size_t skip_n, char* out, std::size_t out_cap,
+                                         float* confidence, std::uint32_t* lead) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
         return -1;
     }
@@ -270,10 +271,27 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
         }
         step(m, kv, pos++, static_cast<std::uint32_t>(token), work, logits);
     }
+    std::size_t next = 0;
+    bool have = false;
+    for (std::size_t j = 0; j < m.vocab; ++j) {
+        bool skipped = false;
+        for (std::size_t s = 0; s < skip_n; ++s) {
+            skipped = skipped || skip[s] == j;
+        }
+        if (!skipped && (!have || logits[j] > logits[next])) {
+            next = j;
+            have = true;
+        }
+    }
+    if (!have) {
+        return -1;
+    }
+    if (lead != nullptr) {
+        *lead = static_cast<std::uint32_t>(next);
+    }
     float conf = 1.0F;
     std::size_t len = 0;
     while (true) {
-        const std::size_t next = argmax(logits, m.vocab);
         softmax(logits, m.vocab, probs);
         conf *= probs[next];
         if (next == 0) {
@@ -287,9 +305,53 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
             break;
         }
         step(m, kv, pos++, static_cast<std::uint32_t>(next), work, logits);
+        next = argmax(logits, m.vocab);
     }
     *confidence = conf;
     return static_cast<long>(len);
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
+}  // namespace detail
+
+/// Greedy completion of `prefix` (CommandCompleter::complete): token i is alphabet[i], token 0 ('\n')
+/// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
+/// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
+/// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
+/// too small. kv holds kv_floats(m) floats and work complete_floats(m).
+[[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                   const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
+                                   std::size_t out_cap, float* confidence) noexcept {
+    return detail::complete_after(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, nullptr, 0, out, out_cap,
+                                  confidence, nullptr);
+}
+
+/// Most alternatives complete_k() gives (its pick storage is fixed).
+inline constexpr std::size_t kMaxTop = 8;
+
+/// CommandCompleter::complete_k: the k best first tokens (lowest id on ties), each continued
+/// greedily. Alternative i goes to out + i * out_stride (at most out_stride chars, no terminator),
+/// its length to lengths[i] and its confidence to confidences[i]. Returns k, or -1 when complete()
+/// would refuse the prefix, an alternative does not fit its slot, or k > min(kMaxTop, vocab).
+/// Re-reads the prefix for each alternative, so it costs k completions.
+[[nodiscard]] inline long complete_k(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                     const char* prefix, std::size_t prefix_len, float* kv, float* work, std::size_t k,
+                                     char* out, std::size_t out_stride, long* lengths, float* confidences) noexcept {
+    if (k > kMaxTop || k > m.vocab) {
+        return -1;
+    }
+    std::uint32_t picked[kMaxTop];  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+    for (std::size_t i = 0; i < k; ++i) {
+        // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+        const long n = detail::complete_after(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, picked, i,
+                                              out + (i * out_stride), out_stride, confidences + i, picked + i);
+        if (n < 0) {
+            return -1;
+        }
+        lengths[i] = n;
+        // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+    }
+    return static_cast<long>(k);
 }
 
 }  // namespace aios::nn::fs
