@@ -45,6 +45,8 @@ extern "C" const std::byte aios_complete_image_start[];
 extern "C" const std::byte aios_complete_image_end[];
 extern "C" const std::byte aios_complete_client_image_start[];
 extern "C" const std::byte aios_complete_client_image_end[];
+extern "C" const std::byte aios_intent_client_image_start[];
+extern "C" const std::byte aios_intent_client_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
@@ -383,10 +385,10 @@ bool run_classify_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
-// Domain 16 reads a whole request natively (kernel/user/intent.cpp, roadmap M5.35): the intent
-// classifier and the slot tagger find "cancel" and goal 42 in "cancel goal 42". It exits with
-// 1000 * kind + goal, so 4042. Its image is 9 pages; user images may have up to 16, and a 17-page
-// image is refused before anything is allocated.
+// Domain 16 reads whole requests natively (kernel/user/intent.cpp, roadmap M5.35, M5.51): the
+// intent classifier and the slot tagger serve lines over IPC, and client domain 21 finds "cancel"
+// and goal 42 in "cancel goal 42" through them, exiting with 1000 * kind + goal, so 4042. Its image is 9 pages; user
+// images may have up to 16, and a 17-page image is refused before anything is allocated.
 bool run_intent_domain() noexcept {
     namespace cap = aios::kernel::cap;
     namespace serial = aios::kernel::serial;
@@ -397,21 +399,40 @@ bool run_intent_domain() noexcept {
         return false;
     }
     serial::write("AIOS kernel: a 17-page user image was refused\n");
+    // Domain 16 serves intent reading on endpoint 6 (roadmap M5.51); domain 21
+    // (kernel/user/intent_client.cpp) reads "cancel goal 42" through it and exits 1000 * kind + goal.
+    constexpr cap::SpaceId kClient = 21;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 6};
     constexpr std::uint64_t kExpectedStatus = 4042;
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
-    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto domain = aios::kernel::create_domain(16, kSpace, aios_intent_image_start,
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_console = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Receive) : ep;
+    auto client_console = console ? t.delegate(cap::kBootRootSpace, *console, kClient, cap::KRights::Write) : console;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kClient, cap::KRights::Send) : ep;
+    auto server = aios::kernel::create_domain(16, kSpace, aios_intent_image_start,
                                               image_size(aios_intent_image_start, aios_intent_image_end));
-    auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
-        aios::kernel::run_until_idle() != 0) {
-        return false;
+    auto client = aios::kernel::create_domain(21, kClient, aios_intent_client_image_start,
+                                              image_size(aios_intent_client_image_start, aios_intent_client_image_end));
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops both if the server never answers.
+    const bool ok = server_console && server_ep && client_console && client_ep && server && client && server_sc &&
+                    client_sc && aios::kernel::spawn(*server, *server_console, *server_ep, *server_sc) &&
+                    aios::kernel::spawn(*client, *client_console, *client_ep, *client_sc) &&
+                    aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
+    if (console) {
+        (void)t.remove(cap::kBootRootSpace, *console);
     }
-    (void)t.remove(cap::kBootRootSpace, *console);
-    const auto exit = aios::kernel::exit_of(16);
-    return !exit.faulted && exit.status == kExpectedStatus;
+    if (ep) {
+        (void)t.remove(cap::kBootRootSpace, *ep);
+    }
+    const auto s = aios::kernel::exit_of(16);
+    const auto c = aios::kernel::exit_of(21);
+    return ok && !s.faulted && s.status == 0 && !c.faulted && c.status == kExpectedStatus;
 }
 
 // Domain 17 serves the native command completer (kernel/user/complete.cpp, roadmap M5.43/M5.45) on
