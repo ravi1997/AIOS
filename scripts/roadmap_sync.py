@@ -108,6 +108,8 @@ def parse(text: str) -> list[Milestone]:
         if SECTION_LIKE.match(line):
             raise ValueError(f"ROADMAP.md:{number}: not a milestone heading ('## Mn. Title'): {line!r}")
         if not milestones:
+            if CHECKBOX.match(line):  # e.g. a lost first heading: never drop items silently
+                raise ValueError(f"ROADMAP.md:{number}: roadmap item before any milestone heading: {line!r}")
             continue
         m = ITEM.match(line)
         if not m:

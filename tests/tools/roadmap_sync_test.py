@@ -12,7 +12,7 @@ import roadmap_sync as rs  # noqa: E402
 
 ROADMAP = """# AIOS roadmap
 
-- [ ] M9.9 not in a milestone section, ignored
+Intro text, no items here.
 
 ## M1. Governance core
 
@@ -207,6 +207,14 @@ class SyncTest(unittest.TestCase):
         gh.writes.clear()
         with self.assertRaisesRegex(RuntimeError, "claim M7.1"):
             rs.sync(gh, rs.parse(ROADMAP), {})
+        self.assertEqual(gh.writes, [])
+
+    def test_lost_first_heading_is_an_error_and_writes_nothing(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        gh.writes.clear()
+        with self.assertRaisesRegex(ValueError, "before any milestone heading"):
+            rs.sync(gh, rs.parse(ROADMAP.replace("## M1. Governance core\n", "")), {})
         self.assertEqual(gh.writes, [])
 
     def test_mass_retirement_is_refused_before_any_write(self):
