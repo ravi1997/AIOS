@@ -655,8 +655,11 @@ std::expected<RecallStatsPage, MemoryError> MemoryService::recall_stats_page(con
     const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
     const std::size_t take = std::min(limit, remaining);
     page.stats.assign(first, first + static_cast<std::ptrdiff_t>(take));
-    if (take < remaining) {
-        page.next = take > 0 ? std::optional<ClaimId>{page.stats.back().record} : after;
+    page.more = take < remaining;
+    if (limit == 0) {
+        page.next = after;  // nothing read: resume where this page was asked to start
+    } else if (page.more) {
+        page.next = page.stats.back().record;
     }
     return page;
 }

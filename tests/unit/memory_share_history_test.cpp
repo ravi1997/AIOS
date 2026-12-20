@@ -490,11 +490,25 @@ TEST_CASE("recall_stats_page walks recall_stats in pages by record id (M2.93)") 
     CHECK(second->stats[0].record == ClaimId{4});
     CHECK(second->stats[1].record == ClaimId{5});
     CHECK_FALSE(second->next.has_value());  // the last page
+    CHECK(first->more);
+    CHECK_FALSE(second->more);
 
     const auto empty = h.memory.recall_stats_page(alice, kAliceSpace, 2, ClaimId{5});
     REQUIRE(empty.has_value());
     CHECK(empty->stats.empty());
     CHECK_FALSE(empty->next.has_value());
+    CHECK_FALSE(empty->more);
+
+    // Limit 0 reads nothing: `more` tells a first page from the last (review of #663).
+    const auto none = h.memory.recall_stats_page(alice, kAliceSpace, 0, std::nullopt);
+    REQUIRE(none.has_value());
+    CHECK(none->stats.empty());
+    CHECK(none->more);
+    CHECK_FALSE(none->next.has_value());  // still "from the start"
+    const auto later = h.memory.recall_stats_page(alice, kAliceSpace, 0, ClaimId{2});
+    REQUIRE(later.has_value());
+    CHECK(later->more);
+    CHECK(later->next == ClaimId{2});
     CHECK(h.memory.recall_stats_page(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, 2, std::nullopt).error().code ==
           MemoryError::Code::MissingCapability);
 }
