@@ -1,0 +1,85 @@
+#include "aios/sim/scope_review.hpp"
+
+#include <algorithm>
+#include <map>
+#include <stdexcept>
+
+namespace aios::sim {
+
+ScopeReview::ScopeReview(EventQueue& queue, const services::KnowledgeService& knowledge, const core::CapSet& caps,
+                         core::Instant idle, core::Instant period)
+    : queue_{&queue}, knowledge_{&knowledge}, caps_{caps}, idle_{idle}, period_{period} {
+    if (period == 0) {
+        throw std::invalid_argument("ScopeReview period must be positive");
+    }
+}
+
+std::optional<core::Instant> ScopeReview::unused_since(const services::ScopeActivity& activity) {
+    const auto& a = activity.last_assert;
+    const auto& r = activity.last_read;
+    if (a && r) {
+        return std::max(*a, *r);
+    }
+    return a ? a : r;
+}
+
+void ScopeReview::start() {
+    running_ = true;
+    if (!scheduled_) {
+        scheduled_ = true;
+        queue_->schedule_after(period_, [this] { tick(); });
+    }
+}
+
+void ScopeReview::tick() {
+    scheduled_ = false;
+    if (!running_) {
+        return;
+    }
+    sweep(queue_->now());
+    start();
+}
+
+void ScopeReview::sweep(core::Instant now) {
+    std::map<core::ObjectId, core::Instant> unused;
+    for (const services::ScopeEntry& entry : knowledge_->list_scopes(caps_)) {
+        const auto activity = knowledge_->scope_activity(caps_, entry.scope);
+        if (!activity) {
+            continue;  // e.g. the capability lapsed since list_scopes
+        }
+        if (const auto since = unused_since(*activity)) {
+            unused.emplace(entry.scope, *since);
+        }
+    }
+    const auto same = [&](const Idle& i) {
+        const auto it = unused.find(i.scope);
+        return it != unused.end() && it->second == i.since;
+    };
+    // A suggestion or dismissal lapses once the scope is used again or can no longer be read.
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
+    for (const auto& [scope, since] : unused) {
+        const Idle idle{scope, since};
+        if (now < since || now - since < idle_ || std::ranges::contains(pending_, idle) ||
+            std::ranges::contains(dismissed_, idle)) {
+            continue;
+        }
+        pending_.push_back(idle);
+    }
+}
+
+bool ScopeReview::dismiss(core::ObjectId scope) {
+    const auto it = std::ranges::find(pending_, scope, &Idle::scope);
+    if (it == pending_.end()) {
+        return false;
+    }
+    dismissed_.push_back(*it);
+    pending_.erase(it);
+    return true;
+}
+
+bool ScopeReview::reconsider(core::ObjectId scope) {
+    return std::erase_if(dismissed_, [&](const Idle& i) { return i.scope == scope; }) > 0;
+}
+
+}  // namespace aios::sim
