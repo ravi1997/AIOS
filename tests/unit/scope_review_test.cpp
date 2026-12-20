@@ -143,8 +143,7 @@ TEST_CASE("ScopeReview and RetentionReview state round-trips (M2.94)") {
     REQUIRE(review.dismiss(kA));
     const ScopeReview::State saved = review.state();
     ScopeReview again{queue, h.knowledge, h.roots, 100, 50};
-    again.restore(saved);
-    again.sweep(250);
+    again.restore(saved, 250);
     CHECK(again.pending().empty());  // still dismissed
     CHECK(again.state() == saved);
 }

@@ -124,8 +124,7 @@ TEST_CASE("RetentionReview state round-trips (M2.94)") {
     REQUIRE(review.dismiss(ClaimId{1}));
     const RetentionReview::State saved = review.state();
     RetentionReview again{queue, h.memory, h.caps(Rights::Read), 100, 50};
-    again.restore(saved);
-    again.sweep(150);
+    again.restore(saved, 150);
     CHECK(again.pending().empty());  // still dismissed
     CHECK(again.state() == saved);
 }

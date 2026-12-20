@@ -66,12 +66,10 @@ public:
         friend bool operator==(const State&, const State&) = default;
     };
     [[nodiscard]] State state() const { return State{pending_, dismissed_}; }
-    /// Replaces the suggestions and dismissals with a saved `state`. Nothing is trusted from it:
-    /// the next sweep drops what no longer holds, by the same lapse rule as always.
-    void restore(State state) {
-        pending_ = std::move(state.pending);
-        dismissed_ = std::move(state.dismissed);
-    }
+    /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
+    /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
+    /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
+    void restore(State state, core::Instant now);
 
 private:
     void tick();
