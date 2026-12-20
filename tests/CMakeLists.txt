@@ -34,6 +34,7 @@ aios_add_test(unit_tests
   unit/consolidation_sweep_test.cpp
   unit/forget_propagation_test.cpp
   unit/close_tree_runner_test.cpp
+  unit/plan_runner_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
