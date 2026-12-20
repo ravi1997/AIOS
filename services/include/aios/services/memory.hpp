@@ -95,6 +95,24 @@ struct RecallPage {
     std::optional<RecallCursor> next;
 };
 
+/// One entry of `MemoryService::share_history` (M2.75): a grant on a record of the space given
+/// or dropped.
+struct ShareEvent {
+    enum class Kind : std::uint8_t {
+        Granted,   ///< memory.share (also through import); sharing again records a new grant.
+        Unshared,  ///< memory.unshare of a grant that existed.
+        Expired,   ///< `expire` dropped a timed grant.
+    };
+    Kind kind{Kind::Granted};
+    ClaimId record;
+    PrincipalId with;
+    std::optional<Instant> until;  ///< Granted: when it ends; nullopt if it lasts until unshare.
+    /// Granted and Unshared: the Governor's decision that authorised it; that audit record's
+    /// time is when it happened.
+    std::optional<core::AuditId> audit;
+    std::optional<Instant> at;  ///< Expired: the grant's end time, when it really stopped.
+};
+
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
 struct ExportedGrant {
     PrincipalId with;
@@ -307,6 +325,14 @@ public:
                                                                            PrincipalId with, core::GoalId goal,
                                                                            core::StepId first) const;
 
+    /// memory.share_history (M2.75): every grant on the space's records given or dropped, in the
+    /// order it happened, so the owner can see who could read what and when. Grants into the
+    /// space from other principals are not listed (they are in the sharer's history). Needs Read
+    /// on the space; the space may be closed.
+    /// TODO(roadmap M2.76): list grants dropped because their record was erased; bound the history.
+    [[nodiscard]] std::expected<std::vector<ShareEvent>, MemoryError> share_history(const core::CapSet& caps,
+                                                                                    ObjectId space) const;
+
     /// Erases every record past its kind's retention at `now` and drops every share whose end
     /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
@@ -330,6 +356,9 @@ private:
         core::Digest salt{};
         core::ContentRef content;  ///< The Claim's object, held once in `content_`.
     };
+
+    /// share_history per space (M2.75), oldest first.
+    std::map<ObjectId, std::vector<ShareEvent>> share_history_;
 
     /// The record's Claim with its content filled in from `content_`.
     [[nodiscard]] Claim full(const Record& r) const;

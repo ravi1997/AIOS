@@ -208,6 +208,7 @@ aios_add_test(services_tests
   unit/memory_unshare_all_test.cpp
   unit/memory_content_test.cpp
   unit/memory_share_until_test.cpp
+  unit/memory_share_history_test.cpp
   unit/memory_page_test.cpp
   unit/memory_close_test.cpp
   unit/memory_semantic_test.cpp

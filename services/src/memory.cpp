@@ -571,6 +571,7 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
         return std::unexpected(r.error());
     }
     (*r)->shared_with.insert_or_assign(with, until);
+    share_history_[(*r)->space].push_back(ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
     return {};
 }
 
@@ -580,14 +581,35 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
     if (!r) {
         return std::unexpected(r.error());
     }
-    (*r)->shared_with.erase(with);
+    if ((*r)->shared_with.erase(with) == 1) {
+        share_history_[(*r)->space].push_back(ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
+    }
     return {};
+}
+
+std::expected<std::vector<ShareEvent>, MemoryError> MemoryService::share_history(const core::CapSet& caps,
+                                                                                 ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const auto it = share_history_.find(space);
+    return it == share_history_.end() ? std::vector<ShareEvent>{} : it->second;
 }
 
 std::size_t MemoryService::expire(Instant now) {
     // Ended shares first (M2.38): dropping a grant erases nothing, so it needs no tombstone.
     for (auto& [id, r] : records_) {
-        std::erase_if(r.shared_with, [now](const auto& grant) { return grant.second && *grant.second <= now; });
+        std::erase_if(r.shared_with, [&](const auto& grant) {
+            if (!grant.second || *grant.second > now) {
+                return false;
+            }
+            share_history_[r.space].push_back(
+                ShareEvent{ShareEvent::Kind::Expired, id, grant.first, {}, {}, *grant.second});
+            return true;
+        });
     }
     // Collect first: erasing a record also erases the inferences citing it (M2.26).
     std::vector<ClaimId> due;
