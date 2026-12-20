@@ -1,4 +1,7 @@
-"""Unit tests for scripts/roadmap_sync.py (run: python3 -m unittest discover -s tests/tools)."""
+"""Unit tests for scripts/roadmap_sync.py.
+
+Run: python3 -m unittest discover -s tests/tools -p '*_test.py'
+"""
 
 import sys
 import unittest
@@ -42,6 +45,12 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(parent.ids(), ["M1.5", "M1.5a", "M1.5b", "M1.5b1"])
         pairs = [(i.id, p and p.id) for i, p in rs.walk(self.ms[0].items)]
         self.assertEqual(pairs[1:5], [("M1.5", None), ("M1.5a", "M1.5"), ("M1.5b", "M1.5"), ("M1.5b1", "M1.5b")])
+
+    def test_malformed_or_repeated_items_are_errors(self):
+        with self.assertRaisesRegex(ValueError, ":7: not a roadmap item"):
+            rs.parse(ROADMAP.replace("- [x] M1.1 Done item", "- [X] M1.1 Done item"))
+        with self.assertRaisesRegex(ValueError, "M1.1 repeats line 7"):
+            rs.parse(ROADMAP.replace("- [x] M1.10 Another", "- [x] M1.1 Another"))
 
     def test_workstreams_and_labels(self):
         self.assertEqual(rs.workstream("M7.1"), "core")
@@ -98,27 +107,24 @@ class FakeGitHub:
     def all_pages(self, path):
         if path.endswith("/sub_issues"):
             parent = int(path.split("/")[1])
-            return [i for i in self.issues if i.get("parent") == parent]
+            return [i for i in self.issues if rs.parent_number(i) == parent]
         if path.startswith("labels"):
             return list(self.labels)
         if path.startswith("milestones"):
             return list(self.milestones)
         return [i for i in self.issues if any(l["name"] == "roadmap" for l in i["labels"])]
 
-    def parent_of(self, number):
-        return next(i for i in self.issues if i["number"] == number).get("parent")
-
     def api(self, method, path, payload=None):
         self.writes.append((method, path))
         kind, _, number = path.partition("/")
         if path.endswith("/sub_issue") and method == "DELETE":
             child = next(i for i in self.issues if i["id"] == payload["sub_issue_id"])
-            assert child.get("parent") == int(path.split("/")[1])
-            child["parent"] = None
+            assert rs.parent_number(child) == int(path.split("/")[1])
+            child["parent_issue_url"] = None
             return child
         if path.endswith("/sub_issues"):
             child = next(i for i in self.issues if i["id"] == payload["sub_issue_id"])
-            child["parent"] = int(path.split("/")[1])
+            child["parent_issue_url"] = f"https://api.github.com/repos/o/r/issues/{path.split('/')[1]}"
             return child
         store = {"labels": self.labels, "milestones": self.milestones, "issues": self.issues}[kind]
         if method == "POST":
@@ -156,12 +162,41 @@ class SyncTest(unittest.TestCase):
         gh = FakeGitHub()
         self.run_sync(gh, ROADMAP)
         parent, child, grandchild = gh.issue("M1.5"), gh.issue("M1.5b"), gh.issue("M1.5b1")
-        self.assertEqual(child["parent"], parent["number"])
-        self.assertEqual(grandchild["parent"], child["number"])
+        self.assertEqual(rs.parent_number(child), parent["number"])
+        self.assertEqual(rs.parent_number(grandchild), child["number"])
         self.assertEqual(gh.issue("M1.5a")["state"], "closed")
         self.assertIsNotNone(parent["milestone"])
         self.assertIsNone(child["milestone"])
         self.assertIsNone(gh.issue("M7.2a")["milestone"])
+
+    def test_sub_item_moved_to_top_level_is_detached(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        promoted = ROADMAP.replace("  - [x] M1.5a First child\n", "").replace(
+            "- [x] M1.10 Another", "- [x] M1.5a First child\n- [x] M1.10 Another")
+        self.run_sync(gh, promoted)
+        self.assertIsNone(rs.parent_number(gh.issue("M1.5a")))
+        self.assertIsNotNone(gh.issue("M1.5a")["milestone"])
+        self.run_sync(gh, promoted)
+        self.assertEqual(gh.writes, [])
+
+    def test_restored_done_item_is_completed_again(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        self.run_sync(gh, ROADMAP.replace("  - [x] M1.5a First child\n", ""))
+        self.assertEqual(gh.issue("M1.5a")["state_reason"], "not_planned")
+        self.run_sync(gh, ROADMAP)
+        self.assertEqual(gh.issue("M1.5a")["state_reason"], "completed")
+        self.assertEqual(rs.parent_number(gh.issue("M1.5a")), gh.issue("M1.5")["number"])
+
+    def test_two_issues_claiming_one_item_stop_the_sync_before_writing(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        gh.issues.append(dict(gh.issue("M7.1"), number=99, id=1099))
+        gh.writes.clear()
+        with self.assertRaisesRegex(RuntimeError, "claim M7.1"):
+            rs.sync(gh, rs.parse(ROADMAP), {})
+        self.assertEqual(gh.writes, [])
 
     def test_leaves_unmanaged_milestones_and_issues_alone(self):
         gh = FakeGitHub()
@@ -191,13 +226,13 @@ class SyncTest(unittest.TestCase):
         moved = ROADMAP.replace("    - [ ] M1.5b1 Grandchild\n", "").replace(
             "  - [x] M1.5a First child\n", "  - [x] M1.5a First child\n    - [ ] M1.5b1 Grandchild\n")
         self.run_sync(gh, moved)
-        self.assertEqual(gh.issue("M1.5b1")["parent"], gh.issue("M1.5a")["number"])
+        self.assertEqual(rs.parent_number(gh.issue("M1.5b1")), gh.issue("M1.5a")["number"])
         removed = moved.replace("  - [x] M1.5a First child\n    - [ ] M1.5b1 Grandchild\n", "")
         self.run_sync(gh, removed)
         for item_id in ("M1.5a", "M1.5b1"):
             issue = gh.issue(item_id)
             self.assertEqual((issue["state"], issue["state_reason"]), ("closed", "not_planned"))
-        self.assertIsNone(gh.issue("M1.5a")["parent"])
+        self.assertIsNone(rs.parent_number(gh.issue("M1.5a")))
         self.run_sync(gh, removed)
         self.assertEqual(gh.writes, [])
 

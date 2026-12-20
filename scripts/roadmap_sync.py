@@ -86,17 +86,30 @@ class Milestone:
     items: list[Item] = field(default_factory=list)
 
 
+CHECKBOX = re.compile(r"^\s*- \[.?\]")
+
+
 def parse(text: str) -> list[Milestone]:
+    """Milestones and their item trees. A checkbox line in a milestone section that is not a
+    well-formed item, or a repeated id, is an error: syncing past it would retire a live issue."""
     milestones: list[Milestone] = []
     stack: list[Item] = []
-    for line in text.splitlines():
+    seen: dict[str, int] = {}
+    for number, line in enumerate(text.splitlines(), 1):
         if m := SECTION.match(line):
             milestones.append(Milestone(m[1], f"{m[1]}. {m[2]}"))
             stack = []
             continue
-        m = ITEM.match(line)
-        if not m or not milestones:
+        if not milestones:
             continue
+        m = ITEM.match(line)
+        if not m:
+            if CHECKBOX.match(line):
+                raise ValueError(f"ROADMAP.md:{number}: not a roadmap item ('- [ ] Mn.x text'): {line!r}")
+            continue
+        if m[3] in seen:
+            raise ValueError(f"ROADMAP.md:{number}: {m[3]} repeats line {seen[m[3]]}")
+        seen[m[3]] = number
         item = Item(m[3], m[4].strip(), m[2] == "x", len(m[1]))
         while stack and stack[-1].depth >= item.depth:
             stack.pop()
@@ -195,15 +208,6 @@ class GitHub:
                 continue
             raise RuntimeError(f"{method} {path}: {run.stderr.strip() or run.stdout.strip()}")
 
-    def parent_of(self, number: int) -> int | None:
-        """The number of the issue this one is a sub-issue of, if any."""
-        try:
-            return self.api("GET", f"issues/{number}/parent")["number"]
-        except RuntimeError as error:
-            if "Not Found" in str(error):
-                return None
-            raise
-
     def all_pages(self, path: str) -> list[dict]:
         out, page = [], 1
         sep = "&" if "?" in path else "?"
@@ -211,6 +215,16 @@ class GitHub:
             out += batch
             page += 1
         return out
+
+
+def parent_number(issue: dict) -> int | None:
+    url = issue.get("parent_issue_url")
+    return int(url.rsplit("/", 1)[1]) if url else None
+
+
+def detach(gh, issue: dict) -> None:
+    if parent := parent_number(issue):
+        gh.api("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": issue["id"]})
 
 
 def retire(gh, issues: dict[str, dict], current: set[str]) -> None:
@@ -221,13 +235,18 @@ def retire(gh, issues: dict[str, dict], current: set[str]) -> None:
         retired = issue["state"] == "closed" and issue.get("state_reason") == "not_planned"
         if item_id in current or (retired and issue.get("milestone") is None):
             continue
-        if parent := gh.parent_of(issue["number"]):
-            gh.api("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": issue["id"]})
+        detach(gh, issue)
         gh.api(
             "PATCH",
             f"issues/{issue['number']}",
             {"state": "closed", "state_reason": "not_planned", "milestone": None},
         )
+
+
+def claim(found: dict[str, dict], key: str, obj: dict, kind: str) -> None:
+    if key in found:
+        raise RuntimeError(f"two managed {kind}s claim {key}: #{found[key]['number']} and #{obj['number']}")
+    found[key] = obj
 
 
 def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> None:
@@ -239,14 +258,15 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
 
     # Only touch what this script made: milestones whose description starts with its stamp,
     # issues labelled roadmap whose body starts with the item marker.
-    by_key = {}
+    # Two objects claiming one key stop the sync before any write, so it never edits the wrong one.
+    by_key: dict[str, dict] = {}
     for ms in gh.all_pages("milestones?state=all"):
         if m := MANAGED_MILESTONE.match(ms.get("description") or ""):
-            by_key[m[1]] = ms
-    issues = {}
+            claim(by_key, m[1], ms, "milestone")
+    issues: dict[str, dict] = {}
     for issue in gh.all_pages("issues?state=all&labels=roadmap"):
         if "pull_request" not in issue and (m := MARKER.match(issue.get("body") or "")):
-            issues[m[1]] = issue
+            claim(issues, m[1], issue, "issue")
     retire(gh, issues, {i for ms in milestones for item in ms.items for i in item.ids()})
 
     for ms in milestones:
@@ -256,15 +276,11 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
         state = "closed" if done else "open"
         ws = sorted({WORKSTREAMS[workstream(i.id)] for i in ms.items})
         desc = f"Roadmap {ms.key}, synced from docs/ROADMAP.md. Workstream: {'; '.join(ws)}."
-        want = {"title": ms.title, "state": state, "description": desc}
-        have = by_key.get(ms.key)
-        if have is None:
-            have = gh.api("POST", "milestones", want)
-        elif (have["title"], have["state"]) != (ms.title, state) or not same_body(
-            have.get("description"), desc
-        ):
-            gh.api("PATCH", f"milestones/{have['number']}", want)
-        number = have["number"]
+        ms_want = {"title": ms.title, "state": state, "description": desc}
+        milestone = by_key.get(ms.key)
+        if milestone is None:  # opened first; closed below once its issues are in place
+            milestone = gh.api("POST", "milestones", ms_want | {"state": "open"})
+        number = milestone["number"]
 
         for item, parent in walk(ms.items):
             want = {
@@ -287,13 +303,20 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
                 or (have.get("milestone") or {}).get("number") != want["milestone"]
                 or sorted(l["name"] for l in have["labels"]) != sorted(want["labels"])
                 or have["state"] != state
+                or (item.done and have.get("state_reason") != "completed")
             )
             if changed:
                 patch = want | {"state": state}
                 patch["state_reason"] = "completed" if item.done else "reopened"
                 gh.api("PATCH", f"issues/{have['number']}", patch)
+            if parent is None:
+                detach(gh, have)  # a sub-item moved to the top level
 
         link_sub_issues(gh, ms.items, issues)
+        if (milestone["title"], milestone["state"]) != (ms.title, ms_want["state"]) or not same_body(
+            milestone.get("description"), desc
+        ):
+            gh.api("PATCH", f"milestones/{number}", ms_want)
 
 
 def link_sub_issues(gh, items: list[Item], issues: dict[str, dict]) -> None:
