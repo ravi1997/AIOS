@@ -39,7 +39,8 @@ public:
                     services::KnowledgeService& knowledge, core::CapTable& table, Config config);
 
     /// Plans closing the tree rooted at `scope` for `goal`, Step ids from `first`; replaces any
-    /// earlier plan. Refusals are close_tree_plan's.
+    /// earlier plan. Refusals are close_tree_plan's, then the Governor's preflight of the whole
+    /// Plan (MissingCapability, AuditUnavailable, PlanTooLarge; see `denial()`), before any Step runs.
     std::expected<void, services::KnowledgeError> start(core::ObjectId scope, core::GoalId goal, core::StepId first);
 
     /// The Step the next approval must name, while the plan runs.
@@ -55,6 +56,8 @@ public:
 
     /// True once every Step has closed its scope.
     [[nodiscard]] bool done() const;
+    /// The Governor's denial of the last Step, or of the whole Plan when `start` failed its preflight.
+    [[nodiscard]] const std::optional<core::Denial>& denial() const { return steps_.denial(); }
     /// Why Knowledge refused the Step the run stopped at, if it stopped.
     [[nodiscard]] const std::optional<services::KnowledgeError>& refusal() const { return refusal_; }
     /// The planned scopes this runner has not closed (yet, or ever if the run stopped), in plan
