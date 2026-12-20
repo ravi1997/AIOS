@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <iterator>
@@ -623,6 +624,37 @@ std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::ret
         return a.at != b.at ? a.at < b.at : a.claim.id < b.claim.id;
     });
     return out;
+}
+
+std::expected<RetractionPage, KnowledgeError> KnowledgeService::retractions_page(
+    const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
+    std::optional<RetractionCursor> after) const {
+    auto all = retractions(caps, scope, since);
+    if (!all) {
+        return std::unexpected(all.error());
+    }
+    // retractions already orders by (retraction time, Claim id), so a page is a contiguous run.
+    auto first = all->begin();
+    if (after) {
+        first = std::ranges::find_if(*all, [&](const RetractedClaim& r) {
+            return std::pair{r.at, r.claim.id} > std::pair{after->at, after->id};
+        });
+    }
+    RetractionPage page;
+    const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
+    const std::size_t take = std::min(limit, remaining);
+    page.entries.assign(std::make_move_iterator(first),
+                        std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
+    if (take < remaining) {
+        if (take > 0) {
+            page.next = RetractionCursor{page.entries.back().at, page.entries.back().claim.id};
+        } else if (after) {
+            page.next = after;
+        } else {
+            page.next = RetractionCursor{0, ClaimId{0}};  // before every entry
+        }
+    }
+    return page;
 }
 
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps, ObjectId under) const {
