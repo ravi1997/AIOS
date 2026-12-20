@@ -380,6 +380,32 @@ bool run_slot_reuse() noexcept {
             return false;
         }
     }
+    // A record that a later run of the same id replaced must not come back once that later run's
+    // slot is reused: fill every slot so that domain 21's first run sits in the last one, run it
+    // again (another program with another exit code, in slot 0), then let domain 23 take slot 0.
+    const auto hello_size = image_size(aios_hello_image_start, aios_hello_image_end);
+    for (int i = 0; i < 16; ++i) {
+        const std::uint32_t id = i < 15 ? 22 : 21;
+        auto domain =
+            aios::kernel::create_domain(id, static_cast<cap::SpaceId>(id), aios_hello_image_start, hello_size);
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc)) {
+            return false;
+        }
+    }
+    auto again = aios::kernel::create_domain(21, 21, aios_stack_image_start,
+                                             image_size(aios_stack_image_start, aios_stack_image_end));
+    auto other = aios::kernel::create_domain(23, 23, aios_hello_image_start, hello_size);
+    if (aios::kernel::run_until_idle() != 0 || aios::kernel::exit_of(21).status != 1 || !again ||
+        !aios::kernel::spawn(*again, 0, 1, *sc) || aios::kernel::run_until_idle() != 0 ||
+        aios::kernel::exit_of(21).status == 1 || !other || !aios::kernel::spawn(*other, 0, 0, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const auto lost = aios::kernel::exit_of(21);
+    if (!lost.faulted || lost.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: an older run's exit record came back\n");
+        return false;
+    }
     (void)cap::tables().remove(cap::kBootRootSpace, *sc);
     aios::kernel::serial::write("AIOS kernel: 40 domains ran one after another in reused thread slots\n");
     return true;

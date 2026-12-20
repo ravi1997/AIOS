@@ -42,6 +42,7 @@ struct Thread {
     bool torn_down = false;          // address space and capabilities released
     std::uint32_t cpu = 0xFFFFFFFF;  // the CPU it last ran on
     std::uint64_t generation = 0;    // spawn order: the latest record of a domain id wins
+    bool superseded = false;         // a later spawn of the same domain id replaced this record
 };
 
 constexpr std::size_t kMaxSchedContexts = 32;  // one per thread at most in the boot tests
@@ -536,6 +537,11 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
                           .torn_down = false,
                           .cpu = 0xFFFFFFFF,
                           .generation = ++g_spawns};
+    for (ipc::ThreadId other = 0; other < kMaxThreads; ++other) {
+        if (other != t && g_threads[other].used && g_threads[other].domain.id == domain.id) {
+            g_threads[other].superseded = true;  // only the newest run of an id is ever reported
+        }
+    }
     // A fresh stack that switch_context "returns" into aios_thread_start with six zero registers.
     auto* top = reinterpret_cast<std::uint64_t*>(stack_top(t));
     top[-1] = 0;  // keeps the entry 16-byte aligned as after a call
@@ -630,7 +636,7 @@ namespace {
 const Thread* latest(std::uint32_t id) noexcept {
     const Thread* found = nullptr;
     for (const Thread& t : g_threads) {
-        if (t.used && t.domain.id == id && (found == nullptr || t.generation > found->generation)) {
+        if (t.used && !t.superseded && t.domain.id == id && (found == nullptr || t.generation > found->generation)) {
             found = &t;
         }
     }
