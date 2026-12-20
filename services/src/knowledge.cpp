@@ -645,14 +645,11 @@ std::expected<RetractionPage, KnowledgeError> KnowledgeService::retractions_page
     const std::size_t take = std::min(limit, remaining);
     page.entries.assign(std::make_move_iterator(first),
                         std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
-    if (take < remaining) {
-        if (take > 0) {
-            page.next = RetractionCursor{page.entries.back().at, page.entries.back().claim.id};
-        } else if (after) {
-            page.next = after;
-        } else {
-            page.next = RetractionCursor{0, ClaimId{0}};  // before every entry
-        }
+    page.more = take < remaining;
+    if (take == 0) {
+        page.next = after;  // nothing read: resume where this page was asked to start
+    } else if (page.more) {
+        page.next = RetractionCursor{page.entries.back().at, page.entries.back().claim.id};
     }
     return page;
 }
