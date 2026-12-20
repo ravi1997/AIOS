@@ -49,23 +49,18 @@ std::expected<void, PlanRunner::StartError> PlanRunner::start(core::Proposal<cor
     if (applying_) {
         return std::unexpected(StartError::Busy);
     }
-    // The same shape rule the Governor's whole-Plan check applies (M1.5c2c3), kMaxPlanSteps included.
-    if (!core::well_formed(proposal.value)) {
-        return std::unexpected(StartError::Malformed);
-    }
-    // The Plan as a whole must fit what the runner offers, counted as the Governor counts it:
-    // every Step's budget plus every effect's contract cost bound, overflow refused.
-    core::Budget total{};
-    for (const core::StepSpec& step : proposal.value.steps) {
-        const auto cost = cost_of(step);
-        if (!cost.has_value()) {
-            return std::unexpected(cost.error());
+    // The Governor's preflight (M1.9): shape, contracts, capabilities and the whole Plan's cost,
+    // audited as Prechecked. Each Step is still authorised, with its own approval, as it runs.
+    if (auto checked = governor_->check(proposal, caps_, available_); !checked) {
+        denial_ = checked.error();
+        switch (checked.error().reason) {
+            case core::DenialReason::MalformedPlan:
+            case core::DenialReason::UnknownContract:
+            case core::DenialReason::ContractMismatch:
+            case core::DenialReason::Privileged: return std::unexpected(StartError::Malformed);
+            case core::DenialReason::OverBudget: return std::unexpected(StartError::OverBudget);
+            default: return std::unexpected(StartError::Denied);
         }
-        const auto sum = core::checked_add(total, *cost);
-        if (!sum.has_value() || !available_.covers(*sum)) {
-            return std::unexpected(StartError::OverBudget);
-        }
-        total = *sum;
     }
     auto order = core::topological_order(proposal.value);
     if (!order.has_value()) {
