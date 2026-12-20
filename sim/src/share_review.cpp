@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <utility>
+
+#include "aios/sim/review_state.hpp"
 
 namespace aios::sim {
 
@@ -43,7 +46,11 @@ void ShareReviewSweep::start() {
     running_ = true;
     if (!scheduled_) {
         scheduled_ = true;
-        queue_->schedule_after(period_, [this] { tick(); });
+        queue_->schedule_after(period_, [self = std::weak_ptr<ShareReviewSweep*>{self_}] {
+            if (const auto alive = self.lock()) {
+                (*alive)->tick();
+            }
+        });
     }
 }
 
@@ -54,6 +61,13 @@ void ShareReviewSweep::tick() {
     }
     sweep(queue_->now());
     start();
+}
+
+void ShareReviewSweep::restore(State state, core::Instant now) {
+    detail::normalize_review_state(state.pending, state.dismissed);
+    pending_ = std::move(state.pending);
+    dismissed_ = std::move(state.dismissed);
+    sweep(now);
 }
 
 void ShareReviewSweep::sweep(core::Instant now) {
@@ -76,7 +90,8 @@ void ShareReviewSweep::sweep(core::Instant now) {
     };
     // A suggestion or dismissal lapses once the grantee used the grant, was granted again, or
     // lost it.
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    // A suggestion must also still be idle long enough (a restored one may not be).
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};

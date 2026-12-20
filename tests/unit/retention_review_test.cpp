@@ -130,8 +130,7 @@ TEST_CASE("RetentionReview state round-trips (M2.94)") {
     REQUIRE(review.dismiss(ClaimId{1}));
     const RetentionReview::State saved = review.state();
     RetentionReview again{queue, h.memory, h.caps(Rights::Read), 100, 50};
-    again.restore(saved);
-    again.sweep(150);
+    again.restore(saved, 150);
     CHECK(again.pending().empty());  // still dismissed
     CHECK(again.state() == saved);
 }
@@ -166,4 +165,48 @@ TEST_CASE("RetentionReview does not suggest a record whose forgetting would take
     REQUIRE(review.pending().size() == 2);
     CHECK(review.pending()[0].record == ClaimId{4});
     CHECK(review.pending()[1].record == ClaimId{3});
+}
+
+TEST_CASE("a RetentionReview destroyed while a sweep is queued is not touched by it (review of #662)") {
+    Host h;
+    EventQueue queue;
+    h.record(1, 0);
+    {
+        RetentionReview stopped{queue, h.memory, h.caps(Rights::Read), 100, 50};
+        stopped.start();
+        stopped.stop();
+        RetentionReview running{queue, h.memory, h.caps(Rights::Read), 100, 50};
+        running.start();
+    }  // both gone with their ticks still queued
+    queue.run();  // ASan reports any use of the destroyed reviews
+    CHECK(queue.empty());
+
+    // Stopping and starting again still sweeps.
+    RetentionReview review{queue, h.memory, h.caps(Rights::Read), 10, 50};
+    review.start();
+    review.stop();
+    review.start();
+    queue.run(queue.now() + 60);
+    CHECK(review.pending().size() == 1);
+    review.stop();
+    queue.run();
+    CHECK(queue.empty());
+}
+
+TEST_CASE("RetentionReview does not suggest a cascade into a record the user chose to keep (review of #667)") {
+    Host h;
+    EventQueue queue;
+    h.record(1, 0);
+    h.record(2, 0, {ClaimId{1}});  // inferred from 1
+    RetentionReview review{queue, h.memory, h.caps(Rights::Read), 100, 50};
+    review.sweep(100);
+    REQUIRE(review.pending().size() == 2);
+    // Keeping 2 also keeps 1: forgetting 1 would forget 2 with it.
+    REQUIRE(review.dismiss(ClaimId{2}));
+    review.sweep(150);
+    CHECK(review.pending().empty());
+    // Taking the dismissal back lets the chain be suggested again.
+    REQUIRE(review.reconsider(ClaimId{2}));
+    review.sweep(200);
+    CHECK(review.pending().size() == 2);
 }

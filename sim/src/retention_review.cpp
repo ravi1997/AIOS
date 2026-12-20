@@ -2,9 +2,12 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <set>
 #include <stdexcept>
 #include <utility>
+
+#include "aios/sim/review_state.hpp"
 
 namespace aios::sim {
 
@@ -20,7 +23,11 @@ void RetentionReview::start() {
     running_ = true;
     if (!scheduled_) {
         scheduled_ = true;
-        queue_->schedule_after(period_, [this] { tick(); });
+        queue_->schedule_after(period_, [self = std::weak_ptr<RetentionReview*>{self_}] {
+            if (const auto alive = self.lock()) {
+                (*alive)->tick();
+            }
+        });
     }
 }
 
@@ -31,6 +38,13 @@ void RetentionReview::tick() {
     }
     sweep(queue_->now());
     start();
+}
+
+void RetentionReview::restore(State state, core::Instant now) {
+    detail::normalize_review_state(state.pending, state.dismissed);
+    pending_ = std::move(state.pending);
+    dismissed_ = std::move(state.dismissed);
+    sweep(now);
 }
 
 void RetentionReview::sweep(core::Instant now) {
@@ -52,15 +66,19 @@ void RetentionReview::sweep(core::Instant now) {
         const auto it = unused.find(k);
         return it != unused.end() && now >= it->second && now - it->second >= idle_;
     };
+    const auto kept = [&](const Key& k) {
+        return std::ranges::any_of(dismissed_,
+                                   [&](const Idle& d) { return d.space == k.first && d.record == k.second; });
+    };
     // Forgetting a record forgets every record citing it, transitively (M2.97): suggest it only
-    // when all of those are unused too.
+    // when all of those are unused too, and none is one the user chose to keep (review of #667).
     const auto cascade_idle = [&](const Key& root) {
         std::vector<Key> todo{root};
         std::set<Key> seen{root};
         while (!todo.empty()) {
             const Key k = todo.back();
             todo.pop_back();
-            if (!idle_at_now(k)) {
+            if (!idle_at_now(k) || (k != root && kept(k))) {
                 return false;
             }
             for (const core::ClaimId next : cited_by[k]) {
@@ -76,7 +94,8 @@ void RetentionReview::sweep(core::Instant now) {
         return it != unused.end() && it->second == i.since;
     };
     // A suggestion or dismissal lapses once the owner recalls the record or it is erased.
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    // A suggestion must also still be idle long enough (a restored one may not be).
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <expected>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -42,11 +43,11 @@ private:
 /// `caps` can read and keeps the idle grants as suggestions. It only suggests; dropping a grant
 /// is still `unshare_all_plan` through UnshareAllRunner, one approved Step at a time.
 ///
-/// The user can dismiss a suggestion to keep the grant: it is not suggested again while the
-/// grantee stays idle from the same time. Once they recall something or are granted again, the
-/// dismissal lapses, and going idle again is a new suggestion. A suggestion whose grantee is no
-/// longer idle (or no longer sees the space) is dropped at the next sweep. The sweep must outlive
-/// the queue's pending events, or be stopped first.
+/// The user can dismiss a suggestion to keep the grant: it is not suggested again while the grantee
+/// stays idle from the same time. Once they recall something or are granted again, the dismissal
+/// lapses, and going idle again is a new suggestion. A suggestion whose grantee is no longer idle
+/// (or no longer sees the space) is dropped at the next sweep. It may be destroyed with a sweep
+/// still queued: that sweep then does nothing.
 class ShareReviewSweep {
 public:
     /// One idle grantee of a space, unused since `since`.
@@ -66,9 +67,11 @@ public:
     ShareReviewSweep& operator=(ShareReviewSweep&&) = delete;
     ~ShareReviewSweep() = default;
 
-    /// Schedules a sweep every `period` from now, until `stop`. Starting twice changes nothing.
+    /// Schedules a sweep every `period` from now, until `stop` or destruction. Starting twice
+    /// changes nothing.
     void start();
-    /// No further sweeps; the one already scheduled does nothing when it runs.
+    /// No further sweeps; the one already scheduled does nothing when it runs, even if this
+    /// sweep has been destroyed by then.
     void stop() noexcept { running_ = false; }
     /// Reviews every open space `caps` can read at `now`, updating `pending()` and `dismissed()`.
     void sweep(core::Instant now);
@@ -91,12 +94,10 @@ public:
         friend bool operator==(const State&, const State&) = default;
     };
     [[nodiscard]] State state() const { return State{pending_, dismissed_}; }
-    /// Replaces the suggestions and dismissals with a saved `state`. Nothing is trusted from it:
-    /// the next sweep drops what no longer holds, by the same lapse rule as always.
-    void restore(State state) {
-        pending_ = std::move(state.pending);
-        dismissed_ = std::move(state.dismissed);
-    }
+    /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
+    /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
+    /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
+    void restore(State state, core::Instant now);
 
 private:
     void tick();
@@ -110,6 +111,9 @@ private:
     bool scheduled_{false};
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
+    /// Queued ticks hold a weak reference to this, so one that runs after destruction does
+    /// nothing instead of touching a dead object (review of #658).
+    std::shared_ptr<ShareReviewSweep*> self_ = std::make_shared<ShareReviewSweep*>(this);
 };
 
 }  // namespace aios::sim
