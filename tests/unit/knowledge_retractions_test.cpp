@@ -18,13 +18,13 @@ constexpr ObjectId kScope{7};
 constexpr ObjectId kOther{8};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
-Claim fact(std::uint64_t id) {
+Claim fact(std::uint64_t id, Instant at = 10) {
     Claim c{};
     c.id = ClaimId{id};
     c.subject = ObjectId{100 + id};
     c.predicate = "works_at";
     c.object = "acme";
-    c.recorded_at = 10;
+    c.recorded_at = at;
     c.status = EpistemicStatus::UserAsserted;
     return c;
 }
@@ -56,10 +56,10 @@ struct Harness {
         return *auth;
     }
 
-    void know(std::uint64_t id, ObjectId scope = kScope) {
+    void know(std::uint64_t id, ObjectId scope = kScope, Instant at = 10) {
         REQUIRE(knowledge
                     .assert_claim(authorize("knowledge.assert", Operation::Create, scope, ClaimId{id}, Rights::Create),
-                                  fact(id))
+                                  fact(id, at))
                     .has_value());
     }
 
@@ -281,4 +281,50 @@ TEST_CASE("retractions_tree lists a scope tree's retractions as one list, skippi
     CHECK(h.knowledge.retractions_tree(h.caps(TreeHarness::kChild, Rights::Read), kScope, 0).error().code ==
           KnowledgeError::Code::MissingCapability);
     CHECK(h.knowledge.retractions_tree(reader, ObjectId{999}, 0).error().code == KnowledgeError::Code::UnknownScope);
+}
+
+TEST_CASE("scope_activity says when a scope was last written, retracted from and read (M2.90)") {
+    Harness h;
+    Instant clock = 0;
+    const CapSet read = h.caps(kScope, Rights::Read);
+
+    auto act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(*act == ScopeActivity{});  // nothing yet
+
+    h.know(1, kScope, 10);
+    h.know(2, kScope, 20);
+    h.know(3, kOther, 30);
+    h.retract(1, 40);
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_assert == Instant{20});  // the retraction is not an assert
+    CHECK(act->last_retraction == Instant{40});
+    CHECK_FALSE(act->last_read.has_value());  // no read clock: reads are not noted
+
+    // With a read clock, query, semantic_query and find note the read on the scope they read.
+    h.knowledge.set_read_clock([&clock] { return clock; });
+    clock = 50;
+    REQUIRE(h.knowledge.query(read, kScope, Pattern{}, AsOf{100, 100}).has_value());
+    clock = 45;  // an earlier read never moves the time back
+    REQUIRE(h.knowledge.find(read, ClaimId{2}).has_value());
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_read == Instant{50});
+    clock = 60;
+    REQUIRE(h.knowledge.find(read, ClaimId{2}).has_value());
+    // A refused read is not a read, and reading another scope does not count.
+    CHECK_FALSE(h.knowledge.query(h.caps(kOther, Rights::Write), kScope, Pattern{}, AsOf{100, 100}).has_value());
+    clock = 70;
+    REQUIRE(h.knowledge.query(h.caps(kOther, Rights::Read), kOther, Pattern{}, AsOf{100, 100}).has_value());
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_read == Instant{60});
+    // Asking for activity is not itself a read.
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_read == Instant{60});
+
+    CHECK(h.knowledge.scope_activity(h.caps(kScope, Rights::Write), kScope).error().code ==
+          KnowledgeError::Code::MissingCapability);
 }

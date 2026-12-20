@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -146,6 +147,18 @@ struct ScopeEntry {
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
 };
 
+/// When a scope was last used (`KnowledgeService::scope_activity`, M2.90); nullopt if never.
+struct ScopeActivity {
+    /// The latest record time of a Claim added to it other than a retraction (assert, promote,
+    /// restore, import).
+    std::optional<Instant> last_assert;
+    std::optional<Instant> last_retraction;  ///< The latest record time of a retraction in it.
+    /// The latest read clock time at which a read of it succeeded (see `set_read_clock`).
+    std::optional<Instant> last_read;
+
+    friend bool operator==(const ScopeActivity&, const ScopeActivity&) = default;
+};
+
 /// One Step of `KnowledgeService::close_tree_plan`: the scope it closes and the believed Claims
 /// it retracts (ascending), in the order of the Step's knowledge.retract effects.
 struct TreeClosing {
@@ -205,6 +218,17 @@ public:
     [[nodiscard]] static std::string promote_payload(ClaimId source, ClaimId new_id);
     /// The payload of a knowledge.create_scope effect: binds the one scope it creates.
     [[nodiscard]] static std::string scope_payload(ObjectId scope);
+
+    /// Read time for `scope_activity` (M2.90): Knowledge reads take no `now` (AsOf is the time
+    /// asked about, not the time of asking), so the host gives a clock, as AuditLog's. Without
+    /// one, reads are not noted. query (and so subjects_matching, follow and the path reads),
+    /// semantic_query and find note a successful read of their scope at the clock's time.
+    void set_read_clock(std::function<Instant()> clock) { read_clock_ = std::move(clock); }
+
+    /// When `scope` was last asserted into, retracted from and read (M2.90), for the same
+    /// "unused" review as Memory's shares. Needs Read on the scope; asking is not a read.
+    [[nodiscard]] std::expected<ScopeActivity, KnowledgeError> scope_activity(const core::CapSet& caps,
+                                                                              ObjectId scope) const;
 
     /// One Claim by id, for a caller holding Read on its scope. A Claim the caller may not read
     /// is reported exactly like one that does not exist.
@@ -461,7 +485,11 @@ private:
     std::map<ObjectId, std::size_t> claim_limit_;    ///< Scopes created with a Claim limit (M2.43).
     std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
     std::map<ClaimId, RetractionNote> retracted_;    ///< Retracted Claim -> its retraction (M2.65).
-    std::set<ClaimId> restored_;                     ///< Retracted Claims restored once (M2.69).
+    std::function<Instant()> read_clock_;            ///< See set_read_clock (M2.90).
+    /// When each scope was last read (M2.90). Reads are const, so this is bookkeeping.
+    mutable std::map<ObjectId, Instant> last_read_;
+    void note_read(ObjectId scope) const;
+    std::set<ClaimId> restored_;  ///< Retracted Claims restored once (M2.69).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
     /// The ids of the believed Claims with a non-empty interval in `scope`.
