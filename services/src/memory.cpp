@@ -815,6 +815,39 @@ std::expected<std::vector<GrantEntry>, MemoryError> MemoryService::shared_with(c
     return out;
 }
 
+std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const core::CapSet& caps, ObjectId space,
+                                                                          Instant now) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::map<PrincipalId, Exposure> by;
+    for (const auto& [id, r] : records_) {
+        if (r.space != space) {
+            continue;
+        }
+        for (const auto& [with, until] : r.shared_with) {
+            if (until && *until <= now) {
+                continue;  // ended: invisible already
+            }
+            auto [it, fresh] = by.try_emplace(with, Exposure{with, 0, until});
+            Exposure& e = it->second;
+            ++e.records;
+            if (!fresh && e.until) {
+                e.until = until ? std::optional<Instant>{std::max(*e.until, *until)} : std::nullopt;
+            }
+        }
+    }
+    std::vector<Exposure> out;
+    out.reserve(by.size());
+    for (const auto& [with, e] : by) {
+        out.push_back(e);
+    }
+    return out;
+}
+
 std::expected<UnsharePlan, MemoryError> MemoryService::unshare_all_plan(const core::CapSet& caps, ObjectId space,
                                                                         PrincipalId with, core::GoalId goal,
                                                                         core::StepId first) const {

@@ -139,6 +139,13 @@ struct GrantEntry {
     std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
 };
 
+/// One line of `MemoryService::exposure` (M2.85): how much of a space one principal can see.
+struct Exposure {
+    PrincipalId with;
+    std::size_t records{0};        ///< Records shared with them and visible now.
+    std::optional<Instant> until;  ///< When the last of those grants ends; nullopt if one never does.
+};
+
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
 struct ExportedGrant {
     PrincipalId with;
@@ -348,6 +355,12 @@ public:
     [[nodiscard]] std::expected<std::vector<GrantEntry>, MemoryError> shared_with(const core::CapSet& caps,
                                                                                   ObjectId space,
                                                                                   PrincipalId with) const;
+
+    /// "Who can see my memory" (M2.85): for each principal that can see records of `space` at
+    /// `now`, by principal, how many and until when. Grants past their end count as gone even
+    /// before `expire` drops them. Needs Read on the space.
+    [[nodiscard]] std::expected<std::vector<Exposure>, MemoryError> exposure(const core::CapSet& caps, ObjectId space,
+                                                                             Instant now) const;
 
     /// memory.unshare for a whole principal (M2.70): a Plan for `goal` whose Steps (ids from
     /// `first`, no edges: they are independent) carry one memory.unshare effect per record of
