@@ -161,6 +161,7 @@ struct RecallStat {
     ClaimId record;
     /// The latest `now` at which the owner recalled it; nullopt if never.
     std::optional<Instant> last_recall;
+    Instant recorded_at{0};  ///< When it was recorded (M2.92), to count unused time from.
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.

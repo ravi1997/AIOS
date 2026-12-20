@@ -633,8 +633,8 @@ std::expected<std::vector<RecallStat>, MemoryError> MemoryService::recall_stats(
             continue;
         }
         const auto used = owner_recall_.find(id);
-        out.push_back(
-            RecallStat{id, used == owner_recall_.end() ? std::nullopt : std::optional<Instant>{used->second}});
+        out.push_back(RecallStat{id, used == owner_recall_.end() ? std::nullopt : std::optional<Instant>{used->second},
+                                 r.claim.recorded_at});
     }
     return out;
 }
