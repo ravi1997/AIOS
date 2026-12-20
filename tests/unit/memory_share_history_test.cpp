@@ -291,3 +291,41 @@ TEST_CASE("shared_into names the decision that made each record visible to the g
     CHECK(seen->front().granted == again);
     CHECK(seen->front().until == std::nullopt);
 }
+
+TEST_CASE("exposure sums up who can see a space's records now, per grantee") {
+    Harness h;
+    constexpr PrincipalId kCarol{3};
+    for (const std::uint64_t id : {1U, 2U, 3U}) {
+        h.record(episode(id, "tea"));
+    }
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    REQUIRE(h.share(ClaimId{2}, Instant{40}, MemoryService::share_payload(ClaimId{2}, kBob, Instant{40})));
+    {
+        auto auth = h.authorize("memory.share", Operation::Write, kAliceSpace,
+                                MemoryService::share_payload(ClaimId{3}, kCarol, Instant{30}),
+                                caps(kAliceSpace, Rights::Write | Rights::Delegate, kAlice));
+        REQUIRE(auth.has_value());
+        REQUIRE(h.memory.share(*auth, ClaimId{3}, kCarol, Instant{30}).has_value());
+    }
+    const CapSet read = caps(kAliceSpace, Rights::Read, kAlice);
+
+    const auto now = h.memory.exposure(read, kAliceSpace, 10);
+    REQUIRE(now.has_value());
+    REQUIRE(now->size() == 2);  // by grantee
+    CHECK((*now)[0].with == kBob);
+    CHECK((*now)[0].records == 2);
+    CHECK((*now)[0].until == std::nullopt);  // one grant never ends
+    CHECK((*now)[1].with == kCarol);
+    CHECK((*now)[1].records == 1);
+    CHECK((*now)[1].until == Instant{30});  // the last of its grants ends then
+
+    // Grants past their end count as gone even before expire drops them.
+    const auto later = h.memory.exposure(read, kAliceSpace, 35);
+    REQUIRE(later.has_value());
+    REQUIRE(later->size() == 1);  // Carol's only grant ended at 30
+    CHECK((*later)[0].with == kBob);
+    CHECK((*later)[0].records == 2);
+
+    CHECK(h.memory.exposure(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, 10).error().code ==
+          MemoryError::Code::MissingCapability);
+}
