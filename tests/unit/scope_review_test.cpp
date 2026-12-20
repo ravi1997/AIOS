@@ -133,6 +133,21 @@ TEST_CASE("ScopeReview suggests Knowledge scopes nobody wrote or read for the id
     CHECK(queue.empty());
 }
 
+TEST_CASE("ScopeReview and RetentionReview state round-trips (M2.94)") {
+    Host h;
+    EventQueue queue;
+    h.create(kA);
+    h.know(1, kA, 10);
+    ScopeReview review{queue, h.knowledge, h.roots, 100, 50};
+    review.sweep(200);
+    REQUIRE(review.dismiss(kA));
+    const ScopeReview::State saved = review.state();
+    ScopeReview again{queue, h.knowledge, h.roots, 100, 50};
+    again.restore(saved, 250);
+    CHECK(again.pending().empty());  // still dismissed
+    CHECK(again.state() == saved);
+}
+
 TEST_CASE("a ScopeReview destroyed while a sweep is queued is not touched by it (review of #661)") {
     Host h;
     EventQueue queue;

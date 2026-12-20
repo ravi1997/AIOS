@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "aios/core/capability.hpp"
@@ -61,6 +62,19 @@ public:
 
     /// Since when a scope with `activity` counts as unused; nullopt if it was never written or read.
     [[nodiscard]] static std::optional<core::Instant> unused_since(const services::ScopeActivity& activity);
+
+    /// What the user decided, to keep across a restart (M2.94): the suggestions and dismissals.
+    struct State {
+        std::vector<Idle> pending;
+        std::vector<Idle> dismissed;
+
+        friend bool operator==(const State&, const State&) = default;
+    };
+    [[nodiscard]] State state() const { return State{pending_, dismissed_}; }
+    /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
+    /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
+    /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
+    void restore(State state, core::Instant now);
 
 private:
     void tick();

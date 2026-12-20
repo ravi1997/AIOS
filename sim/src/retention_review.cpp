@@ -6,6 +6,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include "aios/sim/review_state.hpp"
+
 namespace aios::sim {
 
 RetentionReview::RetentionReview(EventQueue& queue, const services::MemoryService& memory, const core::CapSet& caps,
@@ -37,6 +39,13 @@ void RetentionReview::tick() {
     start();
 }
 
+void RetentionReview::restore(State state, core::Instant now) {
+    detail::normalize_review_state(state.pending, state.dismissed);
+    pending_ = std::move(state.pending);
+    dismissed_ = std::move(state.dismissed);
+    sweep(now);
+}
+
 void RetentionReview::sweep(core::Instant now) {
     // Since when each record of each readable space has gone unrecalled by its owner.
     std::map<std::pair<core::ObjectId, core::ClaimId>, core::Instant> unused;
@@ -54,7 +63,8 @@ void RetentionReview::sweep(core::Instant now) {
         return it != unused.end() && it->second == i.since;
     };
     // A suggestion or dismissal lapses once the owner recalls the record or it is erased.
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    // A suggestion must also still be idle long enough (a restored one may not be).
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};

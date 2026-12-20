@@ -183,8 +183,13 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.91 sim::ScopeReview: a periodic sweep over the Knowledge scopes it can read (list_scopes), suggesting scopes with no assert and no read for an idle time (scope_activity), dismissable like ShareReviewSweep; closing stays close_tree_plan through CloseTreeRunner
 - [x] M2.92 sim::RetentionReview: Memory records their owner has not recalled for an idle time (recall_stats), suggested for forgetting and dismissable; forgetting stays an approved memory.forget Step
 - [x] M2.93 Memory `recall_stats_page(caps, space, limit, after)`: recall_stats in pages by record id, for large spaces
-- [ ] M2.94 ShareReviewSweep keeps the user's dismissals across a restart: export and import its pending and dismissed lists
+- [x] M2.94 The review sweeps (ShareReviewSweep, ScopeReview, RetentionReview) keep the user's dismissals across a restart: export and import their pending and dismissed lists
 - [ ] M2.95 Context notes which Knowledge scopes and Memory spaces each view read, so a scope's last read can be traced to the Goal that caused it
+- [ ] M2.96 sim::ReviewInbox: one list of the share, scope and retention reviews' suggestions, oldest first, with dismiss and reconsider routed back to the review that made each
+- [ ] M2.97 RetentionReview does not suggest a record that live records cite (forgetting it would cascade into them) unless every record citing it is idle too
+- [ ] M2.98 Knowledge `scope_activity_tree(caps, scope)`: the latest activity over a scope and the scopes under it it can read, so ScopeReview can suggest whole unused subtrees for close_tree_plan
+- [ ] M2.99 ScopeReview suggests a subtree once (its root) instead of each unused scope in it (uses M2.98)
+- [ ] M2.100 The simulator shell's `reviews` command lists the ReviewInbox and `keep <n>` dismisses a suggestion
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

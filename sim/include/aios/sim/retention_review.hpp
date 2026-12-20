@@ -1,6 +1,7 @@
 #pragma once
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "aios/core/capability.hpp"
@@ -56,6 +57,19 @@ public:
     /// Takes back a dismissal: the next sweep suggests the record again if it is still unused.
     /// False if not dismissed.
     bool reconsider(core::ClaimId record);
+
+    /// What the user decided, to keep across a restart (M2.94): the suggestions and dismissals.
+    struct State {
+        std::vector<Idle> pending;
+        std::vector<Idle> dismissed;
+
+        friend bool operator==(const State&, const State&) = default;
+    };
+    [[nodiscard]] State state() const { return State{pending_, dismissed_}; }
+    /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
+    /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
+    /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
+    void restore(State state, core::Instant now);
 
 private:
     void tick();

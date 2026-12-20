@@ -4,6 +4,9 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <utility>
+
+#include "aios/sim/review_state.hpp"
 
 namespace aios::sim {
 
@@ -45,6 +48,13 @@ void ScopeReview::tick() {
     start();
 }
 
+void ScopeReview::restore(State state, core::Instant now) {
+    detail::normalize_review_state(state.pending, state.dismissed);
+    pending_ = std::move(state.pending);
+    dismissed_ = std::move(state.dismissed);
+    sweep(now);
+}
+
 void ScopeReview::sweep(core::Instant now) {
     std::map<core::ObjectId, core::Instant> unused;
     for (const services::ScopeEntry& entry : knowledge_->list_scopes(caps_)) {
@@ -61,7 +71,8 @@ void ScopeReview::sweep(core::Instant now) {
         return it != unused.end() && it->second == i.since;
     };
     // A suggestion or dismissal lapses once the scope is used again or can no longer be read.
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    // A suggestion must also still be idle long enough (a restored one may not be).
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [scope, since] : unused) {
         const Idle idle{scope, since};
