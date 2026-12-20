@@ -6,6 +6,7 @@
 #include <iterator>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -654,8 +655,11 @@ std::expected<RecallStatsPage, MemoryError> MemoryService::recall_stats_page(con
     const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
     const std::size_t take = std::min(limit, remaining);
     page.stats.assign(first, first + static_cast<std::ptrdiff_t>(take));
-    if (take < remaining) {
-        page.next = take > 0 ? std::optional<ClaimId>{page.stats.back().record} : after;
+    page.more = take < remaining;
+    if (limit == 0) {
+        page.next = after;  // nothing read: resume where this page was asked to start
+    } else if (page.more) {
+        page.next = page.stats.back().record;
     }
     return page;
 }
@@ -932,6 +936,7 @@ std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const 
         return fail(Code::MissingCapability);
     }
     std::map<PrincipalId, Exposure> by;
+    std::set<PrincipalId> undated;
     for (const auto& [id, r] : records_) {
         if (r.space != space) {
             continue;
@@ -946,11 +951,13 @@ std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const 
             if (const auto used = last_recall_.find({id, with}); used != last_recall_.end()) {
                 e.last_recall = std::max(e.last_recall.value_or(used->second), used->second);
             }
-            if (const auto granted = r.granted_by.find(with); granted != r.granted_by.end()) {
-                const std::optional<Instant>& made = granted->second.at;
-                if (made) {
-                    e.granted_at = std::max(e.granted_at.value_or(*made), *made);
-                }
+            // One grant of unknown time makes theirs unknown: it may be the newest (review of #657).
+            const auto granted = r.granted_by.find(with);
+            const std::optional<Instant> made = granted == r.granted_by.end() ? std::nullopt : granted->second.at;
+            if (!made) {
+                undated.insert(with);
+            } else {
+                e.granted_at = std::max(e.granted_at.value_or(*made), *made);
             }
             if (!fresh && e.until) {
                 e.until = until ? std::optional<Instant>{std::max(*e.until, *until)} : std::nullopt;
@@ -961,6 +968,9 @@ std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const 
     out.reserve(by.size());
     for (const auto& [with, e] : by) {
         out.push_back(e);
+        if (undated.contains(with)) {
+            out.back().granted_at = std::nullopt;
+        }
     }
     return out;
 }

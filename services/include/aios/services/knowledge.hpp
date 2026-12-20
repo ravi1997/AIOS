@@ -43,7 +43,7 @@ struct KnowledgeError {
         RetractionsMismatch,  ///< close_scope: the Step does not retract exactly the scope's believed Claims.
         UnknownScope,         ///< close_scope/move_scope: no scope of that id was created here.
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
-        ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
+        ScopeCycle,           ///< move_scope/create_scope: the parent is the scope or lies under it (M2.49).
         ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
         NotRestorable,        ///< restore: not retracted by a user, already restored, or its evidence is gone (M2.69).
         PlanTooLarge,         ///< close_tree_plan: more than kMaxPlanSteps Steps, or a Step over EffectSet's capacity.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <expected>
+#include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -66,9 +67,11 @@ public:
     ShareReviewSweep& operator=(ShareReviewSweep&&) = delete;
     ~ShareReviewSweep() = default;
 
-    /// Schedules a sweep every `period` from now, until `stop`. Starting twice changes nothing.
+    /// Schedules a sweep every `period` from now, until `stop` or destruction. Starting twice
+    /// changes nothing.
     void start();
-    /// No further sweeps; the one already scheduled does nothing when it runs.
+    /// No further sweeps; the one already scheduled does nothing when it runs, even if this
+    /// sweep has been destroyed by then.
     void stop() noexcept { running_ = false; }
     /// Reviews every open space `caps` can read at `now`, updating `pending()` and `dismissed()`.
     void sweep(core::Instant now);
@@ -110,6 +113,9 @@ private:
     bool scheduled_{false};
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
+    /// Queued ticks hold a weak reference to this, so one that runs after destruction does
+    /// nothing instead of touching a dead object (review of #658).
+    std::shared_ptr<ShareReviewSweep*> self_ = std::make_shared<ShareReviewSweep*>(this);
 };
 
 }  // namespace aios::sim

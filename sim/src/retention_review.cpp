@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <stdexcept>
 #include <utility>
 
@@ -19,7 +20,11 @@ void RetentionReview::start() {
     running_ = true;
     if (!scheduled_) {
         scheduled_ = true;
-        queue_->schedule_after(period_, [this] { tick(); });
+        queue_->schedule_after(period_, [self = std::weak_ptr<RetentionReview*>{self_}] {
+            if (const auto alive = self.lock()) {
+                (*alive)->tick();
+            }
+        });
     }
 }
 

@@ -129,3 +129,29 @@ TEST_CASE("RetentionReview state round-trips (M2.94)") {
     CHECK(again.pending().empty());  // still dismissed
     CHECK(again.state() == saved);
 }
+
+TEST_CASE("a RetentionReview destroyed while a sweep is queued is not touched by it (review of #662)") {
+    Host h;
+    EventQueue queue;
+    h.record(1, 0);
+    {
+        RetentionReview stopped{queue, h.memory, h.caps(Rights::Read), 100, 50};
+        stopped.start();
+        stopped.stop();
+        RetentionReview running{queue, h.memory, h.caps(Rights::Read), 100, 50};
+        running.start();
+    }  // both gone with their ticks still queued
+    queue.run();  // ASan reports any use of the destroyed reviews
+    CHECK(queue.empty());
+
+    // Stopping and starting again still sweeps.
+    RetentionReview review{queue, h.memory, h.caps(Rights::Read), 10, 50};
+    review.start();
+    review.stop();
+    review.start();
+    queue.run(queue.now() + 60);
+    CHECK(review.pending().size() == 1);
+    review.stop();
+    queue.run();
+    CHECK(queue.empty());
+}

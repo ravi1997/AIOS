@@ -232,3 +232,31 @@ TEST_CASE("ShareReviewSweep keeps the user's dismissals across a restart (M2.94)
     CHECK(again.pending().empty());
     CHECK(again.dismissed().size() == 1);
 }
+
+TEST_CASE("a ShareReviewSweep destroyed while a sweep is queued is not touched by it (review of #658)") {
+    Host h;
+    EventQueue queue;
+    h.record(1);
+    h.share(1, kBob);
+    const CapSet read = h.caps(kSpace, kAlice, Rights::Read);
+    {
+        ShareReviewSweep stopped{queue, h.memory, read, 100, 50};
+        stopped.start();
+        stopped.stop();
+        ShareReviewSweep running{queue, h.memory, read, 100, 50};
+        running.start();
+    }  // both gone with their ticks still queued
+    queue.run();  // ASan reports any use of the destroyed sweeps
+    CHECK(queue.empty());
+
+    // Stopping and starting again still sweeps, once per period.
+    ShareReviewSweep sweep{queue, h.memory, read, 10, 50};
+    sweep.start();
+    sweep.stop();
+    sweep.start();
+    queue.run(queue.now() + 60);
+    CHECK(sweep.pending().size() == 1);
+    sweep.stop();
+    queue.run();
+    CHECK(queue.empty());
+}
