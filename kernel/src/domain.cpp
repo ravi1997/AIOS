@@ -509,8 +509,14 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
     // The lowest free slot, else the lowest one whose domain is torn down (exited, reported, its
     // space and capabilities released): nothing refers to its thread or kernel stack any more.
     ipc::ThreadId t = 0;
-    while (t < kMaxThreads && g_threads[t].used && !g_threads[t].torn_down) {
+    while (t < kMaxThreads && g_threads[t].used) {
         ++t;
+    }
+    if (t == kMaxThreads) {
+        t = 0;
+        while (t < kMaxThreads && !g_threads[t].torn_down) {
+            ++t;
+        }
     }
     if (t == kMaxThreads) {
         return false;
