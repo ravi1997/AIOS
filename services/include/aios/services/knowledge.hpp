@@ -118,7 +118,11 @@ struct RetractionCursor {
 /// One page of retractions (M2.73); `next` is nullopt on the last page.
 struct RetractionPage {
     std::vector<RetractedClaim> entries;
+    /// Where to resume: the last entry of this page, or the `after` it was asked with when it
+    /// holds none (limit 0). Nullopt then means "from the start", so read `more`, not `next`, to
+    /// tell whether entries remain.
     std::optional<RetractionCursor> next;
+    bool more{false};  ///< Entries remain after this page.
 };
 
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
@@ -305,8 +309,11 @@ public:
 
     /// knowledge.retractions in pages (M2.73): the same entries as `retractions`, in (retraction
     /// time, Claim id) order, at most `limit` of them, starting after `after`. The cursor names a
-    /// position, not an entry, so retractions recorded later land on a later page. With `limit` 0
-    /// a non-empty remainder gives back a cursor that does not move. `kinds` filters before paging.
+    /// position, not an entry, so retractions recorded later land on a later page; one recorded
+    /// with the same time at or before the cursor's key is not seen by later pages. With `limit` 0
+    /// the page is empty and `next` repeats `after` (there is no synthetic "before first" key, which
+    /// could collide with a real (0, ClaimId 0) entry); `more` says whether entries remain.
+    /// `kinds` filters before paging.
     [[nodiscard]] std::expected<RetractionPage, KnowledgeError> retractions_page(
         const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
         std::optional<RetractionCursor> after, std::span<const RetractionReason::Kind> kinds = {}) const;
