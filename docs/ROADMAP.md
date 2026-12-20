@@ -277,7 +277,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.52a `CommandCompleter::complete_k` and freestanding `fs::complete_k` (k best first tokens by repeated arg-max, each continued greedily; the first is `complete()`), equal bit for bit
   - [x] M5.52b The completer service answers a kTopTag request with up to 3 alternatives in one reply (`fs::completion::answer_top`, 24 chars each)
 - [x] M5.53 Property test of the completer service: 1,500 seeded random requests (any length, any bytes, on the heap at their exact size under ASan) get `kBadRequest` past the buffer and otherwise exactly the hosted completer's answer or refusal (replaces a shell client of the protocol: the shell keeps its versioned judge registry)
-- [ ] M5.54 The intent reply carries the classifier's confidence bits, equal to the hosted `IntentClassifier` confidence, so a caller can apply the AskUserJudge threshold
+- [x] M5.54 The intent reply carries the classifier's confidence bits, equal to the hosted `IntentClassifier` confidence, so a caller can apply the AskUserJudge threshold
 - [ ] M5.55 The intent service answers a kInfoTag with the classifier and slot tagger hashes and their eval set hashes and floors (like M5.50)
 - [ ] M5.56 Each NN service counts answered, refused and malformed requests and reports them on a kStatsTag; the boot test checks the counts its client caused
 - [ ] M5.57 `fs::complete_k` reads the prefix once and copies the KV cache per alternative, still bit-identical to the hosted `complete_k`, so top-3 costs one prompt pass
