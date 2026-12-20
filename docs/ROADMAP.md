@@ -76,6 +76,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M1.7a In-house SHA-512 (FIPS 180-4 vectors), the hash Ed25519 needs
   - [x] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
   - [ ] M1.7c `UserApproval` carries an Ed25519 signature over the Step (or Plan) digest by a registered user principal key; the Governor denies and audits an approval with a bad or unknown signature
+    - When the caller supplies an approval whose signature verifies, `Governor::decide` records `approved_by` even if a standing grant already covers the effect (verdict stays Allowed; today it records `approved_by = nullopt`). An approval that fails verification is denied and audited even when a grant covers the Step, never ignored. Tests: a grant-covered Step with a valid approval audits the approver; a bad signature is denied although a grant covers the Step. (From M2 PR #232, CloseTreeRunner.)
   - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 
