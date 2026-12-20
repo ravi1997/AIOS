@@ -359,6 +359,9 @@ private:
 
     /// share_history per space (M2.75), oldest first.
     std::map<ObjectId, std::vector<ShareEvent>> share_history_;
+    /// The space's history with room for one more event, so a push_back after a grant changes
+    /// cannot throw (review of #644). May throw std::bad_alloc; then nothing has changed.
+    std::vector<ShareEvent>& history_with_room(ObjectId space);
 
     /// The record's Claim with its content filled in from `content_`.
     [[nodiscard]] Claim full(const Record& r) const;
