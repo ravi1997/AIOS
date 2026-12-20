@@ -246,6 +246,10 @@ public:
     /// space's total `record_bytes` past it (M2.37).
     bool open_space(ObjectId space, PrincipalId owner, std::optional<std::uint64_t> quota_bytes = std::nullopt);
 
+    /// The open spaces some live capability in `caps` can read, ascending (M2.88). Closed spaces
+    /// are left out.
+    [[nodiscard]] std::vector<ObjectId> open_spaces(const core::CapSet& caps) const;
+
     /// What one record counts against a quota: a fixed 64 bytes plus its predicate, object and kind.
     [[nodiscard]] static std::uint64_t record_bytes(const Claim& claim, std::string_view kind);
 

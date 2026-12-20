@@ -13,7 +13,9 @@
 
 using namespace aios::core;
 using namespace aios::services;
+using aios::sim::EventQueue;
 using aios::sim::ShareReview;
+using aios::sim::ShareReviewSweep;
 
 namespace {
 
@@ -126,4 +128,75 @@ TEST_CASE("ShareReview names the grantees who have not recalled anything shared 
     CHECK(*idle == std::vector{kBob, kCarol});
 
     CHECK(review.review(kBobSpace, 300).error().code == MemoryError::Code::MissingCapability);
+}
+
+TEST_CASE("MemoryService::open_spaces lists the open spaces the caller can read (M2.88)") {
+    Host h;
+    CHECK(h.memory.open_spaces(h.caps(kSpace, kAlice, Rights::Read)) == std::vector{kSpace});
+    CapSet both = h.caps(kSpace, kAlice, Rights::Read);
+    both.add(*h.table.mint_root(kBob, kBobSpace, Rights::Read));
+    CHECK(h.memory.open_spaces(both) == std::vector{kSpace, kBobSpace});
+    CHECK(h.memory.open_spaces(h.caps(kSpace, kAlice, Rights::Write)).empty());  // Read is needed
+}
+
+TEST_CASE("ShareReviewSweep suggests idle grants periodically and the user can dismiss them (M2.88)") {
+    Host h;
+    EventQueue queue;
+    h.audit.set_clock([&queue] { return queue.now(); });
+    h.record(1);
+    h.record(2);
+    h.share(1, kBob);
+    h.share(2, kCarol);
+    CapSet read = h.caps(kSpace, kAlice, Rights::Read);
+    read.add(*h.table.mint_root(kBob, kBobSpace, Rights::Read));
+    ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
+    sweep.start();
+
+    queue.run(60);
+    CHECK(sweep.pending().empty());
+    REQUIRE(h.memory.recall(h.caps(kCarolSpace, kCarol, Rights::Read), kCarolSpace, {}, 70).has_value());
+    queue.run(110);  // sweep at 100: Bob idle since 0
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].space == kSpace);
+    CHECK(sweep.pending()[0].with == kBob);
+    CHECK(sweep.pending()[0].since == 0);
+    queue.run(210);  // sweep at 200: Carol idle since 70; Bob is not listed twice
+    REQUIRE(sweep.pending().size() == 2);
+    CHECK(sweep.pending()[1].with == kCarol);
+    CHECK(sweep.pending()[1].since == 70);
+
+    // Dismissing keeps the grant: the sweep does not suggest it again while it stays idle...
+    CHECK(sweep.dismiss(kSpace, kBob));
+    CHECK_FALSE(sweep.dismiss(kSpace, kBob));  // no longer pending
+    CHECK(sweep.dismissed() == std::vector<ShareReviewSweep::Idle>{{kSpace, kBob, 0}});
+    queue.run(310);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].with == kCarol);
+    // ...but once Bob uses it and goes idle again, that is a new suggestion.
+    REQUIRE(h.memory.recall(h.caps(kBobSpace, kBob, Rights::Read), kBobSpace, {}, 320).has_value());
+    queue.run(410);
+    CHECK(sweep.pending().size() == 1);
+    queue.run(460);  // sweep at 450: idle since 320
+    REQUIRE(sweep.pending().size() == 2);
+    CHECK(sweep.pending()[1].with == kBob);
+    CHECK(sweep.pending()[1].since == 320);
+    CHECK(sweep.dismissed().empty());  // the old dismissal no longer applies
+
+    // A suggestion whose grant has gone, or that the grantee used again, is dropped.
+    REQUIRE(h.memory.recall(h.caps(kCarolSpace, kCarol, Rights::Read), kCarolSpace, {}, 470).has_value());
+    queue.run(510);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].with == kBob);
+
+    // Reconsidering a dismissal lets the next sweep suggest it again.
+    CHECK(sweep.dismiss(kSpace, kBob));
+    CHECK(sweep.reconsider(kSpace, kBob));
+    CHECK_FALSE(sweep.reconsider(kSpace, kBob));
+    queue.run(560);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].with == kBob);
+
+    sweep.stop();
+    queue.run();
+    CHECK(queue.empty());
 }

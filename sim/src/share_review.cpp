@@ -1,8 +1,19 @@
 #include "aios/sim/share_review.hpp"
 
 #include <algorithm>
+#include <map>
+#include <stdexcept>
+#include <utility>
 
 namespace aios::sim {
+
+std::optional<core::Instant> ShareReview::unused_since(const services::Exposure& e) {
+    if (!e.granted_at) {
+        return std::nullopt;  // when it was granted is unknown, so it cannot be called idle
+    }
+    // Counts from the newest grant (M2.87) or the latest recall, whichever is later.
+    return std::max(*e.granted_at, e.last_recall.value_or(*e.granted_at));
+}
 
 std::expected<std::vector<core::PrincipalId>, services::MemoryError> ShareReview::review(core::ObjectId space,
                                                                                          core::Instant now) const {
@@ -12,16 +23,83 @@ std::expected<std::vector<core::PrincipalId>, services::MemoryError> ShareReview
     }
     std::vector<core::PrincipalId> idle;
     for (const services::Exposure& e : *exposed) {
-        if (!e.granted_at) {
-            continue;  // when it was granted is unknown, so it cannot be called idle
-        }
-        // Counts from the newest grant (M2.87) or the latest recall, whichever is later.
-        const core::Instant since = std::max(*e.granted_at, e.last_recall.value_or(*e.granted_at));
-        if (now >= since && now - since >= idle_) {
+        const auto since = unused_since(e);
+        if (since && now >= *since && now - *since >= idle_) {
             idle.push_back(e.with);
         }
     }
     return idle;
+}
+
+ShareReviewSweep::ShareReviewSweep(EventQueue& queue, const services::MemoryService& memory, const core::CapSet& caps,
+                                   core::Instant idle, core::Instant period)
+    : queue_{&queue}, memory_{&memory}, caps_{caps}, idle_{idle}, period_{period} {
+    if (period == 0) {
+        throw std::invalid_argument("ShareReviewSweep period must be positive");
+    }
+}
+
+void ShareReviewSweep::start() {
+    running_ = true;
+    if (!scheduled_) {
+        scheduled_ = true;
+        queue_->schedule_after(period_, [this] { tick(); });
+    }
+}
+
+void ShareReviewSweep::tick() {
+    scheduled_ = false;
+    if (!running_) {
+        return;
+    }
+    sweep(queue_->now());
+    start();
+}
+
+void ShareReviewSweep::sweep(core::Instant now) {
+    // Since when each grantee of each readable space has been unused, idle or not.
+    std::map<std::pair<core::ObjectId, core::PrincipalId>, core::Instant> unused;
+    for (const core::ObjectId space : memory_->open_spaces(caps_)) {
+        const auto exposed = memory_->exposure(caps_, space, now);
+        if (!exposed) {
+            continue;  // e.g. the capability lapsed since open_spaces
+        }
+        for (const services::Exposure& e : *exposed) {
+            if (const auto since = ShareReview::unused_since(e)) {
+                unused.emplace(std::pair{space, e.with}, *since);
+            }
+        }
+    }
+    const auto same = [&](const Idle& i) {
+        const auto it = unused.find({i.space, i.with});
+        return it != unused.end() && it->second == i.since;
+    };
+    // A suggestion or dismissal lapses once the grantee used the grant, was granted again, or
+    // lost it.
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
+    for (const auto& [key, since] : unused) {
+        const Idle idle{key.first, key.second, since};
+        if (now < since || now - since < idle_ || std::ranges::contains(pending_, idle) ||
+            std::ranges::contains(dismissed_, idle)) {
+            continue;
+        }
+        pending_.push_back(idle);
+    }
+}
+
+bool ShareReviewSweep::dismiss(core::ObjectId space, core::PrincipalId with) {
+    const auto it = std::ranges::find_if(pending_, [&](const Idle& i) { return i.space == space && i.with == with; });
+    if (it == pending_.end()) {
+        return false;
+    }
+    dismissed_.push_back(*it);
+    pending_.erase(it);
+    return true;
+}
+
+bool ShareReviewSweep::reconsider(core::ObjectId space, core::PrincipalId with) {
+    return std::erase_if(dismissed_, [&](const Idle& i) { return i.space == space && i.with == with; }) > 0;
 }
 
 }  // namespace aios::sim
