@@ -617,8 +617,38 @@ std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::ret
         const Claim* by = log_.find(note.retraction);
         const bool wanted = kinds.empty() || std::ranges::find(kinds, note.reason.kind()) != kinds.end();
         if (scope_of_.at(target) == scope && by->recorded_at >= since && wanted) {
-            out.push_back(RetractedClaim{*log_.find(target), note, by->recorded_at});
+            out.push_back(RetractedClaim{*log_.find(target), note, by->recorded_at, scope});
         }
+    }
+    std::ranges::sort(out, [](const RetractedClaim& a, const RetractedClaim& b) {
+        return a.at != b.at ? a.at < b.at : a.claim.id < b.claim.id;
+    });
+    return out;
+}
+
+std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions_tree(
+    const core::CapSet& caps, ObjectId scope, Instant since, std::span<const RetractionReason::Kind> kinds) const {
+    if (!root_of_scope_.contains(scope)) {
+        return fail(Code::UnknownScope);
+    }
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::map<ObjectId, std::vector<ObjectId>> children;
+    for (const auto& [child, parent] : parent_of_) {
+        children[parent].push_back(child);
+    }
+    std::vector<RetractedClaim> out;
+    std::vector<ObjectId> pending{scope};
+    while (!pending.empty()) {
+        const ObjectId at = pending.back();
+        pending.pop_back();
+        if (const auto it = children.find(at); it != children.end()) {
+            pending.insert(pending.end(), it->second.begin(), it->second.end());
+        }
+        if (auto listed = retractions(caps, at, since, kinds); listed) {
+            out.insert(out.end(), std::make_move_iterator(listed->begin()), std::make_move_iterator(listed->end()));
+        }  // otherwise no Read on it: skipped
     }
     std::ranges::sort(out, [](const RetractedClaim& a, const RetractedClaim& b) {
         return a.at != b.at ? a.at < b.at : a.claim.id < b.claim.id;

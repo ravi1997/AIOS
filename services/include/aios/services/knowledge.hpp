@@ -102,7 +102,8 @@ struct RetractionNote {
 struct RetractedClaim {
     Claim claim;
     RetractionNote note;
-    Instant at{0};  ///< When the retraction was recorded.
+    Instant at{0};     ///< When the retraction was recorded.
+    ObjectId scope{};  ///< The scope the Claim was in (M2.82).
 };
 
 /// Where a page of `KnowledgeService::retractions_page` ended (M2.73): the last entry's
@@ -291,6 +292,14 @@ public:
     /// (M2.79), e.g. what the system removed on its own; empty lists every reason. Needs Read on
     /// the scope; the scope may be closed.
     [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions(
+        const core::CapSet& caps, ObjectId scope, Instant since,
+        std::span<const RetractionReason::Kind> kinds = {}) const;
+
+    /// knowledge.retractions over a scope tree (M2.82): `scope` and every scope created under it,
+    /// closed ones included, as one list in `retractions` order. Needs Read on `scope`; descendants
+    /// the caller cannot read are skipped, as in list_scopes. UnknownScope unless `scope` was
+    /// created here.
+    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions_tree(
         const core::CapSet& caps, ObjectId scope, Instant since,
         std::span<const RetractionReason::Kind> kinds = {}) const;
 

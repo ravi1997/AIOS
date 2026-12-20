@@ -171,7 +171,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
 - [x] M2.80 Grant expiry on the simulator clock: RetentionSweeper already runs `expire` at `next_expiry()` (share end times included, M2.38); it now counts the grants it dropped (`dropped_grants`, from `MemoryService::expired_grants`), each an Expired event in share_history
 - [x] M2.81 `context.stale_sources` names the audit record that made each source stale: the tombstone (MemoryService::tombstone_of) or the retracting Step's decision (RetractionNote::audit), so a Goal can show why its context changed
-- [ ] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
+- [x] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
 - [ ] M2.83 Memory share notices: `shared_into` gains the share's audit id and start, so a grantee sees when a record became visible to them
 - [ ] M2.84 sim::ShareReviewJudge: proposes `unshare_all_plan` for principals whose grants were all unused for a configured time (proposal only; the user approves each Step)
 - [ ] M2.85 `memory.share_history` across all spaces a principal owns, merged by audit order, for one "who can see my memory" view
