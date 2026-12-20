@@ -86,7 +86,7 @@ class Milestone:
     items: list[Item] = field(default_factory=list)
 
 
-CHECKBOX = re.compile(r"^\s*- \[.?\]")
+CHECKBOX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*\[.?\]")
 SECTION_LIKE = re.compile(r"^#+\s*M\d")
 
 
@@ -193,6 +193,12 @@ def labels_for(item: Item) -> list[str]:
     return labels
 
 
+def dry_run_result(payload: dict | None) -> dict:
+    """What a simulated write returns: the payload as the new state, under the placeholder
+    number 0, so later comparisons see the same fields a real response has."""
+    return {"state": "open", "labels": [], "milestone": None, **(payload or {}), "number": 0, "id": 0}
+
+
 class GitHub:
     def __init__(self, repo: str, dry_run: bool, pace: float):
         self.repo, self.dry_run, self.pace, self.writes = repo, dry_run, pace, 0
@@ -200,7 +206,7 @@ class GitHub:
     def api(self, method: str, path: str, payload: dict | None = None):
         if method != "GET" and self.dry_run:
             print(f"[dry-run] {method} {path} {json.dumps(payload)[:150]}")
-            return {"number": 0, "id": 0}
+            return dry_run_result(payload)
         cmd = ["gh", "api", "-X", method, f"repos/{self.repo}/{path}"]
         for attempt in range(16):
             if method != "GET" and self.pace:

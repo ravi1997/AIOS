@@ -47,8 +47,10 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(pairs[1:5], [("M1.5", None), ("M1.5a", "M1.5"), ("M1.5b", "M1.5"), ("M1.5b1", "M1.5b")])
 
     def test_malformed_or_repeated_items_are_errors(self):
-        with self.assertRaisesRegex(ValueError, ":7: not a roadmap item"):
-            rs.parse(ROADMAP.replace("- [x] M1.1 Done item", "- [X] M1.1 Done item"))
+        for bad in ("- [X] M1.1 Done item", "* [x] M1.1 Done item", "+ [x] M1.1 Done item",
+                    "1. [x] M1.1 Done item", "-[x] M1.1 Done item", "- [x] M1.1"):
+            with self.subTest(bad), self.assertRaisesRegex(ValueError, ":7: not a roadmap item"):
+                rs.parse(ROADMAP.replace("- [x] M1.1 Done item", bad))
         with self.assertRaisesRegex(ValueError, "M1.1 repeats line 7"):
             rs.parse(ROADMAP.replace("- [x] M1.10 Another", "- [x] M1.1 Another"))
 
@@ -105,8 +107,8 @@ class ParseTest(unittest.TestCase):
 class FakeGitHub:
     """In-memory stand-in for the REST endpoints sync uses; records every write."""
 
-    def __init__(self):
-        self.repo = "o/r"
+    def __init__(self, dry=False):
+        self.repo, self.dry = "o/r", dry
         self.labels, self.milestones, self.issues, self.writes = [], [], [], []
         # Things the script did not make and must never touch.
         self.milestones.append({"number": 1, "title": "M1. Hand-made", "state": "open",
@@ -127,6 +129,8 @@ class FakeGitHub:
 
     def api(self, method, path, payload=None):
         self.writes.append((method, path))
+        if self.dry:
+            return rs.dry_run_result(payload)
         kind, _, number = path.partition("/")
         if path.endswith("/sub_issue") and method == "DELETE":
             child = next(i for i in self.issues if i["id"] == payload["sub_issue_id"])
@@ -236,6 +240,12 @@ class SyncTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "claim M1.1"):
             rs.sync(gh, rs.parse(ROADMAP), {})
         self.assertEqual(gh.writes, [])
+
+    def test_dry_run_of_a_new_milestone_and_items_completes(self):
+        gh = FakeGitHub(dry=True)
+        rs.sync(gh, rs.parse(ROADMAP), {})
+        self.assertIn(("POST", "milestones"), gh.writes)
+        self.assertEqual(gh.milestones[1:], [])  # nothing was really created
 
     def test_leaves_unmanaged_milestones_and_issues_alone(self):
         gh = FakeGitHub()
