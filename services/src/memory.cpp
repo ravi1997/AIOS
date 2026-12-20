@@ -627,6 +627,14 @@ std::expected<std::vector<RecallStat>, MemoryError> MemoryService::recall_stats(
     if (!grants_live(*caps_, caps, space, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
+    std::map<ClaimId, std::vector<ClaimId>> cited_by;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space) {
+            for (const ClaimId cited : r.claim.provenance.evidence_claims) {
+                cited_by[cited].push_back(id);  // records_ is ordered, so each list is ascending
+            }
+        }
+    }
     std::vector<RecallStat> out;
     for (const auto& [id, r] : records_) {
         if (r.space != space) {
@@ -634,7 +642,7 @@ std::expected<std::vector<RecallStat>, MemoryError> MemoryService::recall_stats(
         }
         const auto used = owner_recall_.find(id);
         out.push_back(RecallStat{id, used == owner_recall_.end() ? std::nullopt : std::optional<Instant>{used->second},
-                                 r.claim.recorded_at});
+                                 r.claim.recorded_at, std::move(cited_by[id])});
     }
     return out;
 }

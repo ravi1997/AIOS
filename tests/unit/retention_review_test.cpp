@@ -41,15 +41,21 @@ struct Host {
         return s;
     }
 
-    void record(std::uint64_t id, Instant at) {
+    void record(std::uint64_t id, Instant at, std::vector<ClaimId> cites = {}) {
         Claim c{};
+        if (!cites.empty()) {
+            c.status = EpistemicStatus::ModelInferred;
+            c.provenance.evidence_claims = std::move(cites);
+        }
         c.id = ClaimId{id};
         c.subject = ObjectId{1};
         c.predicate = "said";
         c.object = "tea";
         c.valid_from = at;
         c.recorded_at = at;
-        c.status = EpistemicStatus::UserAsserted;
+        if (c.provenance.evidence_claims.empty()) {
+            c.status = EpistemicStatus::UserAsserted;
+        }
         StepSpec spec{StepId{1}, StepName{"memory.record"}, {}, Budget{1, 0, 0}};
         spec.effects.push_back(Effect{Operation::Create, kSpace, ContentRef::of(MemoryService::payload_for(c.id)),
                                       Reversibility::Reversible, kTrusted, "memory.record"});
@@ -129,6 +135,38 @@ TEST_CASE("RetentionReview state round-trips (M2.94)") {
     CHECK(again.state() == saved);
 }
 
+TEST_CASE("RetentionReview does not suggest a record whose forgetting would take a used record with it (M2.97)") {
+    Host h;
+    EventQueue queue;
+    h.record(1, 0);
+    h.record(2, 0, {ClaimId{1}});  // inferred from 1
+    h.record(3, 0, {ClaimId{2}});  // inferred from 2
+    h.record(4, 0);
+    const auto stats = h.memory.recall_stats(h.caps(Rights::Read), kSpace);
+    REQUIRE(stats.has_value());
+    CHECK((*stats)[0].cited_by == std::vector{ClaimId{2}});
+    CHECK((*stats)[1].cited_by == std::vector{ClaimId{3}});
+    CHECK((*stats)[2].cited_by.empty());
+
+    h.recall(3, 60);
+    RetentionReview review{queue, h.memory, h.caps(Rights::Read), 100, 50};
+    review.sweep(100);
+    // Forgetting 1 or 2 would cascade into 3, which is still in use; 4 stands alone.
+    REQUIRE(review.pending().size() == 1);
+    CHECK(review.pending()[0].record == ClaimId{4});
+    review.sweep(200);  // 3 has gone unused too: the whole chain may be suggested
+    REQUIRE(review.pending().size() == 4);
+    CHECK(review.pending()[1] == RetentionReview::Idle{kSpace, ClaimId{1}, 0});
+    CHECK(review.pending()[2] == RetentionReview::Idle{kSpace, ClaimId{2}, 0});
+    CHECK(review.pending()[3] == RetentionReview::Idle{kSpace, ClaimId{3}, 60});
+    // Using a dependent again withdraws what would cascade into it.
+    h.recall(2, 210);
+    review.sweep(250);
+    REQUIRE(review.pending().size() == 2);
+    CHECK(review.pending()[0].record == ClaimId{4});
+    CHECK(review.pending()[1].record == ClaimId{3});
+}
+
 TEST_CASE("a RetentionReview destroyed while a sweep is queued is not touched by it (review of #662)") {
     Host h;
     EventQueue queue;
@@ -153,4 +191,22 @@ TEST_CASE("a RetentionReview destroyed while a sweep is queued is not touched by
     review.stop();
     queue.run();
     CHECK(queue.empty());
+}
+
+TEST_CASE("RetentionReview does not suggest a cascade into a record the user chose to keep (review of #667)") {
+    Host h;
+    EventQueue queue;
+    h.record(1, 0);
+    h.record(2, 0, {ClaimId{1}});  // inferred from 1
+    RetentionReview review{queue, h.memory, h.caps(Rights::Read), 100, 50};
+    review.sweep(100);
+    REQUIRE(review.pending().size() == 2);
+    // Keeping 2 also keeps 1: forgetting 1 would forget 2 with it.
+    REQUIRE(review.dismiss(ClaimId{2}));
+    review.sweep(150);
+    CHECK(review.pending().empty());
+    // Taking the dismissal back lets the chain be suggested again.
+    REQUIRE(review.reconsider(ClaimId{2}));
+    review.sweep(200);
+    CHECK(review.pending().size() == 2);
 }

@@ -43,11 +43,11 @@ private:
 /// `caps` can read and keeps the idle grants as suggestions. It only suggests; dropping a grant
 /// is still `unshare_all_plan` through UnshareAllRunner, one approved Step at a time.
 ///
-/// The user can dismiss a suggestion to keep the grant: it is not suggested again while the
-/// grantee stays idle from the same time. Once they recall something or are granted again, the
-/// dismissal lapses, and going idle again is a new suggestion. A suggestion whose grantee is no
-/// longer idle (or no longer sees the space) is dropped at the next sweep. The sweep must outlive
-/// the queue's pending events, or be stopped first.
+/// The user can dismiss a suggestion to keep the grant: it is not suggested again while the grantee
+/// stays idle from the same time. Once they recall something or are granted again, the dismissal
+/// lapses, and going idle again is a new suggestion. A suggestion whose grantee is no longer idle
+/// (or no longer sees the space) is dropped at the next sweep. It may be destroyed with a sweep
+/// still queued: that sweep then does nothing.
 class ShareReviewSweep {
 public:
     /// One idle grantee of a space, unused since `since`.

@@ -162,6 +162,9 @@ struct RecallStat {
     /// The latest `now` at which the owner recalled it; nullopt if never.
     std::optional<Instant> last_recall;
     Instant recorded_at{0};  ///< When it was recorded (M2.92), to count unused time from.
+    /// The records of the space that cite it as evidence (M2.97), ascending: forgetting it
+    /// forgets them too, and so on transitively.
+    std::vector<ClaimId> cited_by;
 };
 
 /// One page of `MemoryService::recall_stats_page` (M2.93).
@@ -263,7 +266,8 @@ public:
     /// space's total `record_bytes` past it (M2.37).
     bool open_space(ObjectId space, PrincipalId owner, std::optional<std::uint64_t> quota_bytes = std::nullopt);
 
-    /// When the space's owner last recalled each record of the space (M2.89), by record id, so
+    /// When the space's owner last recalled each record of the space (M2.89), by record id, with
+    /// the records citing each (M2.97), so
     /// retention review can keep records still in use. Grantees' recalls are not counted here
     /// (see `shared_with`). Needs Read on the space.
     [[nodiscard]] std::expected<std::vector<RecallStat>, MemoryError> recall_stats(const core::CapSet& caps,
