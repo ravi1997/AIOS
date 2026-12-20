@@ -614,6 +614,16 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     return {};
 }
 
+std::vector<ObjectId> MemoryService::open_spaces(const core::CapSet& caps) const {
+    std::vector<ObjectId> out;
+    for (const auto& [space, owner] : owner_of_space_) {
+        if (!closed_.contains(space) && grants_live(*caps_, caps, space, Rights::Read)) {
+            out.push_back(space);
+        }
+    }
+    return out;
+}
+
 std::optional<Instant> MemoryService::audit_time(core::AuditId id) const {
     const auto& entries = audit_->entries();
     // The share's decision is among the newest records, so look from the end.
