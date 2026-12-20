@@ -137,6 +137,8 @@ struct ShareHistoryPage {
 struct GrantEntry {
     ClaimId record;
     std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
+    /// The latest `now` at which the grantee recalled it under this grant (M2.84); nullopt if never.
+    std::optional<Instant> last_recall = std::nullopt;
 };
 
 /// One line of `MemoryService::exposure` (M2.85): how much of a space one principal can see.
@@ -144,6 +146,8 @@ struct Exposure {
     PrincipalId with;
     std::size_t records{0};        ///< Records shared with them and visible now.
     std::optional<Instant> until;  ///< When the last of those grants ends; nullopt if one never does.
+    /// The latest recall by them of any of those records (M2.84); nullopt if they never recalled one.
+    std::optional<Instant> last_recall = std::nullopt;
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
@@ -267,13 +271,15 @@ public:
     /// memory.recall: the space owner's records plus records shared to the owner, matching
     /// `pattern` and valid at `now`, in record order.
     /// When `only` is non-empty, just those records; when `kinds` is non-empty, just records of
-    /// those kinds (M2.52). Both filter before anything is copied.
+    /// those kinds (M2.52). Both filter before anything is copied. Each shared record returned
+    /// counts as a use of its grant at `now` (M2.84; see GrantEntry::last_recall).
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now,
                                                                         std::span<const ClaimId> only = {},
                                                                         std::span<const std::string> kinds = {}) const;
 
-    /// memory.recall in pages (M2.44): the same records as `recall`, in (record time, id) order,
+    /// memory.recall in pages (M2.44; only the page's shared records count as used, M2.84): the
+    /// same records as `recall`, in (record time, id) order,
     /// at most `limit` of them, starting after `after`. The cursor names a position, not a record,
     /// so it stays valid when records are forgotten or added, or when a share into the space ends
     /// (M2.55): the grantee keeps paging and the record just drops out. `kinds` filters as in
@@ -429,6 +435,16 @@ private:
     std::map<ObjectId, ShareHistory> share_history_;
     std::size_t share_window_{kShareHistoryWindow};
     std::uint64_t expired_grants_{0};
+    /// When each grantee last recalled each shared record (M2.84), keyed by (record, grantee).
+    /// Recall is a read, so this is bookkeeping kept from const methods; a grant that ends or
+    /// whose record is erased drops its entry.
+    mutable std::map<std::pair<ClaimId, PrincipalId>, Instant> last_recall_;
+    /// The records `recall` returns, in its order (M2.84 split it so a page notes only its own).
+    [[nodiscard]] std::expected<std::vector<const Record*>, MemoryError> recalled(
+        const core::CapSet& caps, ObjectId space, const Pattern& pattern, Instant now, std::span<const ClaimId> only,
+        std::span<const std::string> kinds) const;
+    /// Notes that `space`'s owner recalled `hits` at `now`, for the ones shared into the space.
+    void note_recall(ObjectId space, std::span<const Record* const> hits, Instant now) const;
     /// Appends to `space`'s history, dropping its oldest event first when the window is full.
     /// Does not allocate when the history already has room (see `erase`).
     void note_share(ObjectId space, const ShareEvent& event);
