@@ -147,6 +147,12 @@ std::expected<void, KnowledgeError> KnowledgeService::restore(const Authorized<S
         restored_.contains(target)) {
         return fail(Code::NotRestorable);
     }
+    // Restoring reintroduces the Claim as believed, so the Governor must have seen its taint
+    // (and therefore asked the user), exactly as assert and promote require.
+    const bool tainted = old->label.tainted() || old->status == core::EpistemicStatus::ModelInferred;
+    if (tainted && !named->argument_label.tainted()) {
+        return fail(Code::LabelMismatch);
+    }
     // Its Knowledge evidence must still be believed, or the restored Claim would outlive it.
     for (const ClaimId cited : old->provenance.evidence_claims) {
         if (scope_of_.contains(cited) && !log_.believed(cited, kEndOfTime)) {

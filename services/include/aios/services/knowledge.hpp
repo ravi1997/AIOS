@@ -303,7 +303,12 @@ public:
     /// is Compensable, so the user approves it. Refused with NotRestorable when the target was
     /// retracted for another reason (a closed scope or a forgotten source stays gone), was
     /// already restored, or cites a Knowledge Claim no longer believed; Contradiction and
-    /// QuotaExceeded apply as for assert. The retraction itself stays in the log.
+    /// QuotaExceeded apply as for assert. LabelMismatch when the target is tainted (or model
+    /// inferred) but the effect's argument label is not, so the Governor saw the taint and asked.
+    /// A restored promotion keeps its Memory source; Knowledge does not ask Memory whether that
+    /// source is still live, so if it was forgotten the next ForgetPropagation sweep proposes
+    /// retracting the restored Claim and the user approves or declines as usual. The retraction
+    /// itself stays in the log.
     std::expected<void, KnowledgeError> restore(const core::Authorized<core::StepSpec>& auth, ClaimId target,
                                                 ClaimId new_id, Instant now);
 
