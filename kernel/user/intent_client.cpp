@@ -62,7 +62,8 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 10;
     }
     svc::Reply r;
-    if (!read(service, request("cancel goal 42"), r) || r.status != svc::kOk || r.kind != 4 || r.has_goal == 0) {
+    if (!read(service, request("cancel goal 42"), r) || !svc::valid(r, sizeof "cancel goal 42" - 1) || r.kind != 4 ||
+        r.has_goal == 0) {
         return 11;
     }
     char line[] = "AIOS user: 'cancel goal 42' is a cancel request for goal                     ";
@@ -72,9 +73,9 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     const std::uint64_t status = (1000 * std::uint64_t{r.kind}) + r.goal;
 
     constexpr char kMove[] = "move ~/downloads/a.pdf into ~/docs";
-    if (!read(service, request(kMove), r) || r.status != svc::kOk || r.object_len == 0 || r.destination_len == 0 ||
-        r.object_begin + r.object_len > sizeof kMove - 1 ||
-        r.destination_begin + r.destination_len > sizeof kMove - 1) {
+    // The spans come from the peer: check them without overflow before forming any pointer.
+    if (!read(service, request(kMove), r) || !svc::valid(r, sizeof kMove - 1) || r.object_len == 0 ||
+        r.destination_len == 0) {
         return 12;
     }
     (void)user::print(console, "AIOS user: intent service: move '");

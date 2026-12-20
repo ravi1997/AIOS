@@ -42,6 +42,20 @@ struct Reply {
     std::uint64_t goal = 0;
 };
 
+/// Whether [begin, begin + len) lies inside a text of `size` bytes, checked without overflow:
+/// begin first, then len against what is left.
+[[nodiscard]] constexpr bool span_ok(std::uint32_t begin, std::uint32_t len, std::uint32_t size) noexcept {
+    return begin <= size && len <= size - begin;
+}
+
+/// Whether a client may use a reply to a request of `size` bytes that came over IPC: an answer
+/// (kOk) with a known kind and both spans inside the request. Message::as checks only the tag and
+/// the size, so a peer controls every field.
+[[nodiscard]] constexpr bool valid(const Reply& r, std::uint32_t size) noexcept {
+    return r.status == kOk && r.kind < kIntentKinds && span_ok(r.object_begin, r.object_len, size) &&
+           span_ok(r.destination_begin, r.destination_len, size);
+}
+
 /// Reads `req` with the baked classifier and slot tagger. Never reads past req.text, whatever
 /// req.length says. About 2 KiB of stack.
 [[nodiscard]] inline Reply answer(const Request& req) noexcept {

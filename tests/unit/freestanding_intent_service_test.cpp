@@ -58,3 +58,29 @@ TEST_CASE("the intent service refuses lines it cannot read in full (M5.51)") {
     CHECK(svc::answer(request(many, static_cast<std::uint32_t>(many.size()))).status == svc::kRefused);
     CHECK(svc::Reply{}.status == svc::kBadRequest);
 }
+
+TEST_CASE("a client accepts only spans inside its own line, with no wraparound (M5.51 review)") {
+    constexpr std::uint32_t kSize = 34;    // "move ~/downloads/a.pdf into ~/docs"
+    CHECK(svc::span_ok(0, kSize, kSize));  // the whole line
+    CHECK(svc::span_ok(kSize, 0, kSize));  // empty at the end
+    CHECK(svc::span_ok(5, 17, kSize));
+    CHECK_FALSE(svc::span_ok(kSize + 1, 0, kSize));         // begins past the end
+    CHECK_FALSE(svc::span_ok(30, 5, kSize));                // runs past the end
+    CHECK_FALSE(svc::span_ok(0xFFFF'FFF0U, 0x20U, kSize));  // begin + len wraps to 0x10
+    CHECK_FALSE(svc::span_ok(1, 0xFFFF'FFFFU, kSize));      // wraps to 0
+    svc::Reply r;
+    CHECK_FALSE(svc::valid(r, kSize));  // the default is kBadRequest
+    r.status = svc::kOk;
+    r.object_begin = 5;
+    r.object_len = 17;
+    r.destination_begin = 28;
+    r.destination_len = 6;
+    CHECK(svc::valid(r, kSize));
+    r.destination_begin = 0xFFFF'FFF0U;
+    r.destination_len = 0x20U;
+    CHECK_FALSE(svc::valid(r, kSize));
+    r.destination_begin = 28;
+    r.destination_len = 6;
+    r.kind = 5;  // not an IntentKind
+    CHECK_FALSE(svc::valid(r, kSize));
+}
