@@ -7,6 +7,11 @@
 namespace aios::sim {
 
 std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSpec>& step) {
+    // Reject copied/replayed and foreign tokens before content or store state can disguise the
+    // authority error. This check does not spend a fresh token; consume() does that at commit.
+    if (!governor_->validate_authorization(step)) {
+        return std::unexpected(ExecError::InvalidAuthorization);
+    }
     if (!governor_->revalidate(step)) {
         return std::unexpected(ExecError::Revoked);
     }
@@ -46,6 +51,13 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
     if (required > sent.capacity()) {
         const auto growth = sent.capacity() + std::min(sent.capacity(), limit - sent.capacity());
         sent.reserve(std::max(required, growth));
+    }
+    // Spend the authorisation only after every effect has validated and staged. From here to
+    // publication all required storage is already reserved, so the Step commits exactly once.
+    // A failed consume leaves txn and the staged holds owned locally; rollback releases both.
+    if (!governor_->consume(step)) {
+        txn.rollback();
+        return std::unexpected(ExecError::InvalidAuthorization);
     }
     txn.commit();
     for (auto& entry : outbound) {

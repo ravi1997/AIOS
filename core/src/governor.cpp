@@ -117,15 +117,50 @@ std::uint64_t Governor::next_instance() noexcept {
     return ++counter;
 }
 
-bool Governor::consume(const Authorized<StepSpec>& authorized) {
+bool Governor::validate_authorization(const Authorized<StepSpec>& authorized) {
     if (authorized.issuer_ != instance_) {
+        audit_abort(authorized, DenialReason::InvalidAuthorization);
         return false;
     }
-    if (std::ranges::find(consumed_, authorized.audit()) != consumed_.end()) {
+    if (std::ranges::find(consumed_, authorized.authorization_) != consumed_.end()) {
+        audit_abort(authorized, DenialReason::InvalidAuthorization);
         return false;
     }
-    consumed_.push_back(authorized.audit());
     return true;
+}
+
+bool Governor::consume(const Authorized<StepSpec>& authorized) {
+    if (!validate_authorization(authorized)) {
+        return false;
+    }
+    consumed_.push_back(authorized.authorization_);
+    return true;
+}
+
+void Governor::audit_abort(const Authorized<StepSpec>& authorized, DenialReason reason) {
+    const StepSpec& step = authorized.value();
+    const PrincipalId actor = authorized.actor();
+    const Digest effects_digest = hash_effects(step.effects);
+    auto make = [&](std::size_t i) {
+        AuditRecord r;
+        r.actor = actor;
+        r.step = step.id;
+        r.verdict = Verdict::Aborted;
+        r.reason = reason;
+        r.effects = effects_digest;
+        if (i < step.effects.size()) {
+            const Effect& e = step.effects[i];
+            const ServiceContract* c = contracts_->find(e.contract);
+            r.contract = e.contract;
+            r.contract_version = c != nullptr ? c->version : SemVer{};
+            r.args = e.payload.digest;
+            r.args_label = e.argument_label;
+            r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
+        }
+        return r;
+    };
+    // The refusal stands if the log is exhausted; the Governor remains fail closed.
+    [[maybe_unused]] const auto logged = log_->append_each(std::max<std::size_t>(step.effects.size(), 1), make);
 }
 
 bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
@@ -145,28 +180,7 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
     if (ok) {
         return true;
     }
-    const PrincipalId actor = authorized.actor();
-    const Digest effects_digest = hash_effects(step.effects);
-    auto make = [&](std::size_t i) {
-        AuditRecord r;
-        r.actor = actor;
-        r.step = step.id;
-        r.verdict = Verdict::Aborted;
-        r.reason = DenialReason::MissingCapability;
-        r.effects = effects_digest;
-        if (i < step.effects.size()) {
-            const Effect& e = step.effects[i];
-            const ServiceContract* c = contracts_->find(e.contract);
-            r.contract = e.contract;
-            r.contract_version = c != nullptr ? c->version : SemVer{};
-            r.args = e.payload.digest;
-            r.args_label = e.argument_label;
-            r.effective = c != nullptr ? worst(e.reversibility, c->floor) : e.reversibility;
-        }
-        return r;
-    };
-    // If the log is exhausted the abort still stands; nothing commits either way.
-    [[maybe_unused]] const auto logged = log_->append_each(std::max<std::size_t>(step.effects.size(), 1), make);
+    audit_abort(authorized, DenialReason::MissingCapability);
     return false;
 }
 
@@ -338,8 +352,8 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<StepSpec>{step, delegated, *id, actor_of(delegated),
-                                instance_};  // a private copy; see the header
+    return Authorized<StepSpec>{
+        step, delegated, *id, actor_of(delegated), instance_, next_authorization_++};  // a private copy; see the header
 }
 
 std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
@@ -370,7 +384,7 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     if (!id) {
         return std::unexpected(id.error());
     }
-    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated), instance_};
+    return Authorized<Plan>{plan, delegated, *id, actor_of(delegated), instance_, 0};
 }
 
 }  // namespace aios::core

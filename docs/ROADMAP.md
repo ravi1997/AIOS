@@ -168,6 +168,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M3.1a Content-addressed immutable object store: SHA-256 versions, dedup, old versions readable by digest
 - [x] M3.1b Object names become Claims: bind, rename and unbind as bitemporal `name` Claims; one name per object, one object per name
 - [ ] M3.2 Transactions over service contracts: reversible undo log, compensable inverses, outbound effects only after commit
+  - [x] M3.2a Executor authorisations are single-use: validate and stage first, then consume at the
+    commit boundary; replayed or foreign authorisations are refused and audited without local or
+    outbound publication
+  - [ ] M3.2b Reversible undo log and compensable contract inverses
 - [ ] M3.3 Event system: typed events from Steps become Observations, then Claims
 - [ ] M3.4 Run recorder and replayer (E3 at service level: seed, judge versions, model hashes, inputs)
 - [ ] M3.5 E4 at service level: reorganise 500 objects through the Governor, abort, identical store hash
