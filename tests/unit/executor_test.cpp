@@ -286,7 +286,7 @@ TEST_CASE("a mixed local and outbound Step publishes only once") {
     REQUIRE_FALSE(repeated.has_value());
     CHECK(repeated.error() == sim::ExecError::InvalidAuthorization);
     CHECK(store.get(kDoc) == "after");
-    REQUIRE(outbox.sent.size() == 1);
-    CHECK(outbox.sent.front().payload == body);
+    REQUIRE(outbox.sent().size() == 1);
+    CHECK(outbox.sent().front().effect.payload == body);
     CHECK(executor.effects_committed() == 2);
 }

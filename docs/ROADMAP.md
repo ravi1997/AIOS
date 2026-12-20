@@ -155,8 +155,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.63 Export keeps shares: `memory.export` lists each record's live grants (grantee, end) and `memory.import` restores them only under a memory.share effect per grant
 - [x] M2.64 Close a scope tree: `knowledge::close_tree_plan(caps, scope)` proposes a Plan of close_scope Steps, children before parents, refused if the tree needs more than kMaxPlanSteps
 - [x] M2.65 Retraction reasons: a retraction Claim records why (user, forgotten source, closed scope) and `knowledge.why` shows it for a retracted Claim
-- [ ] M2.66 `knowledge.retractions(caps, scope, since)`: the Claims retracted in a scope since a time, with their retraction and reason, so the user can review what was removed
-- [ ] M2.67 ContextService::stale reports why each source went (Memory forgotten, Knowledge retraction reason), so refresh can tell the Goal what changed
+- [x] M2.66 `knowledge.retractions(caps, scope, since)`: the Claims retracted in a scope since a time, with their retraction and reason, so the user can review what was removed
+- [x] M2.67 ContextService::stale reports why each source went (Memory forgotten, Knowledge retraction reason), so refresh can tell the Goal what changed
 - [ ] M2.68 `sim::CloseTreeRunner`: runs a `close_tree_plan` Step by Step, one user approval each, stopping at the first refusal and reporting which scopes stayed open
 - [ ] M2.69 `knowledge.restore`: under user approval, a new Claim restores a Claim retracted for reason User (never ScopeClosed or SourceForgotten), citing the retraction
 - [ ] M2.70 `memory.unshare_all(space, with)`: one Step drops every grant of a space to one principal (split into Steps of EffectSet::kCapacity), audited per record
@@ -277,6 +277,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.44b Shell `complete` also runs registered candidate completers in shadow, records where they disagree with the active model, and a `shadow` command lists the disagreements; candidates are never shown as the suggestion
 - [ ] M5.45 `aios-user-complete` reads its prefix from an IPC message instead of a fixed string and replies with the completion (needs a client domain; the full 24-position window once user stacks grow past one page)
 - [ ] M5.46 Q8_0 freestanding transformer: `fs::step` over Q8_0 blocks, bit-identical to the hosted Q8 path, so baked completer weights shrink about 4x
+- [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
@@ -323,6 +324,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [ ] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
+- [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
+- [ ] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
 
 ## M7. System services on the kernel (System Services, HAL)
 

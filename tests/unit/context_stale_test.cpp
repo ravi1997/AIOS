@@ -151,6 +151,43 @@ TEST_CASE("stale lists the sources of a view that are no longer believed or no l
     CHECK_FALSE(h.context.stale(caps, *view).has_value());
 }
 
+TEST_CASE("stale_sources says why each source went: forgotten, retracted with its reason, or unavailable") {
+    Harness h;
+    h.know(claim(1, "kitchen is red", 1));
+    h.know(claim(2, "hall is blue", 2));
+    h.remember(claim(11, "said tea", 3));
+    CapSet caps = held(kSpace, Rights::Read);
+    caps.add(held(kScope, Rights::Read).caps().front());
+    ContextQuery q;
+    q.knowledge_scopes = {kScope};
+    q.memory_spaces = {kSpace};
+    q.now = 10;
+    q.budget = kPlenty;
+    auto view = h.context.assemble(caps, GoalId{1}, StepId{1}, q);
+    REQUIRE(view.has_value());
+
+    h.retract(2, 90);
+    h.forget(11);
+    const auto sources = h.context.stale_sources(caps, *view);
+    REQUIRE(sources.has_value());
+    REQUIRE(sources->size() == 2);
+    CHECK((*sources)[0].id == ClaimId{2});
+    CHECK((*sources)[0].why == StaleSource::Why::Retracted);
+    CHECK((*sources)[0].reason == std::optional{RetractionReason::user()});
+    CHECK((*sources)[1].id == ClaimId{11});
+    CHECK((*sources)[1].why == StaleSource::Why::Forgotten);
+    CHECK_FALSE((*sources)[1].reason.has_value());
+
+    // Without Read on the scope, the caller learns only that its Claims are unavailable.
+    const auto narrow = h.context.stale_sources(held(kSpace, Rights::Read), *view);
+    REQUIRE(narrow.has_value());
+    REQUIRE(narrow->size() == 3);
+    CHECK((*narrow)[0].why == StaleSource::Why::Unavailable);
+    CHECK((*narrow)[1].why == StaleSource::Why::Unavailable);
+    CHECK_FALSE((*narrow)[1].reason.has_value());
+    CHECK((*narrow)[2].why == StaleSource::Why::Forgotten);
+}
+
 TEST_CASE("refresh rebuilds a view only when it went stale, for the same Goal and Step, and audits it") {
     Harness h;
     h.context.record_to(h.audit);

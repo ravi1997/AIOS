@@ -102,7 +102,7 @@ TEST_CASE("an outbound effect with missing content is refused before anything co
     auto ran = w.executor.run(*a);
     REQUIRE_FALSE(ran.has_value());
     CHECK(ran.error() == sim::ExecError::MissingContent);
-    CHECK(w.outbox.sent.empty());
+    CHECK(w.outbox.sent().empty());
     CHECK(w.store.get(kDoc) == "before");
 }
 

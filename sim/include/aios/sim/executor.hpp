@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "aios/core/content.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/sim/object_store.hpp"
@@ -12,10 +13,29 @@
 namespace aios::sim {
 
 /// Effects that leave the machine (Send, Export). A fake mailbox / network for scenarios.
-/// The executor takes one ContentStore hold on each sent effect's content, so what was sent stays
-/// readable after its proposer lets go (M1.5c2b3b1).
-struct Outbox {
-    std::vector<core::Effect> sent;
+/// Every entry owns one hold on the content it sent, so the content remains readable after
+/// the proposer lets go and is released when the entry is discarded (M1.5c2b3b1).
+/// Like ContentHold, the Outbox must not outlive or survive moving its ContentStore.
+class Outbox {
+public:
+    struct Entry {
+        core::Effect effect;
+        core::ContentHold hold;
+    };
+
+    Outbox() = default;
+    Outbox(const Outbox&) = delete;
+    Outbox& operator=(const Outbox&) = delete;
+    Outbox(Outbox&&) noexcept = default;
+    Outbox& operator=(Outbox&&) noexcept = default;
+    ~Outbox() = default;
+
+    [[nodiscard]] const std::vector<Entry>& sent() const noexcept { return sent_; }
+    void clear() noexcept { sent_.clear(); }
+
+private:
+    friend class Executor;
+    std::vector<Entry> sent_;
 };
 
 enum class ExecError : std::uint8_t {
