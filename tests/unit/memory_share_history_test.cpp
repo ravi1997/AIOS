@@ -1,4 +1,5 @@
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -86,6 +87,16 @@ struct Harness {
         return memory.unshare(*auth, id, kBob);
     }
 
+    void forget(ClaimId id) {
+        StepSpec spec{StepId{7}, StepName{"memory.forget"}, {}, Budget{1, 0, 0}};
+        spec.effects.push_back(Effect{Operation::Delete, kAliceSpace, ContentRef::of(MemoryService::payload_for(id)),
+                                      Reversibility::Irreversible, kTrusted, "memory.forget"});
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
+                                  caps(kAliceSpace, Rights::Delete, kAlice), kPlenty, UserApproval{StepId{7}, kAlice});
+        REQUIRE(auth.has_value());
+        REQUIRE(memory.forget(*auth, id).has_value());
+    }
+
     std::size_t bob_sees(Instant now) {
         auto r = memory.recall(caps(kBobSpace, Rights::Read, kBob), kBobSpace, {}, now);
         REQUIRE(r.has_value());
@@ -153,4 +164,38 @@ TEST_CASE("sharing again records a new grant with its new end time") {
     REQUIRE(history->size() == 2);
     CHECK((*history)[1].kind == ShareEvent::Kind::Granted);
     CHECK((*history)[1].until == std::nullopt);
+}
+
+TEST_CASE("share_history lists the grants dropped when their record is erased, with the tombstone") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    h.forget(ClaimId{1});
+    const AuditId tombstone = AuditId{h.audit.count()};
+    CHECK(h.audit.entries().back().contract.view() == "memory.forget");
+    CHECK(h.audit.entries().back().verdict == Verdict::Committed);
+
+    const auto history = h.memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 2);
+    const ShareEvent& erased = (*history)[1];
+    CHECK(erased.kind == ShareEvent::Kind::Erased);
+    CHECK(erased.record == ClaimId{1});
+    CHECK(erased.with == kBob);
+    CHECK(erased.audit == tombstone);
+}
+
+TEST_CASE("share_history keeps a bounded window per space, newest last") {
+    Harness h;
+    h.memory.keep_share_history(2);
+    for (const std::uint64_t id : {1U, 2U, 3U}) {
+        h.record(episode(id, "tea"));
+        REQUIRE(h.share(ClaimId{id}, std::nullopt, MemoryService::share_payload(ClaimId{id}, kBob)));
+    }
+    const auto history = h.memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 2);
+    CHECK((*history)[0].record == ClaimId{2});
+    CHECK((*history)[1].record == ClaimId{3});
+    CHECK_THROWS_AS(h.memory.keep_share_history(0), std::invalid_argument);
 }
