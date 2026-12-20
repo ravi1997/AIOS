@@ -358,3 +358,31 @@ TEST_CASE("the completion service answers top-3 requests like the hosted complet
     CHECK(svc::TopReply{}.status == svc::kBadRequest);
     CHECK(svc::TopReply{}.count == 0);
 }
+
+TEST_CASE("a client accepts only completion replies whose lengths fit their buffers (M5.52b review)") {
+    namespace svc = fs::completion;
+    svc::Reply one;
+    CHECK_FALSE(svc::valid(one));  // the default is kBadRequest: not an answer
+    one.status = svc::kOk;
+    one.length = svc::kMaxText;  // boundary: fills the buffer exactly
+    CHECK(svc::valid(one));
+    one.length = svc::kMaxText + 1;
+    CHECK_FALSE(svc::valid(one));
+    one.length = 0xFFFF'FFFFU;
+    CHECK_FALSE(svc::valid(one));
+
+    svc::TopReply top;
+    top.status = svc::kOk;
+    top.count = svc::kTop;
+    top.alternatives[2].length = svc::kTopText;  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+    CHECK(svc::valid(top));
+    top.alternatives[2].length = svc::kTopText + 1;  // an oversized last alternative
+    CHECK_FALSE(svc::valid(top));
+    top.alternatives[2].length = 0;
+    top.count = svc::kTop + 1;
+    CHECK_FALSE(svc::valid(top));
+    top.count = 1;
+    top.alternatives[2].length = 0xFFFF'FFFFU;  // past count: never read, so harmless
+    CHECK(svc::valid(top));
+    CHECK_FALSE(svc::valid(svc::TopReply{}));
+}
