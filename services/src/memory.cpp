@@ -293,10 +293,9 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     return {};
 }
 
-std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
-                                                                     const Pattern& pattern, Instant now,
-                                                                     std::span<const ClaimId> only,
-                                                                     std::span<const std::string> kinds) const {
+std::expected<std::vector<const MemoryService::Record*>, MemoryError> MemoryService::recalled(
+    const core::CapSet& caps, ObjectId space, const Pattern& pattern, Instant now, std::span<const ClaimId> only,
+    std::span<const std::string> kinds) const {
     const auto it = owner_of_space_.find(space);
     if (it == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
@@ -326,11 +325,36 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     std::ranges::sort(hits, [](const Record* a, const Record* b) {
         return std::pair{a->claim.recorded_at, a->claim.id} < std::pair{b->claim.recorded_at, b->claim.id};
     });
-    std::vector<Claim> out;
-    out.reserve(hits.size());
+    return hits;
+}
+
+void MemoryService::note_recall(ObjectId space, std::span<const Record* const> hits, Instant now) const {
+    const PrincipalId who = owner_of_space_.at(space);
     for (const Record* r : hits) {
+        if (r->space == space) {
+            continue;  // the owner's own record: no grant was used
+        }
+        auto [at, fresh] = last_recall_.try_emplace({r->claim.id, who}, now);
+        if (!fresh) {
+            at->second = std::max(at->second, now);
+        }
+    }
+}
+
+std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
+                                                                     const Pattern& pattern, Instant now,
+                                                                     std::span<const ClaimId> only,
+                                                                     std::span<const std::string> kinds) const {
+    auto hits = recalled(caps, space, pattern, now, only, kinds);
+    if (!hits) {
+        return std::unexpected(hits.error());
+    }
+    std::vector<Claim> out;
+    out.reserve(hits->size());
+    for (const Record* r : *hits) {
         out.push_back(full(*r));
     }
+    note_recall(space, *hits, now);
     return out;
 }
 
@@ -583,6 +607,7 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
         return std::unexpected(r.error());
     }
     (*r)->granted_by.erase(with);
+    last_recall_.erase({id, with});
     if ((*r)->shared_with.erase(with) == 1) {
         note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
     }
@@ -659,6 +684,7 @@ std::size_t MemoryService::expire(Instant now) {
             if (until && *until <= now) {
                 note_share(r.space, ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
                 r.granted_by.erase(grant->first);
+                last_recall_.erase({id, grant->first});
                 grant = r.shared_with.erase(grant);
                 ++expired_grants_;
             } else {
@@ -717,22 +743,25 @@ std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::Ca
                                                                   const Pattern& pattern, Instant now,
                                                                   std::size_t limit, std::optional<RecallCursor> after,
                                                                   std::span<const std::string> kinds) const {
-    auto all = recall(caps, space, pattern, now, {}, kinds);
+    auto all = recalled(caps, space, pattern, now, {}, kinds);
     if (!all) {
         return std::unexpected(all.error());
     }
-    // recall already orders by (record time, id), so a page is a contiguous run.
+    // recalled already orders by (record time, id), so a page is a contiguous run.
     auto first = all->begin();
     if (after) {
-        first = std::ranges::find_if(*all, [&](const Claim& c) {
-            return std::pair{c.recorded_at, c.id} > std::pair{after->recorded_at, after->id};
+        first = std::ranges::find_if(*all, [&](const Record* r) {
+            return std::pair{r->claim.recorded_at, r->claim.id} > std::pair{after->recorded_at, after->id};
         });
     }
     RecallPage page;
     const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
     const std::size_t take = std::min(limit, remaining);
-    page.claims.assign(std::make_move_iterator(first),
-                       std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
+    const std::span<const Record* const> taken{first, take};
+    page.claims.reserve(take);
+    for (const Record* r : taken) {
+        page.claims.push_back(full(*r));
+    }
     if (take < remaining) {
         if (take > 0) {
             page.next = RecallCursor{page.claims.back().recorded_at, page.claims.back().id};
@@ -742,6 +771,7 @@ std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::Ca
             page.next = RecallCursor{0, ClaimId{0}};  // before every record
         }
     }
+    note_recall(space, taken, now);  // only the page counts as used
     return page;
 }
 
@@ -788,7 +818,9 @@ std::expected<std::vector<GrantEntry>, MemoryError> MemoryService::shared_with(c
         }
         if (const auto grant = r.shared_with.find(with); grant != r.shared_with.end()) {
             const std::optional<Instant> until = grant->second;
-            out.push_back(GrantEntry{id, until});
+            const auto used = last_recall_.find({id, with});
+            out.push_back(GrantEntry{id, until,
+                                     used == last_recall_.end() ? std::nullopt : std::optional<Instant>{used->second}});
         }
     }
     return out;
@@ -814,6 +846,9 @@ std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const 
             auto [it, fresh] = by.try_emplace(with, Exposure{with, 0, until});
             Exposure& e = it->second;
             ++e.records;
+            if (const auto used = last_recall_.find({id, with}); used != last_recall_.end()) {
+                e.last_recall = std::max(e.last_recall.value_or(used->second), used->second);
+            }
             if (!fresh && e.until) {
                 e.until = until ? std::optional<Instant>{std::max(*e.until, *until)} : std::nullopt;
             }
@@ -910,6 +945,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     }
     retired = *written;
     for (const auto& [with, until] : r.shared_with) {
+        last_recall_.erase({it->first, with});
         note_share(r.space, ShareEvent{ShareEvent::Kind::Erased, it->first, with, {}, *written, {}});
     }
     used_[r.space] -= record_bytes(r.claim, object.size(), r.kind);

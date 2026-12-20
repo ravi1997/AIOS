@@ -329,3 +329,45 @@ TEST_CASE("exposure sums up who can see a space's records now, per grantee") {
     CHECK(h.memory.exposure(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, 10).error().code ==
           MemoryError::Code::MissingCapability);
 }
+
+TEST_CASE("Memory notes when a grantee last recalled each shared record (M2.84)") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    REQUIRE(h.share(ClaimId{2}, std::nullopt, MemoryService::share_payload(ClaimId{2}, kBob)));
+    const CapSet alice = caps(kAliceSpace, Rights::Read, kAlice);
+    const CapSet bob = caps(kBobSpace, Rights::Read, kBob);
+
+    auto grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    CHECK_FALSE((*grants)[0].last_recall.has_value());  // never recalled yet
+
+    // The owner recalling their own records is not a use of the grant.
+    REQUIRE(h.memory.recall(alice, kAliceSpace, {}, 12).has_value());
+    REQUIRE(h.bob_sees(15) == 2);
+    // A page notes only the records it returns.
+    const auto page = h.memory.recall_page(bob, kBobSpace, {}, 20, 1, std::nullopt);
+    REQUIRE(page.has_value());
+    REQUIRE(page->claims.size() == 1);
+    CHECK(page->claims[0].id == ClaimId{1});
+
+    grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    CHECK((*grants)[0].last_recall == Instant{20});
+    CHECK((*grants)[1].last_recall == Instant{15});
+    // An earlier recall never moves the time back.
+    REQUIRE(h.bob_sees(11) == 2);
+    const auto exposed = h.memory.exposure(alice, kAliceSpace, 30);
+    REQUIRE(exposed.has_value());
+    REQUIRE(exposed->size() == 1);
+    CHECK((*exposed)[0].last_recall == Instant{20});
+
+    // Dropping the grant forgets its use: a new grant starts unused.
+    REQUIRE(h.unshare(ClaimId{1}));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    CHECK_FALSE((*grants)[0].last_recall.has_value());
+    CHECK((*grants)[1].last_recall == Instant{15});
+}

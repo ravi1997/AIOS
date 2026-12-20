@@ -20,6 +20,13 @@ namespace aios::sim {
 /// has one; the Governor decides whether one is needed and audits the decision. An authorised
 /// Step is handed to the caller's apply callback, which commits it through the owning service.
 /// The run stops at the first Step apply refuses; nothing already applied is undone.
+///
+/// The Plan contract is precheck plus per-Step authorisation, not Governor::authorize on the
+/// whole Plan: `start` runs Governor::check (shape, contracts, capabilities, total cost, audited
+/// as Prechecked) so nothing runs when the Plan could never finish for those reasons, and each
+/// Step is then authorised, and approved when the Governor needs it, as it runs. Approval is
+/// per Step on purpose: the user can stop a Plan between Steps, and a later Step that is never
+/// approved leaves the earlier ones applied, as a Plan's Steps are independent commits.
 class PlanRunner {
 public:
     /// Commits one authorised Step (the Plan's Step at `index`); false refuses it and stops the run.
