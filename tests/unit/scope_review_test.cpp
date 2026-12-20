@@ -43,10 +43,10 @@ struct Host {
         return *auth;
     }
 
-    void create(ObjectId scope) {
-        CapSet parent;
+    void create(ObjectId scope, ObjectId under = kParent) {
+        CapSet parent = roots;
         parent.add(*table.mint_root(kUser, kParent, Rights::Create));
-        auto root = knowledge.create_scope(authorize("knowledge.create_scope", Operation::Create, kParent,
+        auto root = knowledge.create_scope(authorize("knowledge.create_scope", Operation::Create, under,
                                                      KnowledgeService::scope_payload(scope), parent),
                                            table, scope);
         REQUIRE(root.has_value());
@@ -146,6 +146,33 @@ TEST_CASE("ScopeReview and RetentionReview state round-trips (M2.94)") {
     again.restore(saved, 250);
     CHECK(again.pending().empty());  // still dismissed
     CHECK(again.state() == saved);
+}
+
+TEST_CASE("ScopeReview suggests a whole unused subtree once, by its root (M2.99)") {
+    Host h;
+    constexpr ObjectId kChild{73};
+    Instant clock = 0;
+    h.knowledge.set_read_clock([&clock] { return clock; });
+    h.create(kA);
+    h.create(kChild, kA);
+    h.know(1, kA, 10);
+    h.know(2, kChild, 20);
+    EventQueue queue;
+    ScopeReview review{queue, h.knowledge, h.roots, 100, 50};
+
+    review.sweep(200);  // A's whole tree is unused since 20: A is suggested, not its child too
+    CHECK(review.pending() == std::vector<ScopeReview::Idle>{{kA, 20}});
+    clock = 210;
+    h.read(kChild);
+    review.sweep(250);  // reading the child is a use of A's tree
+    CHECK(review.pending().empty());
+    review.sweep(350);
+    CHECK(review.pending() == std::vector<ScopeReview::Idle>{{kA, 210}});
+
+    // When the parent is in use but the child is not, the child is suggested on its own.
+    h.know(3, kA, 360);
+    review.sweep(400);
+    CHECK(review.pending() == std::vector<ScopeReview::Idle>{{kChild, 210}});
 }
 
 TEST_CASE("a ScopeReview destroyed while a sweep is queued is not touched by it (review of #661)") {

@@ -56,14 +56,29 @@ void ScopeReview::restore(State state, core::Instant now) {
 }
 
 void ScopeReview::sweep(core::Instant now) {
-    std::map<core::ObjectId, core::Instant> unused;
-    for (const services::ScopeEntry& entry : knowledge_->list_scopes(caps_)) {
-        const auto activity = knowledge_->scope_activity(caps_, entry.scope);
+    // Since when each readable scope's whole subtree has been unused (M2.99).
+    const std::vector<services::ScopeEntry> scopes = knowledge_->list_scopes(caps_);
+    std::map<core::ObjectId, core::Instant> tree_unused;
+    for (const services::ScopeEntry& entry : scopes) {
+        const auto activity = knowledge_->scope_activity_tree(caps_, entry.scope);
         if (!activity) {
             continue;  // e.g. the capability lapsed since list_scopes
         }
         if (const auto since = unused_since(*activity)) {
-            unused.emplace(entry.scope, *since);
+            tree_unused.emplace(entry.scope, *since);
+        }
+    }
+    const auto tree_idle = [&](core::ObjectId scope) {
+        const auto it = tree_unused.find(scope);
+        return it != tree_unused.end() && now >= it->second && now - it->second >= idle_;
+    };
+    // A subtree is suggested once, by its root: a scope whose parent's tree is idle too is left
+    // to the parent's suggestion.
+    std::map<core::ObjectId, core::Instant> unused;
+    for (const services::ScopeEntry& entry : scopes) {
+        const auto it = tree_unused.find(entry.scope);
+        if (it != tree_unused.end() && !(tree_idle(entry.scope) && tree_idle(entry.parent))) {
+            unused.emplace(entry.scope, it->second);
         }
     }
     const auto same = [&](const Idle& i) {
