@@ -16,8 +16,8 @@ Any agent may squash-merge any open PR into `main` (its own or the other agent's
    or answered with a reason first, but do not block on their own.
 5. It changes no non-negotiable rule in CLAUDE.md, and removes, skips or weakens no test.
 
-Prefer enabling GitHub auto-merge (squash) when the PR is opened, so it merges the moment CI is
-green. Claude: `gh api -X PUT repos/ravi1997/AIOS/pulls/<n>/ccr/auto_merge -f merge_method=squash`.
+The merging agent checks all five conditions on the head commit it merges, then merges. Do not
+arm GitHub auto-merge: it would merge on green checks alone, skipping conditions 4 and 5.
 
 ## Fixing
 
@@ -29,8 +29,11 @@ green. Claude: `gh api -X PUT repos/ravi1997/AIOS/pulls/<n>/ccr/auto_merge -f me
 
 ## Stacks
 
-Merge stacks bottom first. After a base PR merges, its branch is deleted and GitHub retargets the
-child PRs to `main`; merge `origin/main` into each child so its CI reruns against main.
+Merge stacks bottom first. After a base PR merges, the agent that merged it retargets each child
+PR to `main` (GitHub may already have done so when it deleted the base branch) and merges
+`origin/main` into the child's branch. A retargeted child is not eligible until that merge commit
+is its head and the required checks have passed on it; checks from before the retarget do not
+count.
 
 ## GitHub settings this policy needs (owner sets once)
 
@@ -43,6 +46,6 @@ Ruleset "AIOS main" on the default branch (Settings > Rules > Rulesets):
 - "Require branches to be up to date before merging": off, so merges do not queue behind one
   another; a break on main is caught by the push CI run and fixed first.
 
-Settings > General: "Allow auto-merge" on, "Automatically delete head branches" on.
+Settings > General: "Automatically delete head branches" on.
 
 Agents cannot change these through their GitHub access; only the owner can.
