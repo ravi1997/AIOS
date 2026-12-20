@@ -15,9 +15,12 @@ namespace aios::sim {
 
 /// Runs a `KnowledgeService::close_tree_plan` (roadmap M2.68): closes a scope tree Step by Step,
 /// children first, each Step only with the user's approval for that Step. Every close is
-/// Irreversible, so the Governor requires the approval and audits who gave it. The runner stops
-/// at the first Step the Governor denies or Knowledge refuses, and reports which scopes stayed
-/// open; nothing it already closed is undone. It acts with the capabilities in its config.
+/// Irreversible, so the Governor requires the approval and audits who gave it, unless a standing
+/// grant covers the close: then the audit record names the grant's authority (Allowed, no
+/// approver), though the runner still demands the Step's approval. TODO(roadmap M1.7): record
+/// that approver too once approvals are signed. The runner stops at the first Step the Governor
+/// denies or Knowledge refuses, and reports which scopes it has not closed; nothing it already
+/// closed is undone. It acts with the capabilities in its config.
 class CloseTreeRunner {
 public:
     struct Config {
@@ -27,7 +30,7 @@ public:
 
     enum class RunError : std::uint8_t {
         NothingToRun,  ///< No plan, or it is finished or stopped.
-        Denied,        ///< The approval names neither this Step nor the plan's Goal, or the Governor refused.
+        Denied,        ///< The approval is not for exactly this Step, or the Governor refused.
         Refused,       ///< Knowledge refused the close; see `refusal()`. The runner stops.
     };
 
@@ -44,9 +47,9 @@ public:
     [[nodiscard]] std::optional<core::ObjectId> next_scope() const;
 
     /// Authorises the next Step with `approval` and closes its scope at `now`. The approval must
-    /// name this Step (or approve the plan's whole Goal) even when a standing grant would let the
-    /// Governor allow the close without one. A denied Step can be approved again; a refused one
-    /// stops the run.
+    /// name exactly this Step (no Goal), even when a standing grant would let the Governor allow
+    /// the close without one; the Governor then audits the close as Allowed under that grant. A denied Step can be
+    /// approved again; a refused one stops the run.
     std::expected<void, RunError> approve(core::UserApproval approval, core::Instant now);
 
     /// True once every Step has closed its scope.
