@@ -161,6 +161,17 @@ TEST_CASE("a standing grant does not let the runner close a Step without that St
     CHECK(t.audit.entries().size() == audited);
     CHECK(run.pending_scopes() == std::vector{kA, kB, kRoot});
     CHECK(run.next_step() == kFirst);
+
+    // The matching approval goes through. Today the grant makes the Governor audit the close as
+    // Allowed with no approver, even though the runner demanded one. TODO(roadmap M1.7c): a
+    // verified approval is recorded as approved_by under a grant too; flip these checks then.
+    REQUIRE(run.approve(UserApproval{kFirst, kUser}, 20).has_value());
+    REQUIRE(t.audit.entries().size() > audited);
+    const AuditRecord& close = t.audit.entries()[audited];
+    CHECK(close.contract.view() == "knowledge.close_scope");
+    CHECK(close.verdict == Verdict::Allowed);
+    CHECK_FALSE(close.approved_by.has_value());
+    CHECK(run.pending_scopes() == std::vector{kB, kRoot});
 }
 
 TEST_CASE("pending_scopes is the plan's remaining suffix, not the scopes' state") {
