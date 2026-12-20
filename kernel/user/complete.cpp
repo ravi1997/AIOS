@@ -1,10 +1,10 @@
 // The native command completer as an unprivileged service (roadmap M5.43, M5.45): the baked
 // CommandCompleter (M5.42b) answers completion requests (aios/nn/freestanding/complete_service.hpp)
-// on its service endpoint, and names its model on kInfoTag (M5.50), until a client sends kStopTag. rdi is the console,
-// rsi the service endpoint (Receive). A one-way Send gets no answer and does not stop it. Exits 0 after a stop (the tag
-// alone; its payload is ignored), 1 if Recv failed, or 3 if the baked weights do not hash to the trained model's hash
-// (M5.48), before it answers anything. Built -mno-avx -ffp-contract=off like aios-user-intent, so every answer is
-// bit-identical to the hosted CommandCompleter.
+// on its service endpoint, the 3 best on kTopTag (M5.52b), and names its model on kInfoTag (M5.50), until a client
+// sends kStopTag. rdi is the console, rsi the service endpoint (Receive). A one-way Send gets no answer and does not
+// stop it. Exits 0 after a stop (the tag alone; its payload is ignored), 1 if Recv failed, or 3 if the baked weights do
+// not hash to the trained model's hash (M5.48), before it answers anything. Built -mno-avx -ffp-contract=off like
+// aios-user-intent, so every answer is bit-identical to the hosted CommandCompleter.
 
 #include <cstddef>
 #include <cstdint>
@@ -49,6 +49,14 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         }
         if (m.tag == svc::kInfoTag) {  // M5.50: which model answers, and what it was scored on
             (void)user::reply(user::Message::of(svc::kInfoTag, svc::info(kModel)));
+            continue;
+        }
+        if (m.tag == svc::kTopTag) {  // M5.52b: the 3 best completions in one reply
+            const auto top = m.as<svc::Request>(svc::kTopTag);
+            const svc::TopReply t = top ? svc::answer_top(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
+                                                          sizeof fs::kCompleterAlphabet - 1, *top, kv, work)
+                                        : svc::TopReply{};
+            (void)user::reply(user::Message::of(svc::kTopTag, t));
             continue;
         }
         const auto req = m.as<svc::Request>(svc::kCompleteTag);

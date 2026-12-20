@@ -2,8 +2,8 @@
 // endpoint (Send). Asks for "hist" and prints the completion, checks that a prefix outside the
 // alphabet is refused and a malformed request is rejected, then stops the server. Exits 1700 + the
 // characters added to "hist" (1703 for "ory"), or 10 + the step that failed. A 12-character prefix
-// checks that the server uses the full window; it first asks which model answers (M5.50); one-way sends first check
-// that they do not stop it.
+// checks that the server uses the full window, then asks for the top 3 (M5.52b); it first asks which model answers
+// (M5.50); one-way sends first check that they do not stop it.
 
 #include <cstddef>
 #include <cstdint>
@@ -81,6 +81,23 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 14;
     }
     (void)user::print(console, "AIOS user: completer answered a 12-character prefix\n");
+    // M5.52b: the 3 best completions of "hist"; the first is the one above.
+    user::Message top_answer;
+    if (user::call(service, user::Message::of(svc::kTopTag, request("hist", 4)), top_answer) != user::SysError::Ok) {
+        return 18;
+    }
+    const auto top = top_answer.as<svc::TopReply>(svc::kTopTag);
+    if (!top || top->status != svc::kOk || top->count != svc::kTop || top->alternatives[0].length != added) {
+        return 19;
+    }
+    (void)user::print(console, "AIOS user: completer's top 3 for 'hist':");
+    for (std::uint32_t i = 0; i < top->count; ++i) {
+        const svc::Alternative& a = top->alternatives[i];
+        (void)user::print(console, " 'hist");
+        (void)user::debug_write(console, a.rest, a.length);
+        (void)user::print(console, "'");
+    }
+    (void)user::print(console, "\n");
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("DO", 2)), r) || r.status != svc::kRefused) {
         return 11;
     }

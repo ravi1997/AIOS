@@ -316,3 +316,39 @@ TEST_CASE("freestanding complete_k matches the hosted complete_k, text and confi
     CHECK(run("hist", 3, 1) == -1);                // "ory" does not fit a 1-char slot
     CHECK(run("hist", 0, kStride) == 0);
 }
+
+TEST_CASE("the completion service answers top-3 requests like the hosted complete_k (M5.52b)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    static_assert(sizeof(svc::TopReply) <= 112, "fits one IPC message");
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const auto ask = [&](std::string_view prefix, std::uint32_t length) {
+        svc::Request req;
+        for (std::size_t i = 0; i < prefix.size() && i < svc::kMaxText; ++i) {
+            req.prefix[i] = prefix[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = length;
+        return svc::answer_top(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                               sizeof fs::kCompleterAlphabet - 1, req, kv.data(), work.data());
+    };
+    for (const std::string_view prefix : {"hist", "appr", "do r", "", "say cancel g"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete_k(prefix, svc::kTop);
+        REQUIRE(hosted.has_value());
+        const svc::TopReply r = ask(prefix, static_cast<std::uint32_t>(prefix.size()));
+        REQUIRE(r.status == svc::kOk);
+        REQUIRE(r.count == svc::kTop);
+        for (std::size_t i = 0; i < svc::kTop; ++i) {
+            const svc::Alternative& a = r.alternatives[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            CHECK(std::string_view(static_cast<const char*>(a.rest), a.length) ==
+                  (*hosted)[i].text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(a.confidence_bits ==
+                  std::bit_cast<std::uint32_t>((*hosted)[i].confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        }
+    }
+    CHECK(ask("DO", 2).status == svc::kRefused);
+    CHECK(ask("hist", svc::kMaxText + 1).status == svc::kBadRequest);
+    CHECK(svc::TopReply{}.status == svc::kBadRequest);
+    CHECK(svc::TopReply{}.count == 0);
+}
