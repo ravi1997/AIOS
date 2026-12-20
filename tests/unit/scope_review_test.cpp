@@ -143,8 +143,7 @@ TEST_CASE("ScopeReview and RetentionReview state round-trips (M2.94)") {
     REQUIRE(review.dismiss(kA));
     const ScopeReview::State saved = review.state();
     ScopeReview again{queue, h.knowledge, h.roots, 100, 50};
-    again.restore(saved);
-    again.sweep(250);
+    again.restore(saved, 250);
     CHECK(again.pending().empty());  // still dismissed
     CHECK(again.state() == saved);
 }
@@ -174,4 +173,31 @@ TEST_CASE("ScopeReview suggests a whole unused subtree once, by its root (M2.99)
     h.know(3, kA, 360);
     review.sweep(400);
     CHECK(review.pending() == std::vector<ScopeReview::Idle>{{kChild, 210}});
+}
+
+TEST_CASE("a ScopeReview destroyed while a sweep is queued is not touched by it (review of #661)") {
+    Host h;
+    EventQueue queue;
+    h.create(kA);
+    h.know(1, kA, 0);
+    {
+        ScopeReview stopped{queue, h.knowledge, h.roots, 100, 50};
+        stopped.start();
+        stopped.stop();
+        ScopeReview running{queue, h.knowledge, h.roots, 100, 50};
+        running.start();
+    }  // both gone with their ticks still queued
+    queue.run();  // ASan reports any use of the destroyed reviews
+    CHECK(queue.empty());
+
+    // Stopping and starting again still sweeps.
+    ScopeReview review{queue, h.knowledge, h.roots, 10, 50};
+    review.start();
+    review.stop();
+    review.start();
+    queue.run(queue.now() + 60);
+    CHECK(review.pending().size() == 1);
+    review.stop();
+    queue.run();
+    CHECK(queue.empty());
 }

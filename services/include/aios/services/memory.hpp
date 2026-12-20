@@ -152,7 +152,7 @@ struct Exposure {
     /// The latest recall by them of any of those records (M2.84); nullopt if they never recalled one.
     std::optional<Instant> last_recall = std::nullopt;
     /// When the newest of those grants was made (M2.87, see GrantEntry::granted_at); nullopt if
-    /// none of their times is known.
+    /// any of their times is unknown, since that one may be the newest.
     std::optional<Instant> granted_at = std::nullopt;
 };
 
@@ -167,10 +167,13 @@ struct RecallStat {
     std::vector<ClaimId> cited_by;
 };
 
-/// One page of `MemoryService::recall_stats_page` (M2.93); `next` is nullopt on the last page.
+/// One page of `MemoryService::recall_stats_page` (M2.93).
 struct RecallStatsPage {
     std::vector<RecallStat> stats;
-    std::optional<ClaimId> next;  ///< The last record id on this page, to pass as `after`.
+    /// Where to resume: the last record id on this page; nullopt on the last page. With limit 0 it
+    /// is the `after` the page was asked with, so nullopt then means "from the start": read `more`.
+    std::optional<ClaimId> next;
+    bool more{false};  ///< Whether records remain after this page.
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
@@ -272,7 +275,8 @@ public:
 
     /// recall_stats in pages (M2.93): at most `limit` records with ids after `after`, by id. The
     /// cursor names a position, so forgetting or adding records does not shift later pages.
-    /// `limit` 0 returns an empty page whose `next` repeats `after`, as recall_page does.
+    /// `limit` 0 returns an empty page whose `next` repeats `after` and whose `more` says whether
+    /// any records remain.
     [[nodiscard]] std::expected<RecallStatsPage, MemoryError> recall_stats_page(const core::CapSet& caps,
                                                                                 ObjectId space, std::size_t limit,
                                                                                 std::optional<ClaimId> after) const;
