@@ -409,3 +409,49 @@ TEST_CASE("Memory records when each grant was made, from the share's audit recor
     REQUIRE(exposed->size() == 1);
     CHECK((*exposed)[0].granted_at == Instant{30});
 }
+
+TEST_CASE("recall_stats says when the owner last recalled each of their records (M2.89)") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    h.record(episode(3, "water"));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    const CapSet alice = caps(kAliceSpace, Rights::Read, kAlice);
+
+    auto stats = h.memory.recall_stats(alice, kAliceSpace);
+    REQUIRE(stats.has_value());
+    REQUIRE(stats->size() == 3);  // every record, by id, recalled or not
+    CHECK((*stats)[0].record == ClaimId{1});
+    CHECK_FALSE((*stats)[0].last_recall.has_value());
+
+    // A grantee's recall is not the owner's use (that is GrantEntry::last_recall).
+    REQUIRE(h.bob_sees(15) == 1);
+    REQUIRE(h.memory.recall(alice, kAliceSpace, {}, 20).has_value());
+    const std::vector<ClaimId> only{ClaimId{3}};
+    REQUIRE(h.memory.recall(alice, kAliceSpace, {}, 30, only).has_value());
+    // A page notes only the records it returns; an earlier recall never moves the time back.
+    const auto page = h.memory.recall_page(alice, kAliceSpace, {}, 40, 1, std::nullopt);
+    REQUIRE(page.has_value());
+    REQUIRE(page->claims.size() == 1);
+    const ClaimId paged = page->claims[0].id;
+    REQUIRE(h.memory.recall(alice, kAliceSpace, {}, 12).has_value());
+
+    stats = h.memory.recall_stats(alice, kAliceSpace);
+    REQUIRE(stats.has_value());
+    REQUIRE(stats->size() == 3);
+    for (const RecallStat& s : *stats) {
+        const Instant want = s.record == paged ? 40 : s.record == ClaimId{3} ? 30 : 20;
+        CHECK(s.last_recall == want);
+    }
+
+    // Forgetting a record drops it.
+    h.forget(ClaimId{2});
+    stats = h.memory.recall_stats(alice, kAliceSpace);
+    REQUIRE(stats.has_value());
+    REQUIRE(stats->size() == 2);
+    CHECK((*stats)[1].record == ClaimId{3});
+
+    CHECK(h.memory.recall_stats(caps(kBobSpace, Rights::Read, kBob), kAliceSpace).error().code ==
+          MemoryError::Code::MissingCapability);
+    CHECK(h.memory.recall_stats(alice, ObjectId{999}).error().code == MemoryError::Code::UnknownSpace);
+}

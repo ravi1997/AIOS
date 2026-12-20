@@ -333,7 +333,12 @@ void MemoryService::note_recall(ObjectId space, std::span<const Record* const> h
     const PrincipalId who = owner_of_space_.at(space);
     for (const Record* r : hits) {
         if (r->space == space) {
-            continue;  // the owner's own record: no grant was used
+            // The owner's own record: no grant was used, but the owner used it (M2.89).
+            auto [at, fresh] = owner_recall_.try_emplace(r->claim.id, now);
+            if (!fresh) {
+                at->second = std::max(at->second, now);
+            }
+            continue;
         }
         auto [at, fresh] = last_recall_.try_emplace({r->claim.id, who}, now);
         if (!fresh) {
@@ -599,6 +604,26 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     (*r)->granted_by.insert_or_assign(with, Grant{auth.audit(), audit_time(auth.audit())});
     note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
     return {};
+}
+
+std::expected<std::vector<RecallStat>, MemoryError> MemoryService::recall_stats(const core::CapSet& caps,
+                                                                                ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<RecallStat> out;
+    for (const auto& [id, r] : records_) {
+        if (r.space != space) {
+            continue;
+        }
+        const auto used = owner_recall_.find(id);
+        out.push_back(
+            RecallStat{id, used == owner_recall_.end() ? std::nullopt : std::optional<Instant>{used->second}});
+    }
+    return out;
 }
 
 std::vector<ObjectId> MemoryService::open_spaces(const core::CapSet& caps) const {
@@ -977,6 +1002,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
         return false;
     }
     retired = *written;
+    owner_recall_.erase(it->first);
     for (const auto& [with, until] : r.shared_with) {
         last_recall_.erase({it->first, with});
         note_share(r.space, ShareEvent{ShareEvent::Kind::Erased, it->first, with, {}, *written, {}});
