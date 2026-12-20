@@ -482,6 +482,9 @@ private:
     /// Appends to `space`'s history, dropping its oldest event first when the window is full.
     /// Does not allocate when the history already has room (see `erase`).
     void note_share(ObjectId space, const ShareEvent& event);
+    /// The space's history with room for one more event, so `note_share` after a grant
+    /// changes cannot throw (review of #644). May throw std::bad_alloc; then nothing has changed.
+    void make_room_for_share(ObjectId space);
 
     /// The record's Claim with its content filled in from `content_`.
     [[nodiscard]] Claim full(const Record& r) const;
