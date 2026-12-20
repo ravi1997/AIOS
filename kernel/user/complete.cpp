@@ -16,12 +16,11 @@ namespace {
 
 namespace fs = aios::nn::fs;
 
-// A user program has one 4 KiB stack page, and the full 24-position KV cache alone is 4.5 KiB. A
-// 9-position window holds '\n', "hist" and "ory" and completes exactly like the full model.
-// TODO(roadmap M7.1): larger user stacks would let it use the whole window.
-constexpr fs::TransformerRef kModel = fs::with_context(fs::completer_model(), 9);
+// User programs have four 4 KiB stack pages above a guard page (M6.17), so the full 24-position
+// window fits: the KV cache is 4.5 KiB and the step buffers under 2 KiB.
+constexpr fs::TransformerRef kModel = fs::completer_model();
 constexpr std::size_t kStackBytes = (fs::kv_floats(kModel) + fs::complete_floats(kModel)) * sizeof(float);
-static_assert(kStackBytes <= 3328, "the completer's buffers must leave room for calls on the stack page");
+static_assert(kStackBytes <= 12 * 1024, "the completer's buffers must leave room for calls on the stack");
 
 }  // namespace
 
