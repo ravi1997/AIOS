@@ -157,7 +157,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.68 `sim::CloseTreeRunner`: runs a `close_tree_plan` Step by Step, one user approval each, stopping at the first refusal and reporting which scopes stayed open
 - [x] M2.69 `knowledge.restore`: under user approval, a new Claim restores a Claim retracted for reason User (never ScopeClosed or SourceForgotten), citing the retraction
 - [x] M2.70 `memory.unshare_all(space, with)`: one Step drops every grant of a space to one principal (split into Steps of EffectSet::kCapacity), audited per record
-- [ ] M2.71 Memory keeps each record's content in the ContentStore under one hold (roadmap M1.5c2b3b3, handed to this track); forget, expiry and close_space release it, so forgotten content is zeroed
+- [x] M2.71 Memory keeps each record's content in the ContentStore under one hold (roadmap M1.5c2b3b3, handed to this track); forget, expiry and close_space release it, so forgotten content is zeroed
 - [ ] M2.72 `sim::PlanRunner`: runs any Plan Step by Step in topological order with a per-Step apply callback and one approval per Step where needed; CloseTreeRunner and unshare_all use it
 - [ ] M2.73 Paged `knowledge.retractions` (cursor after (time, id)), like recall_page
 - [ ] M2.74 `ContextService::refresh_goal(caps, goal, query)`: refreshes every live view of one Goal, returning old -> new view ids, unchanged views kept

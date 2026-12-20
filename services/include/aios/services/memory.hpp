@@ -15,6 +15,7 @@
 #include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
+#include "aios/core/content.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
@@ -319,15 +320,22 @@ public:
     /// are never reused, so this stays true (M2.48).
     [[nodiscard]] bool erased(ClaimId id) const { return retired_.contains(id); }
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
+    /// Where record contents live (M2.71): each live record holds its content once; forgetting,
+    /// expiry and closing the space release it, and the last release zeroes the bytes.
+    [[nodiscard]] const core::ContentStore& content() const noexcept { return content_; }
 
 private:
     struct Record {
-        Claim claim;
+        Claim claim;  ///< Its object is empty: the content lives in `content_` (M2.71).
         ObjectId space;
         std::string kind;
         std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
+        core::ContentRef content;  ///< The Claim's object, held once in `content_`.
     };
+
+    /// The record's Claim with its content filled in from `content_`.
+    [[nodiscard]] Claim full(const Record& r) const;
 
     [[nodiscard]] core::Digest next_salt();
     /// When retention erases `r` (recorded time plus its kind's TTL, saturating), if ever.
@@ -358,6 +366,7 @@ private:
     std::map<ObjectId, std::uint64_t> used_;   ///< record_bytes held per space.
     std::set<ObjectId> closed_;                ///< Closed spaces (M2.41).
     std::map<ClaimId, Record> records_;
+    core::ContentStore content_;  ///< Record contents, one hold per record (M2.71).
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
     std::map<std::string, Instant, std::less<>> retention_;
