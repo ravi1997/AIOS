@@ -655,6 +655,11 @@ void MemoryService::note_share(ObjectId space, const ShareEvent& event) {
     events.back().seq = ++history.last_seq;
 }
 
+std::optional<core::AuditId> MemoryService::tombstone_of(ClaimId id) const {
+    const auto it = retired_.find(id);
+    return it == retired_.end() ? std::nullopt : it->second;
+}
+
 std::size_t MemoryService::expire(Instant now) {
     // Ended shares first (M2.38): dropping a grant erases nothing, so it needs no tombstone.
     for (auto& [id, r] : records_) {
@@ -869,11 +874,13 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     // Room for the grants this drops (M2.76), before the tombstone: nothing after it may throw.
     auto& history = share_history_[r.space].events;
     history.reserve(std::min(history.size() + r.shared_with.size(), share_window_));
-    retired_.insert(it->first);  // first, so nothing after the tombstone can throw
+    // First, so nothing after the tombstone can throw; the id is filled in once it is written.
+    auto& retired = retired_[it->first];
     const auto written = audit_->append(tombstone);
     if (!written) {
         return false;
     }
+    retired = *written;
     for (const auto& [with, until] : r.shared_with) {
         note_share(r.space, ShareEvent{ShareEvent::Kind::Erased, it->first, with, {}, *written, {}});
     }
