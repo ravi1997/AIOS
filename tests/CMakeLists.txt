@@ -38,6 +38,7 @@ aios_add_test(unit_tests
   unit/unshare_all_runner_test.cpp
   unit/share_review_test.cpp
   unit/scope_review_test.cpp
+  unit/retention_review_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
