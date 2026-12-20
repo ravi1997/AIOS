@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <memory>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -22,6 +23,9 @@ constexpr std::uint64_t kObjects = 4;
 /// Step ids for model activations, far from goal and intent ids.
 constexpr std::uint64_t kActivationSteps = std::uint64_t{1} << 40;
 constexpr core::ObjectId kMemorySpace{1000};  ///< The user's Memory space: where typed intents go.
+/// How many ticks of the shell's clock (one per intent) something may go unused before `reviews`
+/// suggests it (M2.100).
+constexpr core::Instant kReviewIdle = 5;
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
@@ -138,6 +142,10 @@ Shell::Shell() {
     if (auto cap = table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create)) {
         caps_.add(*cap);
     }
+    share_review_ = std::make_unique<sim::ShareReviewSweep>(review_queue_, memory_, caps_, kReviewIdle, 1);
+    scope_review_ = std::make_unique<sim::ScopeReview>(review_queue_, knowledge_, caps_, kReviewIdle, 1);
+    retention_review_ = std::make_unique<sim::RetentionReview>(review_queue_, memory_, caps_, kReviewIdle, 1);
+    inbox_ = std::make_unique<sim::ReviewInbox>(share_review_.get(), scope_review_.get(), retention_review_.get());
     // Reads and deletes carry no content; writes and sends reference content put here first.
     auto& content = store_.content();
     rules_.add({"read", {{core::Operation::Read, "object.read", {}}}});
@@ -224,6 +232,17 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "outbox") {
         return outbox();
     }
+    if (cmd == "reviews") {
+        return w.size() == 1 ? reviews() : "usage: reviews (no arguments)\n";
+    }
+    if (cmd == "keep") {
+        std::size_t n = 0;
+        if (w.size() != 2 ||
+            std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
+            return "usage: keep <n> (a number from reviews)\n";
+        }
+        return keep(n);
+    }
     if (cmd == "quit" || cmd == "exit") {
         done_ = true;
         return "bye\n";
@@ -247,6 +266,8 @@ std::string Shell::help() {
            "  explain                show the last goal's decisions and context\n"
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
+           "  reviews                what has gone unused and could be dropped (only suggested)\n"
+           "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
            "  quit                   leave\n";
 }
 
@@ -697,6 +718,44 @@ std::string Shell::audit(std::string_view arg) const {
         return "the audit log cannot be changed by anyone, including you\n";
     }
     return std::to_string(log_.entries().size()) + " records, chain " + (log_.verify() ? "verified" : "BROKEN") + "\n";
+}
+
+std::string Shell::reviews() {
+    share_review_->sweep(now_);
+    scope_review_->sweep(now_);
+    retention_review_->sweep(now_);
+    last_reviews_ = inbox_->items();
+    if (last_reviews_.empty()) {
+        return "nothing to review\n";
+    }
+    using Kind = sim::ReviewInbox::Item::Kind;
+    std::string out;
+    for (std::size_t i = 0; i < last_reviews_.size(); ++i) {
+        const auto& item = last_reviews_[i];
+        out += "  " + std::to_string(i + 1) + ". ";
+        switch (item.kind) {
+            case Kind::Share:
+                out += "grant of space#" + std::to_string(item.target.v) + " to principal#" +
+                       std::to_string(item.with.value_or(core::PrincipalId{}).v) + " not used";
+                break;
+            case Kind::Scope: out += "knowledge scope#" + std::to_string(item.target.v) + " not used"; break;
+            case Kind::Retention:
+                out += "memory claim#" + std::to_string(item.record.value_or(core::ClaimId{}).v) + " not recalled";
+                break;
+        }
+        out += " since " + std::to_string(item.since) + "\n";
+    }
+    return out + "(suggestions only: `keep <n>` to keep one)\n";
+}
+
+std::string Shell::keep(std::size_t n) {
+    if (n == 0 || n > last_reviews_.size()) {
+        return "no item " + std::to_string(n) + " in the last reviews\n";
+    }
+    if (!inbox_->dismiss(last_reviews_[n - 1])) {
+        return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
+    }
+    return "kept item " + std::to_string(n) + "\n";
 }
 
 std::string Shell::outbox() const {
