@@ -6,8 +6,26 @@
 
 namespace aios::sim {
 
-PlanRunner::PlanRunner(core::Governor& governor, const core::CapSet& caps, core::Budget available)
-    : governor_(&governor), caps_(caps), available_(available) {}
+PlanRunner::PlanRunner(core::Governor& governor, const core::ContractRegistry& contracts, const core::CapSet& caps,
+                       core::Budget available)
+    : governor_(&governor), contracts_(&contracts), caps_(caps), available_(available) {}
+
+std::expected<core::Budget, PlanRunner::StartError> PlanRunner::cost_of(const core::StepSpec& step) const {
+    // The Governor's rule 6: the Step's own budget plus each effect's contract cost bound.
+    core::Budget cost = step.budget;
+    for (const core::Effect& effect : step.effects) {
+        const core::ServiceContract* contract = contracts_->find(effect.contract.view());
+        if (contract == nullptr) {
+            return std::unexpected(StartError::Malformed);
+        }
+        const auto sum = core::checked_add(cost, contract->cost_bound);
+        if (!sum.has_value()) {
+            return std::unexpected(StartError::OverBudget);
+        }
+        cost = *sum;
+    }
+    return cost;
+}
 
 namespace {
 
@@ -35,10 +53,15 @@ std::expected<void, PlanRunner::StartError> PlanRunner::start(core::Proposal<cor
     if (!core::well_formed(proposal.value)) {
         return std::unexpected(StartError::Malformed);
     }
-    // The Plan as a whole must fit what the runner offers, as the whole-Plan check requires.
+    // The Plan as a whole must fit what the runner offers, counted as the Governor counts it:
+    // every Step's budget plus every effect's contract cost bound, overflow refused.
     core::Budget total{};
     for (const core::StepSpec& step : proposal.value.steps) {
-        const auto sum = core::checked_add(total, step.budget);
+        const auto cost = cost_of(step);
+        if (!cost.has_value()) {
+            return std::unexpected(cost.error());
+        }
+        const auto sum = core::checked_add(total, *cost);
         if (!sum.has_value() || !available_.covers(*sum)) {
             return std::unexpected(StartError::OverBudget);
         }
@@ -102,10 +125,11 @@ std::expected<void, PlanRunner::RunError> PlanRunner::run_next(const std::option
         return std::unexpected(RunError::Denied);
     }
     denial_.reset();
-    // Whatever apply does, this Step's budget is spent: the Governor authorised it.
-    remaining_ =
-        core::Budget{remaining_.cpu_ns - spec.budget.cpu_ns, remaining_.memory_bytes - spec.budget.memory_bytes,
-                     remaining_.tokens - spec.budget.tokens};
+    // Whatever apply does, this Step's cost is spent: the Governor authorised it against
+    // remaining_, so remaining_ covers it. start checked the contracts, so the cost is known.
+    const core::Budget cost = cost_of(spec).value_or(remaining_);
+    remaining_ = core::Budget{remaining_.cpu_ns - cost.cpu_ns, remaining_.memory_bytes - cost.memory_bytes,
+                              remaining_.tokens - cost.tokens};
     bool applied = false;
     {
         const Applying busy{applying_};

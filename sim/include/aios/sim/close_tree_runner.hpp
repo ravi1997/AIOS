@@ -35,8 +35,8 @@ public:
         Refused,       ///< Knowledge refused the close; see `refusal()`. The runner stops.
     };
 
-    CloseTreeRunner(core::Governor& governor, services::KnowledgeService& knowledge, core::CapTable& table,
-                    Config config);
+    CloseTreeRunner(core::Governor& governor, const core::ContractRegistry& contracts,
+                    services::KnowledgeService& knowledge, core::CapTable& table, Config config);
 
     /// Plans closing the tree rooted at `scope` for `goal`, Step ids from `first`; replaces any
     /// earlier plan. Refusals are close_tree_plan's.

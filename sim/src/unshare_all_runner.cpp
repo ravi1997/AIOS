@@ -11,8 +11,9 @@ constexpr core::Budget kUnshareBudget{1'000'000, 1'000'000, 1'000'000};
 
 }  // namespace
 
-UnshareAllRunner::UnshareAllRunner(core::Governor& governor, services::MemoryService& memory, const core::CapSet& caps)
-    : memory_(&memory), caps_(caps), steps_(governor, caps, kUnshareBudget) {}
+UnshareAllRunner::UnshareAllRunner(core::Governor& governor, const core::ContractRegistry& contracts,
+                                   services::MemoryService& memory, const core::CapSet& caps)
+    : memory_(&memory), caps_(caps), steps_(governor, contracts, caps, kUnshareBudget) {}
 
 std::expected<void, services::MemoryError> UnshareAllRunner::start(core::ObjectId space, core::PrincipalId with,
                                                                    core::GoalId goal, core::StepId first) {

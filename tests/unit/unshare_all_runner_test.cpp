@@ -91,7 +91,7 @@ struct Host {
     }
 
     UnshareAllRunner runner() {
-        return UnshareAllRunner{gov, memory, caps(Rights::Read | Rights::Write | Rights::Delegate)};
+        return UnshareAllRunner{gov, contracts, memory, caps(Rights::Read | Rights::Write | Rights::Delegate)};
     }
 
     bool visible_to(PrincipalId who, ClaimId id, Instant now) {

@@ -56,7 +56,7 @@ struct Host {
                         Budget{1, 0, 0}};
     }
 
-    PlanRunner runner() { return PlanRunner{gov, caps, kPlenty}; }
+    PlanRunner runner() { return PlanRunner{gov, contracts, caps, kPlenty}; }
 };
 
 Proposal<Plan> proposed(Plan plan, Label label = kTrusted) {
@@ -171,26 +171,32 @@ TEST_CASE("a Plan the Governor's whole-Plan check would deny is refused at start
     big.steps.pop_back();
     CHECK(run.start(proposed(big)).has_value());  // exactly kMaxPlanSteps is fine
 
-    // The budget is for the whole Plan: the Steps' own budgets must fit together, and each Step
-    // is then authorised against what is left (the Governor adds each contract's cost bound).
-    PlanRunner tight{h.gov, h.caps, Budget{4, 0, 0}};
-    Plan five{kGoal, {}, {}};
-    for (std::uint64_t i = 0; i < 5; ++i) {
-        five.steps.push_back(Host::assert_step(60 + i, 1 + i));
-    }
-    CHECK(tight.start(proposed(five)).error() == PlanRunner::StartError::OverBudget);
-    five.steps.resize(3);
-    REQUIRE(tight.start(proposed(five)).has_value());
+    // The budget is for the whole Plan, counted as the Governor counts it: each assert Step
+    // declares 1 and its contract costs 1, so three Steps need 6.
     const auto ok = [](const auto&, std::size_t) { return true; };
-    REQUIRE(tight.run_next(std::nullopt, ok).has_value());  // needs 2 of 4, leaves 3
-    REQUIRE(tight.run_next(std::nullopt, ok).has_value());  // needs 2 of 3, leaves 2
-    REQUIRE(tight.run_next(std::nullopt, ok).has_value());  // needs 2 of 2
-    CHECK(tight.done());
+    Plan three{kGoal, {Host::assert_step(60, 1), Host::assert_step(61, 2), Host::assert_step(62, 3)}, {}};
+    PlanRunner short_by_one{h.gov, h.contracts, h.caps, Budget{5, 0, 0}};
+    int applied = 0;
+    CHECK(short_by_one.start(proposed(three)).error() == PlanRunner::StartError::OverBudget);
+    CHECK(short_by_one.run_next(std::nullopt, [&](const auto&, std::size_t) { return ++applied > 0; }).error() ==
+          RunError::NothingToRun);
+    CHECK(applied == 0);
+    PlanRunner exact{h.gov, h.contracts, h.caps, Budget{6, 0, 0}};
+    REQUIRE(exact.start(proposed(three)).has_value());
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(exact.run_next(std::nullopt, ok).has_value());  // 6, then 4, then 2 left
+    }
+    CHECK(exact.done());
+
+    // An overflowing cost and an unknown contract are refused before anything runs.
     StepSpec huge = Host::assert_step(70, 1);
     huge.budget = Budget{UINT64_MAX, 0, 0};
-    PlanRunner wide{h.gov, h.caps, Budget{UINT64_MAX, 0, 0}};
-    CHECK(wide.start(proposed(Plan{kGoal, {huge, Host::assert_step(71, 2)}, {}})).error() ==
-          PlanRunner::StartError::OverBudget);  // the sum overflows
+    PlanRunner wide{h.gov, h.contracts, h.caps, Budget{UINT64_MAX, 0, 0}};
+    CHECK(wide.start(proposed(Plan{kGoal, {huge}, {}})).error() == PlanRunner::StartError::OverBudget);
+    StepSpec unknown = Host::assert_step(71, 2);
+    unknown.effects[0].contract = ContractId{"no.such.contract"};
+    CHECK(h.runner().start(proposed(Plan{kGoal, {Host::assert_step(72, 3), unknown}, {}})).error() ==
+          PlanRunner::StartError::Malformed);
 }
 
 TEST_CASE("apply cannot re-enter the runner, and a throwing apply stops the run") {

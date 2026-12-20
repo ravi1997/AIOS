@@ -11,13 +11,13 @@ constexpr core::Budget kCloseBudget{1'000'000, 1'000'000, 1'000'000};
 
 }  // namespace
 
-CloseTreeRunner::CloseTreeRunner(core::Governor& governor, services::KnowledgeService& knowledge, core::CapTable& table,
-                                 Config config)
+CloseTreeRunner::CloseTreeRunner(core::Governor& governor, const core::ContractRegistry& contracts,
+                                 services::KnowledgeService& knowledge, core::CapTable& table, Config config)
     : knowledge_(&knowledge),
       table_(&table),
       config_(config),
       next_retraction_(config.first_retraction_id.v),
-      steps_(governor, config.caps, kCloseBudget) {}
+      steps_(governor, contracts, config.caps, kCloseBudget) {}
 
 std::expected<void, services::KnowledgeError> CloseTreeRunner::start(core::ObjectId scope, core::GoalId goal,
                                                                      core::StepId first) {

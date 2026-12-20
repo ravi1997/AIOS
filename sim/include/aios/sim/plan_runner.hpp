@@ -11,6 +11,7 @@
 #include "aios/core/governor.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/core/proposal.hpp"
+#include "aios/core/service_contract.hpp"
 
 namespace aios::sim {
 
@@ -25,8 +26,9 @@ public:
     using Apply = std::function<bool(const core::Authorized<core::StepSpec>& step, std::size_t index)>;
 
     enum class StartError : std::uint8_t {
-        Malformed,   ///< Duplicate Step ids, a bad edge, a cycle or more than kMaxPlanSteps Steps.
-        OverBudget,  ///< The Steps' budgets together exceed what the runner offers (or overflow).
+        Malformed,  ///< Duplicate Step ids, a bad edge, a cycle, more than kMaxPlanSteps Steps, or an unknown contract.
+        OverBudget,  ///< The Steps' budgets plus their contracts' cost bounds exceed what the runner offers (or
+                     ///< overflow).
         Busy,        ///< Called from inside an apply callback.
     };
 
@@ -38,8 +40,12 @@ public:
         Busy,           ///< Called from inside an apply callback; changes nothing.
     };
 
-    /// Acts with `caps`; `available` is the budget for a whole Plan, spent Step by Step.
-    PlanRunner(core::Governor& governor, const core::CapSet& caps, core::Budget available);
+    /// Acts with `caps`; `available` is the budget for a whole Plan, spent Step by Step and counted
+    /// as the Governor counts it. `contracts` must be the registry the Governor checks against.
+    /// TODO(roadmap M2.72c): a Governor-side static whole-Plan check without approval (capabilities,
+    /// contracts, shape, total cost) so the runner can preflight a Plan through the Governor itself.
+    PlanRunner(core::Governor& governor, const core::ContractRegistry& contracts, const core::CapSet& caps,
+               core::Budget available);
 
     /// Orders the proposed Plan and makes its first Step next; replaces any earlier Plan. Each
     /// Step is proposed with this Proposal's label, justification and judge, so its taint
@@ -69,10 +75,15 @@ public:
 private:
     [[nodiscard]] bool running() const;
 
+    /// A Step's budget plus its effects' contract cost bounds; Malformed for an unknown contract,
+    /// OverBudget when the sum overflows.
+    [[nodiscard]] std::expected<core::Budget, StartError> cost_of(const core::StepSpec& step) const;
+
     core::Governor* governor_;
+    const core::ContractRegistry* contracts_;  ///< The Governor's registry, to count costs as it does.
     core::CapSet caps_;
     core::Budget available_;
-    core::Budget remaining_{};  ///< What the running Plan has left; each authorised Step spends its own.
+    core::Budget remaining_{};  ///< What the running Plan has left; each authorised Step spends its cost.
     bool applying_{false};
     std::optional<core::Proposal<core::Plan>> plan_;
     std::vector<std::size_t> order_;

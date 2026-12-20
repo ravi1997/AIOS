@@ -26,7 +26,8 @@ public:
         Refused,        ///< Memory refused a record; see `refusal()`. The run stops.
     };
 
-    UnshareAllRunner(core::Governor& governor, services::MemoryService& memory, const core::CapSet& caps);
+    UnshareAllRunner(core::Governor& governor, const core::ContractRegistry& contracts, services::MemoryService& memory,
+                     const core::CapSet& caps);
 
     /// Plans dropping every grant of `space` to `with` for `goal`, Step ids from `first`;
     /// replaces any earlier plan. Refusals are unshare_all_plan's.
