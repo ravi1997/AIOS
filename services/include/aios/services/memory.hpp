@@ -320,9 +320,6 @@ public:
     /// are never reused, so this stays true (M2.48).
     [[nodiscard]] bool erased(ClaimId id) const { return retired_.contains(id); }
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
-    /// Where record contents live (M2.71): each live record holds its content once; forgetting,
-    /// expiry and closing the space release it, and the last release zeroes the bytes.
-    [[nodiscard]] const core::ContentStore& content() const noexcept { return content_; }
 
 private:
     struct Record {
@@ -336,6 +333,17 @@ private:
 
     /// The record's Claim with its content filled in from `content_`.
     [[nodiscard]] Claim full(const Record& r) const;
+    /// The record's content, in place in `content_` (valid until the record's hold is released).
+    [[nodiscard]] std::string_view object_of(const Record& r) const;
+    [[nodiscard]] static core::Digest content_hash(const Claim& claim, std::string_view object,
+                                                   const core::Digest& salt);
+    [[nodiscard]] static std::uint64_t record_bytes(const Claim& claim, std::size_t object_size, std::string_view kind);
+
+    /// Record contents (M2.71): each live record holds its content once; forgetting, expiry and
+    /// closing the space release it, and the last release zeroes the bytes the store owns.
+    /// Private: a ContentRef is a hash, not read authority, so nothing outside Memory may look
+    /// bytes up or probe holds. Tests inspect it through `MemoryContentProbe`.
+    friend struct MemoryContentProbe;
 
     [[nodiscard]] core::Digest next_salt();
     /// When retention erases `r` (recorded time plus its kind's TTL, saturating), if ever.

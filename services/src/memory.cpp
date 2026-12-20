@@ -90,6 +90,10 @@ std::string MemoryService::share_payload(ClaimId id, PrincipalId with, std::opti
 }
 
 core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest& salt) {
+    return content_hash(claim, claim.object, salt);
+}
+
+core::Digest MemoryService::content_hash(const Claim& claim, std::string_view object, const core::Digest& salt) {
     // Salt first, then length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
     core::Sha256 h;
     h.update(std::span<const std::uint8_t>{salt});
@@ -101,7 +105,7 @@ core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest&
     field(std::to_string(claim.id.v));
     field(std::to_string(claim.subject.v));
     field(claim.predicate);
-    field(claim.object);
+    field(object);
     return h.finish();
 }
 
@@ -145,15 +149,23 @@ bool MemoryService::open_space(ObjectId space, PrincipalId owner, std::optional<
     return true;
 }
 
+std::string_view MemoryService::object_of(const Record& r) const {
+    return content_.get(r.content).value();  // a live record always holds its content
+}
+
 Claim MemoryService::full(const Record& r) const {
     Claim c = r.claim;
-    c.object = std::string{content_.get(r.content).value()};  // a live record always holds its content
+    c.object = std::string{object_of(r)};
     return c;
 }
 
 std::uint64_t MemoryService::record_bytes(const Claim& claim, std::string_view kind) {
+    return record_bytes(claim, claim.object.size(), kind);
+}
+
+std::uint64_t MemoryService::record_bytes(const Claim& claim, std::size_t object_size, std::string_view kind) {
     constexpr std::uint64_t kRecordOverhead = 64;
-    return kRecordOverhead + claim.predicate.size() + claim.object.size() + kind.size();
+    return kRecordOverhead + claim.predicate.size() + object_size + kind.size();
 }
 
 std::expected<SpaceUsage, MemoryError> MemoryService::usage(const core::CapSet& caps, ObjectId space) const {
@@ -723,7 +735,9 @@ std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const c
     std::vector<RecordEntry> out;
     for (const auto& [id, r] : records_) {
         if (r.space == space) {
-            RecordEntry e{id, r.kind, r.claim.recorded_at, deadline(r), {}, record_bytes(full(r), r.kind), {}};
+            RecordEntry e{id,          r.kind, r.claim.recorded_at,
+                          deadline(r), {},     record_bytes(r.claim, object_of(r).size(), r.kind),
+                          {}};
             for (const auto& [with, until] : r.shared_with) {
                 e.shared_with.push_back(with);
                 e.shared_until.push_back(until);
@@ -736,13 +750,14 @@ std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const c
 
 bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step) {
     const Record& r = it->second;
-    const Claim claim = full(r);
+    // Hash and count the content in place: no copy of it outlives the release below.
+    const std::string_view object = object_of(r);
     core::AuditRecord tombstone;
     tombstone.actor = actor;
     tombstone.step = step;
     tombstone.contract = kForget;
     tombstone.contract_version = core::SemVer{0, 1, 0};
-    tombstone.args = content_hash(claim, r.salt);
+    tombstone.args = content_hash(r.claim, object, r.salt);
     tombstone.args_label = r.claim.label;
     tombstone.verdict = core::Verdict::Committed;
     tombstone.effective = Reversibility::Irreversible;
@@ -751,7 +766,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     if (!audit_->append(tombstone)) {
         return false;
     }
-    used_[r.space] -= record_bytes(claim, r.kind);
+    used_[r.space] -= record_bytes(r.claim, object.size(), r.kind);
     // The last hold zeroes the bytes; content another live record holds stays (M2.71). Every
     // live record holds its content once, so this release cannot fail.
     [[maybe_unused]] const auto released = content_.release(r.content);

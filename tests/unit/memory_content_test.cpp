@@ -10,6 +10,18 @@
 using namespace aios::core;
 using namespace aios::services;
 
+namespace aios::services {
+/// Test-only view of Memory's private content store (M2.71).
+struct MemoryContentProbe {
+    static const core::ContentStore& of(const MemoryService& m) { return m.content_; }
+};
+}  // namespace aios::services
+
+// A ContentRef is a hash anyone can compute, so no public API may look content up by it.
+template <class M>
+concept ExposesContent = requires(const M& m) { m.content(); };
+static_assert(!ExposesContent<MemoryService>);
+
 namespace {
 
 constexpr PrincipalId kAlice{1};
@@ -85,18 +97,18 @@ TEST_CASE("a record's content lives in the ContentStore, held once per record, a
     h.record(said(3, "tea please"));  // same content: one copy, two holds
     const ContentRef secret = ContentRef::of("my pin is 4321");
     const ContentRef tea = ContentRef::of("tea please");
-    CHECK(h.memory.content().holds(secret) == 1);
-    CHECK(h.memory.content().holds(tea) == 2);
-    CHECK(h.memory.content().size() == 2);
+    CHECK(MemoryContentProbe::of(h.memory).holds(secret) == 1);
+    CHECK(MemoryContentProbe::of(h.memory).holds(tea) == 2);
+    CHECK(MemoryContentProbe::of(h.memory).size() == 2);
     // Reads see the content as recorded.
     const auto read = h.memory.read_own(h.caps(Rights::Read), kSpace, ClaimId{1});
     REQUIRE(read.has_value());
     CHECK(read->object == "my pin is 4321");
 
     h.forget(1);
-    CHECK_FALSE(h.memory.content().contains(secret));
+    CHECK_FALSE(MemoryContentProbe::of(h.memory).contains(secret));
     h.forget(2);
-    CHECK(h.memory.content().holds(tea) == 1);  // record 3 still holds it
+    CHECK(MemoryContentProbe::of(h.memory).holds(tea) == 1);  // record 3 still holds it
     const auto still = h.memory.read_own(h.caps(Rights::Read), kSpace, ClaimId{3});
     REQUIRE(still.has_value());
     CHECK(still->object == "tea please");
@@ -111,5 +123,5 @@ TEST_CASE("closing a space releases every record's content") {
                                          Rights::Delete, Reversibility::Irreversible),
                              kSpace)
                 .has_value());
-    CHECK(h.memory.content().size() == 0);
+    CHECK(MemoryContentProbe::of(h.memory).size() == 0);
 }
