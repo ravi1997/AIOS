@@ -195,6 +195,15 @@ class GitHub:
                 continue
             raise RuntimeError(f"{method} {path}: {run.stderr.strip() or run.stdout.strip()}")
 
+    def parent_of(self, number: int) -> int | None:
+        """The number of the issue this one is a sub-issue of, if any."""
+        try:
+            return self.api("GET", f"issues/{number}/parent")["number"]
+        except RuntimeError as error:
+            if "Not Found" in str(error):
+                return None
+            raise
+
     def all_pages(self, path: str) -> list[dict]:
         out, page = [], 1
         sep = "&" if "?" in path else "?"
@@ -205,12 +214,15 @@ class GitHub:
 
 
 def retire(gh, issues: dict[str, dict], current: set[str]) -> None:
-    """An item that left the roadmap's top level (removed, renamed or split) keeps its issue as
-    history, but closed as not planned and out of its milestone, so progress counts only the
-    current plan. If the id comes back, sync reopens and re-files it."""
+    """An item that left the roadmap (removed, renamed or split) keeps its issue as history, but
+    closed as not planned, out of its milestone and detached from its parent issue, so progress
+    counts only the current plan. If the id comes back, sync reopens and re-files it."""
     for item_id, issue in sorted(issues.items()):
-        if item_id in current or (issue["state"] == "closed" and issue.get("milestone") is None):
+        retired = issue["state"] == "closed" and issue.get("state_reason") == "not_planned"
+        if item_id in current or (retired and issue.get("milestone") is None):
             continue
+        if parent := gh.parent_of(issue["number"]):
+            gh.api("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": issue["id"]})
         gh.api(
             "PATCH",
             f"issues/{issue['number']}",

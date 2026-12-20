@@ -105,9 +105,17 @@ class FakeGitHub:
             return list(self.milestones)
         return [i for i in self.issues if any(l["name"] == "roadmap" for l in i["labels"])]
 
+    def parent_of(self, number):
+        return next(i for i in self.issues if i["number"] == number).get("parent")
+
     def api(self, method, path, payload=None):
         self.writes.append((method, path))
         kind, _, number = path.partition("/")
+        if path.endswith("/sub_issue") and method == "DELETE":
+            child = next(i for i in self.issues if i["id"] == payload["sub_issue_id"])
+            assert child.get("parent") == int(path.split("/")[1])
+            child["parent"] = None
+            return child
         if path.endswith("/sub_issues"):
             child = next(i for i in self.issues if i["id"] == payload["sub_issue_id"])
             child["parent"] = int(path.split("/")[1])
@@ -176,6 +184,44 @@ class SyncTest(unittest.TestCase):
         self.run_sync(gh, ROADMAP)
         self.assertEqual(gh.issue("M7.1")["state"], "open")
         self.assertIsNotNone(gh.issue("M7.1")["milestone"])
+
+    def test_removed_sub_item_is_detached_and_moved_sub_item_reparented(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        moved = ROADMAP.replace("    - [ ] M1.5b1 Grandchild\n", "").replace(
+            "  - [x] M1.5a First child\n", "  - [x] M1.5a First child\n    - [ ] M1.5b1 Grandchild\n")
+        self.run_sync(gh, moved)
+        self.assertEqual(gh.issue("M1.5b1")["parent"], gh.issue("M1.5a")["number"])
+        removed = moved.replace("  - [x] M1.5a First child\n    - [ ] M1.5b1 Grandchild\n", "")
+        self.run_sync(gh, removed)
+        for item_id in ("M1.5a", "M1.5b1"):
+            issue = gh.issue(item_id)
+            self.assertEqual((issue["state"], issue["state_reason"]), ("closed", "not_planned"))
+        self.assertIsNone(gh.issue("M1.5a")["parent"])
+        self.run_sync(gh, removed)
+        self.assertEqual(gh.writes, [])
+
+
+class WorkflowTest(unittest.TestCase):
+    """Only the main-only sync job may hold a token that writes issues."""
+
+    def setUp(self):
+        text = (Path(__file__).resolve().parents[2] / ".github/workflows/roadmap-sync.yml").read_text()
+        self.top, jobs = text.split("\njobs:\n")
+        self.validate, self.sync = jobs.split("\n  sync:\n")
+
+    def test_write_permission_only_in_the_main_only_job(self):
+        self.assertIn("permissions: {}", self.top)
+        self.assertNotIn("write", self.validate)
+        self.assertEqual(self.sync.count("issues: write"), 1)
+        self.assertIn("if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'", self.sync)
+        self.assertIn("ref: refs/heads/main", self.sync)
+
+    def test_no_job_keeps_git_credentials_and_pr_runs_are_dry(self):
+        for job in (self.validate, self.sync):
+            self.assertIn("persist-credentials: false", job)
+        self.assertIn("--dry-run", self.validate)
+        self.assertNotIn("--dry-run", self.sync)
 
 
 if __name__ == "__main__":
