@@ -42,7 +42,7 @@ struct KnowledgeError {
         RetractionsMismatch,  ///< close_scope: the Step does not retract exactly the scope's believed Claims.
         UnknownScope,         ///< close_scope/move_scope: no scope of that id was created here.
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
-        ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
+        ScopeCycle,           ///< move_scope/create_scope: the parent is the scope or lies under it (M2.49).
         ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
         NotRestorable,        ///< restore: not retracted by a user, already restored, or its evidence is gone (M2.69).
         PlanTooLarge,         ///< close_tree_plan: more than kMaxPlanSteps Steps, or a Step over EffectSet's capacity.
@@ -102,7 +102,8 @@ struct RetractionNote {
 struct RetractedClaim {
     Claim claim;
     RetractionNote note;
-    Instant at{0};  ///< When the retraction was recorded.
+    Instant at{0};     ///< When the retraction was recorded.
+    ObjectId scope{};  ///< The scope the Claim was in (M2.82).
 };
 
 /// Where a page of `KnowledgeService::retractions_page` ended (M2.73): the last entry's
@@ -295,6 +296,14 @@ public:
     /// (M2.79), e.g. what the system removed on its own; empty lists every reason. Needs Read on
     /// the scope; the scope may be closed.
     [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions(
+        const core::CapSet& caps, ObjectId scope, Instant since,
+        std::span<const RetractionReason::Kind> kinds = {}) const;
+
+    /// knowledge.retractions over a scope tree (M2.82): `scope` and every scope created under it,
+    /// closed ones included, as one list in `retractions` order. Needs Read on `scope`; descendants
+    /// the caller cannot read are skipped, as in list_scopes. UnknownScope unless `scope` was
+    /// created here.
+    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions_tree(
         const core::CapSet& caps, ObjectId scope, Instant since,
         std::span<const RetractionReason::Kind> kinds = {}) const;
 
