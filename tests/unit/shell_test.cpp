@@ -174,3 +174,16 @@ TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M
     CHECK(has(sh.handle("keep x"), "usage"));
     CHECK(has(sh.handle("reviews now"), "usage"));
 }
+
+TEST_CASE("keep refuses a reviews listing made before the clock moved (M2.104)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // the system moved on since the listing
+    CHECK(has(sh.handle("keep 1"), "out of date"));
+    CHECK(has(sh.handle("keep 1"), "out of date"));  // still: only a new listing helps
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));
+}

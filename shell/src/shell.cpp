@@ -725,6 +725,7 @@ std::string Shell::reviews() {
     scope_review_->sweep(now_);
     retention_review_->sweep(now_);
     last_reviews_ = inbox_->items();
+    reviewed_at_ = now_;
     if (last_reviews_.empty()) {
         return "nothing to review\n";
     }
@@ -751,6 +752,10 @@ std::string Shell::reviews() {
 std::string Shell::keep(std::size_t n) {
     if (n == 0 || n > last_reviews_.size()) {
         return "no item " + std::to_string(n) + " in the last reviews\n";
+    }
+    if (reviewed_at_ != now_) {
+        return "the reviews listing is out of date (from tick " + std::to_string(reviewed_at_) + ", now " +
+               std::to_string(now_) + "); run reviews again\n";
     }
     if (!inbox_->dismiss(last_reviews_[n - 1])) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
