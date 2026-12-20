@@ -1,5 +1,6 @@
 #include "aios/sim/close_tree_runner.hpp"
 
+#include <optional>
 #include <utility>
 
 namespace aios::sim {
@@ -8,6 +9,23 @@ namespace {
 
 // What the runner makes available to each Step; the plan's Steps ask for far less.
 constexpr core::Budget kCloseBudget{1'000'000, 1'000'000, 1'000'000};
+
+/// A failed PlanRunner::start in Knowledge's codes (M2.72c review): the Governor's preflight denial
+/// when there is one, so a missing capability or an exhausted audit log is not reported as a
+/// Plan that is too large.
+services::KnowledgeError::Code start_refusal(PlanRunner::StartError error, const std::optional<core::Denial>& denial) {
+    using Code = services::KnowledgeError::Code;
+    if (denial) {
+        switch (denial->reason) {
+            case core::DenialReason::MissingCapability: return Code::MissingCapability;
+            case core::DenialReason::AuditUnavailable: return Code::AuditUnavailable;
+            case core::DenialReason::MalformedPlan:
+            case core::DenialReason::OverBudget: return Code::PlanTooLarge;
+            default: return Code::NotAuthorized;
+        }
+    }
+    return error == PlanRunner::StartError::Busy ? Code::NotAuthorized : Code::PlanTooLarge;
+}
 
 }  // namespace
 
@@ -26,8 +44,9 @@ std::expected<void, services::KnowledgeError> CloseTreeRunner::start(core::Objec
         return std::unexpected(planned.error());
     }
     // Knowledge built this Plan from what it holds: no model output is in it.
-    if (!steps_.start(core::Proposal<core::Plan>{planned->plan, {}, {}, core::kTrusted, {}, {}})) {
-        return std::unexpected(services::KnowledgeError{services::KnowledgeError::Code::PlanTooLarge, std::nullopt});
+    if (auto started = steps_.start(core::Proposal<core::Plan>{planned->plan, {}, {}, core::kTrusted, {}, {}});
+        !started) {
+        return std::unexpected(services::KnowledgeError{start_refusal(started.error(), steps_.denial()), std::nullopt});
     }
     closings_ = std::move(planned->closings);
     refusal_.reset();

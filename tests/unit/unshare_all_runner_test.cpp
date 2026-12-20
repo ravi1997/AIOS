@@ -1,5 +1,6 @@
 #include "aios/sim/unshare_all_runner.hpp"
 
+#include <span>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,12 @@ struct Spec {
     std::string payload;
 };
 
+/// A sink that can start failing, to exhaust the audit log.
+struct SwitchSink final : AuditSink {
+    bool ok{true};
+    [[nodiscard]] bool write(std::span<const AuditRecord> /*records*/) noexcept override { return ok; }
+};
+
 /// One host with Alice's space open; Steps may mix memory.record and memory.share effects.
 struct Host {
     ContractRegistry contracts = [] {
@@ -49,7 +56,8 @@ struct Host {
         return r;
     }();
     CapTable table;
-    AuditLog audit;
+    SwitchSink sink;
+    AuditLog audit{sink};
     Governor gov{Policy{}, contracts, table, audit};
     MemoryService memory{audit, gov, table, aios::test::kMemorySecret};
 
@@ -158,4 +166,27 @@ TEST_CASE("the unshare-all runner stops at the first record Memory refuses") {
     CHECK(run.run_next().error() == RunError::NothingToRun);
 
     CHECK(run.start(ObjectId{999}, kBob, GoalId{9}, StepId{40}).error().code == MemoryError::Code::UnknownSpace);
+}
+
+TEST_CASE("start reports the Governor's preflight denial, not PlanTooLarge, and drops nothing") {
+    Host h;
+    h.record(ClaimId{1});
+    h.share(ClaimId{1}, kBob);
+    // Read is enough to plan but not to unshare.
+    UnshareAllRunner reader{h.gov, h.contracts, h.memory, h.caps(Rights::Read)};
+    const auto denied = reader.start(kSpace, kBob, GoalId{9}, StepId{40});
+    REQUIRE_FALSE(denied.has_value());
+    CHECK(denied.error().code == MemoryError::Code::MissingCapability);
+    REQUIRE(reader.denial().has_value());
+    CHECK(reader.denial()->reason == DenialReason::MissingCapability);
+    CHECK(reader.run_next().error() == RunError::NothingToRun);
+    CHECK(h.visible_to(kBob, ClaimId{1}, 10));
+
+    h.sink.ok = false;
+    UnshareAllRunner run = h.runner();
+    const auto exhausted = run.start(kSpace, kBob, GoalId{9}, StepId{40});
+    REQUIRE_FALSE(exhausted.has_value());
+    CHECK(exhausted.error().code == MemoryError::Code::AuditUnavailable);
+    CHECK(run.run_next().error() == RunError::NothingToRun);
+    CHECK(h.visible_to(kBob, ClaimId{1}, 10));
 }

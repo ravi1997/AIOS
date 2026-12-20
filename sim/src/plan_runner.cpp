@@ -49,6 +49,7 @@ std::expected<void, PlanRunner::StartError> PlanRunner::start(core::Proposal<cor
     if (applying_) {
         return std::unexpected(StartError::Busy);
     }
+    denial_.reset();  // a failed start reports only its own denial
     // The Governor's preflight (M1.9): shape, contracts, capabilities and the whole Plan's cost,
     // audited as Prechecked. Each Step is still authorised, with its own approval, as it runs.
     if (auto checked = governor_->check(proposal, caps_, available_); !checked) {
