@@ -63,6 +63,12 @@ std::expected<void, CloseTreeRunner::RunError> CloseTreeRunner::approve(core::Us
     }
     const core::StepSpec& spec = plan->plan.steps[next_];
     const services::TreeClosing& closing = plan->closings[next_];
+    // The runner's contract is one approval per Step, whatever the policy: a standing grant may
+    // let the Governor allow the close without asking, but the runner still refuses an approval
+    // that names neither this Step nor this plan's Goal.
+    if (approval.step != spec.id && approval.goal != std::optional<core::GoalId>{plan->plan.goal}) {
+        return std::unexpected(RunError::Denied);
+    }
     const auto auth = governor_->authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, {}},
                                            config_.caps, kCloseBudget, approval);
     if (!auth) {
@@ -85,7 +91,7 @@ bool CloseTreeRunner::done() const {
     return plan_.has_value() && next_ == plan_.value().plan.steps.size();
 }
 
-std::vector<core::ObjectId> CloseTreeRunner::open_scopes() const {
+std::vector<core::ObjectId> CloseTreeRunner::pending_scopes() const {
     std::vector<core::ObjectId> out;
     if (plan_.has_value()) {
         const services::CloseTreePlan& plan = *plan_;
