@@ -155,6 +155,9 @@ TEST_CASE("a standing grant does not let the runner close a Step without that St
     const std::size_t audited = t.audit.entries().size();
     CHECK(run.approve(UserApproval{StepId{kFirst.v + 7}, kUser}, 20).error() == RunError::Denied);
     CHECK(run.approve(UserApproval{StepId{}, kUser, GoalId{kGoal.v + 1}}, 20).error() == RunError::Denied);
+    // The right Step with a Goal attached is not a Step approval either, even for this plan's Goal.
+    CHECK(run.approve(UserApproval{kFirst, kUser, GoalId{kGoal.v + 1}}, 20).error() == RunError::Denied);
+    CHECK(run.approve(UserApproval{kFirst, kUser, kGoal}, 20).error() == RunError::Denied);
     CHECK(t.audit.entries().size() == audited);
     CHECK(run.pending_scopes() == std::vector{kA, kB, kRoot});
     CHECK(run.next_step() == kFirst);
