@@ -78,7 +78,8 @@ std::uint32_t cpu_of(std::uint32_t id) noexcept;
 bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept;
 void lock_kernel() noexcept;
 
-/// How the domain with `id` ended, once run_until_idle has returned.
+/// How the domain with `id` ended, once run_until_idle has returned. The record lives in the
+/// domain's thread slot, so it is gone once a later spawn reuses that slot (a fault with status 0).
 DomainExit exit_of(std::uint32_t id) noexcept;
 
 /// Called by the trap handler for an exception raised in ring 3: ends the current domain.
