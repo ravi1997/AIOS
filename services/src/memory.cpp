@@ -761,20 +761,38 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
     return out;
 }
 
-std::expected<UnsharePlan, MemoryError> MemoryService::unshare_all_plan(const core::CapSet& caps, ObjectId space,
-                                                                        PrincipalId with, core::GoalId goal,
-                                                                        core::StepId first) const {
+std::expected<std::vector<GrantEntry>, MemoryError> MemoryService::shared_with(const core::CapSet& caps, ObjectId space,
+                                                                               PrincipalId with) const {
     if (!owner_of_space_.contains(space)) {
         return fail(Code::UnknownSpace);
     }
     if (!grants_live(*caps_, caps, space, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
-    std::vector<ClaimId> shared;
+    std::vector<GrantEntry> out;
     for (const auto& [id, r] : records_) {
-        if (r.space == space && r.shared_with.contains(with)) {
-            shared.push_back(id);
+        if (r.space != space) {
+            continue;
         }
+        if (const auto grant = r.shared_with.find(with); grant != r.shared_with.end()) {
+            const std::optional<Instant> until = grant->second;
+            out.push_back(GrantEntry{id, until});
+        }
+    }
+    return out;
+}
+
+std::expected<UnsharePlan, MemoryError> MemoryService::unshare_all_plan(const core::CapSet& caps, ObjectId space,
+                                                                        PrincipalId with, core::GoalId goal,
+                                                                        core::StepId first) const {
+    const auto grants = shared_with(caps, space, with);
+    if (!grants) {
+        return std::unexpected(grants.error());
+    }
+    std::vector<ClaimId> shared;
+    shared.reserve(grants->size());
+    for (const GrantEntry& g : *grants) {
+        shared.push_back(g.record);
     }
     constexpr std::size_t kPerStep = core::EffectSet::kCapacity;
     if (shared.size() > core::kMaxPlanSteps * kPerStep) {

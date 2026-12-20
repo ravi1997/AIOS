@@ -167,7 +167,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.75 `memory.share_history(caps, space)`: grants given and dropped (unshare, unshare_all, expiry) with times, so the owner can see who could read what and when
 - [x] M2.76 `share_history` also lists grants dropped because their record was erased (forget, retention, close_space), with the tombstone's audit id; and keeps a bounded window per space
 - [x] M2.77 Paged `memory.share_history` (cursor = position in the space's history), like recall_page
-- [ ] M2.78 `memory.shared_with(caps, space, with)`: the records of a space currently shared with one principal and their end times, what unshare_all_plan would drop
+- [x] M2.78 `memory.shared_with(caps, space, with)`: the records of a space currently shared with one principal and their end times, what unshare_all_plan would drop
 - [ ] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
 - [ ] M2.80 sim::ShareExpirySweep: runs `MemoryService::expire` at `next_expiry()` on the simulator clock and reports the grants it dropped from share_history
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
