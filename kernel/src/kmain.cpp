@@ -382,6 +382,15 @@ bool run_slot_reuse() noexcept {
     }
     (void)cap::tables().remove(cap::kBootRootSpace, *sc);
     aios::kernel::serial::write("AIOS kernel: 40 domains ran one after another in reused thread slots\n");
+    // Roadmap M6.18b: removing a SchedContext's last capability gives its slot back.
+    for (int i = 0; i < kRuns; ++i) {
+        auto again = aios::kernel::create_sched_context(1, 10, 10);
+        if (!again || !cap::tables().remove(cap::kBootRootSpace, *again)) {
+            aios::kernel::serial::write("AIOS kernel: SchedContext slots ran out\n");
+            return false;
+        }
+    }
+    aios::kernel::serial::write("AIOS kernel: 40 SchedContexts were created and dropped in reused slots\n");
     return true;
 }
 
