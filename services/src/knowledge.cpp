@@ -375,7 +375,7 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
     if (auto appended = append(std::move(r), e->target); !appended) {
         return appended;
     }
-    retracted_.insert_or_assign(target, RetractionNote{retraction_id, reason});
+    retracted_.insert_or_assign(target, RetractionNote{retraction_id, reason, auth.audit()});
     return {};
 }
 
@@ -953,8 +953,9 @@ std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authoriz
         if (auto appended = append(std::move(r), scope); !appended) {
             return appended;  // fail closed: the scope stays open, its root live
         }
-        retracted_.insert_or_assign(retractions[i].target,
-                                    RetractionNote{retractions[i].retraction, RetractionReason::scope_closed()});
+        retracted_.insert_or_assign(
+            retractions[i].target,
+            RetractionNote{retractions[i].retraction, RetractionReason::scope_closed(), auth.audit()});
     }
     closed_.insert(scope);
     table.revoke(root->second);

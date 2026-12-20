@@ -390,6 +390,8 @@ public:
     /// True once record `id` was erased (forgotten, expired, or its space closed). Erased ids
     /// are never reused, so this stays true (M2.48).
     [[nodiscard]] bool erased(ClaimId id) const { return retired_.contains(id); }
+    /// The audit id of record `id`'s tombstone once it was erased (M2.81); nullopt otherwise.
+    [[nodiscard]] std::optional<core::AuditId> tombstone_of(ClaimId id) const;
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
 
 private:
@@ -459,7 +461,9 @@ private:
     std::map<ClaimId, Record> records_;
     core::ContentStore content_;  ///< Record contents, one hold per record (M2.71).
     AppliedEffects applied_;
-    std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
+    /// Erased ids, with their tombstone once written (M2.81): never reused, so stale
+    /// authorizations stay dead.
+    std::map<ClaimId, std::optional<core::AuditId>> retired_;
     std::map<std::string, Instant, std::less<>> retention_;
     /// Declared kinds per space (M2.50, M2.51).
     std::map<ObjectId, std::map<std::string, MemoryKind, std::less<>>> kinds_;

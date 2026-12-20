@@ -91,6 +91,9 @@ struct StaleSource {
     ClaimId id;
     Why why{Why::Unavailable};
     std::optional<RetractionReason> reason = std::nullopt;  ///< Retracted only.
+    /// The audit record that made it stale (M2.81): the tombstone (Forgotten) or the retracting
+    /// Step's decision (Retracted). Nullopt for Unavailable.
+    std::optional<core::AuditId> audit = std::nullopt;
 };
 
 enum class ContextError : std::uint8_t {
