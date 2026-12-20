@@ -315,6 +315,12 @@ TEST_CASE("freestanding complete_k matches the hosted complete_k, text and confi
     CHECK(run("hist", fs::kMaxTop + 1, 1) == -1);  // more than the fixed pick storage
     CHECK(run("hist", 3, 1) == -1);                // "ory" does not fit a 1-char slot
     CHECK(run("hist", 0, kStride) == 0);
+    // k == 0 still refuses what the hosted complete_k refuses, without running the model.
+    CHECK(run("DO", 0, kStride) == -1);
+    CHECK_FALSE(completer().complete_k("DO", 0).has_value());
+    const std::string too_long(completer().max_prefix() + 1, 'a');
+    CHECK(run(too_long, 0, kStride) == -1);
+    CHECK_FALSE(completer().complete_k(too_long, 0).has_value());
 }
 
 TEST_CASE("the completion service answers top-3 requests like the hosted complete_k (M5.52b)") {
