@@ -455,3 +455,35 @@ TEST_CASE("recall_stats says when the owner last recalled each of their records 
           MemoryError::Code::MissingCapability);
     CHECK(h.memory.recall_stats(alice, ObjectId{999}).error().code == MemoryError::Code::UnknownSpace);
 }
+
+TEST_CASE("recall_stats_page walks recall_stats in pages by record id (M2.93)") {
+    Harness h;
+    for (const std::uint64_t id : {1U, 2U, 3U, 4U, 5U}) {
+        h.record(episode(id, "tea"));
+    }
+    const CapSet alice = caps(kAliceSpace, Rights::Read, kAlice);
+    REQUIRE(h.memory.recall(alice, kAliceSpace, {}, 20).has_value());
+
+    const auto first = h.memory.recall_stats_page(alice, kAliceSpace, 2, std::nullopt);
+    REQUIRE(first.has_value());
+    REQUIRE(first->stats.size() == 2);
+    CHECK(first->stats[0].record == ClaimId{1});
+    CHECK(first->stats[1].last_recall == Instant{20});
+    CHECK(first->next == ClaimId{2});
+
+    // The cursor is a position: a record forgotten before it does not shift the next page.
+    h.forget(ClaimId{3});
+    const auto second = h.memory.recall_stats_page(alice, kAliceSpace, 2, first->next);
+    REQUIRE(second.has_value());
+    REQUIRE(second->stats.size() == 2);
+    CHECK(second->stats[0].record == ClaimId{4});
+    CHECK(second->stats[1].record == ClaimId{5});
+    CHECK_FALSE(second->next.has_value());  // the last page
+
+    const auto empty = h.memory.recall_stats_page(alice, kAliceSpace, 2, ClaimId{5});
+    REQUIRE(empty.has_value());
+    CHECK(empty->stats.empty());
+    CHECK_FALSE(empty->next.has_value());
+    CHECK(h.memory.recall_stats_page(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, 2, std::nullopt).error().code ==
+          MemoryError::Code::MissingCapability);
+}

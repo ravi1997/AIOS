@@ -164,6 +164,12 @@ struct RecallStat {
     Instant recorded_at{0};  ///< When it was recorded (M2.92), to count unused time from.
 };
 
+/// One page of `MemoryService::recall_stats_page` (M2.93); `next` is nullopt on the last page.
+struct RecallStatsPage {
+    std::vector<RecallStat> stats;
+    std::optional<ClaimId> next;  ///< The last record id on this page, to pass as `after`.
+};
+
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
 struct ExportedGrant {
     PrincipalId with;
@@ -259,6 +265,13 @@ public:
     /// (see `shared_with`). Needs Read on the space.
     [[nodiscard]] std::expected<std::vector<RecallStat>, MemoryError> recall_stats(const core::CapSet& caps,
                                                                                    ObjectId space) const;
+
+    /// recall_stats in pages (M2.93): at most `limit` records with ids after `after`, by id. The
+    /// cursor names a position, so forgetting or adding records does not shift later pages.
+    /// `limit` 0 returns an empty page whose `next` repeats `after`, as recall_page does.
+    [[nodiscard]] std::expected<RecallStatsPage, MemoryError> recall_stats_page(const core::CapSet& caps,
+                                                                                ObjectId space, std::size_t limit,
+                                                                                std::optional<ClaimId> after) const;
 
     /// The open spaces some live capability in `caps` can read, ascending (M2.88). Closed spaces
     /// are left out.

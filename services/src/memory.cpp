@@ -626,6 +626,28 @@ std::expected<std::vector<RecallStat>, MemoryError> MemoryService::recall_stats(
     return out;
 }
 
+std::expected<RecallStatsPage, MemoryError> MemoryService::recall_stats_page(const core::CapSet& caps, ObjectId space,
+                                                                             std::size_t limit,
+                                                                             std::optional<ClaimId> after) const {
+    auto all = recall_stats(caps, space);
+    if (!all) {
+        return std::unexpected(all.error());
+    }
+    // recall_stats is in id order, so a page is a contiguous run.
+    auto first = all->begin();
+    if (after) {
+        first = std::ranges::find_if(*all, [&](const RecallStat& s) { return *after < s.record; });
+    }
+    RecallStatsPage page;
+    const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
+    const std::size_t take = std::min(limit, remaining);
+    page.stats.assign(first, first + static_cast<std::ptrdiff_t>(take));
+    if (take < remaining) {
+        page.next = take > 0 ? std::optional<ClaimId>{page.stats.back().record} : after;
+    }
+    return page;
+}
+
 std::vector<ObjectId> MemoryService::open_spaces(const core::CapSet& caps) const {
     std::vector<ObjectId> out;
     for (const auto& [space, owner] : owner_of_space_) {
