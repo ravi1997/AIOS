@@ -132,3 +132,30 @@ TEST_CASE("ScopeReview suggests Knowledge scopes nobody wrote or read for the id
     queue.run();
     CHECK(queue.empty());
 }
+
+TEST_CASE("a ScopeReview destroyed while a sweep is queued is not touched by it (review of #661)") {
+    Host h;
+    EventQueue queue;
+    h.create(kA);
+    h.know(1, kA, 0);
+    {
+        ScopeReview stopped{queue, h.knowledge, h.roots, 100, 50};
+        stopped.start();
+        stopped.stop();
+        ScopeReview running{queue, h.knowledge, h.roots, 100, 50};
+        running.start();
+    }  // both gone with their ticks still queued
+    queue.run();  // ASan reports any use of the destroyed reviews
+    CHECK(queue.empty());
+
+    // Stopping and starting again still sweeps.
+    ScopeReview review{queue, h.knowledge, h.roots, 10, 50};
+    review.start();
+    review.stop();
+    review.start();
+    queue.run(queue.now() + 60);
+    CHECK(review.pending().size() == 1);
+    review.stop();
+    queue.run();
+    CHECK(queue.empty());
+}
