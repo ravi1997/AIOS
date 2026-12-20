@@ -200,3 +200,35 @@ TEST_CASE("ShareReviewSweep suggests idle grants periodically and the user can d
     queue.run();
     CHECK(queue.empty());
 }
+
+TEST_CASE("ShareReviewSweep keeps the user's dismissals across a restart (M2.94)") {
+    Host h;
+    EventQueue queue;
+    h.audit.set_clock([&queue] { return queue.now(); });
+    h.record(1);
+    h.record(2);
+    h.share(1, kBob);
+    h.share(2, kCarol);
+    const CapSet read = h.caps(kSpace, kAlice, Rights::Read);
+    ShareReviewSweep::State saved;
+    {
+        ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
+        sweep.sweep(100);
+        REQUIRE(sweep.pending().size() == 2);
+        REQUIRE(sweep.dismiss(kSpace, kBob));
+        saved = sweep.state();
+    }
+    CHECK(saved.pending == std::vector<ShareReviewSweep::Idle>{{kSpace, kCarol, 0}});
+    CHECK(saved.dismissed == std::vector<ShareReviewSweep::Idle>{{kSpace, kBob, 0}});
+
+    // A fresh sweep with the saved state does not suggest Bob again.
+    ShareReviewSweep again{queue, h.memory, read, 100, 50};
+    again.restore(saved);
+    again.sweep(150);
+    CHECK(again.state() == saved);
+    // A restored entry that no longer holds is dropped by the next sweep.
+    REQUIRE(h.memory.recall(h.caps(kCarolSpace, kCarol, Rights::Read), kCarolSpace, {}, 160).has_value());
+    again.sweep(170);
+    CHECK(again.pending().empty());
+    CHECK(again.dismissed().size() == 1);
+}
