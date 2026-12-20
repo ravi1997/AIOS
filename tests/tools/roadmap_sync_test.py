@@ -52,6 +52,17 @@ class ParseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "M1.1 repeats line 7"):
             rs.parse(ROADMAP.replace("- [x] M1.10 Another", "- [x] M1.1 Another"))
 
+    def test_malformed_structure_is_an_error(self):
+        cases = {
+            "no roadmap items": "",
+            "not a milestone heading": ROADMAP.replace("## M7. System services", "## M7 System services"),
+            "appears twice": ROADMAP.replace("## M7. System services", "## M1. System services"),
+            "under M1's heading": ROADMAP.replace("- [x] M1.10 Another", "- [x] M3.10 Another"),
+        }
+        for message, text in cases.items():
+            with self.subTest(message), self.assertRaisesRegex(ValueError, message):
+                rs.parse(text)
+
     def test_workstreams_and_labels(self):
         self.assertEqual(rs.workstream("M7.1"), "core")
         self.assertEqual(rs.workstream("M7.2a"), "kernel")
@@ -195,6 +206,26 @@ class SyncTest(unittest.TestCase):
         gh.issues.append(dict(gh.issue("M7.1"), number=99, id=1099))
         gh.writes.clear()
         with self.assertRaisesRegex(RuntimeError, "claim M7.1"):
+            rs.sync(gh, rs.parse(ROADMAP), {})
+        self.assertEqual(gh.writes, [])
+
+    def test_mass_retirement_is_refused_before_any_write(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        shrunk = rs.parse("## M1. Governance core\n\n- [x] M1.1 Done item\n")
+        gh.writes.clear()
+        with self.assertRaisesRegex(RuntimeError, "would be retired"):
+            rs.sync(gh, shrunk, {}, max_retire=3)
+        self.assertEqual(gh.writes, [])
+        rs.sync(gh, shrunk, {}, max_retire=20)
+        self.assertEqual(gh.issue("M7.1")["state_reason"], "not_planned")
+
+    def test_preflight_failure_writes_nothing_even_on_a_fresh_repository(self):
+        gh = FakeGitHub()
+        twin = {"title": "x", "state": "open", "milestone": None, "labels": [{"name": "roadmap"}],
+                "body": "<!-- roadmap-item: M1.1 -->"}
+        gh.issues += [dict(twin, number=2, id=1002), dict(twin, number=3, id=1003)]
+        with self.assertRaisesRegex(RuntimeError, "claim M1.1"):
             rs.sync(gh, rs.parse(ROADMAP), {})
         self.assertEqual(gh.writes, [])
 

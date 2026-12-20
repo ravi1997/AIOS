@@ -87,19 +87,26 @@ class Milestone:
 
 
 CHECKBOX = re.compile(r"^\s*- \[.?\]")
+SECTION_LIKE = re.compile(r"^#+\s*M\d")
 
 
 def parse(text: str) -> list[Milestone]:
-    """Milestones and their item trees. A checkbox line in a milestone section that is not a
-    well-formed item, or a repeated id, is an error: syncing past it would retire a live issue."""
+    """Milestones and their item trees. The parse fails closed: anything that looks like a
+    milestone heading or an item but is malformed, a repeated milestone or item id, an item
+    filed under another milestone's heading, or a plan with no items is an error, because
+    syncing past it would retire or misfile live issues."""
     milestones: list[Milestone] = []
     stack: list[Item] = []
     seen: dict[str, int] = {}
     for number, line in enumerate(text.splitlines(), 1):
         if m := SECTION.match(line):
+            if any(ms.key == m[1] for ms in milestones):
+                raise ValueError(f"ROADMAP.md:{number}: milestone {m[1]} appears twice")
             milestones.append(Milestone(m[1], f"{m[1]}. {m[2]}"))
             stack = []
             continue
+        if SECTION_LIKE.match(line):
+            raise ValueError(f"ROADMAP.md:{number}: not a milestone heading ('## Mn. Title'): {line!r}")
         if not milestones:
             continue
         m = ITEM.match(line)
@@ -110,11 +117,15 @@ def parse(text: str) -> list[Milestone]:
         if m[3] in seen:
             raise ValueError(f"ROADMAP.md:{number}: {m[3]} repeats line {seen[m[3]]}")
         seen[m[3]] = number
+        if m[3].split(".")[0] != milestones[-1].key:
+            raise ValueError(f"ROADMAP.md:{number}: {m[3]} is under {milestones[-1].key}'s heading")
         item = Item(m[3], m[4].strip(), m[2] == "x", len(m[1]))
         while stack and stack[-1].depth >= item.depth:
             stack.pop()
         (stack[-1].children if stack else milestones[-1].items).append(item)
         stack.append(item)
+    if not any(ms.items for ms in milestones):
+        raise ValueError("ROADMAP.md: no roadmap items found")
     return milestones
 
 
@@ -227,13 +238,17 @@ def detach(gh, issue: dict) -> None:
         gh.api("DELETE", f"issues/{parent}/sub_issue", {"sub_issue_id": issue["id"]})
 
 
+def retired(issue: dict) -> bool:
+    return (issue["state"] == "closed" and issue.get("state_reason") == "not_planned"
+            and issue.get("milestone") is None and not issue.get("parent_issue_url"))
+
+
 def retire(gh, issues: dict[str, dict], current: set[str]) -> None:
     """An item that left the roadmap (removed, renamed or split) keeps its issue as history, but
     closed as not planned, out of its milestone and detached from its parent issue, so progress
     counts only the current plan. If the id comes back, sync reopens and re-files it."""
     for item_id, issue in sorted(issues.items()):
-        retired = issue["state"] == "closed" and issue.get("state_reason") == "not_planned"
-        if item_id in current or (retired and issue.get("milestone") is None):
+        if item_id in current or retired(issue):
             continue
         detach(gh, issue)
         gh.api(
@@ -249,13 +264,7 @@ def claim(found: dict[str, dict], key: str, obj: dict, kind: str) -> None:
     found[key] = obj
 
 
-def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> None:
-    existing_labels = {l["name"] for l in gh.all_pages("labels")}
-    wanted = dict(LABEL_COLOURS) | {f"workstream: {w}": "1d76db" for w in WORKSTREAMS}
-    for name, colour in wanted.items():
-        if name not in existing_labels:
-            gh.api("POST", "labels", {"name": name, "color": colour})
-
+def sync(gh, milestones: list[Milestone], prs: dict[str, list[int]], max_retire: int = 10) -> None:
     # Only touch what this script made: milestones whose description starts with its stamp,
     # issues labelled roadmap whose body starts with the item marker.
     # Two objects claiming one key stop the sync before any write, so it never edits the wrong one.
@@ -267,7 +276,22 @@ def sync(gh: GitHub, milestones: list[Milestone], prs: dict[str, list[int]]) -> 
     for issue in gh.all_pages("issues?state=all&labels=roadmap"):
         if "pull_request" not in issue and (m := MARKER.match(issue.get("body") or "")):
             claim(issues, m[1], issue, "issue")
-    retire(gh, issues, {i for ms in milestones for item in ms.items for i in item.ids()})
+    current = {i for ms in milestones for item in ms.items for i in item.ids()}
+    leaving = [k for k, issue in issues.items() if k not in current and not retired(issue)]
+    if len(leaving) > max_retire:
+        raise RuntimeError(
+            f"{len(leaving)} managed issues would be retired ({', '.join(sorted(leaving)[:10])} ...), "
+            f"more than --max-retire {max_retire}; check the roadmap, or raise the limit on purpose"
+        )
+
+    # Preflight done: from here on the sync writes.
+    existing_labels = {l["name"] for l in gh.all_pages("labels")}
+    wanted = dict(LABEL_COLOURS) | {f"workstream: {w}": "1d76db" for w in WORKSTREAMS}
+    for name, colour in wanted.items():
+        if name not in existing_labels:
+            gh.api("POST", "labels", {"name": name, "color": colour})
+
+    retire(gh, issues, current)
 
     for ms in milestones:
         if not ms.items:
@@ -338,13 +362,15 @@ def main() -> int:
     ap.add_argument("--roadmap", default=str(ROOT / "docs" / "ROADMAP.md"))
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--pace", type=float, default=1.0, help="seconds between writes")
+    ap.add_argument("--max-retire", type=int, default=10,
+                    help="refuse to run if more managed issues than this would be retired")
     args = ap.parse_args()
 
     milestones = parse(Path(args.roadmap).read_text(encoding="utf-8"))
     log = subprocess.run(["git", "-C", str(ROOT), "log", "--format=%s", "HEAD"],
                          capture_output=True, text=True, check=True).stdout.splitlines()
     gh = GitHub(args.repo, args.dry_run, args.pace)
-    sync(gh, milestones, pull_requests(log, milestones))
+    sync(gh, milestones, pull_requests(log, milestones), args.max_retire)
     total = sum(len(ms.items) for ms in milestones)
     done = sum(i.done for ms in milestones for i in ms.items)
     print(f"{done}/{total} roadmap items done; {gh.writes} GitHub writes")
