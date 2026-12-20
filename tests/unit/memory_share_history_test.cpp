@@ -270,3 +270,24 @@ TEST_CASE("shared_with lists the records of a space shared with one principal, a
           MemoryError::Code::MissingCapability);
     CHECK(h.memory.shared_with(read, ObjectId{999}, kBob).error().code == MemoryError::Code::UnknownSpace);
 }
+
+TEST_CASE("shared_into names the decision that made each record visible to the grantee") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    REQUIRE(h.share(ClaimId{1}, Instant{50}, MemoryService::share_payload(ClaimId{1}, kBob, Instant{50})));
+    const AuditId first{h.audit.count()};
+    const CapSet bob = caps(kBobSpace, Rights::Read, kBob);
+    auto seen = h.memory.shared_into(bob, kBobSpace, 10);
+    REQUIRE(seen.has_value());
+    REQUIRE(seen->size() == 1);
+    CHECK(seen->front().granted == first);
+
+    // Sharing again replaces the grant, and so the decision it names.
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    const AuditId again{h.audit.count()};
+    seen = h.memory.shared_into(bob, kBobSpace, 10);
+    REQUIRE(seen.has_value());
+    REQUIRE(seen->size() == 1);
+    CHECK(seen->front().granted == again);
+    CHECK(seen->front().until == std::nullopt);
+}

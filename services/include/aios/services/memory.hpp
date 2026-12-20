@@ -72,6 +72,9 @@ struct SharedEntry {
     std::string kind;
     Instant recorded_at{0};
     std::optional<Instant> until;  ///< When the share ends; nullopt if it lasts until unshare.
+    /// The Governor's decision for the memory.share that made it visible (M2.83); its audit
+    /// record's time is when. Sharing again replaces it.
+    std::optional<core::AuditId> granted = std::nullopt;
 };
 
 /// What a memory space holds against its quota (`MemoryService::usage`).
@@ -401,7 +404,8 @@ private:
         std::string kind;
         std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
-        core::ContentRef content;  ///< The Claim's object, held once in `content_`.
+        core::ContentRef content;                         ///< The Claim's object, held once in `content_`.
+        std::map<PrincipalId, core::AuditId> granted_by;  ///< Grantee -> the share's decision (M2.83).
     };
 
     /// share_history per space (M2.75), oldest first.

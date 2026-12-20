@@ -283,7 +283,7 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     const core::ContentRef content = content_.put(claim.object);
     claim.object = std::string{};  // the content lives in content_ only
     try {
-        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content});
+        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content, {}});
     } catch (...) {
         // No record owns the hold put just took: give it back so the bytes cannot outlive it.
         [[maybe_unused]] const auto released = content_.release(content);
@@ -571,6 +571,7 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
         return std::unexpected(r.error());
     }
     (*r)->shared_with.insert_or_assign(with, until);
+    (*r)->granted_by.insert_or_assign(with, auth.audit());
     note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
     return {};
 }
@@ -581,6 +582,7 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
     if (!r) {
         return std::unexpected(r.error());
     }
+    (*r)->granted_by.erase(with);
     if ((*r)->shared_with.erase(with) == 1) {
         note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
     }
@@ -656,6 +658,7 @@ std::size_t MemoryService::expire(Instant now) {
             const std::optional<Instant> until = grant->second;
             if (until && *until <= now) {
                 note_share(r.space, ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
+                r.granted_by.erase(grant->first);
                 grant = r.shared_with.erase(grant);
                 ++expired_grants_;
             } else {
@@ -762,7 +765,10 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
         if (until && now >= *until) {
             continue;
         }
-        out.push_back(SharedEntry{id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until});
+        const auto granted = r.granted_by.find(who);
+        out.push_back(
+            SharedEntry{id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until,
+                        granted == r.granted_by.end() ? std::nullopt : std::optional<core::AuditId>{granted->second}});
     }
     return out;
 }
