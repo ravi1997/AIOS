@@ -219,6 +219,30 @@ void KnowledgeService::note_read(ObjectId scope) const {
     }
 }
 
+std::expected<ScopeActivity, KnowledgeError> KnowledgeService::scope_activity_tree(const core::CapSet& caps,
+                                                                                   ObjectId scope) const {
+    if (!root_of_scope_.contains(scope)) {
+        return fail(Code::UnknownScope);
+    }
+    auto out = scope_activity(caps, scope);
+    if (!out) {
+        return out;
+    }
+    const auto later = [](std::optional<Instant>& slot, const std::optional<Instant>& t) {
+        if (t) {
+            slot = std::max(slot.value_or(*t), *t);
+        }
+    };
+    for (const ScopeEntry& under : list_scopes(caps, scope)) {
+        if (const auto a = scope_activity(caps, under.scope); a) {
+            later(out->last_assert, a->last_assert);
+            later(out->last_retraction, a->last_retraction);
+            later(out->last_read, a->last_read);
+        }
+    }
+    return out;
+}
+
 std::expected<ScopeActivity, KnowledgeError> KnowledgeService::scope_activity(const core::CapSet& caps,
                                                                               ObjectId scope) const {
     if (!grants_live(*caps_, caps, scope, Rights::Read)) {

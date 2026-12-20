@@ -223,6 +223,12 @@ public:
     /// The payload of a knowledge.create_scope effect: binds the one scope it creates.
     [[nodiscard]] static std::string scope_payload(ObjectId scope);
 
+    /// scope_activity over a scope tree (M2.98): the latest of each kind of activity over `scope`
+    /// and every scope created under it that `caps` can read (unreadable ones are skipped, as in
+    /// list_scopes). Needs Read on `scope`; UnknownScope unless `scope` was created here.
+    [[nodiscard]] std::expected<ScopeActivity, KnowledgeError> scope_activity_tree(const core::CapSet& caps,
+                                                                                   ObjectId scope) const;
+
     /// Read time for `scope_activity` (M2.90): Knowledge reads take no `now` (AsOf is the time
     /// asked about, not the time of asking), so the host gives a clock, as AuditLog's. Without
     /// one, reads are not noted. query (and so subjects_matching, follow and the path reads),
