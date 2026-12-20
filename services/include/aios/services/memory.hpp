@@ -152,7 +152,7 @@ struct Exposure {
     /// The latest recall by them of any of those records (M2.84); nullopt if they never recalled one.
     std::optional<Instant> last_recall = std::nullopt;
     /// When the newest of those grants was made (M2.87, see GrantEntry::granted_at); nullopt if
-    /// none of their times is known.
+    /// any of their times is unknown, since that one may be the newest.
     std::optional<Instant> granted_at = std::nullopt;
 };
 
