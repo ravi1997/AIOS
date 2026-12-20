@@ -139,6 +139,9 @@ struct GrantEntry {
     std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
     /// The latest `now` at which the grantee recalled it under this grant (M2.84); nullopt if never.
     std::optional<Instant> last_recall = std::nullopt;
+    /// When the grant was made (M2.87): the time of the memory.share's audit record. Sharing
+    /// again replaces it. nullopt if that record had already left the audit log's window.
+    std::optional<Instant> granted_at = std::nullopt;
 };
 
 /// One line of `MemoryService::exposure` (M2.85): how much of a space one principal can see.
@@ -148,6 +151,9 @@ struct Exposure {
     std::optional<Instant> until;  ///< When the last of those grants ends; nullopt if one never does.
     /// The latest recall by them of any of those records (M2.84); nullopt if they never recalled one.
     std::optional<Instant> last_recall = std::nullopt;
+    /// When the newest of those grants was made (M2.87, see GrantEntry::granted_at); nullopt if
+    /// none of their times is known.
+    std::optional<Instant> granted_at = std::nullopt;
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
@@ -417,14 +423,22 @@ public:
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
 
 private:
+    /// The memory.share behind a grant: the Governor's decision and when it was made (M2.87).
+    struct Grant {
+        core::AuditId audit;
+        std::optional<Instant> at;
+    };
+    /// The time of audit record `id`, if it is still in the log's window.
+    [[nodiscard]] std::optional<Instant> audit_time(core::AuditId id) const;
+
     struct Record {
         Claim claim;  ///< Its object is empty: the content lives in `content_` (M2.71).
         ObjectId space;
         std::string kind;
         std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
-        core::ContentRef content;                         ///< The Claim's object, held once in `content_`.
-        std::map<PrincipalId, core::AuditId> granted_by;  ///< Grantee -> the share's decision (M2.83).
+        core::ContentRef content;                 ///< The Claim's object, held once in `content_`.
+        std::map<PrincipalId, Grant> granted_by;  ///< Grantee -> the share's decision (M2.83).
     };
 
     /// share_history per space (M2.75), oldest first.

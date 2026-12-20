@@ -371,3 +371,41 @@ TEST_CASE("Memory notes when a grantee last recalled each shared record (M2.84)"
     CHECK_FALSE((*grants)[0].last_recall.has_value());
     CHECK((*grants)[1].last_recall == Instant{15});
 }
+
+TEST_CASE("Memory records when each grant was made, from the share's audit record (M2.87)") {
+    Harness h;
+    Instant t = 10;
+    h.audit.set_clock([&t] { return t; });
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    t = 20;
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    t = 30;
+    REQUIRE(h.share(ClaimId{2}, std::nullopt, MemoryService::share_payload(ClaimId{2}, kBob)));
+    const CapSet alice = caps(kAliceSpace, Rights::Read, kAlice);
+
+    auto grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    REQUIRE(grants->size() == 2);
+    CHECK((*grants)[0].granted_at == Instant{20});
+    CHECK((*grants)[1].granted_at == Instant{30});
+    auto exposed = h.memory.exposure(alice, kAliceSpace, 40);
+    REQUIRE(exposed.has_value());
+    REQUIRE(exposed->size() == 1);
+    CHECK((*exposed)[0].granted_at == Instant{30});  // the newest grant they hold
+
+    // Sharing again is a new grant: its time replaces the old one.
+    t = 50;
+    REQUIRE(h.share(ClaimId{1}, Instant{90}, MemoryService::share_payload(ClaimId{1}, kBob, Instant{90})));
+    grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    CHECK((*grants)[0].granted_at == Instant{50});
+    exposed = h.memory.exposure(alice, kAliceSpace, 60);
+    REQUIRE(exposed.has_value());
+    CHECK((*exposed)[0].granted_at == Instant{50});
+    // A grant that has ended no longer counts.
+    exposed = h.memory.exposure(alice, kAliceSpace, 95);
+    REQUIRE(exposed.has_value());
+    REQUIRE(exposed->size() == 1);
+    CHECK((*exposed)[0].granted_at == Instant{30});
+}

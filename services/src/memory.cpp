@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -595,9 +596,23 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
         return std::unexpected(r.error());
     }
     (*r)->shared_with.insert_or_assign(with, until);
-    (*r)->granted_by.insert_or_assign(with, auth.audit());
+    (*r)->granted_by.insert_or_assign(with, Grant{auth.audit(), audit_time(auth.audit())});
     note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
     return {};
+}
+
+std::optional<Instant> MemoryService::audit_time(core::AuditId id) const {
+    const auto& entries = audit_->entries();
+    // The share's decision is among the newest records, so look from the end.
+    for (const core::AuditRecord& rec : std::views::reverse(entries)) {
+        if (rec.seq == id.v) {
+            return rec.at;
+        }
+        if (rec.seq < id.v) {
+            break;
+        }
+    }
+    return std::nullopt;
 }
 
 std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpec>& auth, ClaimId id,
@@ -796,9 +811,9 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
             continue;
         }
         const auto granted = r.granted_by.find(who);
-        out.push_back(
-            SharedEntry{id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until,
-                        granted == r.granted_by.end() ? std::nullopt : std::optional<core::AuditId>{granted->second}});
+        out.push_back(SharedEntry{
+            id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until,
+            granted == r.granted_by.end() ? std::nullopt : std::optional<core::AuditId>{granted->second.audit}});
     }
     return out;
 }
@@ -819,8 +834,10 @@ std::expected<std::vector<GrantEntry>, MemoryError> MemoryService::shared_with(c
         if (const auto grant = r.shared_with.find(with); grant != r.shared_with.end()) {
             const std::optional<Instant> until = grant->second;
             const auto used = last_recall_.find({id, with});
+            const auto granted = r.granted_by.find(with);
             out.push_back(GrantEntry{id, until,
-                                     used == last_recall_.end() ? std::nullopt : std::optional<Instant>{used->second}});
+                                     used == last_recall_.end() ? std::nullopt : std::optional<Instant>{used->second},
+                                     granted == r.granted_by.end() ? std::nullopt : granted->second.at});
         }
     }
     return out;
@@ -848,6 +865,12 @@ std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const 
             ++e.records;
             if (const auto used = last_recall_.find({id, with}); used != last_recall_.end()) {
                 e.last_recall = std::max(e.last_recall.value_or(used->second), used->second);
+            }
+            if (const auto granted = r.granted_by.find(with); granted != r.granted_by.end()) {
+                const std::optional<Instant>& made = granted->second.at;
+                if (made) {
+                    e.granted_at = std::max(e.granted_at.value_or(*made), *made);
+                }
             }
             if (!fresh && e.until) {
                 e.until = until ? std::optional<Instant>{std::max(*e.until, *until)} : std::nullopt;
