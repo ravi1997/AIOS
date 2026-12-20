@@ -570,6 +570,8 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     if (!r) {
         return std::unexpected(r.error());
     }
+    // Room for the event first (review of #644): once the grant changes, listing it cannot fail.
+    make_room_for_share((*r)->space);
     (*r)->shared_with.insert_or_assign(with, until);
     note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
     return {};
@@ -581,10 +583,19 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
     if (!r) {
         return std::unexpected(r.error());
     }
-    if ((*r)->shared_with.erase(with) == 1) {
-        note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
+    if (!(*r)->shared_with.contains(with)) {
+        return {};
     }
+    make_room_for_share((*r)->space);
+    (*r)->shared_with.erase(with);
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
     return {};
+}
+
+void MemoryService::make_room_for_share(ObjectId space) {
+    std::vector<ShareEvent>& history = share_history_[space];
+    // A full window drops its oldest event in note_share, so it needs no more room.
+    history.reserve(std::min(history.size() + 1, share_window_));
 }
 
 std::expected<std::vector<ShareEvent>, MemoryError> MemoryService::share_history(const core::CapSet& caps,
