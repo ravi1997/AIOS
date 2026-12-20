@@ -2,12 +2,14 @@
 // endpoint (Send). Asks for "hist" and prints the completion, checks that a prefix outside the
 // alphabet is refused and a malformed request is rejected, then stops the server. Exits 1700 + the
 // characters added to "hist" (1703 for "ory"), or 10 + the step that failed. A 12-character prefix
-// checks that the server uses the full window; one-way sends first check that they do not stop it.
+// checks that the server uses the full window; it first asks which model answers (M5.50); one-way sends first check
+// that they do not stop it.
 
 #include <cstddef>
 #include <cstdint>
 
 #include "aios/nn/freestanding/complete_service.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/user/sys.hpp"
 
 namespace user = aios::user;
@@ -47,6 +49,18 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         user::send(service, user::Message::of(svc::kCompleteTag, std::uint64_t{4})) != user::SysError::Ok) {
         return 15;
     }
+    // M5.50: the server names the model that answers; only the trained one is trusted here.
+    user::Message named;
+    if (user::call(service, user::Message::of(svc::kInfoTag, std::uint64_t{0}), named) != user::SysError::Ok) {
+        return 16;
+    }
+    const auto info = named.as<svc::Info>(svc::kInfoTag);
+    if (!info || info->model_hash != aios::nn::fs::kCompleterModelHash ||
+        info->eval_set_hash != svc::kCompleterEvalSetHash || info->eval_floor != svc::kCompleterEvalFloor ||
+        info->max_prefix != 22) {
+        return 17;
+    }
+    (void)user::print(console, "AIOS user: completer service runs the trained model (eval floor 20)\n");
     svc::Reply r;
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("hist", 4)), r) || r.status != svc::kOk ||
         r.length != 3 || r.rest[0] != 'o' || r.rest[1] != 'r' || r.rest[2] != 'y') {
