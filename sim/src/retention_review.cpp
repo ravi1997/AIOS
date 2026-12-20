@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <utility>
 
@@ -34,16 +35,42 @@ void RetentionReview::tick() {
 
 void RetentionReview::sweep(core::Instant now) {
     // Since when each record of each readable space has gone unrecalled by its owner.
-    std::map<std::pair<core::ObjectId, core::ClaimId>, core::Instant> unused;
+    using Key = std::pair<core::ObjectId, core::ClaimId>;
+    std::map<Key, core::Instant> unused;
+    std::map<Key, std::vector<core::ClaimId>> cited_by;
     for (const core::ObjectId space : memory_->open_spaces(caps_)) {
-        const auto stats = memory_->recall_stats(caps_, space);
+        auto stats = memory_->recall_stats(caps_, space);
         if (!stats) {
             continue;  // e.g. the capability lapsed since open_spaces
         }
-        for (const services::RecallStat& s : *stats) {
-            unused.emplace(std::pair{space, s.record}, std::max(s.recorded_at, s.last_recall.value_or(s.recorded_at)));
+        for (services::RecallStat& s : *stats) {
+            unused.emplace(Key{space, s.record}, std::max(s.recorded_at, s.last_recall.value_or(s.recorded_at)));
+            cited_by.emplace(Key{space, s.record}, std::move(s.cited_by));
         }
     }
+    const auto idle_at_now = [&](const Key& k) {
+        const auto it = unused.find(k);
+        return it != unused.end() && now >= it->second && now - it->second >= idle_;
+    };
+    // Forgetting a record forgets every record citing it, transitively (M2.97): suggest it only
+    // when all of those are unused too.
+    const auto cascade_idle = [&](const Key& root) {
+        std::vector<Key> todo{root};
+        std::set<Key> seen{root};
+        while (!todo.empty()) {
+            const Key k = todo.back();
+            todo.pop_back();
+            if (!idle_at_now(k)) {
+                return false;
+            }
+            for (const core::ClaimId next : cited_by[k]) {
+                if (const Key n{k.first, next}; seen.insert(n).second) {
+                    todo.push_back(n);
+                }
+            }
+        }
+        return true;
+    };
     const auto same = [&](const Idle& i) {
         const auto it = unused.find({i.space, i.record});
         return it != unused.end() && it->second == i.since;
@@ -53,12 +80,13 @@ void RetentionReview::sweep(core::Instant now) {
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};
-        if (now < since || now - since < idle_ || std::ranges::contains(pending_, idle) ||
-            std::ranges::contains(dismissed_, idle)) {
+        if (std::ranges::contains(pending_, idle) || std::ranges::contains(dismissed_, idle) || !cascade_idle(key)) {
             continue;
         }
         pending_.push_back(idle);
     }
+    // A pending suggestion whose cascade is no longer all unused is withdrawn.
+    std::erase_if(pending_, [&](const Idle& i) { return !cascade_idle(Key{i.space, i.record}); });
 }
 
 bool RetentionReview::dismiss(core::ClaimId record) {
