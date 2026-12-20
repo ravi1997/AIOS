@@ -1,4 +1,5 @@
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -43,7 +44,13 @@ Claim episode(std::uint64_t id, std::string object, Instant at = 10) {
     return c;
 }
 
+/// Keeps nothing it is given: enough for a windowed log whose old records leave memory.
+struct DropSink final : AuditSink {
+    bool write(std::span<const AuditRecord> /*records*/) noexcept override { return true; }
+};
+
 struct Harness {
+    DropSink sink;
     ContractRegistry contracts = [] {
         ContractRegistry r = ContractRegistry::builtin();
         REQUIRE(MemoryService::register_contracts(r));
@@ -53,7 +60,11 @@ struct Harness {
     Governor gov{Policy{}, contracts, table(), audit};
     MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
 
-    Harness() {
+    Harness() { open(); }
+    /// A Harness whose log keeps only about `window` recent decisions in memory.
+    explicit Harness(std::size_t window) : audit{sink, window} { open(); }
+
+    void open() {
         REQUIRE(memory.open_space(kAliceSpace, kAlice));
         REQUIRE(memory.open_space(kBobSpace, kBob));
     }
@@ -454,4 +465,35 @@ TEST_CASE("recall_stats says when the owner last recalled each of their records 
     CHECK(h.memory.recall_stats(caps(kBobSpace, Rights::Read, kBob), kAliceSpace).error().code ==
           MemoryError::Code::MissingCapability);
     CHECK(h.memory.recall_stats(alice, ObjectId{999}).error().code == MemoryError::Code::UnknownSpace);
+}
+
+TEST_CASE("one grant of unknown time makes the exposure's grant time unknown (review of #657)") {
+    Harness h{2};
+    Instant t = 10;
+    h.audit.set_clock([&t] { return t; });
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    // Grant 2 is decided now but applied only after its decision has left the log's window.
+    t = 100;
+    auto late =
+        h.authorize("memory.share", Operation::Write, kAliceSpace, MemoryService::share_payload(ClaimId{2}, kBob),
+                    caps(kAliceSpace, Rights::Write | Rights::Delegate, kAlice));
+    REQUIRE(late.has_value());
+    for (std::uint64_t id = 3; id < 9; ++id) {
+        h.record(episode(id, "filler", 100));
+    }
+    REQUIRE(h.memory.share(*late, ClaimId{2}, kBob, std::nullopt));
+
+    const CapSet alice = caps(kAliceSpace, Rights::Read, kAlice);
+    auto grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    REQUIRE(grants->size() == 2);
+    CHECK((*grants)[0].granted_at == Instant{10});
+    CHECK_FALSE((*grants)[1].granted_at.has_value());
+    auto exposed = h.memory.exposure(alice, kAliceSpace, 110);
+    REQUIRE(exposed.has_value());
+    REQUIRE(exposed->size() == 1);
+    // Not 10: Bob may have been granted record 2 just now, so his grants' age is unknown.
+    CHECK_FALSE((*exposed)[0].granted_at.has_value());
 }

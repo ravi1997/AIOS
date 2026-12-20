@@ -699,9 +699,13 @@ std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps, 
         }
     };
     push_children(under);
+    std::set<ObjectId> seen;  // parent_of_ has no cycles; this keeps the walk finite regardless
     while (!stack.empty()) {
         const ObjectId scope = stack.back();
         stack.pop_back();
+        if (!seen.insert(scope).second) {
+            continue;
+        }
         if (grants_live(*caps_, caps, scope, Rights::Read)) {
             const auto limit = claim_limit_.find(scope);
             const auto count = counts.find(scope);
@@ -796,6 +800,18 @@ std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Au
     if (scope == e->target || parent_of_.contains(scope) ||
         std::ranges::any_of(scope_of_, [&](const auto& entry) { return entry.second == scope; })) {
         return fail(Code::ScopeExists);
+    }
+    // The new scope may already be some scope's parent (an outside object): it must not end up
+    // under its own descendant. With this and move_scope's check, parent_of_ has no cycles.
+    for (ObjectId at = e->target;;) {
+        if (at == scope) {
+            return fail(Code::ScopeCycle);
+        }
+        const auto up = parent_of_.find(at);
+        if (up == parent_of_.end()) {
+            break;
+        }
+        at = up->second;
     }
     // The creator is the principal the authorising capability is rooted in, so a user's agent
     // creates scopes the user owns and can revoke.
