@@ -86,7 +86,9 @@ class Milestone:
     items: list[Item] = field(default_factory=list)
 
 
-CHECKBOX = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s*\[.?\]")
+# Anything that could be meant as an item: a list line (any marker, space or not) that has a
+# bracket or a roadmap id in it. Such a line must match ITEM exactly or the parse fails.
+CHECKBOX = re.compile(r"^\s*(?:[-*+]|\d+[.)])(?=.*(?:\[|\bM\d+\.\w))")
 SECTION_LIKE = re.compile(r"^#+\s*M\d")
 
 

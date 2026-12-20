@@ -48,7 +48,9 @@ class ParseTest(unittest.TestCase):
 
     def test_malformed_or_repeated_items_are_errors(self):
         for bad in ("- [X] M1.1 Done item", "* [x] M1.1 Done item", "+ [x] M1.1 Done item",
-                    "1. [x] M1.1 Done item", "-[x] M1.1 Done item", "- [x] M1.1"):
+                    "1. [x] M1.1 Done item", "-[x] M1.1 Done item", "- [x] M1.1",
+                    "- [xx] M1.1 Done item", "- [x M1.1 Done item", "- x] M1.1 Done item",
+                    "- M1.1 Done item", "- [] M1.1 Done item"):
             with self.subTest(bad), self.assertRaisesRegex(ValueError, ":7: not a roadmap item"):
                 rs.parse(ROADMAP.replace("- [x] M1.1 Done item", bad))
         with self.assertRaisesRegex(ValueError, "M1.1 repeats line 7"):
@@ -219,6 +221,14 @@ class SyncTest(unittest.TestCase):
         gh.writes.clear()
         with self.assertRaisesRegex(ValueError, "before any milestone heading"):
             rs.sync(gh, rs.parse(ROADMAP.replace("## M1. Governance core\n", "")), {})
+        self.assertEqual(gh.writes, [])
+
+    def test_broken_checkbox_on_a_parent_writes_nothing(self):
+        gh = FakeGitHub()
+        self.run_sync(gh, ROADMAP)
+        gh.writes.clear()
+        with self.assertRaisesRegex(ValueError, "not a roadmap item"):
+            rs.sync(gh, rs.parse(ROADMAP.replace("- [ ] M1.5 Parent", "- [xx] M1.5 Parent")), {})
         self.assertEqual(gh.writes, [])
 
     def test_mass_retirement_is_refused_before_any_write(self):
