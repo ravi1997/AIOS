@@ -27,7 +27,7 @@ public:
 
     enum class RunError : std::uint8_t {
         NothingToRun,  ///< No plan, or it is finished or stopped.
-        Denied,        ///< The Governor refused the Step (e.g. the approval names another Step).
+        Denied,        ///< The approval names neither this Step nor the plan's Goal, or the Governor refused.
         Refused,       ///< Knowledge refused the close; see `refusal()`. The runner stops.
     };
 
@@ -43,16 +43,20 @@ public:
     /// The scope the next Step closes, while the plan runs.
     [[nodiscard]] std::optional<core::ObjectId> next_scope() const;
 
-    /// Authorises the next Step with `approval` and closes its scope at `now`. A denied Step can
-    /// be approved again; a refused one stops the run.
+    /// Authorises the next Step with `approval` and closes its scope at `now`. The approval must
+    /// name this Step (or approve the plan's whole Goal) even when a standing grant would let the
+    /// Governor allow the close without one. A denied Step can be approved again; a refused one
+    /// stops the run.
     std::expected<void, RunError> approve(core::UserApproval approval, core::Instant now);
 
     /// True once every Step has closed its scope.
     [[nodiscard]] bool done() const;
     /// Why Knowledge refused the Step the run stopped at, if it stopped.
     [[nodiscard]] const std::optional<services::KnowledgeError>& refusal() const { return refusal_; }
-    /// The planned scopes not closed (yet, or ever if the run stopped), in plan order.
-    [[nodiscard]] std::vector<core::ObjectId> open_scopes() const;
+    /// The planned scopes this runner has not closed (yet, or ever if the run stopped), in plan
+    /// order. This is the plan's remaining suffix, not the scopes' state: something else may have
+    /// closed one since `start`. Ask Knowledge for a scope's state.
+    [[nodiscard]] std::vector<core::ObjectId> pending_scopes() const;
 
 private:
     /// The plan while it still has a Step to run, else nullptr.

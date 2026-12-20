@@ -147,6 +147,12 @@ std::expected<void, KnowledgeError> KnowledgeService::restore(const Authorized<S
         restored_.contains(target)) {
         return fail(Code::NotRestorable);
     }
+    // Restoring reintroduces the Claim as believed, so the Governor must have seen its taint
+    // (and therefore asked the user), exactly as assert and promote require.
+    const bool tainted = old->label.tainted() || old->status == core::EpistemicStatus::ModelInferred;
+    if (tainted && !named->argument_label.tainted()) {
+        return fail(Code::LabelMismatch);
+    }
     // Its Knowledge evidence must still be believed, or the restored Claim would outlive it.
     for (const ClaimId cited : old->provenance.evidence_claims) {
         if (scope_of_.contains(cited) && !log_.believed(cited, kEndOfTime)) {
@@ -171,10 +177,24 @@ std::expected<void, KnowledgeError> KnowledgeService::restore(const Authorized<S
     r.provenance.step = auth.value().id;
     r.provenance.evidence_claims.insert(r.provenance.evidence_claims.begin(), note->second.retraction);
     r.label = old->label.join((*found)->argument_label);
+    // A restored promotion retains the original Memory source, not the retraction's ID.
+    // Each promoted Claim ID is unique in the log, so it has at most one promotion source.
+    const auto origin =
+        std::ranges::find_if(promoted_, [target](const auto& entry) { return entry.second.contains(target); });
+    // Allocate the new index nodes before committing the Claim. A rejected append leaves
+    // both indexes untouched; a committed Claim cannot lose its lineage through allocation.
+    std::set<ClaimId> restored_entry{target};
+    std::set<ClaimId> promoted_entry;
+    if (origin != promoted_.end()) {
+        promoted_entry.insert(new_id);
+    }
     if (auto appended = append(std::move(r), named->target); !appended) {
         return appended;
     }
-    restored_.insert(target);
+    if (origin != promoted_.end()) {
+        origin->second.merge(promoted_entry);
+    }
+    restored_.merge(restored_entry);
     return {};
 }
 

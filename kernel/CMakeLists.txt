@@ -73,6 +73,7 @@ endfunction()
 aios_user_image(aios-user-hello user/hello.cpp)
 aios_user_image(aios-user-virtio-blk user/virtio_blk.cpp)
 aios_user_image(aios-user-pingpong user/pingpong.cpp)
+aios_user_image(aios-user-stack user/stack.cpp)
 # The native intent classifier (roadmap M5.24c): user domains save SSE state but not AVX state.
 aios_user_image(aios-user-classify user/classify.cpp)
 target_include_directories(aios-user-classify PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
@@ -86,8 +87,24 @@ aios_user_image(aios-user-complete user/complete.cpp)
 target_include_directories(aios-user-complete PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
 target_compile_options(aios-user-complete PRIVATE -mno-avx -mno-avx2)
 set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
-  OBJECT_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/aios-user-hello.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-virtio-blk.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-pingpong.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-classify.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-intent.bin;${CMAKE_CURRENT_BINARY_DIR}/aios-user-complete.bin"
   COMPILE_DEFINITIONS "AIOS_USER_IMAGE_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
+# Every embedded user image, one per line so that adding one touches one line.
+set(aios_user_images
+  aios-user-hello
+  aios-user-virtio-blk
+  aios-user-pingpong
+  aios-user-stack
+  aios-user-classify
+  aios-user-intent
+  aios-user-complete
+)
+set(aios_user_image_bins "")
+set(aios_user_image_targets "")
+foreach(img ${aios_user_images})
+  list(APPEND aios_user_image_bins "${CMAKE_CURRENT_BINARY_DIR}/${img}.bin")
+  list(APPEND aios_user_image_targets ${img}-bin)
+endforeach()
+set_property(SOURCE src/user/cxx_images.cpp APPEND PROPERTY OBJECT_DEPENDS ${aios_user_image_bins})
 foreach(image aios-kernel aios-kernel-governor-tests)
-  add_dependencies(${image} aios-user-hello-bin aios-user-virtio-blk-bin aios-user-pingpong-bin aios-user-classify-bin aios-user-intent-bin aios-user-complete-bin)
+  add_dependencies(${image} ${aios_user_image_targets})
 endforeach()

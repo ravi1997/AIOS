@@ -93,7 +93,7 @@ TEST_CASE("the runner closes a scope tree one approved Step at a time, children 
     CloseTreeRunner run = t.runner();
     CHECK(run.approve(UserApproval{kFirst, kUser}, 20).error() == RunError::NothingToRun);
     REQUIRE(run.start(kRoot, kGoal, kFirst).has_value());
-    CHECK(run.open_scopes() == std::vector{kA, kB, kRoot});
+    CHECK(run.pending_scopes() == std::vector{kA, kB, kRoot});
     CHECK(run.next_scope() == kA);
 
     // An approval for another Step is denied and changes nothing; the right one goes through.
@@ -111,7 +111,7 @@ TEST_CASE("the runner closes a scope tree one approved Step at a time, children 
         CHECK(close.approved_by == std::optional<PrincipalId>{kUser});
     }
     CHECK(run.done());
-    CHECK(run.open_scopes().empty());
+    CHECK(run.pending_scopes().empty());
     CHECK_FALSE(run.next_step().has_value());
     CHECK(t.knowledge.close_tree_plan(t.caps, kRoot, kGoal, kFirst).error().code == KnowledgeError::Code::ScopeClosed);
     // Closing revoked the scopes' roots; a fresh reader still sees what closing removed.
@@ -134,10 +134,43 @@ TEST_CASE("the runner stops at the first refused Step and reports what stayed op
     CHECK(run.approve(UserApproval{kFirst, kUser}, 20).error() == RunError::Refused);
     REQUIRE(run.refusal().has_value());
     CHECK(run.refusal()->code == KnowledgeError::Code::DependentsLive);
-    CHECK(run.open_scopes() == std::vector{kA, kB, kRoot});
+    CHECK(run.pending_scopes() == std::vector{kA, kB, kRoot});
     CHECK_FALSE(run.done());
     CHECK_FALSE(run.next_step().has_value());
     CHECK(run.approve(UserApproval{StepId{kFirst.v + 1}, kUser}, 20).error() == RunError::NothingToRun);
 
     CHECK(run.start(ObjectId{999}, kGoal, kFirst).error().code == KnowledgeError::Code::UnknownScope);
+}
+
+TEST_CASE("a standing grant does not let the runner close a Step without that Step's approval") {
+    Tree t;
+    t.know(claim(2), kA);
+    // Re-create the Governor with a standing grant covering closing kA.
+    Policy policy;
+    policy.standing_grants.push_back(
+        StandingGrant{ContractId{"knowledge.close_scope"}, {ContentRef::of(KnowledgeService::close_payload(kA))}});
+    Governor gov{policy, t.contracts, t.table, t.audit};
+    CloseTreeRunner run{gov, t.knowledge, t.table, {t.caps, ClaimId{900}}};
+    REQUIRE(run.start(kRoot, kGoal, kFirst).has_value());
+    const std::size_t audited = t.audit.entries().size();
+    CHECK(run.approve(UserApproval{StepId{kFirst.v + 7}, kUser}, 20).error() == RunError::Denied);
+    CHECK(run.approve(UserApproval{StepId{}, kUser, GoalId{kGoal.v + 1}}, 20).error() == RunError::Denied);
+    CHECK(t.audit.entries().size() == audited);
+    CHECK(run.pending_scopes() == std::vector{kA, kB, kRoot});
+    CHECK(run.next_step() == kFirst);
+}
+
+TEST_CASE("pending_scopes is the plan's remaining suffix, not the scopes' state") {
+    Tree t;
+    CloseTreeRunner run = t.runner();
+    REQUIRE(run.start(kRoot, kGoal, kFirst).has_value());
+    // Another runner closes kA behind this one's back.
+    CloseTreeRunner other = t.runner();
+    REQUIRE(other.start(kA, kGoal, StepId{80}).has_value());
+    REQUIRE(other.approve(UserApproval{StepId{80}, kUser}, 20).has_value());
+    CHECK(run.pending_scopes() == std::vector{kA, kB, kRoot});
+    // Closing kA revoked its root, so the Governor now denies this runner's Step for it.
+    CHECK(run.approve(UserApproval{kFirst, kUser}, 21).error() == RunError::Denied);
+    CHECK_FALSE(run.refusal().has_value());
+    CHECK(t.knowledge.close_tree_plan(t.caps, kA, kGoal, kFirst).error().code == KnowledgeError::Code::ScopeClosed);
 }

@@ -1,5 +1,6 @@
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -36,8 +37,10 @@ struct Harness {
     }();
     CapTable table;
     AuditLog audit;
-    Governor gov{Policy{}, contracts, table, audit};
+    Governor gov;
     KnowledgeService knowledge{gov, table};
+
+    explicit Harness(Policy policy = {}) : gov{std::move(policy), contracts, table, audit} {}
 
     CapSet caps(ObjectId scope, Rights r) {
         CapSet set;
@@ -64,15 +67,15 @@ struct Harness {
 
     /// A knowledge.restore Step for `target` as `new_id`, approved by the user unless `approve` is false.
     std::expected<Authorized<StepSpec>, Denial> restore_auth(std::uint64_t target, std::uint64_t new_id,
-                                                             bool approve = true) {
+                                                             bool approve = true, Label label = kTrusted) {
         const Effect e{Operation::Write,
                        kScope,
                        ContentRef::of(KnowledgeService::restore_payload(ClaimId{target}, ClaimId{new_id})),
                        Reversibility::Compensable,
-                       kTrusted,
+                       label,
                        "knowledge.restore"};
         const StepSpec spec{StepId{3}, StepName{"knowledge.restore"}, {e}, Budget{1, 0, 0}};
-        return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
+        return gov.authorize(Proposal<StepSpec>{spec, {}, {}, label, {}, JudgeId{1}},
                              caps(kScope, Rights::Read | Rights::Write), kPlenty,
                              approve ? std::optional{UserApproval{StepId{3}, kUser}} : std::nullopt);
     }
@@ -115,6 +118,36 @@ TEST_CASE("a Claim the user retracted can be restored once, with the user's appr
     CHECK(*h.knowledge.dependents(reader, ClaimId{1}) == std::vector{ClaimId{12}});
 
     CHECK(h.restore(2, 13, 40).error().code == KnowledgeError::Code::NotRestorable);
+}
+
+TEST_CASE("restore refuses a tainted Claim the Governor was told is trusted, even under a permissive policy") {
+    Harness h{Policy{Reversibility::Compensable, {}}};
+    Claim tainted = fact(4);
+    tainted.label = kUntrusted;
+    const Effect e{Operation::Create,         kScope,     ContentRef::of(KnowledgeService::payload_for(tainted.id)),
+                   Reversibility::Reversible, kUntrusted, "knowledge.assert"};
+    const StepSpec spec{StepId{2}, StepName{"assert"}, {e}, Budget{1, 0, 0}};
+    auto asserted = h.gov.authorize(Proposal<StepSpec>{spec, {}, {}, kUntrusted, {}, JudgeId{1}},
+                                    h.caps(kScope, Rights::Create), kPlenty, UserApproval{StepId{2}, kUser});
+    REQUIRE(asserted.has_value());
+    REQUIRE(h.knowledge.assert_claim(*asserted, tainted).has_value());
+    h.retract(4, 20);
+    const CapSet reader = h.caps(kScope, Rights::Read);
+
+    // Declared trusted, the Governor allows it without asking; Knowledge refuses to append it.
+    auto understated = h.restore_auth(4, 14, false);
+    REQUIRE(understated.has_value());
+    CHECK(h.knowledge.restore(*understated, ClaimId{4}, ClaimId{14}, 30).error().code ==
+          KnowledgeError::Code::LabelMismatch);
+    CHECK_FALSE(h.knowledge.believed(reader, ClaimId{14}).has_value());
+    // Declared honestly, the Governor needs the user's approval, and the label survives.
+    CHECK(h.restore_auth(4, 14, false, kUntrusted).error().reason == DenialReason::NeedsApproval);
+    auto honest = h.restore_auth(4, 14, true, kUntrusted);
+    REQUIRE(honest.has_value());
+    REQUIRE(h.knowledge.restore(*honest, ClaimId{4}, ClaimId{14}, 31).has_value());
+    const auto back = h.knowledge.believed(reader, ClaimId{14});
+    REQUIRE(back.has_value());
+    CHECK(back->claim.label.tainted());
 }
 
 TEST_CASE("restore refuses what the user did not retract, and Claims whose evidence is gone") {
