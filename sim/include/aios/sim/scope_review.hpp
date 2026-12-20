@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <vector>
 
@@ -39,9 +40,11 @@ public:
     ScopeReview& operator=(ScopeReview&&) = delete;
     ~ScopeReview() = default;
 
-    /// Schedules a sweep every `period` from now, until `stop`. Starting twice changes nothing.
+    /// Schedules a sweep every `period` from now, until `stop` or destruction. Starting twice
+    /// changes nothing.
     void start();
-    /// No further sweeps; the one already scheduled does nothing when it runs.
+    /// No further sweeps; the one already scheduled does nothing when it runs, even if this
+    /// review has been destroyed by then.
     void stop() noexcept { running_ = false; }
     /// Reviews every scope `caps` can read at `now`, updating `pending()` and `dismissed()`.
     void sweep(core::Instant now);
@@ -71,6 +74,9 @@ private:
     bool scheduled_{false};
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
+    /// Queued ticks hold a weak reference to this, so one that runs after destruction does
+    /// nothing instead of touching a dead object (review of #661).
+    std::shared_ptr<ScopeReview*> self_ = std::make_shared<ScopeReview*>(this);
 };
 
 }  // namespace aios::sim
