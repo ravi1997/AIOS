@@ -42,16 +42,22 @@ WORKSTREAMS = {
 LABEL_COLOURS = {"roadmap": "0e8a16", "v0.1": "d93f0b"}
 
 
+# The Workstreams table in ROADMAP.md: whole milestones, then exceptions (an id and every id that
+# extends it with a letter, e.g. M7.2 covers M7.2a but not M7.20).
+MILESTONE_WORKSTREAM = {"M2": "services", "M5": "nn", "M6": "kernel", "M14": "kernel", "M17": "nn"}
+EXCEPTIONS = {
+    "M7.2": "kernel", "M7.3": "kernel", "M9.5a": "kernel", "M9.5b": "nn", "M9.5c": "nn",
+    "M10.1a": "kernel", "M10.2a": "kernel", "M10.3": "nn", "M10.3c": "kernel",
+    "M13.2": "kernel", "M18.4": "nn",
+}
+
+
 def workstream(item_id: str) -> str:
     """The workstream that owns an item (the Workstreams table in ROADMAP.md)."""
-    milestone = item_id.split(".")[0]
-    if milestone == "M2":
-        return "services"
-    if milestone == "M5":
-        return "nn"
-    if milestone == "M6" or re.match(r"M7\.[23](?![0-9])", item_id):
-        return "kernel"
-    return "core"
+    for prefix in sorted(EXCEPTIONS, key=len, reverse=True):
+        if item_id == prefix or (item_id.startswith(prefix) and item_id[len(prefix)].isalpha()):
+            return EXCEPTIONS[prefix]
+    return MILESTONE_WORKSTREAM.get(item_id.split(".")[0], "core")
 
 
 @dataclass

@@ -48,6 +48,11 @@ class ParseTest(unittest.TestCase):
         self.assertEqual(rs.workstream("M7.2a"), "kernel")
         self.assertEqual(rs.workstream("M7.20"), "core")
         self.assertEqual(rs.workstream("M2.3b"), "services")
+        self.assertEqual(rs.workstream("M10.3a"), "nn")
+        self.assertEqual(rs.workstream("M10.3c"), "kernel")
+        self.assertEqual(rs.workstream("M10.30"), "core")
+        self.assertEqual(rs.workstream("M14.1"), "kernel")
+        self.assertEqual(rs.workstream("M1.4"), "core")
         self.assertIn("v0.1", rs.labels_for(self.ms[0].items[2]))
 
     def test_pull_requests_go_to_their_item(self):
