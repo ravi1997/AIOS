@@ -28,13 +28,8 @@ AIOS is a research AI-first operating system in C++23. Design source of truth: t
 
 ## Automation
 
-The owner asked (2026-12-12) for continuous autonomous work on the whole OS without waiting on
-them, and approved Claude merging its own PRs once CI is green. A scheduled run every 4 hours:
-1. Fixes failing CI or answers review comments on open `roadmap/*` PRs first.
-2. Squash-merges its own `roadmap/*` PRs into main when every CI check on the head commit is
-   green and there is no merge conflict and no unresolved review comment from a person.
-3. Takes items only from the core workstream (see the Workstreams table in ROADMAP.md) and
-   branches the next item from main (stack on an open roadmap branch only if it is not yet
-   mergeable), then keeps taking items while time remains.
-4. Extends docs/ROADMAP.md with concrete small items when fewer than 5 remain unchecked.
-Never force-push main, skip or disable tests, or weaken a non-negotiable rule to get CI green.
+Autonomous development remains subject to the current owner-approved GitHub protections. The historical instruction to self-merge green Claude-authored PRs is superseded by the independent-review requirement. Never merge your own changes or attempt to bypass or alter branch protections; CI success is not approval.
+
+Development tasks should first address existing roadmap PR failures and verified findings, coordinate branch ownership, and avoid unnecessary stacking. Work on the next scoped roadmap item only from the correct base, preserving tests and non-negotiable invariants. Only the authorized resolution agent or eligible maintainer may merge after all current checks, resolved threads, independent eligible approval, and current head/base/dependency verification pass.
+
+A separate Claude advisory review task is proposed in [Claude–ChatGPT collaboration](docs/claude-chatgpt-integration.md). It is not commissioned. This document does not authorize creating or activating that task, granting credentials, signing approvals, or changing any existing task. Formal independent review remains isolated; fail closed if it is unavailable.
