@@ -96,6 +96,26 @@ struct Info {
     return r;
 }
 
+/// Whether a client may read a reply that came over IPC: an answer (kOk) whose length fits its
+/// buffer. Message::as checks only the tag and the size, so a peer controls every field.
+[[nodiscard]] constexpr bool valid(const Reply& r) noexcept {
+    return r.status == kOk && r.length <= kMaxText;
+}
+
+/// As above for a TopReply: at most kTop alternatives, each no longer than kTopText. Lengths past
+/// count are never read.
+[[nodiscard]] constexpr bool valid(const TopReply& r) noexcept {
+    if (r.status != kOk || r.count > kTop) {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < r.count; ++i) {
+        if (r.alternatives[i].length > kTopText) {  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            return false;
+        }
+    }
+    return true;
+}
+
 /// The kTop best completions of `req` (fs::complete_k). kRefused also when an alternative is longer
 /// than kTopText, which a model with max_seq <= kTopText + 1 never produces.
 [[nodiscard]] inline TopReply answer_top(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,

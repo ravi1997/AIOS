@@ -245,6 +245,27 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
 
 namespace detail {
 
+/// What complete() checks before it runs the model: the shape fits, the prefix leaves room for one
+/// more token, and every prefix character is in the alphabet (and is not '\n').
+[[nodiscard]] inline bool prefix_ok(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                    const char* prefix, std::size_t prefix_len) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
+        return false;
+    }
+    for (std::size_t i = 0; i < prefix_len; ++i) {
+        bool found = false;
+        for (std::size_t c = 1; c < alphabet_len; ++c) {
+            found = found || alphabet[c] == prefix[i];
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
 /// complete() whose first token is the best one not in skip[0..skip_n) (lowest id on ties; with
 /// skip_n == 0 that is argmax()), and which reports that token in *lead when lead is not null.
 [[nodiscard]] inline long complete_after(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
@@ -337,8 +358,8 @@ inline constexpr std::size_t kMaxTop = 8;
 [[nodiscard]] inline long complete_k(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
                                      const char* prefix, std::size_t prefix_len, float* kv, float* work, std::size_t k,
                                      char* out, std::size_t out_stride, long* lengths, float* confidences) noexcept {
-    if (k > kMaxTop || k > m.vocab) {
-        return -1;
+    if (k > kMaxTop || k > m.vocab || !detail::prefix_ok(m, alphabet, alphabet_len, prefix, prefix_len)) {
+        return -1;  // checked before any alternative, so k == 0 refuses what complete() refuses
     }
     std::uint32_t picked[kMaxTop];  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
     for (std::size_t i = 0; i < k; ++i) {
