@@ -752,8 +752,9 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
         return false;
     }
     used_[r.space] -= record_bytes(claim, r.kind);
-    // The last hold zeroes the bytes; content another live record holds stays (M2.71).
-    (void)content_.release(r.content);
+    // The last hold zeroes the bytes; content another live record holds stays (M2.71). Every
+    // live record holds its content once, so this release cannot fail.
+    [[maybe_unused]] const auto released = content_.release(r.content);
     records_.erase(it);
     return true;
 }
