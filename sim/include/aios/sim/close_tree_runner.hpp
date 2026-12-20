@@ -10,6 +10,7 @@
 #include "aios/core/capability.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/services/knowledge.hpp"
+#include "aios/sim/plan_runner.hpp"
 
 namespace aios::sim {
 
@@ -62,16 +63,12 @@ public:
     [[nodiscard]] std::vector<core::ObjectId> pending_scopes() const;
 
 private:
-    /// The plan while it still has a Step to run, else nullptr.
-    [[nodiscard]] const services::CloseTreePlan* running() const;
-
-    core::Governor* governor_;
     services::KnowledgeService* knowledge_;
     core::CapTable* table_;
     Config config_;
     std::uint64_t next_retraction_;
-    std::optional<services::CloseTreePlan> plan_;
-    std::size_t next_{0};
+    PlanRunner steps_;                             ///< Orders the Steps, proposes each to the Governor (M2.72b).
+    std::vector<services::TreeClosing> closings_;  ///< By Step index.
     std::optional<services::KnowledgeError> refusal_;
 };
 
