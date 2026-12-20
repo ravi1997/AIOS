@@ -318,9 +318,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
-- [ ] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
+- [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
   - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
-  - [ ] M6.18b SchedContext slots: free one when the last capability naming it is removed
+  - [x] M6.18b SchedContext slots: free one when the last capability naming it is removed
 
 ## M7. System services on the kernel (System Services, HAL)
 

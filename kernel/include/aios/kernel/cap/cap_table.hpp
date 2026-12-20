@@ -178,6 +178,17 @@ public:
         return CapView{.object = s.object, .rights = s.rights};
     }
 
+    /// True while at least one capability, in any space, names `object`.
+    [[nodiscard]] bool names(KObject object) const noexcept {
+        const sync::LockGuard guard(lock_);
+        for (const Slot& s : slots_) {
+            if (s.used && s.object == object) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     [[nodiscard]] std::size_t used_slots() const noexcept {
         const sync::LockGuard guard(lock_);
         return used_;
