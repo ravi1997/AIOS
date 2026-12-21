@@ -112,6 +112,12 @@ private:
     /// `keep <n>`: dismisses item n of the last `reviews` listing. Refused when the clock moved
     /// since that listing (M2.104): the user decided on what was true then, so they list again.
     std::string keep(std::size_t n);
+    /// `kept`: sweeps the reviews and lists, numbered, what the user kept or snoozed (M2.116).
+    std::string kept();
+    /// `reconsider <n>`: takes back the keep or snooze of item n of the last `kept` listing
+    /// (ReviewInbox::reconsider); the next `reviews` suggests it again if still unused. Refused,
+    /// like `keep`, when the clock moved since that listing.
+    std::string reconsider(std::size_t n);
     /// `snooze <n> <ticks>`: dismisses item n of the last `reviews` listing until `ticks` from now
     /// (ReviewInbox::snooze, M2.112). Same freshness rule as `keep`.
     std::string snooze(std::size_t n, core::Instant ticks);
@@ -199,6 +205,8 @@ private:
     std::unique_ptr<sim::ReviewInbox> inbox_;
     std::vector<sim::ReviewInbox::Item> last_reviews_;  ///< What `keep <n>` numbers.
     core::Instant reviewed_at_{0};                      ///< The clock when `last_reviews_` was listed.
+    std::vector<sim::ReviewInbox::Item> last_kept_;     ///< What `reconsider <n>` numbers (M2.116).
+    core::Instant kept_at_{0};                          ///< The clock when `last_kept_` was listed.
     bool done_{false};
 };
 
