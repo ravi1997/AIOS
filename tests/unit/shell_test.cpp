@@ -683,3 +683,37 @@ TEST_CASE("why <claim> shows a Knowledge Claim's chain and why it was retracted 
     (void)sh.handle("why 2001");
     CHECK(sh.handle("audit") == before);  // read-only
 }
+
+TEST_CASE("retract <claim> and restore <claim> undo a note, each as the user's own Step (M2.130)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retract <claim>"));
+    CHECK(has(sh.handle("help"), "restore <claim>"));
+    CHECK(has(sh.handle("retract x"), "usage"));
+    CHECK(has(sh.handle("restore 5"), "no knowledge claim#5 you can read"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    const auto noted = sh.handle("note 2001 call the bank");
+    REQUIRE(has(noted, "as claim#"));
+    const std::string id = noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    CHECK(has(sh.handle("restore " + id), "was not retracted"));
+    CHECK(has(sh.handle("retract 2001"), "rename"));  // a scope's name changes only by rename
+
+    CHECK(has(sh.handle("retract " + id), "retracted claim#" + id));
+    CHECK_FALSE(has(sh.handle("ask 2001"), "call the bank"));
+    CHECK(has(sh.handle("retract " + id), "already retracted"));
+    auto why = sh.handle("explain");
+    CHECK(has(why, "knowledge.retract"));
+    CHECK(has(why, "approved by principal 1"));
+
+    const auto restored = sh.handle("restore " + id);
+    CHECK(has(restored, "restored claim#" + id + " as claim#"));
+    CHECK(has(sh.handle("ask 2001"), "call the bank"));
+    why = sh.handle("explain");
+    CHECK(has(why, "knowledge.restore"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("restore " + id), "cannot be restored"));  // once only
+
+    // A name retracted by rename cannot come back while the new one is believed.
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("restore 2001"), "contradicts claim#"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
