@@ -598,3 +598,24 @@ TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)
         CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
     }
 }
+
+TEST_CASE("rename <scope> <name> retracts the old name and asserts the new one, as the user's Steps (M2.126)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "rename <scope> <name>"));
+    CHECK(has(sh.handle("rename 2001 trips"), "no knowledge scope#2001 named here"));
+    CHECK(has(sh.handle("rename x"), "usage"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("rename 2001 plans"), "already named \"plans\""));
+    CHECK(has(sh.handle("rename 2001 summer trips"), "renamed knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"summer trips\": 1 claim"));
+    const auto held = sh.handle("ask 2001");
+    CHECK(has(held, "scope.name: summer trips"));
+    CHECK_FALSE(has(held, "scope.name: plans"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "rename: knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(why, "knowledge.retract"));
+    CHECK(has(why, "knowledge.assert"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("rename 2001 plans"), "renamed knowledge scope#2001 to \"plans\""));  // and back
+    CHECK(has(sh.handle("audit"), "verified"));
+}
