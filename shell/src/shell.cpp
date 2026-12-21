@@ -305,6 +305,15 @@ std::string Shell::handle(std::string_view line) {
         const auto with = number(w[2]);
         return with ? unshare_all(core::PrincipalId{*with}) : "usage: unshare all <principal id>\n";
     }
+    if (cmd == "share" && w.size() == 5 && w[3] == "until") {
+        const auto claim = number(w[1]);
+        const auto with = number(w[2]);
+        const auto until = number(w[4]);
+        if (!claim || !with || !until) {
+            return "usage: share <memory claim id> <principal id> [until <tick>]\n";
+        }
+        return share(core::ClaimId{*claim}, core::PrincipalId{*with}, core::Instant{*until});
+    }
     if (cmd == "share" || cmd == "unshare") {
         const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
         const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
@@ -520,7 +529,8 @@ struct CommandHelp {
 };
 
 constexpr std::array<CommandHelp, 12> kCommandHelp{{
-    {"share", "share <claim> <principal>", "lets a principal recall one of your memory records", "memory.share"},
+    {"share", "share <claim> <principal> [until <tick>]",
+     "lets a principal recall one of your memory records, until that tick if given", "memory.share"},
     {"unshare", "unshare <claim> <principal> | unshare all <principal>",
      "stops one principal recalling one record, or (after approve) every record", "memory.unshare"},
     {"scope", "scope <name> [under <scope>] [limit <n>]", "creates a knowledge scope and names it",
@@ -586,7 +596,7 @@ std::string Shell::help() {
            "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  outbox                 show what left the machine\n"
-           "  share <claim> <principal>  share one of your memory records with a principal\n"
+           "  share <claim> <principal> [until <tick>]  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  records                list your memory records: kind, when, expiry, shares\n"
@@ -1459,25 +1469,32 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     return "nothing ran\n";
 }
 
-std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
+std::string Shell::share(core::ClaimId record, core::PrincipalId with, std::optional<core::Instant> until) {
     if (with == kUser) {
         return "claim#" + std::to_string(record.v) + " is already yours; share it with someone other than yourself\n";
     }
-    explain_as("share: memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v));
-    const core::StepSpec spec{core::StepId{kShareSteps + ++next_share_},
-                              "share a memory record",
-                              {core::Effect{core::Operation::Write, kMemorySpace,
-                                            core::ContentRef::of(services::MemoryService::share_payload(record, with)),
-                                            core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
-                              core::Budget{1, 0, 0}};
+    // A grant with an end (M2.150) must end after now: one that has already ended grants nothing.
+    if (until && *until <= now_) {
+        return "tick " + std::to_string(*until) + " is not after now (tick " + std::to_string(now_) +
+               "); share until a later tick\n";
+    }
+    const std::string end = until ? " until tick " + std::to_string(*until) : std::string{};
+    explain_as("share: memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + end);
+    const core::StepSpec spec{
+        core::StepId{kShareSteps + ++next_share_},
+        "share a memory record",
+        {core::Effect{core::Operation::Write, kMemorySpace,
+                      core::ContentRef::of(services::MemoryService::share_payload(record, with, until)),
+                      core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
+        core::Budget{1, 0, 0}};
     // Typed by the user at this console: their own approval, for this grant only.
     auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
                                     caps_, kBudget, core::UserApproval{spec.id, kUser});
-    if (!auth || !memory_.share(*auth, record, with)) {
+    if (!auth || !memory_.share(*auth, record, with, until)) {
         return "sharing memory claim#" + std::to_string(record.v) + " was refused\n";
     }
     grants_changed(with);
-    return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
+    return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + end + "\n";
 }
 
 std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
@@ -1500,6 +1517,11 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
            "\n";
 }
 
+bool Shell::live_grant(const std::optional<core::Instant>& until) const {
+    // As Memory's recall decides it: a grant with an end is visible while now < until.
+    return !until || now_ < *until;
+}
+
 std::string Shell::shares(std::optional<core::PrincipalId> only) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     std::string out;
@@ -1509,8 +1531,12 @@ std::string Shell::shares(std::optional<core::PrincipalId> only) const {
         }
         for (const services::GrantEntry& g :
              memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+            if (!live_grant(g.until)) {
+                continue;  // ended, though not yet swept: recall no longer sees it (review of #715)
+            }
             out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
                    ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
+                   (g.until ? ", until tick " + std::to_string(*g.until) : std::string{}) +
                    (g.last_recall ? ", last recalled at tick " + std::to_string(*g.last_recall) : ", never recalled") +
                    "\n";
         }
@@ -1849,6 +1875,9 @@ std::optional<std::string> Shell::why_memory(core::ClaimId record) const {
     const auto along = cascade_of(record).value_or(std::vector<core::ClaimId>{});
     out += along.empty() ? "  no record cites it\n" : "  cited by" + ids(along) + " (forgotten with it)\n";
     for (std::size_t i = 0; i < entry->shared_with.size(); ++i) {
+        if (i < entry->shared_until.size() && !live_grant(entry->shared_until[i])) {
+            continue;  // ended (review of #715)
+        }
         out += "  shared with principal#" + std::to_string(entry->shared_with[i].v);
         if (i < entry->shared_until.size()) {
             if (const std::optional<core::Instant>& until = entry->shared_until[i]; until) {
@@ -2239,7 +2268,12 @@ std::string Shell::records() const {
         if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
             out += ", expires at tick " + std::to_string(*expires);
         }
-        const std::size_t shared = r.shared_with.size();
+        std::size_t shared = 0;
+        for (std::size_t i = 0; i < r.shared_with.size(); ++i) {
+            if (i >= r.shared_until.size() || live_grant(r.shared_until[i])) {
+                ++shared;
+            }
+        }
         out += shared == 0 ? ", not shared"
                            : ", shared with " + std::to_string(shared) + " principal" + (shared == 1 ? "" : "s");
         out += "\n";

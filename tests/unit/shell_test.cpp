@@ -813,6 +813,23 @@ TEST_CASE("recall <claim> reads a record as a use, so it leaves the Retention re
     CHECK(has(sh.handle("recall"), "usage: recall <memory claim id>"));
 }
 
+TEST_CASE("share <claim> <principal> until <tick> grants until that tick (M2.150)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "share <claim> <principal> [until <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // now tick 1
+    CHECK(has(sh.handle("share 1 7 until 1"), "tick 1 is not after now (tick 1)"));
+    CHECK(has(sh.handle("share 1 7 until 9"), "shared memory claim#1 with principal#7 until tick 9"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7, granted at tick 1, until tick 9, never recalled\n"));
+    CHECK(has(sh.handle("explain"), "memory.share"));
+    CHECK(has(sh.handle("share 1 7 until x"), "usage: share <memory claim id> <principal id> [until <tick>]"));
+    CHECK(has(sh.handle("share 1 8"), "shared memory claim#1 with principal#8\n"));  // open-ended as before
+    CHECK_FALSE(has(sh.handle("shares 8"), "until"));
+    for (int i = 0; i < 9; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));  // past tick 9
+    }
+    CHECK(has(sh.handle("shares 7"), "nothing shared with principal#7"));  // the grant lapsed
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -846,6 +863,22 @@ TEST_CASE("unshare all refuses once the same grant was made again while it waite
     REQUIRE(has(sh.handle("unshare all 7"), "approve"));
     REQUIRE(has(sh.handle("share 1 8"), "shared"));  // another principal's grant changes nothing here
     CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
+}
+
+TEST_CASE("shares, records and why leave out a grant that has ended (review of #715)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 1 7 until 4"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 3: still live
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 4: ended exactly now
+    const auto listed = sh.handle("shares 7");
+    CHECK_FALSE(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "claim#2 with principal#7"));  // the open grant stays
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
+    CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
