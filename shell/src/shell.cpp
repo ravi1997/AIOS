@@ -25,6 +25,23 @@
 namespace aios::shell {
 namespace {
 
+/// `text` in double quotes with \\, \" and control characters escaped, so it cannot run into what
+/// follows it on the line (review of #721).
+std::string quoted(std::string_view text) {
+    std::string out = "\"";
+    for (const char c : text) {
+        switch (c) {
+            case '"': out += "\\\""; break;
+            case '\\': out += "\\\\"; break;
+            case '\n': out += "\\n"; break;
+            case '\r': out += "\\r"; break;
+            case '\t': out += "\\t"; break;
+            default: out += c;
+        }
+    }
+    return out + "\"";
+}
+
 /// Why a Claim was retracted, as `why` and `retractions` say it (M2.129, M2.145).
 std::string reason_text(const services::RetractionReason& reason) {
     using Kind = services::RetractionReason::Kind;
@@ -2434,8 +2451,10 @@ std::string Shell::export_memory() {
     std::string out =
         "exported " + std::to_string(exported->size()) + " record" + (exported->size() == 1 ? "" : "s") + "\n";
     for (const services::ExportedRecord& r : *exported) {
-        out +=
-            "  claim#" + std::to_string(r.claim.id.v) + " " + r.kind + " " + r.claim.predicate + ": " + r.claim.object;
+        // The content is quoted and escaped, so text that looks like ", shared with ..." can never
+        // read as a grant: everything after the closing quote is metadata (review of #721).
+        out += "  claim#" + std::to_string(r.claim.id.v) + " " + r.kind + " " + r.claim.predicate + ": " +
+               quoted(r.claim.object);
         if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
             out += ", expires at tick " + std::to_string(*expires);
         }
