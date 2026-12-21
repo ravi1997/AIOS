@@ -30,7 +30,9 @@ public:
                      const core::CapSet& caps);
 
     /// Plans dropping every grant of `space` to `with` for `goal`, Step ids from `first`;
-    /// replaces any earlier plan. Refusals are unshare_all_plan's.
+    /// replaces any earlier plan. Refusals are unshare_all_plan's, then the Governor's preflight of
+    /// the whole Plan (MissingCapability, AuditUnavailable, PlanTooLarge; see `denial()`), before any
+    /// Step runs.
     std::expected<void, services::MemoryError> start(core::ObjectId space, core::PrincipalId with, core::GoalId goal,
                                                      core::StepId first);
 
