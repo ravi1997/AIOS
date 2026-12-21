@@ -62,3 +62,37 @@ TEST_CASE("a snooze that cannot allocate changes nothing, and a retry succeeds (
     CHECK(r.snoozed_until(one) == 50);
     CHECK(r.dismissed() == std::vector{one});
 }
+
+TEST_CASE("a restore that cannot allocate leaves the review as it was (review of #678)") {
+    EventQueue queue;
+    review_alloc_test::Toy saved_from{queue};
+    saved_from.unused = {{1, 0}, {2, 0}, {3, 0}};
+    saved_from.sweep(20);
+    for (int t : {1, 2}) {
+        REQUIRE(saved_from.snooze_pending(review_alloc_test::Unused{t, 0}, 50, [&] { return saved_from.dismiss(t); }));
+    }
+    const auto saved = saved_from.state();
+    REQUIRE(saved.snoozed.size() == 2);
+
+    review_alloc_test::Toy r{queue};
+    r.unused = saved_from.unused;
+    r.sweep(20);
+    const auto before = r.state();
+    bool restored = false;
+    for (std::size_t n = 0; n < 64 && !restored; ++n) {
+        try {
+            const FailAllocation fail{n};
+            r.restore(saved, 30);
+            restored = true;
+        } catch (const std::bad_alloc&) {
+            CHECK(r.state() == before);  // nothing half-restored
+        }
+    }
+    REQUIRE(restored);
+    CHECK(r.state() == saved);
+    r.sweep(49);
+    CHECK(r.dismissed().size() == 2);
+    r.sweep(50);  // the restored deadlines still wake them
+    CHECK(r.dismissed().empty());
+    CHECK(r.pending().size() == 3);
+}

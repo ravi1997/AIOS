@@ -109,19 +109,35 @@ public:
     /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
     /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
     /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
+    /// If building the restored state throws, the review is left as it was.
     void restore(State state, core::Instant now) {
         dedupe(state.dismissed);
         dedupe(state.pending);
         std::erase_if(state.pending, [&](const Idle& i) { return std::ranges::contains(state.dismissed, i); });
-        pending_ = std::move(state.pending);
-        dismissed_ = std::move(state.dismissed);
-        snoozed_.clear();
+        // Everything that allocates is built first; the live state is then replaced by moves and
+        // swaps that cannot throw, and put back if the sweep throws, so a failure leaves the review
+        // as it was (review of #678).
+        std::map<Idle, core::Instant> snoozed;
         for (const auto& [i, until] : state.snoozed) {
-            if (std::ranges::contains(dismissed_, i)) {
-                snoozed_.insert_or_assign(i, until);
+            if (std::ranges::contains(state.dismissed, i)) {
+                snoozed.insert_or_assign(i, until);
             }
         }
-        static_cast<Derived*>(this)->sweep(now);
+        // The sweep that follows may throw too: keep the old state to put back.
+        std::vector<Idle> old_pending = pending_;
+        std::vector<Idle> old_dismissed = dismissed_;
+        std::map<Idle, core::Instant> old_snoozed = snoozed_;
+        pending_ = std::move(state.pending);
+        dismissed_ = std::move(state.dismissed);
+        snoozed_.swap(snoozed);
+        try {
+            static_cast<Derived*>(this)->sweep(now);
+        } catch (...) {
+            pending_.swap(old_pending);
+            dismissed_.swap(old_dismissed);
+            snoozed_.swap(old_snoozed);
+            throw;
+        }
     }
 
 protected:
