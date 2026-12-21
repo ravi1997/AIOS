@@ -441,3 +441,78 @@ TEST_CASE("a declined retraction can be reconsidered: the next sweep proposes it
     CHECK(log[2].outcome == Outcome::Reconsidered);
     CHECK(log[2].at == 20);
 }
+
+TEST_CASE("forgetting a Memory source reaches a restored promotion, including repeated restoration") {
+    Harness h;
+    const ClaimId source{1};
+    h.remember_and_promote(source.v, 20);
+    auto restore = [&](ClaimId from, ClaimId to, ClaimId retraction, Instant at) {
+        REQUIRE(h.knowledge
+                    .retract(h.auth("knowledge.retract", Operation::Write, kScope, KnowledgeService::payload_for(from),
+                                    h.scope_caps),
+                             from, retraction, at, RetractionReason::user())
+                    .has_value());
+        REQUIRE(
+            h.knowledge
+                .restore(h.auth("knowledge.restore", Operation::Write, kScope,
+                                KnowledgeService::restore_payload(from, to), h.scope_caps, Reversibility::Compensable),
+                         from, to, at + 1)
+                .has_value());
+    };
+    restore(ClaimId{20}, ClaimId{21}, ClaimId{800}, 1);
+    ClaimId live{21};
+    SUBCASE("first restoration") {}
+    SUBCASE("repeated restoration") {
+        restore(live, ClaimId{22}, ClaimId{801}, 3);
+        live = ClaimId{22};
+    }
+    const auto promoted = h.knowledge.promoted_from(h.scope_caps, source);
+    CHECK(promoted.size() == 1);
+    if (!promoted.empty()) {
+        CHECK(promoted.front().claim.id == live);
+    }
+    h.forget(source.v);
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].source == source);
+    CHECK(sweep.pending()[0].target == live);
+    const auto step = sweep.pending()[0].step;
+    REQUIRE(sweep.approve(live, UserApproval{step, kAlice}).has_value());
+    CHECK(h.knowledge.promoted_from(h.scope_caps, source).empty());
+}
+
+TEST_CASE("a promotion restored after its Memory source was forgotten is proposed by the next sweep") {
+    // Knowledge does not ask Memory whether a source is live: restore keeps the lineage, and the
+    // next sweep proposes retracting the restored Claim, which the user may approve or decline.
+    Harness h;
+    const ClaimId source{1};
+    h.remember_and_promote(source.v, 20);
+    REQUIRE(h.knowledge
+                .retract(h.auth("knowledge.retract", Operation::Write, kScope,
+                                KnowledgeService::payload_for(ClaimId{20}), h.scope_caps),
+                         ClaimId{20}, ClaimId{800}, 1, RetractionReason::user())
+                .has_value());
+    h.forget(source.v);
+    REQUIRE(h.knowledge
+                .restore(h.auth("knowledge.restore", Operation::Write, kScope,
+                                KnowledgeService::restore_payload(ClaimId{20}, ClaimId{21}), h.scope_caps,
+                                Reversibility::Compensable),
+                         ClaimId{20}, ClaimId{21}, 2)
+                .has_value());
+    ForgetPropagation sweep{h.queue, h.memory, h.knowledge, h.gov, h.config()};
+    sweep.arm();
+    h.queue.run(10);
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].source == source);
+    CHECK(sweep.pending()[0].target == ClaimId{21});
+    SUBCASE("approved: the restored Claim is retracted") {
+        REQUIRE(sweep.approve(ClaimId{21}, UserApproval{sweep.pending()[0].step, kAlice}).has_value());
+        CHECK(h.knowledge.promoted_from(h.scope_caps, source).empty());
+    }
+    SUBCASE("declined: it stays believed") {
+        REQUIRE(sweep.decline(ClaimId{21}));
+        CHECK(h.knowledge.promoted_from(h.scope_caps, source).size() == 1);
+    }
+}

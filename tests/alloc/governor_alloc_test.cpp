@@ -164,6 +164,22 @@ TEST_CASE("authorising a Plan allocates only its private copy") {
     CHECK(after - before == copying);
 }
 
+TEST_CASE("a Plan preflight allocates nothing, pass or deny (M1.9)") {
+    Fixture f{Rights::Write};
+    const auto proposal = propose_plan();
+    auto before = g_allocations.load();
+    const auto passed = f.gov.check(proposal, f.caps, kPlenty);
+    CHECK(g_allocations.load() == before);
+    REQUIRE(passed.has_value());
+    CHECK(f.log.entries().size() == 6);
+
+    before = g_allocations.load();
+    const auto denied = f.gov.check(proposal, f.caps, Budget{1, 0, 0});
+    CHECK(g_allocations.load() == before);
+    REQUIRE_FALSE(denied.has_value());
+    CHECK(f.log.entries().size() == 12);
+}
+
 TEST_CASE("an aborted revalidation allocates nothing and is audited") {
     Fixture f{Rights::Write};
     auto token = f.gov.authorize(propose(Operation::Write, "object.write"), f.caps, kPlenty);
