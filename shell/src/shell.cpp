@@ -24,6 +24,19 @@
 namespace aios::shell {
 namespace {
 
+/// Why a Claim was retracted, as `why` and `retractions` say it (M2.129, M2.145).
+std::string reason_text(const services::RetractionReason& reason) {
+    using Kind = services::RetractionReason::Kind;
+    switch (reason.kind()) {
+        case Kind::User: return " by you";
+        case Kind::ScopeClosed: return " when its scope was closed";
+        case Kind::SourceForgotten: break;
+    }
+    const auto source = reason.source();
+    return " when its source" + (source ? " memory claim#" + std::to_string(source->v) : std::string{}) +
+           " was forgotten";
+}
+
 constexpr core::Budget kBudget{1'000'000, 0, 0};
 constexpr std::uint64_t kObjects = 4;
 /// Step ids for model activations, far from goal and intent ids.
@@ -381,6 +394,13 @@ std::string Shell::handle(std::string_view line) {
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
         return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
     }
+    if (cmd == "retractions") {
+        if (w.size() != 2 && (w.size() != 3 || w[2] != "all")) {
+            return "usage: retractions <scope> [all]\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? retractions(*scope, w.size() == 3) : scope.error();
+    }
     if (cmd == "ask") {
         if (w.size() != 2 && w.size() != 3) {
             return "usage: ask <scope> [<predicate>]\n";
@@ -557,6 +577,7 @@ std::string Shell::help() {
            "  ask <scope> [<predicate>]  list what a scope holds (or only that predicate)\n"
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
+           "  retractions <scope> [all]  what was retracted in a scope, newest first, and why\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
@@ -1723,6 +1744,28 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
 }
 
+std::string Shell::retractions(core::ObjectId scope, bool all) const {
+    // knowledge.retractions (M2.145), newest first: the latest kShownRetractions unless `all`.
+    const auto listed = knowledge_.retractions(caps_, scope, 0);
+    if (!listed) {
+        return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    if (listed->empty()) {
+        return "nothing was retracted in knowledge scope#" + std::to_string(scope.v) + "\n";
+    }
+    const std::size_t shown = all ? listed->size() : std::min(listed->size(), kShownRetractions);
+    std::string out;
+    for (auto it = listed->rbegin(); it != listed->rbegin() + static_cast<std::ptrdiff_t>(shown); ++it) {
+        out += "  tick " + std::to_string(it->at) + " claim#" + std::to_string(it->claim.id.v) + " " +
+               it->claim.predicate + ": " + it->claim.object + ", retracted" + reason_text(it->note.reason) + "\n";
+    }
+    if (const std::size_t earlier = listed->size() - shown; earlier > 0) {
+        out += "  (" + std::to_string(earlier) + " earlier; retractions " + std::to_string(scope.v) +
+               " all lists every one)\n";
+    }
+    return out;
+}
+
 std::optional<std::string> Shell::why_memory(core::ClaimId record) const {
     // A Memory record (M2.144): read_own and list note no recall, so asking why is not use.
     const auto own = memory_.read_own(caps_, kMemorySpace, record);
@@ -1792,18 +1835,8 @@ std::string Shell::why(core::ClaimId claim) const {
         out += " about object#" + std::to_string(c.subject.v) + ": " + c.predicate + " = " + c.object + ", step " +
                std::to_string(c.provenance.step.v) + ", recorded at tick " + std::to_string(c.recorded_at);
         if (step.retracted) {
-            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v);
-            using Kind = services::RetractionReason::Kind;
-            switch (step.retracted->reason.kind()) {
-                case Kind::User: out += " by you"; break;
-                case Kind::ScopeClosed: out += " when its scope was closed"; break;
-                case Kind::SourceForgotten: {
-                    const auto source = step.retracted->reason.source();
-                    out += " when its source" +
-                           (source ? " memory claim#" + std::to_string(source->v) : std::string{}) + " was forgotten";
-                    break;
-                }
-            }
+            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v) +
+                   reason_text(step.retracted->reason);
         } else if (c.valid_to && *c.valid_to == c.valid_from) {
             // A retraction is recorded as a copy with an empty valid interval: it was never believed.
             out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +

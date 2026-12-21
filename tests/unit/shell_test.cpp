@@ -698,6 +698,32 @@ TEST_CASE("why <memory claim> explains one of the user's Memory records (M2.144)
     CHECK(sh.handle("why 1") == told);  // read-only: asking again changes nothing
 }
 
+TEST_CASE("retractions <scope> lists what was retracted there, newest first, and why (M2.145)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions <scope> [all]"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("retractions plans"), "nothing was retracted in knowledge scope#2001"));
+    std::vector<std::string> notes;
+    for (int i = 0; i < 12; ++i) {
+        const auto out = sh.handle("note plans item" + std::to_string(i));
+        const auto from = out.find("claim#") + 6;
+        notes.push_back(out.substr(from, out.find_first_not_of("0123456789", from) - from));
+    }
+    for (const auto& n : notes) {
+        REQUIRE(has(sh.handle("retract " + n), "retracted"));
+    }
+    const auto listed = sh.handle("retractions plans");
+    CHECK(has(listed, "claim#" + notes[11] + " note: item11, retracted by you"));
+    CHECK(listed.find("item11") < listed.find("item10"));  // newest first
+    CHECK_FALSE(has(listed, "item1,"));                    // the two oldest are not shown
+    CHECK(has(listed, "(2 earlier; retractions 2001 all lists every one)"));
+    const auto every = sh.handle("retractions 2001 all");
+    CHECK(has(every, "item0, retracted by you"));
+    CHECK_FALSE(has(every, "earlier"));
+    CHECK(has(sh.handle("retractions plans some"), "usage: retractions <scope> [all]"));
+    CHECK(has(sh.handle("retractions nothing"), "no knowledge scope is named"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

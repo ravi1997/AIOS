@@ -138,6 +138,10 @@ private:
     /// `why <claim>` for one of the user's Memory records (M2.144): content, kind, what it cites,
     /// what cites it, its grants and promoted copies; nullopt if the space has no such record.
     std::optional<std::string> why_memory(core::ClaimId record) const;
+    /// `retractions <scope> [all]` (M2.145): the scope's retractions, newest first, with why; the
+    /// latest kShownRetractions only unless `all`.
+    std::string retractions(core::ObjectId scope, bool all) const;
+    static constexpr std::size_t kShownRetractions = 10;
     /// A Knowledge Claim the user can read, as `why` shows it, and its scope; nullopt otherwise.
     using ScopedClaim = services::ScopedClaim;
     std::optional<ScopedClaim> knowledge_claim(core::ClaimId claim) const;
