@@ -846,6 +846,24 @@ TEST_CASE("usage shows memory against its quota and each scope against its limit
     CHECK(has(sh.handle("usage now"), "usage: usage (no arguments)"));
 }
 
+TEST_CASE("remember <text> keeps a note in the user's memory (M2.152)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "remember <text>"));
+    CHECK(has(sh.handle("remember"), "usage: remember <text>"));
+    const auto kept = sh.handle("remember call the dentist");
+    REQUIRE(has(kept, "remembered as memory claim#"));
+    const auto from = kept.find("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find('\n') - from);
+    CHECK(has(sh.handle("records"), "claim#" + id + " note, recorded at tick"));
+    CHECK(has(sh.handle("recall " + id), "note: call the dentist"));
+    CHECK(has(sh.handle("explain"), "memory.record"));
+    CHECK(has(sh.handle("history"), "remember: a note in your memory:"));
+    REQUIRE(has(sh.handle("forget " + id), "approve"));
+    CHECK(has(sh.handle("approve"), "forgot memory claim#" + id));
+    CHECK(has(sh.handle("records"), "no memory records"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

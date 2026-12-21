@@ -68,6 +68,8 @@ constexpr std::uint64_t kRetracts = std::uint64_t{1} << 49;
 constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
 /// `promote` Steps and Claims (M2.135).
 constexpr std::uint64_t kPromotes = std::uint64_t{1} << 51;
+/// `remember` records and their Steps (M2.152): kRemembers + n.
+constexpr std::uint64_t kRemembers = std::uint64_t{1} << 53;
 /// `unshare all` Steps (M2.147): kUnshareAllSteps + (n << 8) + k for the n-th one's k-th Step.
 constexpr std::uint64_t kUnshareAllSteps = std::uint64_t{1} << 52;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
@@ -325,6 +327,13 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "recall") {
         const auto record = w.size() == 2 ? number(w[1]) : std::nullopt;
         return record ? recall(core::ClaimId{*record}) : "usage: recall <memory claim id>\n";
+    }
+    if (cmd == "remember") {
+        std::string text;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            text += (i > 1 ? " " : "") + std::string(w[i]);
+        }
+        return text.empty() ? "usage: remember <text>\n" : remember_text(text);
     }
     if (cmd == "usage") {
         return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
@@ -601,6 +610,7 @@ std::string Shell::help() {
            "  share <claim> <principal> [until <tick>]  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
+           "  remember <text>        keep a note in your memory\n"
            "  records                list your memory records: kind, when, expiry, shares\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
@@ -2226,6 +2236,32 @@ std::string Shell::recall(core::ClaimId record) const {
     const core::Claim& c = recalled->front();
     return "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + " (recalled at tick " +
            std::to_string(now_) + ")\n";
+}
+
+std::string Shell::remember_text(const std::string& text) {
+    // memory.record of a user-asserted note (M2.152), so the user can keep something without
+    // stating an intent; the typed Step is their own approval for this record only.
+    explain_as("remember: a note in your memory");
+    const core::ClaimId id{kRemembers + ++next_remember_};
+    core::Claim kept{};
+    kept.id = id;
+    kept.subject = kMemorySpace;
+    kept.predicate = "note";
+    kept.object = text;
+    kept.valid_from = now_;
+    kept.recorded_at = now_;
+    kept.status = core::EpistemicStatus::UserAsserted;
+    kept.owner = kUser;
+    kept.label = core::kTrusted;
+    kept.provenance.step = core::StepId{id.v};
+    auto auth = typed_step(core::StepId{id.v}, "remember a note",
+                           core::Effect{core::Operation::Create, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::payload_for(id)),
+                                        core::Reversibility::Reversible, core::kTrusted, "memory.record"});
+    if (!auth || !memory_.record(*auth, kept, "note")) {
+        return "remembering was refused\n";
+    }
+    return "remembered as memory claim#" + std::to_string(id.v) + "\n";
 }
 
 std::string Shell::usage() const {

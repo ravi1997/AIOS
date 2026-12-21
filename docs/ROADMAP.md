@@ -242,7 +242,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.149 Shell `recall <claim>` reads one of the user's records as a use (counts in recall_stats), so a record the user still wants leaves the Retention review on its own
 - [x] M2.150 Shell `share <claim> <principal> until <tick>`: a grant with an end time (memory.share with until, M2.38); `shares` shows the end
 - [x] M2.151 Shell `usage` shows the memory space's bytes against its quota (MemoryService::usage) and each scope's claims against its limit
-- [ ] M2.152 Shell `remember <text>` records a user-asserted Memory record of kind "note" through a typed Step, so the user can keep things without stating an intent
+- [x] M2.152 Shell `remember <text>` records a user-asserted Memory record of kind "note" through a typed Step, so the user can keep things without stating an intent
+- [ ] M2.153 Shell `records <kind>` lists only the user's records of that kind (e.g. `records note`)
+- [ ] M2.154 Shell `remember` refuses an exact duplicate of a believed note ("already remembered as claim#N") instead of recording it twice
+- [ ] M2.155 Shell `find <word>` lists the user's records whose content contains the word (a recall, so it counts as use; says so)
+- [ ] M2.156 Shell `export` runs memory.export as a typed Step and prints each record (id, kind, content, grants), so the user can take their memory with them
+- [ ] M2.157 Shell `kinds` lists the memory kinds declared in the user's space with their retention rules
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
