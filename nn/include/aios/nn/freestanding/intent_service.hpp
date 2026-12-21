@@ -39,6 +39,7 @@ struct Reply {
     std::uint32_t destination_begin = 0;
     std::uint32_t destination_len = 0;
     std::uint32_t has_goal = 0;
+    std::uint32_t confidence_bits = 0;  ///< the classifier's confidence in kind, bit for bit (M5.54)
     std::uint64_t goal = 0;
 };
 
@@ -73,7 +74,9 @@ struct Reply {
         return r;
     }
     r.status = kOk;
-    r.kind = static_cast<std::uint32_t>(classify_intent(text, req.length));
+    float confidence = 0.0F;
+    r.kind = static_cast<std::uint32_t>(classify_intent(text, req.length, &confidence));
+    r.confidence_bits = __builtin_bit_cast(std::uint32_t, confidence);
     r.object_begin = static_cast<std::uint32_t>(found.object.begin);
     r.object_len = static_cast<std::uint32_t>(found.object.len);
     r.destination_begin = static_cast<std::uint32_t>(found.destination.begin);

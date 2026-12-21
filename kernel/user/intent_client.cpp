@@ -66,6 +66,11 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         r.has_goal == 0) {
         return 11;
     }
+    // M5.54: the reply carries the classifier's confidence, a probability.
+    const float confidence = __builtin_bit_cast(float, r.confidence_bits);
+    if (!(confidence > 0.0F && confidence <= 1.0F)) {
+        return 15;
+    }
     char line[] = "AIOS user: 'cancel goal 42' is a cancel request for goal                     ";
     std::size_t at = put_decimal(line, sizeof "AIOS user: 'cancel goal 42' is a cancel request for goal " - 1, r.goal);
     line[at++] = '\n';
