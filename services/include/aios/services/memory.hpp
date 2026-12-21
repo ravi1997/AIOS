@@ -15,6 +15,7 @@
 #include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
+#include "aios/core/content.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
@@ -322,12 +323,27 @@ public:
 
 private:
     struct Record {
-        Claim claim;
+        Claim claim;  ///< Its object is empty: the content lives in `content_` (M2.71).
         ObjectId space;
         std::string kind;
         std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
+        core::ContentRef content;  ///< The Claim's object, held once in `content_`.
     };
+
+    /// The record's Claim with its content filled in from `content_`.
+    [[nodiscard]] Claim full(const Record& r) const;
+    /// The record's content, in place in `content_` (valid until the record's hold is released).
+    [[nodiscard]] std::string_view object_of(const Record& r) const;
+    [[nodiscard]] static core::Digest content_hash(const Claim& claim, std::string_view object,
+                                                   const core::Digest& salt);
+    [[nodiscard]] static std::uint64_t record_bytes(const Claim& claim, std::size_t object_size, std::string_view kind);
+
+    /// Record contents (M2.71): each live record holds its content once; forgetting, expiry and
+    /// closing the space release it, and the last release zeroes the bytes the store owns.
+    /// Private: a ContentRef is a hash, not read authority, so nothing outside Memory may look
+    /// bytes up or probe holds. Tests inspect it through `MemoryContentProbe`.
+    friend struct MemoryContentProbe;
 
     [[nodiscard]] core::Digest next_salt();
     /// When retention erases `r` (recorded time plus its kind's TTL, saturating), if ever.
@@ -358,6 +374,7 @@ private:
     std::map<ObjectId, std::uint64_t> used_;   ///< record_bytes held per space.
     std::set<ObjectId> closed_;                ///< Closed spaces (M2.41).
     std::map<ClaimId, Record> records_;
+    core::ContentStore content_;  ///< Record contents, one hold per record (M2.71).
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
     std::map<std::string, Instant, std::less<>> retention_;
