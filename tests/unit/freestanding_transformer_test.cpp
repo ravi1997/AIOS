@@ -322,3 +322,67 @@ TEST_CASE("freestanding complete_k matches the hosted complete_k, text and confi
     CHECK(run(too_long, 0, kStride) == -1);
     CHECK_FALSE(completer().complete_k(too_long, 0).has_value());
 }
+
+TEST_CASE("the completion service answers top-3 requests like the hosted complete_k (M5.52b)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    static_assert(sizeof(svc::TopReply) <= 112, "fits one IPC message");
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const auto ask = [&](std::string_view prefix, std::uint32_t length) {
+        svc::Request req;
+        for (std::size_t i = 0; i < prefix.size() && i < svc::kMaxText; ++i) {
+            req.prefix[i] = prefix[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = length;
+        return svc::answer_top(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                               sizeof fs::kCompleterAlphabet - 1, req, kv.data(), work.data());
+    };
+    for (const std::string_view prefix : {"hist", "appr", "do r", "", "say cancel g"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete_k(prefix, svc::kTop);
+        REQUIRE(hosted.has_value());
+        const svc::TopReply r = ask(prefix, static_cast<std::uint32_t>(prefix.size()));
+        REQUIRE(r.status == svc::kOk);
+        REQUIRE(r.count == svc::kTop);
+        for (std::size_t i = 0; i < svc::kTop; ++i) {
+            const svc::Alternative& a = r.alternatives[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            CHECK(std::string_view(static_cast<const char*>(a.rest), a.length) ==
+                  (*hosted)[i].text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(a.confidence_bits ==
+                  std::bit_cast<std::uint32_t>((*hosted)[i].confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        }
+    }
+    CHECK(ask("DO", 2).status == svc::kRefused);
+    CHECK(ask("hist", svc::kMaxText + 1).status == svc::kBadRequest);
+    CHECK(svc::TopReply{}.status == svc::kBadRequest);
+    CHECK(svc::TopReply{}.count == 0);
+}
+
+TEST_CASE("a client accepts only completion replies whose lengths fit their buffers (M5.52b review)") {
+    namespace svc = fs::completion;
+    svc::Reply one;
+    CHECK_FALSE(svc::valid(one));  // the default is kBadRequest: not an answer
+    one.status = svc::kOk;
+    one.length = svc::kMaxText;  // boundary: fills the buffer exactly
+    CHECK(svc::valid(one));
+    one.length = svc::kMaxText + 1;
+    CHECK_FALSE(svc::valid(one));
+    one.length = 0xFFFF'FFFFU;
+    CHECK_FALSE(svc::valid(one));
+
+    svc::TopReply top;
+    top.status = svc::kOk;
+    top.count = svc::kTop;
+    top.alternatives[2].length = svc::kTopText;  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+    CHECK(svc::valid(top));
+    top.alternatives[2].length = svc::kTopText + 1;  // an oversized last alternative
+    CHECK_FALSE(svc::valid(top));
+    top.alternatives[2].length = 0;
+    top.count = svc::kTop + 1;
+    CHECK_FALSE(svc::valid(top));
+    top.count = 1;
+    top.alternatives[2].length = 0xFFFF'FFFFU;  // past count: never read, so harmless
+    CHECK(svc::valid(top));
+    CHECK_FALSE(svc::valid(svc::TopReply{}));
+}
