@@ -1213,8 +1213,11 @@ std::string Shell::history(std::optional<std::size_t> last) const {
         const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
         std::string decisions;
         for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
-            decisions +=
-                (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict)) + " " + entries[k].contract;
+            decisions += (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict));
+            if (entries[k].reason != core::DenialReason::None) {
+                decisions += std::string(" (") + name(entries[k].reason) + ")";  // why it was denied (M2.167)
+            }
+            decisions += " " + entries[k].contract;
         }
         if (!decisions.empty() && !typed_[i].what.empty()) {
             lines.push_back("  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n");
