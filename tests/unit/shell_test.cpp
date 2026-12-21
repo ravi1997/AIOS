@@ -484,7 +484,7 @@ TEST_CASE("unshare drops one grant and shares lists the user's grants (M2.120)")
     CHECK(has(listed, "claim#1 with principal#7"));
     CHECK(has(listed, "claim#2 with principal#8"));
     CHECK(has(sh.handle("unshare 2 7"), "nothing changed"));  // nothing left to drop
-    CHECK(has(sh.handle("unshare 2"), "usage"));
+    CHECK(has(sh.handle("unshare 2 x"), "usage"));
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
@@ -1983,4 +1983,20 @@ TEST_CASE("records since <tick> lists only records recorded at or after that tic
     CHECK(has(later, "note, recorded at tick 1"));
     CHECK(has(sh.handle("records since 9"), "no memory records since tick 9"));
     CHECK(has(sh.handle("records since x"), "usage: records since <tick>"));
+}
+
+TEST_CASE("unshare <claim> ends every grant of a record in one Step (M2.190)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "unshare <claim>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    const auto out = sh.handle("unshare 1");
+    CHECK(has(out, "stopped sharing memory claim#1 with principal#7\n"));
+    CHECK(has(out, "stopped sharing memory claim#1 with principal#8\n"));
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
+    const auto history = sh.handle("history unshare");
+    CHECK(has(history, "unshare: memory claim#1 from everyone: Allowed memory.unshare, Allowed memory.unshare"));
+    CHECK(has(sh.handle("unshare 1"), "memory claim#1 is not shared; nothing changed"));
+    CHECK(has(sh.handle("unshare 99"), "no memory claim#99 in your space"));
 }
