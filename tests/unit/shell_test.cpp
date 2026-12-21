@@ -401,3 +401,29 @@ TEST_CASE("note writes into a scope and ask reads it, and both keep the scope in
     CHECK(has(sh.handle("ask 9999"), "refused"));
     CHECK(has(sh.handle("ask"), "usage"));
 }
+
+TEST_CASE("unshare drops one grant and shares lists the user's grants (M2.120)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "unshare <claim> <principal>"));
+    CHECK(has(help, "shares"));
+    CHECK(has(sh.handle("shares"), "nothing shared"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    auto listed = sh.handle("shares");
+    CHECK(has(listed, "claim#1 with principal#7, granted at tick 2\n"));
+    CHECK(has(listed, "claim#2 with principal#7, granted at tick 2\n"));
+    CHECK(has(listed, "claim#2 with principal#8, granted at tick 2\n"));
+
+    CHECK(has(sh.handle("unshare 2 7"), "stopped sharing memory claim#2 with principal#7"));
+    listed = sh.handle("shares");
+    CHECK_FALSE(has(listed, "claim#2 with principal#7"));
+    CHECK(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "claim#2 with principal#8"));
+    CHECK(has(sh.handle("unshare 2 7"), "nothing changed"));  // nothing left to drop
+    CHECK(has(sh.handle("unshare 2"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
