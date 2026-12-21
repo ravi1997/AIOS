@@ -457,3 +457,52 @@ TEST_CASE("reconsider refuses a keep that lapsed at the same tick (review of #68
     CHECK(has(sh.handle("reconsider 1"), "changed since the kept listing"));
     CHECK(has(sh.handle("kept"), "nothing kept"));
 }
+
+TEST_CASE("explain shows the Steps of share, unshare, scope and note, not the last goal's (M2.121)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    auto why = sh.handle("explain");
+    CHECK(has(why, "share: memory claim#1 with principal#7"));
+    CHECK(has(why, "memory.share"));
+    CHECK_FALSE(has(why, "object.read"));
+    CHECK_FALSE(has(why, "context:"));
+
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    why = sh.handle("explain");
+    CHECK(has(why, "unshare: memory claim#1 from principal#7"));
+    CHECK(has(why, "memory.unshare"));
+    CHECK_FALSE(has(why, "memory.share "));
+
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    why = sh.handle("explain");
+    CHECK(has(why, "scope: create knowledge scope \"plans\""));
+    CHECK(has(why, "knowledge.create_scope"));
+    CHECK(has(why, "knowledge.assert"));
+
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    why = sh.handle("explain");
+    CHECK(has(why, "note: in knowledge scope#2001"));
+    CHECK(has(why, "knowledge.assert"));
+    CHECK_FALSE(has(why, "knowledge.create_scope"));
+}
+
+TEST_CASE("a goal approved after typed commands ran while it waited explains its own decisions only (M2.121)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "NeedsApproval"));
+    CHECK(has(why, "Approved"));
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "scope:"));
+    CHECK_FALSE(has(why, "unshare:"));
+    CHECK_FALSE(has(why, "knowledge."));
+    CHECK_FALSE(has(why, "memory.share"));
+    CHECK_FALSE(has(why, "memory.unshare"));
+}
