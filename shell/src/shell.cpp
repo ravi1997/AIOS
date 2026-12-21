@@ -1604,8 +1604,14 @@ std::string Shell::why(core::ClaimId claim) const {
                     break;
                 }
             }
-        } else {
+        } else if (c.valid_to && *c.valid_to == c.valid_from) {
+            // A retraction is recorded as a copy with an empty valid interval: it was never believed.
+            out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +
+                   ", never believed";
+        } else if (knowledge_.believed(caps_, step.id)) {
             out += ", believed";
+        } else {
+            out += ", not believed now";
         }
         out += "\n";
         for (const core::ClaimId cited : step.cites) {
@@ -1661,6 +1667,11 @@ std::string Shell::restore(core::ClaimId claim) {
     const auto found = knowledge_claim(claim);
     if (!found) {
         return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    // A scope's name changes only by rename, which keeps one believed name per scope; restoring an
+    // old name Claim beside the current one would give the scope two (review of #696).
+    if (found->predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
     }
     if (!knowledge_.retraction(caps_, claim)) {
         return "claim#" + std::to_string(claim.v) + " was not retracted\n";
