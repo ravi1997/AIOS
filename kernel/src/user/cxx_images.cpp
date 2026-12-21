@@ -19,3 +19,4 @@ AIOS_USER_IMAGE("aios_pingpong_image", "aios-user-pingpong.bin");
 AIOS_USER_IMAGE("aios_classify_image", "aios-user-classify.bin");
 AIOS_USER_IMAGE("aios_intent_image", "aios-user-intent.bin");
 AIOS_USER_IMAGE("aios_complete_image", "aios-user-complete.bin");
+AIOS_USER_IMAGE("aios_complete_client_image", "aios-user-complete-client.bin");

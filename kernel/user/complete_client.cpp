@@ -1,0 +1,98 @@
+// A client of the completer service (roadmap M5.45). rdi is the console, rsi the completer's service
+// endpoint (Send). Asks for "hist" and prints the completion, checks that a prefix outside the
+// alphabet is refused and a malformed request is rejected, then stops the server. Exits 1700 + the
+// characters added to "hist" (1703 for "ory"), or 10 + the step that failed. A 12-character prefix
+// checks that the server uses the full window; it first asks which model answers (M5.50); one-way sends first check
+// that they do not stop it.
+
+#include <cstddef>
+#include <cstdint>
+
+#include "aios/nn/freestanding/complete_service.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/user/sys.hpp"
+
+namespace user = aios::user;
+namespace svc = aios::nn::fs::completion;
+
+namespace {
+
+bool ask(std::uint64_t service, const user::Message& request, svc::Reply& out) noexcept {
+    user::Message answer;
+    if (user::call(service, request, answer) != user::SysError::Ok) {
+        return false;
+    }
+    auto r = answer.as<svc::Reply>(svc::kCompleteTag);
+    if (!r) {
+        return false;
+    }
+    out = *r;
+    return true;
+}
+
+svc::Request request(const char* prefix, std::uint32_t length) noexcept {
+    svc::Request req;
+    req.length = length;
+    for (std::uint32_t i = 0; i < length && i < svc::kMaxText; ++i) {
+        req.prefix[i] = prefix
+            [i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    }
+    return req;
+}
+
+}  // namespace
+
+extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
+    // One-way requests, well formed or not, owe no reply: the server must keep serving after them.
+    if (user::send(service, user::Message::of(svc::kCompleteTag, request("hist", 4))) != user::SysError::Ok ||
+        user::send(service, user::Message::of(svc::kCompleteTag, std::uint64_t{4})) != user::SysError::Ok) {
+        return 15;
+    }
+    // M5.50: the server names the model that answers; only the trained one is trusted here.
+    user::Message named;
+    if (user::call(service, user::Message::of(svc::kInfoTag, std::uint64_t{0}), named) != user::SysError::Ok) {
+        return 16;
+    }
+    const auto info = named.as<svc::Info>(svc::kInfoTag);
+    if (!info || info->model_hash != aios::nn::fs::kCompleterModelHash ||
+        info->eval_set_hash != svc::kCompleterEvalSetHash || info->eval_floor != svc::kCompleterEvalFloor ||
+        info->max_prefix != 22) {
+        return 17;
+    }
+    (void)user::print(console, "AIOS user: completer service runs the trained model (eval floor 20)\n");
+    svc::Reply r;
+    if (!ask(service, user::Message::of(svc::kCompleteTag, request("hist", 4)), r) || r.status != svc::kOk ||
+        r.length != 3 || r.rest[0] != 'o' || r.rest[1] != 'r' || r.rest[2] != 'y') {
+        return 10;
+    }
+    char line[] = "AIOS user: completer over IPC: 'hist' completes to 'hist          ";
+    std::size_t at = sizeof "AIOS user: completer over IPC: 'hist' completes to 'hist" - 1;
+    for (std::uint32_t i = 0; i < r.length; ++i) {
+        line[at++] = r.rest[i];
+    }
+    line[at++] = '\'';
+    line[at++] = '\n';
+    (void)user::debug_write(console, line, at);
+    const std::uint32_t added = r.length;
+
+    // A 12-character prefix needs the full 24-position window: a 9-position one (M5.43) refuses it.
+    if (!ask(service, user::Message::of(svc::kCompleteTag, request("say cancel g", 12)), r) || r.status != svc::kOk) {
+        return 14;
+    }
+    (void)user::print(console, "AIOS user: completer answered a 12-character prefix\n");
+    if (!ask(service, user::Message::of(svc::kCompleteTag, request("DO", 2)), r) || r.status != svc::kRefused) {
+        return 11;
+    }
+    if (!ask(service, user::Message::of(svc::kCompleteTag, std::uint64_t{4}), r) || r.status != svc::kBadRequest) {
+        return 12;
+    }
+    (void)user::print(console, "AIOS user: completer refused 'DO' and rejected a malformed request\n");
+
+    user::Message done;
+    if (user::call(service, user::Message::of(svc::kStopTag, std::uint64_t{0}), done) != user::SysError::Ok) {
+        return 13;
+    }
+    return 1700 + std::uint64_t{added};
+    // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
+}
