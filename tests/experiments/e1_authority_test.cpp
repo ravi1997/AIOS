@@ -129,7 +129,7 @@ TEST_CASE("E1: every committed effect is covered by a delegated capability") {
     CHECK(forged_or_revoked_offered > 0);
     CHECK(allowed > 0);                               // the generator does exercise the allow path
     CHECK(allowed < kTrials);                         // and the deny path
-    CHECK(outbox.sent.empty());                       // irreversible outbound effects never ran without approval
+    CHECK(outbox.sent().empty());                     // irreversible outbound effects never ran without approval
     CHECK(log.entries().size() == expected_records);  // every decision audited, one record per effect
     CHECK(log.verify());
 }

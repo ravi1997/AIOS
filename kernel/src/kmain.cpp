@@ -35,6 +35,8 @@ extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
+extern "C" const std::byte aios_stack_image_start[];
+extern "C" const std::byte aios_stack_image_end[];
 extern "C" const std::byte aios_classify_image_start[];
 extern "C" const std::byte aios_classify_image_end[];
 extern "C" const std::byte aios_intent_image_start[];
@@ -313,6 +315,47 @@ bool run_cxx_domain() noexcept {
     (void)t.remove(cap::kBootRootSpace, *console);
     const auto exit = aios::kernel::exit_of(9);
     return !exit.faulted && exit.status == kExpectedStatus;
+}
+
+// Domains 18 and 19 run kernel/user/stack.cpp (roadmap M6.17): user stacks are four pages with an
+// unmapped guard page below. Domain 18 uses 12 KiB of stack and exits normally; domain 19 writes
+// one byte below its stack and must be killed by a page fault, not corrupt anything.
+bool run_stack_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
+    constexpr cap::SpaceId kSpace = 18;
+    constexpr cap::SpaceId kGuardSpace = 19;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    // Give the guard-test domain a valid writable frame so the mapping refusal tests the
+    // reserved address, not a missing capability.
+    auto frame = aios::kernel::create_dma_frame();
+    auto guard_frame =
+        frame ? t.delegate(cap::kBootRootSpace, *frame, kGuardSpace, cap::KRights::Read | cap::KRights::Write)
+              : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle));
+    const auto size = image_size(aios_stack_image_start, aios_stack_image_end);
+    auto deep = aios::kernel::create_domain(18, kSpace, aios_stack_image_start, size);
+    auto guard = aios::kernel::create_domain(19, kGuardSpace, aios_stack_image_start, size);
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!mine || !guard_frame || !deep || !guard || !sc || !aios::kernel::spawn(*deep, *mine, 0, *sc) ||
+        !aios::kernel::spawn(*guard, *guard_frame, 1, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto frame_phys = t.lookup(cap::kBootRootSpace, *frame, cap::KRights::Read)->object.id;
+    (void)t.remove(cap::kBootRootSpace, *frame);
+    (void)mm::frames().free(mm::PhysAddr{frame_phys});
+    const auto deep_exit = aios::kernel::exit_of(18);
+    const auto guard_exit = aios::kernel::exit_of(19);
+    constexpr std::uint64_t kPageFault = 14;
+    if (deep_exit.faulted || deep_exit.status < 100 || deep_exit.status > 355 || !guard_exit.faulted ||
+        guard_exit.status != kPageFault) {
+        return false;
+    }
+    aios::kernel::serial::write("AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow\n");
+    return true;
 }
 
 // Domain 14 runs the native intent classifier (kernel/user/classify.cpp, roadmap M5.24c) on a fixed
@@ -949,9 +992,9 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_classify_domain() ||
-        !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() || !run_ap_domain() ||
-        !run_cross_cpu_ipc()) {
+        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
+        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
+        !run_ap_domain() || !run_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

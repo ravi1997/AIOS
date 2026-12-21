@@ -3,6 +3,7 @@
 // it commits, and the Outbox keeps a hold on what it sent, so dropping the proposer's hold after a
 // Step ran (or was refused) never loses committed or sent content, and leaks nothing.
 
+#include <cstddef>
 #include <optional>
 #include <string_view>
 #include <type_traits>
@@ -42,6 +43,18 @@ TEST_CASE("a ContentHold releases its one hold when it goes away") {
     }
     CHECK_FALSE(store.contains(ref));
     CHECK(store.bytes() == 0);
+}
+
+TEST_CASE("a ContentHold may safely release after its ContentStore is destroyed") {
+    std::optional<core::ContentHold> late;
+    {
+        core::ContentStore store;
+        late.emplace(store.hold("retained past store scope"));
+        CHECK(late->held());
+    }
+    REQUIRE(late.has_value());
+    CHECK(late->held());
+    late.reset();  // ASan regression: release uses shared backing state, never a dangling store.
 }
 
 TEST_CASE("a moved-from ContentHold releases nothing, and move assignment releases the old hold") {
@@ -141,9 +154,9 @@ TEST_CASE("sent content stays readable from the Outbox after the proposer's hold
         REQUIRE(w.executor.run(*auth).has_value());
         CHECK(w.store.content().holds(hold.ref()) == 2);  // the proposer's and the Outbox's
     }
-    REQUIRE(w.outbox.sent.size() == 1);
-    CHECK(*w.store.content().get(w.outbox.sent.front().payload) == "hello");
-    CHECK(w.store.content().holds(w.outbox.sent.front().payload) == 1);
+    REQUIRE(w.outbox.sent().size() == 1);
+    CHECK(*w.store.content().get(w.outbox.sent().front().effect.payload) == "hello");
+    CHECK(w.store.content().holds(w.outbox.sent().front().effect.payload) == 1);
 }
 
 TEST_CASE("a Step that does not commit takes no hold, so the proposer's release drops its content") {
@@ -159,7 +172,7 @@ TEST_CASE("a Step that does not commit takes no hold, so the proposer's release 
         CHECK(w.executor.run(*auth).error() == sim::ExecError::MissingContent);
         CHECK(w.store.content().holds(body) == 1);
     }
-    CHECK(w.outbox.sent.empty());
+    CHECK(w.outbox.sent().empty());
     CHECK_FALSE(w.store.content().contains(body));
 }
 
@@ -170,4 +183,66 @@ TEST_CASE("a refused proposal leaks no content once its hold goes") {
         CHECK_FALSE(w.authorize({send(hold.ref())}).has_value());
     }
     CHECK(w.store.content().size() == 0);
+}
+
+TEST_CASE("clearing the Outbox releases all its holds, including duplicate content") {
+    World w{mail_allowed("hello")};
+    const auto ref = core::ContentRef::of("hello");
+    {
+        const auto hold = w.store.content().hold("hello");
+        auto auth = w.authorize({send(ref), send(ref)});
+        REQUIRE(auth.has_value());
+        REQUIRE(w.executor.run(*auth).has_value());
+        CHECK(w.store.content().holds(ref) == 3);
+    }
+    CHECK(w.store.content().holds(ref) == 2);
+    w.outbox.clear();
+    CHECK(w.outbox.sent().empty());
+    CHECK_FALSE(w.store.content().contains(ref));
+}
+
+TEST_CASE("destroying the Outbox releases its holds while the ObjectStore survives") {
+    World w{mail_allowed("hello")};
+    const auto ref = core::ContentRef::of("hello");
+    const auto hold = w.store.content().hold("hello");
+    {
+        sim::Outbox outbox;
+        sim::Executor executor{w.store, outbox, w.gov};
+        auto auth = w.authorize({send(ref)});
+        REQUIRE(auth.has_value());
+        REQUIRE(executor.run(*auth).has_value());
+        CHECK(w.store.content().holds(ref) == 2);
+    }
+    CHECK(w.store.content().holds(ref) == 1);
+}
+
+TEST_CASE("repeated outbound commits grow capacity geometrically") {
+    World w{mail_allowed("hello")};
+    const auto hold = w.store.content().hold("hello");
+    std::size_t growths = 0;
+    for (std::size_t i = 0; i < 64; ++i) {
+        const auto before = w.outbox.sent().capacity();
+        auto auth = w.authorize({send(hold.ref())});
+        REQUIRE(auth.has_value());
+        REQUIRE(w.executor.run(*auth).has_value());
+        if (w.outbox.sent().capacity() != before) {
+            ++growths;
+        }
+    }
+    CHECK(w.outbox.sent().size() == 64);
+    CHECK(w.store.content().holds(hold.ref()) == 65);
+    CHECK(growths <= 8);
+}
+
+TEST_CASE("an outbound hold staged before a failed local effect is released") {
+    World w{mail_allowed("hello")};
+    const auto hold = w.store.content().hold("hello");
+    auto missing_write = write(hold.ref());
+    missing_write.target = core::ObjectId{99};
+    w.held.add(*w.table.mint_root(kUser, missing_write.target, core::Rights::Write));
+    auto auth = w.authorize({send(hold.ref()), missing_write});
+    REQUIRE(auth.has_value());
+    CHECK(w.executor.run(*auth).error() == sim::ExecError::EffectFailed);
+    CHECK(w.outbox.sent().empty());
+    CHECK(w.store.content().holds(hold.ref()) == 1);
 }

@@ -135,10 +135,15 @@ Digest plan_digest(const Plan& plan) {
             put(h, static_cast<std::uint64_t>(e.reversibility));
             put(h, static_cast<std::uint64_t>(e.argument_label.integrity));
             put(h, e.contract);
-            put(h, static_cast<std::uint64_t>(e.expected_version.required));
-            put(h, static_cast<std::uint64_t>(e.expected_version.version.has_value()));
-            if (e.expected_version.version) {
-                h.update(*e.expected_version.version);
+            // Backward compatible for unguarded Effects: existing approval digest vectors remain
+            // bit-identical. 0xFF cannot be an Operation byte, so guarded suffixes are distinct.
+            if (e.expected_version.required) {
+                const std::array<std::uint8_t, 2> precondition{
+                    0xFFU, static_cast<std::uint8_t>(e.expected_version.version.has_value())};
+                h.update(precondition);
+                if (e.expected_version.version) {
+                    h.update(*e.expected_version.version);
+                }
             }
         }
     }

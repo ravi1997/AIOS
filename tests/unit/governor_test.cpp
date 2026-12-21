@@ -60,6 +60,34 @@ TEST_CASE("governor allows a covered, reversible, trusted step") {
     CHECK(log.entries().size() == 1);
 }
 
+TEST_CASE("version guards are accepted only for object-store contracts that enforce them") {
+    AuditLog log;
+    Governor gov{Policy{}, kContracts, test_table(), log};
+
+    auto object = propose(Operation::Write, Reversibility::Reversible);
+    REQUIRE(gov.authorize(object, caps(Rights::Write), kPlenty).has_value());
+    const auto unguarded_digest = log.entries().back().effects;
+    object.value.effects.front().expected_version =
+        VersionPrecondition::matching(Sha256::hash("current"));
+    CHECK(gov.authorize(object, caps(Rights::Write), kPlenty).has_value());
+    CHECK(log.entries().back().effects != unguarded_digest);
+
+    auto service = propose(Operation::Write, Reversibility::Reversible);
+    service.value.effects.front().contract = "tunable.set";
+    service.value.effects.front().expected_version =
+        VersionPrecondition::matching(Sha256::hash("impossible"));
+    auto service_denied = gov.authorize(service, caps(Rights::Write), kPlenty);
+    REQUIRE_FALSE(service_denied.has_value());
+    CHECK(service_denied.error().reason == DenialReason::ContractMismatch);
+
+    auto external = propose(Operation::Send, Reversibility::Irreversible);
+    external.value.effects.front().expected_version = VersionPrecondition::missing();
+    auto external_denied = gov.authorize(
+        external, caps(Rights::Send), kPlenty, UserApproval{StepId{1}, kUser});
+    REQUIRE_FALSE(external_denied.has_value());
+    CHECK(external_denied.error().reason == DenialReason::ContractMismatch);
+}
+
 TEST_CASE("an authorised Step is a private copy the proposer can no longer change") {
     AuditLog log;
     Governor gov{Policy{}, kContracts, test_table(), log};

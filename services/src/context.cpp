@@ -245,20 +245,36 @@ const core::ContextView* ContextService::view(ViewId id) const {
     return it == views_.end() ? nullptr : &it->second.view;
 }
 
-std::optional<std::vector<ClaimId>> ContextService::stale(const core::CapSet& caps, ViewId id) const {
+std::optional<std::vector<StaleSource>> ContextService::stale_sources(const core::CapSet& caps, ViewId id) const {
     const core::ContextView* live = view(id);
     if (live == nullptr) {
         return std::nullopt;
     }
-    std::vector<ClaimId> out;
+    std::vector<StaleSource> out;
     for (const Claim& c : live->claims()) {
         // A Memory record is stale once erased; any other source is a Knowledge Claim.
-        const bool gone = memory_->erased(c.id) || (!memory_->owner_of(c.id) && !knowledge_->believed(caps, c.id));
-        if (gone) {
-            out.push_back(c.id);
+        if (memory_->erased(c.id)) {
+            out.push_back(StaleSource{c.id, StaleSource::Why::Forgotten});
+        } else if (!memory_->owner_of(c.id) && !knowledge_->believed(caps, c.id)) {
+            const auto note = knowledge_->retraction(caps, c.id);
+            out.push_back(note ? StaleSource{c.id, StaleSource::Why::Retracted, note->reason}
+                               : StaleSource{c.id, StaleSource::Why::Unavailable});
         }
     }
-    std::ranges::sort(out);
+    std::ranges::sort(out, {}, &StaleSource::id);
+    return out;
+}
+
+std::optional<std::vector<ClaimId>> ContextService::stale(const core::CapSet& caps, ViewId id) const {
+    const auto sources = stale_sources(caps, id);
+    if (!sources) {
+        return std::nullopt;
+    }
+    std::vector<ClaimId> out;
+    out.reserve(sources->size());
+    for (const StaleSource& s : *sources) {
+        out.push_back(s.id);
+    }
     return out;
 }
 

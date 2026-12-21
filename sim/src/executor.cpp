@@ -1,6 +1,9 @@
 #include "aios/sim/executor.hpp"
 
+#include <algorithm>
 #include <map>
+#include <stdexcept>
+#include <utility>
 
 namespace aios::sim {
 
@@ -57,21 +60,27 @@ std::optional<UndoReceipt> Executor::make_receipt(const core::Authorized<core::S
 }
 
 std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSpec>& step) {
-    return run_impl(step, false);
+    auto ran = run_impl(step, false);
+    if (!ran) {
+        return std::unexpected(ran.error());
+    }
+    return {};
 }
 
-std::expected<UndoReceipt, ExecError> Executor::run_with_receipt(const core::Authorized<core::StepSpec>& step) {
+std::expected<UndoReceipt, ExecError> Executor::run_with_receipt(
+    const core::Authorized<core::StepSpec>& step) {
     auto ran = run_impl(step, true);
     if (!ran) {
         return std::unexpected(ran.error());
     }
-    auto receipt = std::move(*last_receipt_);
-    last_receipt_.reset();
-    return receipt;
+    if (!*ran) {
+        return std::unexpected(ExecError::NoLocalEffects);
+    }
+    return std::move(**ran);
 }
 
-std::expected<void, ExecError> Executor::run_impl(const core::Authorized<core::StepSpec>& step,
-                                                  bool receipt_requested) {
+std::expected<std::optional<UndoReceipt>, ExecError> Executor::run_impl(
+    const core::Authorized<core::StepSpec>& step, bool receipt_requested) {
     // Reject copied/replayed and foreign tokens before content or store state can disguise the
     // authority error. This check does not spend a fresh token; consume() does that at commit.
     if (!governor_->validate_authorization(step)) {
@@ -89,11 +98,16 @@ std::expected<void, ExecError> Executor::run_impl(const core::Authorized<core::S
         }
     }
     auto txn = store_->begin();
-    std::vector<core::Effect> outbound;
+    std::vector<Outbox::Entry> outbound;
     bool changed_local = false;
     for (const auto& effect : step.value().effects) {
         if (effect.op == core::Operation::Send || effect.op == core::Operation::Export) {
-            outbound.push_back(effect);
+            auto hold = store_->content().retain_hold(effect.payload);
+            if (!hold) {
+                txn.rollback();
+                return std::unexpected(ExecError::MissingContent);
+            }
+            outbound.push_back(Outbox::Entry{effect, std::move(*hold)});
             continue;
         }
         changed_local = changed_local || effect.op != core::Operation::Read;
@@ -102,13 +116,26 @@ std::expected<void, ExecError> Executor::run_impl(const core::Authorized<core::S
             return std::unexpected(ExecError::EffectFailed);
         }
     }
-    // Reserve first, so nothing after the commit can throw and lose a sent effect's hold.
-    outbox_->sent.reserve(outbox_->sent.size() + outbound.size());
+
+    // Stage every hold and reserve geometrically before committing. No allocation or new hold is
+    // needed during publication, even when the Step emits several effects.
+    auto& sent = outbox_->sent_;
+    const auto limit = sent.max_size();
+    if (outbound.size() > limit - sent.size()) {
+        throw std::length_error("Outbox capacity exceeded");
+    }
+    const auto required = sent.size() + outbound.size();
+    if (required > sent.capacity()) {
+        const auto growth = sent.capacity() + std::min(sent.capacity(), limit - sent.capacity());
+        sent.reserve(std::max(required, growth));
+    }
+
     auto receipt = receipt_requested ? make_receipt(step) : std::nullopt;
     if (receipt_requested && !receipt) {
         txn.rollback();
         return std::unexpected(ExecError::NoLocalEffects);
     }
+
     // Spend the authorisation only after every effect has validated and staged. From here to
     // publication all required storage is already reserved, so the Step commits exactly once.
     if (!governor_->consume(step)) {
@@ -116,19 +143,12 @@ std::expected<void, ExecError> Executor::run_impl(const core::Authorized<core::S
         return std::unexpected(ExecError::InvalidAuthorization);
     }
     txn.commit();
-    for (const auto& e : outbound) {
-        // The Outbox keeps what it sent readable after the proposer lets its content go
-        // (M1.5c2b3b1). The check above found every reference, so retain cannot fail.
-        const auto retained = store_->content().retain(e.payload);
-        (void)retained;
-        outbox_->sent.push_back(e);
+    for (auto& entry : outbound) {
+        sent.push_back(std::move(entry));
     }
     committed_ += step.value().effects.size();
-    if (receipt_requested) {
-        last_receipt_ = std::move(receipt);
-    }
     next_transaction_ += static_cast<std::uint64_t>(changed_local);
-    return {};
+    return receipt;
 }
 
 }  // namespace aios::sim

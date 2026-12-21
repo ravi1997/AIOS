@@ -269,6 +269,33 @@ TEST_CASE("M3.2b1a: a committed local write yields one explicitly owned undo rec
     CHECK(store.content().holds(retained) == 0);
 }
 
+TEST_CASE("M3.2b1a: a returned receipt safely outlives its originating ObjectStore") {
+    std::optional<sim::UndoReceipt> late;
+    {
+        constexpr core::PrincipalId kUser{1};
+        constexpr core::ObjectId kDoc{5};
+        sim::ObjectStore store;
+        store.put(kDoc, "before");
+        const auto replacement = store.content().put("after");
+        sim::Outbox outbox;
+        core::AuditLog log;
+        const auto contracts = core::ContractRegistry::builtin();
+        core::CapTable table;
+        core::Governor gov{core::Policy{}, contracts, table, log};
+        sim::Executor executor{store, outbox, gov};
+        core::CapSet held;
+        held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
+        auto authorized = gov.authorize(proposal(core::StepId{8}, {write(kDoc, replacement)}), held, kPlenty);
+        REQUIRE(authorized.has_value());
+        auto ran = executor.run_with_receipt(*authorized);
+        REQUIRE(ran.has_value());
+        late.emplace(std::move(*ran));
+    }
+    REQUIRE(late.has_value());
+    REQUIRE(late->entries().size() == 1);
+    late.reset();  // ASan regression: retained content has stable shared backing state.
+}
+
 TEST_CASE("M3.2b1a: receipt versions follow same-target effects in deterministic order") {
     constexpr core::ObjectId kDoc{5};
     sim::ObjectStore store;
@@ -361,7 +388,7 @@ TEST_CASE("a mixed local and outbound Step publishes only once") {
     REQUIRE_FALSE(repeated.has_value());
     CHECK(repeated.error() == sim::ExecError::InvalidAuthorization);
     CHECK(store.get(kDoc) == "after");
-    REQUIRE(outbox.sent.size() == 1);
-    CHECK(outbox.sent.front().payload == body);
+    REQUIRE(outbox.sent().size() == 1);
+    CHECK(outbox.sent().front().effect.payload == body);
     CHECK(executor.effects_committed() == 2);
 }

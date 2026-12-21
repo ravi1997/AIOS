@@ -38,12 +38,15 @@ Digest hash_effects(const Effects& effects) {
         h.update(e.contract);
         h.update(e.payload.digest);
         put_u64(h, e.payload.size);
-        const std::array<std::uint8_t, 2> precondition{
-            static_cast<std::uint8_t>(e.expected_version.required),
-            static_cast<std::uint8_t>(e.expected_version.version.has_value())};
-        h.update(precondition);
-        if (e.expected_version.version) {
-            h.update(*e.expected_version.version);
+        // Preserve every pre-M3.2b digest for an unguarded Effect. A reserved marker makes a
+        // guarded suffix unambiguous from the next Effect's operation byte (which is 0..5).
+        if (e.expected_version.required) {
+            const std::array<std::uint8_t, 2> precondition{
+                0xFFU, static_cast<std::uint8_t>(e.expected_version.version.has_value())};
+            h.update(precondition);
+            if (e.expected_version.version) {
+                h.update(*e.expected_version.version);
+            }
         }
     }
     return h.finish();
@@ -278,6 +281,12 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
         if (!consistent(c->effect, effect.op)) {
             return deny(DenialReason::ContractMismatch,
                         DenialDetail{"effect does not match contract '"}.append(c->id).append("'"));
+        }
+        const bool object_contract = effect.contract == "object.read" || effect.contract == "object.create" ||
+                                     effect.contract == "object.write" || effect.contract == "object.delete";
+        if (effect.expected_version.required && !object_contract) {
+            return deny(DenialReason::ContractMismatch,
+                        DenialDetail{"version guard unsupported by '"}.append(c->id).append("'"));
         }
     }
 

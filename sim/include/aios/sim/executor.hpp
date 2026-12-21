@@ -8,6 +8,7 @@
 #include <string>
 #include <vector>
 
+#include "aios/core/content.hpp"
 #include "aios/core/effect.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/sim/object_store.hpp"
@@ -15,10 +16,29 @@
 namespace aios::sim {
 
 /// Effects that leave the machine (Send, Export). A fake mailbox / network for scenarios.
-/// The executor takes one ContentStore hold on each sent effect's content, so what was sent stays
-/// readable after its proposer lets go (M1.5c2b3b1).
-struct Outbox {
-    std::vector<core::Effect> sent;
+/// Every entry owns one hold on the content it sent, so the content remains readable after
+/// the proposer lets go and is released when the entry is discarded (M1.5c2b3b1).
+/// ContentHold keeps its backing state alive, so an entry is safe across ContentStore teardown.
+class Outbox {
+public:
+    struct Entry {
+        core::Effect effect;
+        core::ContentHold hold;
+    };
+
+    Outbox() = default;
+    Outbox(const Outbox&) = delete;
+    Outbox& operator=(const Outbox&) = delete;
+    Outbox(Outbox&&) noexcept = default;
+    Outbox& operator=(Outbox&&) noexcept = default;
+    ~Outbox() = default;
+
+    [[nodiscard]] const std::vector<Entry>& sent() const noexcept { return sent_; }
+    void clear() noexcept { sent_.clear(); }
+
+private:
+    friend class Executor;
+    std::vector<Entry> sent_;
 };
 
 /// Data captured for one committed local effect. It describes an inverse but grants no authority;
@@ -32,14 +52,15 @@ struct UndoEntry {
     friend bool operator==(const UndoEntry&, const UndoEntry&) = default;
 };
 
-/// Move-only, bounded receipt for the most recent requested local transaction. It explicitly owns
-/// holds on old content and releases them when moved away or destroyed.
+/// Move-only, bounded receipt for one requested local transaction. Holds keep retained old content
+/// alive independently of the originating ObjectStore; destroying a late receipt is always safe.
 class UndoReceipt {
 public:
     UndoReceipt(const UndoReceipt&) = delete;
     UndoReceipt& operator=(const UndoReceipt&) = delete;
     UndoReceipt(UndoReceipt&&) noexcept = default;
     UndoReceipt& operator=(UndoReceipt&&) noexcept = default;
+    ~UndoReceipt() = default;
 
     [[nodiscard]] std::uint64_t transaction() const noexcept { return transaction_; }
     [[nodiscard]] core::AuditId authorization() const noexcept { return authorization_; }
@@ -76,20 +97,22 @@ public:
 
     /// Runs a local transaction and transfers its receipt to the caller. Ordinary run() does not
     /// retain old content; receipt ownership must be requested explicitly.
-    [[nodiscard]] std::expected<UndoReceipt, ExecError> run_with_receipt(const core::Authorized<core::StepSpec>& step);
+    [[nodiscard]] std::expected<UndoReceipt, ExecError> run_with_receipt(
+        const core::Authorized<core::StepSpec>& step);
 
     [[nodiscard]] std::uint64_t effects_committed() const noexcept { return committed_; }
 
 private:
-    [[nodiscard]] std::optional<UndoReceipt> make_receipt(const core::Authorized<core::StepSpec>& step) const;
-    std::expected<void, ExecError> run_impl(const core::Authorized<core::StepSpec>& step, bool receipt_requested);
+    [[nodiscard]] std::optional<UndoReceipt> make_receipt(
+        const core::Authorized<core::StepSpec>& step) const;
+    [[nodiscard]] std::expected<std::optional<UndoReceipt>, ExecError> run_impl(
+        const core::Authorized<core::StepSpec>& step, bool receipt_requested);
 
     ObjectStore* store_;
     Outbox* outbox_;
     core::Governor* governor_;
     std::uint64_t committed_{0};
     std::uint64_t next_transaction_{1};
-    std::optional<UndoReceipt> last_receipt_;
 };
 
 }  // namespace aios::sim
