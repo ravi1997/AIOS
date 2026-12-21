@@ -1896,20 +1896,27 @@ std::optional<core::Instant> Shell::last_use(core::ObjectId scope) const {
 
 std::string Shell::scopes_by_use() const {
     // Open scopes, most recently used first; never-used ones last; ties by id (M2.173).
-    std::vector<std::pair<std::optional<core::Instant>, core::ObjectId>> used;
+    // Each line also gives the scope's claims and limit, as `scopes` does (M2.184).
+    std::vector<std::pair<std::optional<core::Instant>, services::ScopeEntry>> used;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-        used.emplace_back(last_use(e.scope), e.scope);
+        used.emplace_back(last_use(e.scope), e);
     }
     std::ranges::sort(used, [](const auto& a, const auto& b) {
         if (a.first != b.first) {
             return a.first > b.first;  // nullopt compares lowest, so never-used sort last
         }
-        return a.second < b.second;
+        return a.second.scope < b.second.scope;
     });
     std::string out;
-    for (const auto& [last, scope] : used) {
-        out +=
-            "  " + scope_label(scope) + (last ? ": last used at tick " + std::to_string(*last) : ": never used") + "\n";
+    for (const auto& [last, e] : used) {
+        std::string count = std::to_string(e.claims);
+        if (const std::optional<std::size_t>& limit = e.limit; limit) {
+            count += " of " + std::to_string(*limit) + " claims";
+        } else {
+            count += e.claims == 1 ? " claim" : " claims";
+        }
+        out += "  " + scope_label(e.scope) + ": " + count +
+               (last ? ", last used at tick " + std::to_string(*last) : ", never used") + "\n";
     }
     return out.empty() ? "no knowledge scopes\n" : out;
 }
