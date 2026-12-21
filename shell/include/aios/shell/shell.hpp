@@ -113,7 +113,8 @@ private:
     std::string outbox() const;
     /// `share <claim> <principal>`: shares one of the user's memory records with a principal, as
     /// the user's own memory.share Step (M2.111). Unused grants then show up in `reviews`.
-    std::string share(core::ClaimId record, core::PrincipalId with);
+    /// `share <claim> <principal> [until <tick>]`; with an end, the grant lapses then (M2.150).
+    std::string share(core::ClaimId record, core::PrincipalId with, std::optional<core::Instant> until = std::nullopt);
     /// `unshare <claim> <principal>`: drops one grant as the user's own memory.unshare Step (M2.120).
     std::string unshare(core::ClaimId record, core::PrincipalId with);
     /// `shares`: every grant of the user's space, by grantee then record, with when it was made.

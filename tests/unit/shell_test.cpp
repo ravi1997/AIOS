@@ -813,6 +813,23 @@ TEST_CASE("recall <claim> reads a record as a use, so it leaves the Retention re
     CHECK(has(sh.handle("recall"), "usage: recall <memory claim id>"));
 }
 
+TEST_CASE("share <claim> <principal> until <tick> grants until that tick (M2.150)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "share <claim> <principal> [until <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // now tick 1
+    CHECK(has(sh.handle("share 1 7 until 1"), "tick 1 is not after now (tick 1)"));
+    CHECK(has(sh.handle("share 1 7 until 9"), "shared memory claim#1 with principal#7 until tick 9"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7, granted at tick 1, until tick 9, never recalled\n"));
+    CHECK(has(sh.handle("explain"), "memory.share"));
+    CHECK(has(sh.handle("share 1 7 until x"), "usage: share <memory claim id> <principal id> [until <tick>]"));
+    CHECK(has(sh.handle("share 1 8"), "shared memory claim#1 with principal#8\n"));  // open-ended as before
+    CHECK_FALSE(has(sh.handle("shares 8"), "until"));
+    for (int i = 0; i < 9; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));  // past tick 9
+    }
+    CHECK(has(sh.handle("shares 7"), "nothing shared with principal#7"));  // the grant lapsed
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
