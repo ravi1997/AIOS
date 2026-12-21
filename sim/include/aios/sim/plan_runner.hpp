@@ -30,6 +30,7 @@ public:
         OverBudget,  ///< The Steps' budgets plus their contracts' cost bounds exceed what the runner offers (or
                      ///< overflow).
         Busy,        ///< Called from inside an apply callback.
+        Denied,      ///< The Governor's preflight refused it otherwise (e.g. a missing capability); see `denial()`.
     };
 
     enum class RunError : std::uint8_t {
@@ -42,8 +43,6 @@ public:
 
     /// Acts with `caps`; `available` is the budget for a whole Plan, spent Step by Step and counted
     /// as the Governor counts it. `contracts` must be the registry the Governor checks against.
-    /// TODO(roadmap M2.72c): a Governor-side static whole-Plan check without approval (capabilities,
-    /// contracts, shape, total cost) so the runner can preflight a Plan through the Governor itself.
     PlanRunner(core::Governor& governor, const core::ContractRegistry& contracts, const core::CapSet& caps,
                core::Budget available);
 
@@ -55,7 +54,8 @@ public:
     PlanRunner& operator=(PlanRunner&&) = delete;
     ~PlanRunner() = default;
 
-    /// Orders the proposed Plan and makes its first Step next; replaces any earlier Plan. Each
+    /// Prechecks the proposed Plan with the Governor (shape, contracts, capabilities, total cost:
+    /// Governor::check, M2.72c), orders it and makes its first Step next; replaces any earlier Plan. Each
     /// Step is proposed with this Proposal's label, justification and judge, so its taint
     /// reaches the Governor.
     std::expected<void, StartError> start(core::Proposal<core::Plan> proposal);

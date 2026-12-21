@@ -223,3 +223,27 @@ TEST_CASE("apply cannot re-enter the runner, and a throwing apply stops the run"
     CHECK(run.pending() == std::vector<std::size_t>{1});
     CHECK(run.run_next(std::nullopt, [](const auto&, std::size_t) { return true; }).error() == RunError::NothingToRun);
 }
+
+TEST_CASE("start prechecks the whole Plan with the Governor before any Step runs") {
+    Host h;
+    PlanRunner run = h.runner();
+    // The second Step writes a scope the runner holds no capability on: refused at start.
+    StepSpec elsewhere = Host::assert_step(91, 2);
+    elsewhere.effects[0].target = ObjectId{8};
+    int applied = 0;
+    CHECK(run.start(proposed(Plan{kGoal, {Host::assert_step(90, 1), elsewhere}, {}})).error() ==
+          PlanRunner::StartError::Denied);
+    REQUIRE(run.denial().has_value());
+    CHECK(run.denial()->reason == DenialReason::MissingCapability);
+    CHECK(run.run_next(std::nullopt, [&](const auto&, std::size_t) { return ++applied > 0; }).error() ==
+          RunError::NothingToRun);
+    CHECK(applied == 0);
+
+    // A pass is audited as Prechecked, one record per effect, before the Steps' own decisions.
+    const std::size_t audited = h.audit.entries().size();
+    REQUIRE(run.start(proposed(Plan{kGoal, {Host::assert_step(92, 3), Host::assert_step(93, 4)}, {}})).has_value());
+    REQUIRE(h.audit.entries().size() == audited + 2);
+    CHECK(h.audit.entries()[audited].verdict == Verdict::Prechecked);
+    CHECK(h.audit.entries()[audited + 1].verdict == Verdict::Prechecked);
+    CHECK_FALSE(run.denial().has_value());
+}
