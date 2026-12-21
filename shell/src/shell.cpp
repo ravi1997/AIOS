@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -281,7 +282,8 @@ std::string Shell::handle(std::string_view line) {
         std::size_t n = 0;
         core::Instant ticks = 0;
         const auto parse = [](std::string_view word, auto& value) {
-            return std::from_chars(word.data(), word.data() + word.size(), value).ptr == word.data() + word.size();
+            const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value);
+            return ec == std::errc{} && end == word.data() + word.size();
         };
         if (w.size() != 3 || !parse(w[1], n) || !parse(w[2], ticks) || ticks == 0) {
             return "usage: snooze <n> <ticks> (a number from reviews, and how many ticks to hide it)\n";
@@ -836,6 +838,11 @@ std::string Shell::reviews() {
 std::string Shell::snooze(std::size_t n, core::Instant ticks) {
     if (auto why = stale_item(n)) {
         return *why;
+    }
+    // A deadline past the clock's range would wrap to one already past (review of #679).
+    if (ticks > std::numeric_limits<core::Instant>::max() - now_) {
+        return "snooze for at most " + std::to_string(std::numeric_limits<core::Instant>::max() - now_) +
+               " ticks; nothing changed\n";
     }
     const core::Instant until = now_ + ticks;
     if (!inbox_->snooze(last_reviews_[n - 1], until)) {

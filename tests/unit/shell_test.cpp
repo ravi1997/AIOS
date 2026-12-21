@@ -282,3 +282,21 @@ TEST_CASE("share and scope make grants and scopes that reviews suggests once unu
     CHECK(has(sh.handle("share 99 7"), "refused"));
     CHECK(has(sh.handle("scope"), "usage"));
 }
+
+TEST_CASE("snooze refuses a duration past the clock's range and leaves the item suggested (review of #679)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    // The largest Instant would wrap to a deadline already past; one more does not even parse.
+    CHECK(has(sh.handle("snooze 1 18446744073709551615"), "nothing changed"));
+    CHECK(has(sh.handle("snooze 1 18446744073709551616"), "usage"));
+    CHECK(has(sh.handle("snooze 1 -1"), "usage"));
+    const auto still = sh.handle("reviews");
+    CHECK(has(still, "1. memory claim#"));
+    CHECK_FALSE(has(still, "snoozed:"));
+    // The longest representable snooze is taken.
+    CHECK(has(sh.handle("snooze 1 18446744073709551608"), "until tick 18446744073709551615"));
+    CHECK(has(sh.handle("reviews"), "back at tick 18446744073709551615"));
+}
