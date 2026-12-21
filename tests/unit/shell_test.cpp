@@ -921,6 +921,23 @@ TEST_CASE("find <word> counts only the records it returns as used (M2.155)") {
     CHECK(has(after, "memory claim#1 not recalled"));  // not returned, so not used
 }
 
+TEST_CASE("export prints every record of the user's, as an audited Step (M2.156)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "export "));
+    CHECK(has(sh.handle("export"), "exported 0 records"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    REQUIRE(has(sh.handle("share 1 7 until 50"), "shared"));
+    const auto out = sh.handle("export");
+    CHECK(has(out, "exported 2 records"));
+    CHECK(has(out, "claim#1 intent intent: read, shared with principal#7 until tick 50\n"));
+    CHECK(has(out, " note note: pay rent\n"));
+    CHECK(has(sh.handle("explain"), "memory.export"));
+    CHECK(has(sh.handle("history"), "export: your memory:"));
+    CHECK(has(sh.handle("export now"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

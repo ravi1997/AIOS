@@ -70,6 +70,8 @@ constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
 constexpr std::uint64_t kPromotes = std::uint64_t{1} << 51;
 /// `remember` records and their Steps (M2.152): kRemembers + n.
 constexpr std::uint64_t kRemembers = std::uint64_t{1} << 53;
+/// `export` Steps (M2.156): kExports + n.
+constexpr std::uint64_t kExports = std::uint64_t{1} << 54;
 /// `unshare all` Steps (M2.147): kUnshareAllSteps + (n << 8) + k for the n-th one's k-th Step.
 constexpr std::uint64_t kUnshareAllSteps = std::uint64_t{1} << 52;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
@@ -334,6 +336,9 @@ std::string Shell::handle(std::string_view line) {
             text += (i > 1 ? " " : "") + std::string(w[i]);
         }
         return text.empty() ? "usage: remember <text>\n" : remember_text(text);
+    }
+    if (cmd == "export") {
+        return w.size() == 1 ? export_memory() : "usage: export (no arguments)\n";
     }
     if (cmd == "find") {
         return w.size() == 2 ? find_word(std::string(w[1])) : "usage: find <word>\n";
@@ -621,6 +626,7 @@ std::string Shell::help() {
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records that mention a word; counts as using them\n"
+           "  export                 print every memory record of yours, to take them with you\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -2280,6 +2286,40 @@ std::string Shell::remember_text(const std::string& text) {
         return "remembering was refused\n";
     }
     return "remembered as memory claim#" + std::to_string(id.v) + "\n";
+}
+
+std::string Shell::export_memory() {
+    // memory.export as a typed Step (M2.156): the Governor audits it, and it exports once. Every
+    // record of the user's own, with kind, expiry and grants, so they can take their memory along.
+    explain_as("export: your memory");
+    auto auth = typed_step(core::StepId{kExports + ++next_export_}, "export your memory",
+                           core::Effect{core::Operation::Read, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::export_payload(kMemorySpace)),
+                                        core::Reversibility::Reversible, core::kTrusted, "memory.export"});
+    if (!auth) {
+        return "exporting your memory was refused\n";
+    }
+    const auto exported = memory_.export_space(*auth, kMemorySpace);
+    if (!exported) {
+        return "exporting your memory was refused\n";
+    }
+    std::string out =
+        "exported " + std::to_string(exported->size()) + " record" + (exported->size() == 1 ? "" : "s") + "\n";
+    for (const services::ExportedRecord& r : *exported) {
+        out +=
+            "  claim#" + std::to_string(r.claim.id.v) + " " + r.kind + " " + r.claim.predicate + ": " + r.claim.object;
+        if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
+            out += ", expires at tick " + std::to_string(*expires);
+        }
+        for (const services::ExportedGrant& g : r.shares) {
+            out += ", shared with principal#" + std::to_string(g.with.v);
+            if (const std::optional<core::Instant>& until = g.until; until) {
+                out += " until tick " + std::to_string(*until);
+            }
+        }
+        out += "\n";
+    }
+    return out;
 }
 
 std::string Shell::find_word(const std::string& word) const {
