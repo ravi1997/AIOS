@@ -36,6 +36,7 @@ constexpr const char* kCreateScope = "knowledge.create_scope";
 constexpr const char* kCloseScope = "knowledge.close_scope";
 constexpr const char* kMoveScope = "knowledge.move_scope";
 constexpr const char* kAdoptScope = "knowledge.adopt_scope";
+constexpr const char* kRestore = "knowledge.restore";
 constexpr const char* kExportScope = "knowledge.export_scope";
 constexpr const char* kDeclare = "knowledge.declare_single_valued";
 constexpr Rights kAllRights =
@@ -81,7 +82,7 @@ std::optional<ObjectId> parse_object_ref(std::string_view object) {
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
     for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope, kExportScope,
-                           kMoveScope, kAdoptScope}) {
+                           kMoveScope, kAdoptScope, kRestore}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -113,6 +114,8 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
         contract(kAdoptScope, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create);
     adopt.args = {core::ArgSpec{"scope", false, core::kTrusted}};
     registry.add(std::move(adopt));
+    // Restoring undoes a user's retraction others may have acted on: the user approves it (M2.69).
+    registry.add(contract(kRestore, EffectClass::WriteLocal, Reversibility::Compensable, Rights::Write));
     return true;
 }
 
@@ -122,6 +125,77 @@ std::string KnowledgeService::payload_for(ClaimId id) {
 
 std::string KnowledgeService::promote_payload(ClaimId source, ClaimId new_id) {
     return claim_payload(source) + "->" + claim_payload(new_id);
+}
+
+std::string KnowledgeService::restore_payload(ClaimId target, ClaimId new_id) {
+    return "restore:" + claim_payload(target) + "->" + claim_payload(new_id);
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::restore(const Authorized<StepSpec>& auth, ClaimId target,
+                                                              ClaimId new_id, Instant now) {
+    // Check everything before marking the effect applied.
+    const core::Effect* named = find_effect(auth, kRestore, restore_payload(target, new_id));
+    if (named == nullptr) {
+        return fail(Code::NotAuthorized);
+    }
+    const Claim* old = log_.find(target);
+    if (old == nullptr || scope_of_.at(target) != named->target) {
+        return fail(Code::UnknownClaim);
+    }
+    const auto note = retracted_.find(target);
+    if (note == retracted_.end() || note->second.reason.kind() != RetractionReason::Kind::User ||
+        restored_.contains(target)) {
+        return fail(Code::NotRestorable);
+    }
+    // Restoring reintroduces the Claim as believed, so the Governor must have seen its taint
+    // (and therefore asked the user), exactly as assert and promote require.
+    const bool tainted = old->label.tainted() || old->status == core::EpistemicStatus::ModelInferred;
+    if (tainted && !named->argument_label.tainted()) {
+        return fail(Code::LabelMismatch);
+    }
+    // Its Knowledge evidence must still be believed, or the restored Claim would outlive it.
+    for (const ClaimId cited : old->provenance.evidence_claims) {
+        if (scope_of_.contains(cited) && !log_.believed(cited, kEndOfTime)) {
+            return fail(Code::NotRestorable);
+        }
+    }
+    Claim r = *old;
+    r.id = new_id;
+    r.recorded_at = now;
+    r.supersedes.reset();
+    if (const auto conflict = contradiction(r, named->target)) {
+        return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
+    }
+    if (at_limit(named->target)) {
+        return fail(Code::QuotaExceeded);
+    }
+    auto found = authorized(auth, kRestore, restore_payload(target, new_id));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    // It cites the retraction it undoes, then the original's own evidence.
+    r.provenance.step = auth.value().id;
+    r.provenance.evidence_claims.insert(r.provenance.evidence_claims.begin(), note->second.retraction);
+    r.label = old->label.join((*found)->argument_label);
+    // A restored promotion retains the original Memory source, not the retraction's ID.
+    // Each promoted Claim ID is unique in the log, so it has at most one promotion source.
+    const auto origin =
+        std::ranges::find_if(promoted_, [target](const auto& entry) { return entry.second.contains(target); });
+    // Allocate the new index nodes before committing the Claim. A rejected append leaves
+    // both indexes untouched; a committed Claim cannot lose its lineage through allocation.
+    std::set<ClaimId> restored_entry{target};
+    std::set<ClaimId> promoted_entry;
+    if (origin != promoted_.end()) {
+        promoted_entry.insert(new_id);
+    }
+    if (auto appended = append(std::move(r), named->target); !appended) {
+        return appended;
+    }
+    if (origin != promoted_.end()) {
+        origin->second.merge(promoted_entry);
+    }
+    restored_.merge(restored_entry);
+    return {};
 }
 
 std::expected<Claim, KnowledgeError> KnowledgeService::find(const core::CapSet& caps, ClaimId id) const {

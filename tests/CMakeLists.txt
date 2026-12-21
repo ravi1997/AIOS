@@ -33,12 +33,14 @@ aios_add_test(unit_tests
   unit/retention_sweeper_test.cpp
   unit/consolidation_sweep_test.cpp
   unit/forget_propagation_test.cpp
+  unit/close_tree_runner_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
   unit/service_contract_test.cpp
   unit/step_name_test.cpp
   unit/governor_rules_test.cpp
+  unit/governor_check_test.cpp
   unit/sha256_test.cpp
   unit/sha512_test.cpp
   unit/ed25519_test.cpp
@@ -183,6 +185,7 @@ aios_add_test(services_tests
   unit/knowledge_close_scope_test.cpp
   unit/knowledge_close_tree_test.cpp
   unit/knowledge_retractions_test.cpp
+  unit/knowledge_restore_test.cpp
   unit/knowledge_scope_quota_test.cpp
   unit/knowledge_promoted_from_test.cpp
   unit/knowledge_move_scope_test.cpp
@@ -201,6 +204,7 @@ aios_add_test(services_tests
   unit/memory_export_test.cpp
   unit/memory_import_test.cpp
   unit/memory_import_shares_test.cpp
+  unit/memory_unshare_all_test.cpp
   unit/memory_share_until_test.cpp
   unit/memory_page_test.cpp
   unit/memory_close_test.cpp
