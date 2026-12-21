@@ -599,6 +599,23 @@ TEST_CASE("scopes <scope> lists that scope and its subtree only (M2.139)") {
     CHECK(has(sh.handle("scopes chores"), "knowledge scope#2004 \"chores\" is closed"));
 }
 
+TEST_CASE("ask <scope> <predicate> lists only the believed Claims with that predicate (M2.140)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    REQUIRE(has(sh.handle("note plans pay rent"), "noted"));
+    CHECK(has(sh.handle("help"), "ask <scope> [<predicate>]"));
+    const auto notes = sh.handle("ask plans note");
+    CHECK(has(notes, "note: call the bank"));
+    CHECK(has(notes, "note: pay rent"));
+    CHECK_FALSE(has(notes, "scope.name"));
+    const auto named = sh.handle("ask plans scope.name");
+    CHECK(has(named, "scope.name: plans"));
+    CHECK_FALSE(has(named, "note:"));
+    CHECK(has(sh.handle("ask plans colour"), "holds nothing believed now with predicate \"colour\""));
+    CHECK(has(sh.handle("ask plans note extra"), "usage: ask <scope> [<predicate>]"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
