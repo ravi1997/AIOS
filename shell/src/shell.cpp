@@ -1704,7 +1704,22 @@ std::string Shell::shares(std::optional<core::PrincipalId> only) const {
     return out;
 }
 
+std::optional<std::string> Shell::name_taken(std::string_view name, std::optional<core::ObjectId> except) const {
+    // Names stay unique among open scopes (M2.172); a closed scope's old name may be reused.
+    const std::vector<services::ScopeEntry> listed = knowledge_.list_scopes(caps_);
+    for (const auto& [scope, named] : scope_names_) {
+        if (named.name == name && scope != except &&
+            std::ranges::contains(listed, scope, &services::ScopeEntry::scope)) {
+            return "knowledge scope#" + std::to_string(scope.v) + " is already named \"" + std::string(name) + "\"\n";
+        }
+    }
+    return std::nullopt;
+}
+
 std::string Shell::make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit) {
+    if (auto taken = name_taken(name, std::nullopt)) {
+        return *taken;
+    }
     explain_as("scope: create knowledge scope \"" + name + "\"");
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
@@ -1753,15 +1768,24 @@ std::expected<core::ObjectId, std::string> Shell::scope_ref(std::string_view wor
     if (const auto id = number(word)) {
         return core::ObjectId{*id};
     }
+    // Open scopes have unique names (M2.172), so the open one wins; closed ones keep their old
+    // names and are found by name only when no open scope has it.
+    const std::vector<services::ScopeEntry> listed = knowledge_.list_scopes(caps_);
     std::optional<core::ObjectId> found;
+    bool ambiguous = false;
     for (const auto& [scope, named] : scope_names_) {
-        if (named.name == word) {
-            if (found) {
-                return std::unexpected("more than one knowledge scope is named \"" + std::string(word) +
-                                       "\"; use its id (see scopes)\n");
-            }
-            found = scope;
+        if (named.name != word) {
+            continue;
         }
+        if (std::ranges::contains(listed, scope, &services::ScopeEntry::scope)) {
+            return scope;
+        }
+        ambiguous = found.has_value();
+        found = scope;
+    }
+    if (ambiguous) {
+        return std::unexpected("more than one closed knowledge scope is named \"" + std::string(word) +
+                               "\"; use its id (see scopes)\n");
     }
     if (!found) {
         return std::unexpected("no knowledge scope is named \"" + std::string(word) + "\"\n");
@@ -1864,6 +1888,9 @@ std::string Shell::rename(core::ObjectId scope, const std::string& name) {
     ScopeName& current = named->second;
     if (current.name == name) {
         return "knowledge scope#" + std::to_string(scope.v) + " is already named \"" + name + "\"\n";
+    }
+    if (auto taken = name_taken(name, scope)) {
+        return *taken;
     }
     explain_as("rename: knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"");
     const std::uint64_t n = ++next_rename_;

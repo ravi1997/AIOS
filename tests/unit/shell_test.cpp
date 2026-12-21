@@ -1418,11 +1418,18 @@ TEST_CASE("scope commands take a scope's name as well as its id (M2.132)") {
     CHECK(has(sh.handle("ask trips"), "no knowledge scope is named \"trips\""));
     CHECK(has(sh.handle("ask nothing"), "no knowledge scope is named \"nothing\""));
 
-    REQUIRE(has(sh.handle("scope summer"), "created knowledge scope#2003"));
-    CHECK(has(sh.handle("ask summer"), "more than one knowledge scope is named \"summer\"; use its id"));
-    CHECK(has(sh.handle("ask 2003"), "scope.name: summer"));  // an id still works
+    CHECK(has(sh.handle("ask 2002"), "scope.name: summer"));  // an id still works
 
-    REQUIRE(has(sh.handle("close summer"), "more than one"));
+    // A closed scope keeps its name; an open scope of the same name wins (M2.172), and two closed
+    // ones of one name need an id.
+    REQUIRE(has(sh.handle("close summer"), "close knowledge scope#2002"));
+    REQUIRE(has(sh.handle("approve"), "closed knowledge scope#2002"));
+    CHECK(has(sh.handle("retractions summer"), "scope#2002"));  // only the closed one has it
+    REQUIRE(has(sh.handle("scope summer"), "created knowledge scope#2003"));
+    CHECK(has(sh.handle("ask summer"), "scope.name: summer"));
+    REQUIRE(has(sh.handle("close summer"), "close knowledge scope#2003"));
+    REQUIRE(has(sh.handle("approve"), "closed knowledge scope#2003"));
+    CHECK(has(sh.handle("retractions summer"), "more than one closed knowledge scope is named \"summer\""));
     REQUIRE(has(sh.handle("close plans"), "close knowledge scope#2001"));
     CHECK(has(sh.handle("cancel"), "nothing ran"));
 }
@@ -1712,4 +1719,15 @@ TEST_CASE("note refuses an exact duplicate of a believed note in that scope (M2.
     const auto restored = sh.handle("restore " + id);
     REQUIRE(has(restored, "restored"));
     CHECK(has(sh.handle("note plans ship friday"), "already noted in knowledge scope#2001"));
+}
+
+TEST_CASE("scope and rename refuse a name an open scope already has (M2.172)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    CHECK(has(sh.handle("scope plans"), "knowledge scope#2001 is already named \"plans\"\n"));
+    CHECK(has(sh.handle("rename 2002 plans"), "knowledge scope#2001 is already named \"plans\"\n"));
+    CHECK(has(sh.handle("scopes"), "\"trips\""));
+    CHECK(has(sh.handle("rename 2002 travel"), "renamed"));
+    CHECK(has(sh.handle("scope trips"), "created knowledge scope#2003"));  // the old name is free again
 }

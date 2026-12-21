@@ -133,6 +133,9 @@ private:
     std::string scopes(std::optional<core::ObjectId> under = std::nullopt) const;
     /// A scope by id, or by the name `scope` or `rename` gave it (M2.132); the refusal to show otherwise.
     [[nodiscard]] std::expected<core::ObjectId, std::string> scope_ref(std::string_view word) const;
+    /// Why `name` cannot name a scope: an open scope other than `except` has it (M2.172).
+    [[nodiscard]] std::optional<std::string> name_taken(std::string_view name,
+                                                        std::optional<core::ObjectId> except) const;
     /// `rename <scope> <name>` (M2.126): retracts the scope's "scope.name" Claim and asserts the new one.
     std::string rename(core::ObjectId scope, const std::string& name);
     /// `note <scope> <text>`: asserts the user's text as a Claim in one of their scopes (M2.117).
