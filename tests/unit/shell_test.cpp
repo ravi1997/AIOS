@@ -619,3 +619,24 @@ TEST_CASE("rename <scope> <name> retracts the old name and asserts the new one, 
     CHECK(has(sh.handle("rename 2001 plans"), "renamed knowledge scope#2001 to \"plans\""));  // and back
     CHECK(has(sh.handle("audit"), "verified"));
 }
+
+TEST_CASE("scopes shows the scope tree, and a closed scope as closed (M2.127)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("scope trips under 2001"), "created knowledge scope#2002 \"trips\" under scope#2001"));
+    CHECK(has(sh.handle("scope x under 9999"), "no knowledge scope#9999 named here"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2003"));
+    auto listed = sh.handle("scopes");
+    CHECK(has(listed, "  scope#2001 \"plans\": 1 claim"));
+    CHECK(has(listed, "    scope#2002 \"trips\": 1 claim"));  // one level deeper
+    CHECK(has(listed, "  scope#2003 \"chores\": 1 claim"));
+    CHECK(listed.find("scope#2002") < listed.find("scope#2003"));  // pre-order: children before siblings
+
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    listed = sh.handle("scopes");
+    CHECK(has(listed, "scope#2001 \"plans\": closed"));
+    CHECK(has(listed, "scope#2002 \"trips\": closed"));
+    CHECK(has(listed, "  scope#2003 \"chores\": 1 claim"));
+    CHECK(has(sh.handle("scope more under 2001"), "refused"));
+}
