@@ -70,7 +70,7 @@ struct Host {
         return *auth;
     }
 
-    void record(std::uint64_t id, Instant at) {
+    void record(std::uint64_t id, Instant at, std::vector<ClaimId> cites = {}) {
         Claim c{};
         c.id = ClaimId{id};
         c.subject = ObjectId{1};
@@ -78,7 +78,8 @@ struct Host {
         c.object = "tea";
         c.valid_from = at;
         c.recorded_at = at;
-        c.status = EpistemicStatus::UserAsserted;
+        c.status = cites.empty() ? EpistemicStatus::UserAsserted : EpistemicStatus::ModelInferred;
+        c.provenance.evidence_claims = std::move(cites);
         REQUIRE(memory
                     .record(authorize("memory.record", Operation::Create, kSpace, MemoryService::payload_for(c.id),
                                       caps(kSpace, kAlice, Rights::Create)),
@@ -220,7 +221,7 @@ TEST_CASE("ReviewInbox proposes the Plan that acts on a pending item, and nothin
     REQUIRE(items.size() == 4);
 
     // Scope: close the tree, retracting its believed Claim.
-    const auto scope = inbox.propose(items[0], GoalId{9}, StepId{40});
+    const auto scope = inbox.propose(items[0], GoalId{9}, StepId{40}, 200);
     REQUIRE(scope.has_value());
     CHECK(scope->goal == GoalId{9});
     REQUIRE(scope->steps.size() == 1);
@@ -228,7 +229,7 @@ TEST_CASE("ReviewInbox proposes the Plan that acts on a pending item, and nothin
     CHECK(scope->steps[0].effects.size() == 2);  // close_scope + one retract
 
     // Share: drop every grant to Bob.
-    const auto share = inbox.propose(items[2], GoalId{9}, StepId{50});
+    const auto share = inbox.propose(items[2], GoalId{9}, StepId{50}, 200);
     REQUIRE(share.has_value());
     REQUIRE(share->steps.size() == 1);
     REQUIRE(share->steps[0].effects.size() == 1);
@@ -236,7 +237,7 @@ TEST_CASE("ReviewInbox proposes the Plan that acts on a pending item, and nothin
     CHECK(share->steps[0].effects[0].payload == ContentRef::of(MemoryService::share_payload(ClaimId{5}, kBob)));
 
     // Retention: one memory.forget Step, which only the user's approval lets through.
-    const auto forget = inbox.propose(items[1], GoalId{9}, StepId{60});
+    const auto forget = inbox.propose(items[1], GoalId{9}, StepId{60}, 200);
     REQUIRE(forget.has_value());
     REQUIRE(forget->steps.size() == 1);
     const StepSpec& step = forget->steps[0];
@@ -254,11 +255,37 @@ TEST_CASE("ReviewInbox proposes the Plan that acts on a pending item, and nothin
 
     // Nothing for an item that is not pending now: dismissed, or gone at the next sweep.
     CHECK(inbox.dismiss(items[3]));
-    const auto dismissed = inbox.propose(items[3], GoalId{9}, StepId{70});
+    const auto dismissed = inbox.propose(items[3], GoalId{9}, StepId{70}, 200);
     REQUIRE_FALSE(dismissed.has_value());
     CHECK(dismissed.error().code == ReviewInbox::ProposeError::Code::NotPending);
-    r.sweep(250);
-    CHECK_FALSE(inbox.propose(items[1], GoalId{9}, StepId{70}).has_value());  // record 5 forgotten
+    CHECK_FALSE(inbox.propose(items[1], GoalId{9}, StepId{70}, 250).has_value());  // record 5 forgotten
     ReviewInbox none{nullptr, nullptr, nullptr};
-    CHECK_FALSE(none.propose(items[0], GoalId{9}, StepId{70}).has_value());
+    CHECK_FALSE(none.propose(items[0], GoalId{9}, StepId{70}, 250).has_value());
+}
+
+TEST_CASE(
+    "ReviewInbox proposes nothing that would forget a record the user kept, nor on stale activity (review of #673)") {
+    Host h;
+    h.record(5, 20);
+    h.record(6, 20, {ClaimId{5}});  // inferred from 5: forgetting 5 forgets 6
+    Reviews r{h};
+    r.sweep(200);
+    ReviewInbox inbox{&r.shares, &r.scopes, &r.retention};
+    const ReviewInbox::Item root{Kind::Retention, kSpace, std::nullopt, ClaimId{5}, 20};
+    const ReviewInbox::Item dependent{Kind::Retention, kSpace, std::nullopt, ClaimId{6}, 20};
+    REQUIRE(inbox.items() == std::vector{root, dependent});
+
+    // Keeping 6 withdraws 5 at once: its forgetting would take 6 along.
+    REQUIRE(inbox.dismiss(dependent));
+    CHECK(inbox.items().empty());
+    const auto kept = inbox.propose(root, GoalId{9}, StepId{60}, 200);
+    REQUIRE_FALSE(kept.has_value());
+    CHECK(kept.error().code == ReviewInbox::ProposeError::Code::NotPending);
+
+    // Activity since the last sweep counts: propose sweeps first.
+    REQUIRE(inbox.reconsider(dependent));
+    r.sweep(300);
+    REQUIRE(std::ranges::contains(inbox.items(), root));
+    REQUIRE(h.memory.recall(h.caps(kSpace, kAlice, Rights::Read), kSpace, {}, 310).has_value());
+    CHECK_FALSE(inbox.propose(root, GoalId{9}, StepId{60}, 320).has_value());
 }

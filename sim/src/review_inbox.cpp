@@ -65,8 +65,26 @@ bool ReviewInbox::reconsider(const Item& item) {
 }
 
 std::expected<core::Plan, ReviewInbox::ProposeError> ReviewInbox::propose(const Item& item, core::GoalId goal,
-                                                                          core::StepId first) const {
+                                                                          core::StepId first, core::Instant now) {
     using Code = ProposeError::Code;
+    // What stands now, not at the last sweep (review of #673).
+    switch (item.kind) {
+        case Item::Kind::Share:
+            if (shares_ != nullptr) {
+                shares_->sweep(now);
+            }
+            break;
+        case Item::Kind::Scope:
+            if (scopes_ != nullptr) {
+                scopes_->sweep(now);
+            }
+            break;
+        case Item::Kind::Retention:
+            if (retention_ != nullptr) {
+                retention_->sweep(now);
+            }
+            break;
+    }
     // Like dismiss: only exactly the suggestion standing now, so a stale listing acts on nothing.
     if (!std::ranges::contains(items(), item)) {
         return std::unexpected(ProposeError{Code::NotPending});

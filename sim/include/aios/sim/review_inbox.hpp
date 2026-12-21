@@ -61,12 +61,14 @@ public:
     /// The Plan for `goal` (Step ids from `first`) that acts on a pending `item` (M2.103): for
     /// Share, `unshare_all_plan` of the grantee; for Scope, `close_tree_plan` of the scope; for
     /// Retention, one memory.forget Step (forgetting also erases the records citing it, see
-    /// RetentionReview::takes). It is planned with the reading capabilities of the review that
-    /// made the item. It only proposes: the Governor authorises each Step, and forgetting,
-    /// closing and retracting need the user's approval there. Refused with NotPending unless
-    /// exactly this item is in `items()`, so a decision made on a stale listing acts on nothing.
+    /// RetentionReview::takes). It first sweeps the item's review at `now`, so use since the last
+    /// sweep counts and nothing the user kept is taken along (review of #673), and it is planned
+    /// with the reading capabilities of that review. It only proposes: the Governor authorises
+    /// each Step, and forgetting, closing and retracting need the user's approval there. Refused
+    /// with NotPending unless exactly this item is still pending after that sweep, so a decision
+    /// made on a stale listing acts on nothing; a caller acting later must propose again.
     [[nodiscard]] std::expected<core::Plan, ProposeError> propose(const Item& item, core::GoalId goal,
-                                                                  core::StepId first) const;
+                                                                  core::StepId first, core::Instant now);
 
 private:
     [[nodiscard]] std::vector<Item> collect(bool pending) const;
