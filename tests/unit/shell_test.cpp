@@ -1753,7 +1753,7 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
 
 TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records by use"));
+    CHECK(has(sh.handle("help"), "records [<kind>] by use"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));           // claim#1, used at tick 1
     REQUIRE(has(sh.handle("do read 2"), "completed"));           // claim#2, used at tick 2
     REQUIRE(has(sh.handle("remember buy milk"), "remembered"));  // never recalled
@@ -1768,7 +1768,7 @@ TEST_CASE("records by use lists records least recently recalled first (M2.174)")
     REQUIRE(one != std::string::npos);
     CHECK(note < two);
     CHECK(two < one);
-    CHECK(has(sh.handle("records by use now"), "usage: records [<kind> | by use]"));
+    CHECK(has(sh.handle("records by use now"), "usage: records [<kind>] [by use]"));
 }
 
 TEST_CASE("forget all <kind> shows each record's last recall in its plan (M2.175)") {
@@ -1881,4 +1881,25 @@ TEST_CASE("history since <tick> lists only the typed commands from that tick on 
     CHECK(has(sh.handle("history since 0"), "principal#7"));
     CHECK(has(sh.handle("history since 9"), "no typed commands since tick 9"));
     CHECK(has(sh.handle("history since x"), "usage: history since <tick>"));
+}
+
+TEST_CASE("records <kind> by use lists one kind, least recently recalled first (M2.182)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records [<kind>] by use"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    REQUIRE(has(sh.handle("remember call the bank"), "remembered"));
+    const auto notes = sh.handle("records note");
+    const auto first = notes.find("claim#") + 6;
+    const std::string a = notes.substr(first, notes.find(' ', first) - first);
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("recall " + a), "recalled at tick"));  // `a` is now the most recent
+    const auto listed = sh.handle("records note by use");
+    CHECK_FALSE(has(listed, " intent,"));
+    const auto recalled = listed.find("claim#" + a + " ");
+    const auto never = listed.find("never recalled");
+    REQUIRE(recalled != std::string::npos);
+    REQUIRE(never != std::string::npos);
+    CHECK(never < recalled);
+    CHECK(has(sh.handle("records task by use"), "no memory records of kind \"task\""));
 }

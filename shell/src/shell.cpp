@@ -431,8 +431,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return records(std::nullopt, true);
         }
+        if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
+            return records(std::string(w[1]), true);  // one kind, by use (M2.182)
+        }
         if (w.size() > 2) {
-            return "usage: records [<kind> | by use]\n";
+            return "usage: records [<kind>] [by use]\n";
         }
         return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
     }
@@ -744,7 +747,7 @@ std::string Shell::help() {
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  remember <text> [as <kind>] [until <tick>]  keep a note in your memory (of a declared kind)\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
-           "  records by use         list your memory records, least recently recalled first\n"
+           "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records that mention a word; counts as using them\n"
