@@ -378,14 +378,14 @@ std::string Shell::handle(std::string_view line) {
         return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
     }
     if (cmd == "ask") {
-        if (w.size() != 2) {
-            return "usage: ask <scope>\n";
+        if (w.size() != 2 && w.size() != 3) {
+            return "usage: ask <scope> [<predicate>]\n";
         }
         const auto scope = scope_ref(w[1]);
         if (!scope) {
             return scope.error();
         }
-        return ask(*scope);
+        return ask(*scope, w.size() == 3 ? std::optional<std::string>(w[2]) : std::nullopt);
     }
     if (cmd == "note") {
         if (w.size() < 3) {
@@ -550,7 +550,7 @@ std::string Shell::help() {
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
-           "  ask <scope>            list what a scope holds\n"
+           "  ask <scope> [<predicate>]  list what a scope holds (or only that predicate)\n"
            "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
            "  restore <claim>        believe a claim you retracted again\n"
@@ -1884,13 +1884,15 @@ std::optional<std::string> Shell::promoted_block(core::ClaimId record, std::span
     return std::nullopt;
 }
 
-std::string Shell::ask(core::ObjectId scope) const {
-    const auto claims = knowledge_.query(caps_, scope, services::Pattern{}, services::AsOf{now_, now_});
+std::string Shell::ask(core::ObjectId scope, std::optional<std::string> predicate) const {
+    const std::string with = predicate ? " with predicate \"" + *predicate + "\"" : std::string{};
+    const auto claims = knowledge_.query(caps_, scope, services::Pattern{.predicate = std::move(predicate)},
+                                         services::AsOf{now_, now_});
     if (!claims) {
         return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
     if (claims->empty()) {
-        return "knowledge scope#" + std::to_string(scope.v) + " holds nothing believed now\n";
+        return "knowledge scope#" + std::to_string(scope.v) + " holds nothing believed now" + with + "\n";
     }
     std::string out;
     for (const core::Claim& c : *claims) {
