@@ -1145,6 +1145,27 @@ TEST_CASE("retractions <scope> tree takes in the scopes under it (M2.163)") {
     CHECK(has(sh.handle("retractions plans tree tree"), "usage"));
 }
 
+TEST_CASE("kinds shows a declared kind's rules before any record has it (review of #723)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("declare note max 1"), "declared memory kind \"note\""));
+    CHECK(has(sh.handle("remember x"), "breaks the rules of kind \"note\" (see kinds)"));
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "note: 0 records, at most 1 bytes each"));
+    CHECK(has(listed, "intent: 0 records"));
+}
+
+TEST_CASE("remember as intent is not a duplicate of a real intent with the same text (review of #724)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("declare intent"), "declared memory kind \"intent\""));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1: kind intent, object "read"
+    const auto kept = sh.handle("remember read as intent");
+    REQUIRE(has(kept, "remembered as memory claim#"));
+    CHECK_FALSE(has(kept, "claim#1\n"));
+    const auto from = kept.find("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find('\n') - from);
+    CHECK(has(sh.handle("remember read as intent"), "already remembered as memory claim#" + id));  // a true duplicate
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
