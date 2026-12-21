@@ -778,6 +778,22 @@ TEST_CASE("unshare all <principal> ends every grant to them in one approval (M2.
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
+TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto id_of = [&](const std::string& text) {
+        const auto out = sh.handle("note plans " + text);
+        const auto from = out.find("claim#") + 6;
+        return out.substr(from, out.find_first_not_of("0123456789", from) - from);
+    };
+    const std::string a = id_of("first");
+    const std::string b = id_of("second");
+    REQUIRE(has(sh.handle("retract " + b), "retracted"));  // the higher id first...
+    REQUIRE(has(sh.handle("retract " + a), "retracted"));  // ...then the lower, at the same tick
+    const auto listed = sh.handle("retractions plans");
+    CHECK(listed.find("note: first") < listed.find("note: second"));  // a was retracted last
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
