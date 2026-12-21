@@ -358,6 +358,59 @@ bool run_stack_domains() noexcept {
     return true;
 }
 
+// Domain 40 runs 40 times in a row (roadmap M6.18a): more than the kernel has thread slots, so each
+// run must reuse the slot of a domain that was torn down. It has no console capability, so
+// kernel/user/hello.cpp fails to print and exits with 1.
+bool run_slot_reuse() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr int kRuns = 40;
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!sc) {
+        return false;
+    }
+    for (int i = 0; i < kRuns; ++i) {
+        auto domain = aios::kernel::create_domain(40, 40, aios_hello_image_start,
+                                                  image_size(aios_hello_image_start, aios_hello_image_end));
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc) || aios::kernel::run_until_idle() != 0) {
+            aios::kernel::serial::write("AIOS kernel: run of domain 40 could not start\n");
+            return false;
+        }
+        const auto exit = aios::kernel::exit_of(40);
+        if (exit.faulted || exit.status != 1) {
+            return false;
+        }
+    }
+    // A record that a later run of the same id replaced must not come back once that later run's
+    // slot is reused: fill every slot so that domain 41's first run sits in the last one, run it
+    // again (another program with another exit code, in slot 0), then let domain 43 take slot 0.
+    const auto hello_size = image_size(aios_hello_image_start, aios_hello_image_end);
+    for (int i = 0; i < 16; ++i) {
+        const std::uint32_t id = i < 15 ? 42 : 41;
+        auto domain =
+            aios::kernel::create_domain(id, static_cast<cap::SpaceId>(id), aios_hello_image_start, hello_size);
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc)) {
+            return false;
+        }
+    }
+    auto again = aios::kernel::create_domain(41, 41, aios_stack_image_start,
+                                             image_size(aios_stack_image_start, aios_stack_image_end));
+    auto other = aios::kernel::create_domain(43, 43, aios_hello_image_start, hello_size);
+    if (aios::kernel::run_until_idle() != 0 || aios::kernel::exit_of(41).status != 1 || !again ||
+        !aios::kernel::spawn(*again, 0, 1, *sc) || aios::kernel::run_until_idle() != 0 ||
+        aios::kernel::exit_of(41).status == 1 || !other || !aios::kernel::spawn(*other, 0, 0, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const auto lost = aios::kernel::exit_of(41);
+    if (!lost.faulted || lost.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: an older run's exit record came back\n");
+        return false;
+    }
+    (void)cap::tables().remove(cap::kBootRootSpace, *sc);
+    aios::kernel::serial::write("AIOS kernel: 40 domains ran one after another in reused thread slots\n");
+    return true;
+}
+
 // Domain 14 runs the native intent classifier (kernel/user/classify.cpp, roadmap M5.24c) on a fixed
 // request: floating-point inference in an unprivileged domain, using only SSE state the kernel saves.
 // It exits with 40 + the intent kind; "cancel the running job" is Cancel (4).
@@ -993,8 +1046,8 @@ extern "C" [[noreturn]] void kmain() {
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
-        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
-        !run_ap_domain() || !run_cross_cpu_ipc()) {
+        !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

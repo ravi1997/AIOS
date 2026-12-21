@@ -122,6 +122,18 @@ public:
         return {};
     }
 
+    /// Frees the slot of a dead thread so that start() can use it for a new one.
+    std::expected<void, IpcError> reclaim(ThreadId t) noexcept {
+        if (t >= MaxThreads) {
+            return std::unexpected(IpcError::InvalidThread);
+        }
+        if (threads_[t].state != ThreadState::Dead) {
+            return std::unexpected(IpcError::NotRunnable);
+        }
+        threads_[t] = Thread{};
+        return {};
+    }
+
     /// Removes and returns the first ready thread, or kNoThread.
     ThreadId pick_next() noexcept {
         if (ready_.empty()) {
