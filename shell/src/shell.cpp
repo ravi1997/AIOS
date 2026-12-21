@@ -1960,6 +1960,10 @@ std::string Shell::scopes(std::optional<core::ObjectId> under) const {
         } else {
             count += e.claims == 1 ? " claim" : " claims";
         }
+        // How many claims it has retracted (M2.183); reading retractions is not a use of the scope.
+        if (const auto gone = knowledge_.retractions(caps_, e.scope, 0); gone && !gone->empty()) {
+            count += ", " + std::to_string(gone->size()) + " retracted";
+        }
         out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + count;
         const std::optional<core::Instant> last = last_use(e.scope);
         out += last ? ", last used at tick " + std::to_string(*last) : ", never used";
