@@ -54,6 +54,7 @@ const char* name(core::Verdict v) {
         case core::Verdict::Approved: return "Approved";
         case core::Verdict::Committed: return "Committed";
         case core::Verdict::Aborted: return "Aborted";
+        case core::Verdict::Prechecked: return "Prechecked";
     }
     return "?";
 }
