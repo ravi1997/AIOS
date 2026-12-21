@@ -1023,6 +1023,19 @@ TEST_CASE("declare <kind> declares a memory kind, and notes must then fit it (M2
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
+TEST_CASE("remember <text> as <kind> records a note of that kind, refused when it does not fit (M2.159)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "remember <text> [as <kind>]"));
+    REQUIRE(has(sh.handle("declare task max 90"), "declared memory kind \"task\""));
+    CHECK(has(sh.handle("remember pay rent as task"), "remembered as memory claim#"));
+    CHECK(has(sh.handle("records task"), " task, recorded at tick"));
+    CHECK(has(sh.handle("remember pay rent as task"), "already remembered"));  // duplicates per kind
+    CHECK(has(sh.handle("remember buy milk as chore"), "kind \"chore\" is not declared (declare chore)"));
+    CHECK(has(sh.handle("remember buy milk"), "kind \"note\" is not declared"));  // plain notes too, now
+    CHECK(has(sh.handle("remember " + std::string(40, 'y') + " as task"), "breaks the rules of kind \"task\""));
+    CHECK(has(sh.handle("remember"), "usage: remember <text> [as <kind>]"));
+}
+
 TEST_CASE("export quotes content, so text that looks like a grant is never read as one (review of #721)") {
     Shell sh;
     REQUIRE(has(sh.handle("remember pay rent, shared with principal#7 \"now\""), "remembered"));
@@ -1043,6 +1056,18 @@ TEST_CASE("kinds shows a declared kind's rules before any record has it (review 
     const auto listed = sh.handle("kinds");
     CHECK(has(listed, "note: 0 records, at most 1 bytes each"));
     CHECK(has(listed, "intent: 0 records"));
+}
+
+TEST_CASE("remember as intent is not a duplicate of a real intent with the same text (review of #724)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("declare intent"), "declared memory kind \"intent\""));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1: kind intent, object "read"
+    const auto kept = sh.handle("remember read as intent");
+    REQUIRE(has(kept, "remembered as memory claim#"));
+    CHECK_FALSE(has(kept, "claim#1\n"));
+    const auto from = kept.find("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find('\n') - from);
+    CHECK(has(sh.handle("remember read as intent"), "already remembered as memory claim#" + id));  // a true duplicate
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
