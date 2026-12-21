@@ -320,6 +320,10 @@ std::string Shell::handle(std::string_view line) {
         }
         return make_scope(name, under.value_or(kKnowledgeRoot));
     }
+    if (cmd == "why") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
+    }
     if (cmd == "ask") {
         const auto scope = w.size() == 2 ? number(w[1]) : std::nullopt;
         if (!scope) {
@@ -425,6 +429,7 @@ std::string Shell::help() {
            "  scope <name> [under <scope>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
+           "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
@@ -1459,6 +1464,46 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
         return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
+}
+
+std::string Shell::why(core::ClaimId claim) const {
+    // knowledge.why (M2.129): read-only, each Claim of the chain once, breadth first.
+    const auto chain = knowledge_.why(caps_, claim);
+    if (!chain) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    std::string out;
+    for (const services::WhyStep& step : *chain) {
+        out += "  claim#" + std::to_string(step.id.v);
+        if (!step.claim) {
+            out += " (not in a scope you can read)\n";
+            continue;
+        }
+        const core::Claim& c = *step.claim;
+        out += " about object#" + std::to_string(c.subject.v) + ": " + c.predicate + " = " + c.object + ", step " +
+               std::to_string(c.provenance.step.v) + ", recorded at tick " + std::to_string(c.recorded_at);
+        if (step.retracted) {
+            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v);
+            using Kind = services::RetractionReason::Kind;
+            switch (step.retracted->reason.kind()) {
+                case Kind::User: out += " by you"; break;
+                case Kind::ScopeClosed: out += " when its scope was closed"; break;
+                case Kind::SourceForgotten: {
+                    const auto source = step.retracted->reason.source();
+                    out += " when its source" +
+                           (source ? " memory claim#" + std::to_string(source->v) : std::string{}) + " was forgotten";
+                    break;
+                }
+            }
+        } else {
+            out += ", believed";
+        }
+        out += "\n";
+        for (const core::ClaimId cited : step.cites) {
+            out += "    cites claim#" + std::to_string(cited.v) + "\n";
+        }
+    }
+    return out;
 }
 
 std::string Shell::ask(core::ObjectId scope) const {

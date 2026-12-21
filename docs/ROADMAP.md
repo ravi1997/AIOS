@@ -219,7 +219,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.126 Shell `rename <scope> <name>`: the scope's "scope.name" becomes single-valued per scope (declare_single_valued), so a rename retracts the old name Claim and asserts the new one, both as the user's typed Steps
 - [x] M2.127 Shell `scopes` shows the scope tree (list_scopes under the root, indented by depth; `scope <name> under <scope>` nests one) and lists a closed scope as closed (close revokes its root, so Knowledge no longer lists it)
 - [x] M2.128 Shell `audit <contract>` lists the audit records of one contract (seq, verdict, step, approved_by), read-only, beside the chain check `audit` already does
-- [ ] M2.129 Shell `why <claim>` shows a Knowledge Claim's chain (KnowledgeService::why: evidence, the Step that asserted it, and a retraction's reason), read-only
+- [x] M2.129 Shell `why <claim>` shows a Knowledge Claim's chain (KnowledgeService::why: evidence, the Step that asserted it, and a retraction's reason), read-only
 - [ ] M2.130 Shell `restore <claim>` restores a Claim the user retracted (knowledge.restore, Compensable, so the user's approval is the typed command), refused for one retracted by a closed scope or a forgotten source
 - [ ] M2.131 Shell `scopes` shows each scope's Claim limit beside its count when it has one, and `scope <name> limit <n>` creates a scope with one (create_scope's claim_limit, M2.43)
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

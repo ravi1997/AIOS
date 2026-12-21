@@ -659,3 +659,27 @@ TEST_CASE("audit <contract> lists that contract's decisions, read-only (M2.128)"
     CHECK(has(sh.handle("audit knowledge.create_scope"), "knowledge.create_scope step"));
     CHECK(sh.handle("audit") == before);  // listing adds no record
 }
+
+TEST_CASE("why <claim> shows a Knowledge Claim's chain and why it was retracted (M2.129)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "why <claim>"));
+    CHECK(has(sh.handle("why x"), "usage"));
+    CHECK(has(sh.handle("why 2001"), "no knowledge claim#2001 you can read"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    auto chain = sh.handle("why 2001");
+    CHECK(has(chain, "claim#2001 about object#2001: scope.name = plans"));
+    CHECK(has(chain, "believed"));
+    CHECK_FALSE(has(chain, "retracted"));
+
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    chain = sh.handle("why 2001");
+    CHECK(has(chain, "retracted by claim#"));
+    CHECK(has(chain, "by you"));
+
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("why 2001"), "no knowledge claim#2001 you can read"));  // the closed scope's root is gone
+    const auto before = sh.handle("audit");
+    (void)sh.handle("why 2001");
+    CHECK(sh.handle("audit") == before);  // read-only
+}
