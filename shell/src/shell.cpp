@@ -1439,6 +1439,7 @@ std::string Shell::shares() const {
              memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
             out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
                    ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
+                   (g.last_recall ? ", last recalled at tick " + std::to_string(*g.last_recall) : ", never recalled") +
                    "\n";
         }
     }
