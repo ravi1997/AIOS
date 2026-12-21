@@ -870,6 +870,38 @@ TEST_CASE("history lists typed commands with their tick and the Governor's decis
     CHECK_FALSE(has(share, "object.read"));  // a later goal's decisions are not the share's
 }
 
+TEST_CASE("help <command> shows one command's usage, what it changes and its contracts (M2.137)") {
+    Shell sh;
+    CHECK(has(sh.handle("help nothing"), "no command nothing; type help"));
+    // Both aliases of the shared yes / no line have help (review fix).
+    CHECK(has(sh.handle("help yes"), "accept or drop the reading"));
+    CHECK(has(sh.handle("help no"), "accept or drop the reading"));
+    CHECK(has(sh.handle("help ls"), "  ls "));  // a read-only command: its help line
+    const auto rename = sh.handle("help rename");
+    CHECK(has(rename, "usage: rename <scope> <name>"));
+    CHECK(has(rename, "changes:"));
+    CHECK(has(rename, "contracts: knowledge.retract, knowledge.assert"));
+    const std::vector<std::string> changing{"share",   "unshare", "scope",  "note",  "rename", "retract",
+                                            "restore", "promote", "forget", "close", "drop",   "approve"};
+    for (const auto& c : changing) {
+        CAPTURE(c);
+        const auto shown = sh.handle("help " + c);
+        REQUIRE(has(shown, "usage: "));
+        // Every contract named is one the Governor knows.
+        const auto at = shown.find("contracts: ");
+        REQUIRE(at != std::string::npos);
+        std::string list = shown.substr(at + 11, shown.find('\n', at) - at - 11);
+        for (std::size_t from = 0; from < list.size();) {
+            const auto end = std::min(list.find(", ", from), list.size());
+            const std::string contract = list.substr(from, end - from);
+            if (contract.find('.') != std::string::npos) {
+                CHECK_FALSE(has(sh.handle("audit " + contract), "no contract named"));
+            }
+            from = end + 2;
+        }
+    }
+}
+
 TEST_CASE("history never shows a later command's audit records under a typed command (review of #701)") {
     Shell sh;
     for (int i = 0; i < 7; ++i) {
