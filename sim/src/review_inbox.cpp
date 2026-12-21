@@ -52,6 +52,48 @@ bool ReviewInbox::dismiss(const Item& item) {
     return false;
 }
 
+bool ReviewInbox::snooze(const Item& item, core::Instant until) {
+    if (!dismiss(item)) {
+        return false;
+    }
+    return snooze_dismissed(item, until);
+}
+
+bool ReviewInbox::snooze_dismissed(const Item& item, core::Instant until) {
+    switch (item.kind) {
+        case Item::Kind::Share:
+            return shares_ != nullptr && item.with &&
+                   shares_->snooze(ShareReviewSweep::Idle{item.target, *item.with, item.since}, until);
+        case Item::Kind::Scope:
+            return scopes_ != nullptr && scopes_->snooze(ScopeReview::Idle{item.target, item.since}, until);
+        case Item::Kind::Retention:
+            return retention_ != nullptr && item.record &&
+                   retention_->snooze(RetentionReview::Idle{item.target, *item.record, item.since}, until);
+    }
+    return false;
+}
+
+std::optional<core::Instant> ReviewInbox::snoozed_until(const Item& item) const {
+    switch (item.kind) {
+        case Item::Kind::Share:
+            if (shares_ != nullptr && item.with) {
+                return shares_->snoozed_until(ShareReviewSweep::Idle{item.target, *item.with, item.since});
+            }
+            break;
+        case Item::Kind::Scope:
+            if (scopes_ != nullptr) {
+                return scopes_->snoozed_until(ScopeReview::Idle{item.target, item.since});
+            }
+            break;
+        case Item::Kind::Retention:
+            if (retention_ != nullptr && item.record) {
+                return retention_->snoozed_until(RetentionReview::Idle{item.target, *item.record, item.since});
+            }
+            break;
+    }
+    return std::nullopt;
+}
+
 bool ReviewInbox::reconsider(const Item& item) {
     if (!std::ranges::contains(dismissed(), item)) {
         return false;

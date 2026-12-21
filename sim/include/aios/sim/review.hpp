@@ -2,7 +2,9 @@
 
 #include <algorithm>
 #include <concepts>
+#include <map>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 #include <vector>
@@ -20,17 +22,20 @@ namespace aios::sim {
 ///
 /// A suggestion is something unused for at least `idle`. The user can dismiss it to keep the
 /// thing: it is not suggested again while it stays unused from the same time. Once it is used (a
-/// new `since`) or gone, its suggestion or dismissal lapses at the next sweep. A review may be
+/// new `since`) or gone, its suggestion or dismissal lapses at the next sweep; a snoozed dismissal
+/// also lapses once its time comes (M2.110), and it is suggested again if still unused. A review may be
 /// destroyed with a sweep still queued: that sweep then does nothing.
 template <typename Derived, typename Idle>
 class Review {
     static_assert(std::totally_ordered<Idle>, "a review sweep sorts what is unused (M2.109)");
 
 public:
-    /// What the user decided, to keep across a restart (M2.94): the suggestions and dismissals.
+    /// What the user decided, to keep across a restart (M2.94): the suggestions and dismissals,
+    /// and when each snoozed dismissal ends (M2.110).
     struct State {
         std::vector<Idle> pending;
         std::vector<Idle> dismissed;
+        std::vector<std::pair<Idle, core::Instant>> snoozed{};
 
         friend bool operator==(const State&, const State&) = default;
     };
@@ -64,7 +69,22 @@ public:
     /// The dismissals still in force, oldest first.
     [[nodiscard]] const std::vector<Idle>& dismissed() const noexcept { return dismissed_; }
 
-    [[nodiscard]] State state() const { return State{pending_, dismissed_}; }
+    /// When dismissal `i` ends, if it was snoozed rather than kept for good.
+    [[nodiscard]] std::optional<core::Instant> snoozed_until(const Idle& i) const {
+        const auto it = snoozed_.find(i);
+        return it == snoozed_.end() ? std::nullopt : std::optional{it->second};
+    }
+    /// Makes dismissal `i` a snooze (M2.110): it lapses at the first sweep at or after `until`,
+    /// and the thing is suggested again if it is still unused. False if `i` is not dismissed.
+    bool snooze(const Idle& i, core::Instant until) {
+        if (!std::ranges::contains(dismissed_, i)) {
+            return false;
+        }
+        snoozed_.insert_or_assign(i, until);
+        return true;
+    }
+
+    [[nodiscard]] State state() const { return State{pending_, dismissed_, {snoozed_.begin(), snoozed_.end()}}; }
     /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
     /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
     /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
@@ -74,6 +94,12 @@ public:
         std::erase_if(state.pending, [&](const Idle& i) { return std::ranges::contains(state.dismissed, i); });
         pending_ = std::move(state.pending);
         dismissed_ = std::move(state.dismissed);
+        snoozed_.clear();
+        for (const auto& [i, until] : state.snoozed) {
+            if (std::ranges::contains(dismissed_, i)) {
+                snoozed_.insert_or_assign(i, until);
+            }
+        }
         static_cast<Derived*>(this)->sweep(now);
     }
 
@@ -93,7 +119,12 @@ protected:
         std::vector<Idle> sorted_unused = unused;
         std::ranges::sort(sorted_unused);
         const auto holds = [&](const Idle& i) { return std::ranges::binary_search(sorted_unused, i); };
-        std::erase_if(dismissed_, [&](const Idle& i) { return !holds(i); });
+        const auto woke = [&](const Idle& i) {
+            const auto it = snoozed_.find(i);
+            return it != snoozed_.end() && now >= it->second;
+        };
+        std::erase_if(dismissed_, [&](const Idle& i) { return !holds(i) || woke(i); });
+        std::erase_if(snoozed_, [&](const auto& entry) { return !std::ranges::contains(dismissed_, entry.first); });
         std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
         std::vector<Idle> known = pending_;
         known.insert(known.end(), dismissed_.begin(), dismissed_.end());
@@ -126,6 +157,7 @@ protected:
     /// Drops the dismissals matching `match`. False if none.
     template <typename Match>
     bool reconsider_if(Match match) {
+        std::erase_if(snoozed_, [&](const auto& entry) { return match(entry.first); });
         return std::erase_if(dismissed_, match) > 0;
     }
 
@@ -167,6 +199,7 @@ private:
     std::shared_ptr<Review*> self_ = std::make_shared<Review*>(this);
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
+    std::map<Idle, core::Instant> snoozed_;  ///< Dismissals that end at a time (M2.110).
 };
 
 }  // namespace aios::sim
