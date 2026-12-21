@@ -75,6 +75,8 @@ struct SharedEntry {
     /// The Governor's decision for the memory.share that made it visible (M2.83); its audit
     /// record's time is when. Sharing again replaces it.
     std::optional<core::AuditId> granted = std::nullopt;
+    /// When this principal last recalled it through the share; nullopt if never (M2.188).
+    std::optional<Instant> last_recall = std::nullopt;
 };
 
 /// What a memory space holds against its quota (`MemoryService::usage`).

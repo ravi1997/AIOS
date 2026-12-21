@@ -919,6 +919,9 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
         out.push_back(SharedEntry{
             id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until,
             granted == r.granted_by.end() ? std::nullopt : std::optional<core::AuditId>{granted->second.audit}});
+        if (const auto used = last_recall_.find({id, who}); used != last_recall_.end()) {
+            out.back().last_recall = used->second;
+        }
     }
     return out;
 }

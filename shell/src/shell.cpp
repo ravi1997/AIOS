@@ -440,7 +440,10 @@ std::string Shell::handle(std::string_view line) {
         return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
     }
     if (cmd == "shared") {
-        return w.size() == 1 ? shared() : "usage: shared (no arguments)\n";
+        if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
+            return shared(true);
+        }
+        return w.size() == 1 ? shared() : "usage: shared [by use]\n";
     }
     if (cmd == "shares") {
         if (w.size() == 1) {
@@ -755,6 +758,7 @@ std::string Shell::help() {
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  shared                 what other principals share with you (never the content)\n"
+           "  shared by use          what is shared with you, least recently recalled by you first\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares by use          list what you share, least recently recalled first\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
@@ -1706,7 +1710,7 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
            "\n";
 }
 
-std::string Shell::shared() const {
+std::string Shell::shared(bool by_use) const {
     // "What is shared with me" (M2.161): memory.shared_into lists, without content, the records
     // other principals share into the user's space and that are visible now.
     const auto entries = memory_.shared_into(caps_, kMemorySpace, now_);
@@ -1716,12 +1720,21 @@ std::string Shell::shared() const {
     if (entries->empty()) {
         return "nothing is shared with you\n";
     }
+    // With `by_use` (M2.188): least recently recalled by the user first, never-recalled before all.
+    std::vector<services::SharedEntry> sorted = *entries;
+    if (by_use) {
+        std::ranges::stable_sort(sorted, {}, [](const services::SharedEntry& e) { return e.last_recall; });
+    }
     std::string out;
-    for (const services::SharedEntry& e : *entries) {
+    for (const services::SharedEntry& e : sorted) {
         out += "  claim#" + std::to_string(e.id.v) + " from principal#" + std::to_string(e.owner.v) + ", " + e.kind +
                ", recorded at tick " + std::to_string(e.recorded_at);
         if (const std::optional<core::Instant>& until = e.until; until) {
             out += ", until tick " + std::to_string(*until);
+        }
+        if (by_use) {
+            const std::optional<core::Instant>& at = e.last_recall;
+            out += at ? ", last recalled at tick " + std::to_string(*at) : std::string(", never recalled");
         }
         out += "\n";
     }
