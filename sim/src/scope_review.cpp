@@ -2,21 +2,9 @@
 
 #include <algorithm>
 #include <map>
-#include <memory>
-#include <stdexcept>
 #include <utility>
 
-#include "aios/sim/review_state.hpp"
-
 namespace aios::sim {
-
-ScopeReview::ScopeReview(EventQueue& queue, const services::KnowledgeService& knowledge, const core::CapSet& caps,
-                         core::Instant idle, core::Instant period)
-    : queue_{&queue}, knowledge_{&knowledge}, caps_{caps}, idle_{idle}, period_{period} {
-    if (period == 0) {
-        throw std::invalid_argument("ScopeReview period must be positive");
-    }
-}
 
 std::optional<core::Instant> ScopeReview::unused_since(const services::ScopeActivity& activity) {
     const auto& a = activity.last_assert;
@@ -25,34 +13,6 @@ std::optional<core::Instant> ScopeReview::unused_since(const services::ScopeActi
         return std::max(*a, *r);
     }
     return a ? a : r;
-}
-
-void ScopeReview::start() {
-    running_ = true;
-    if (!scheduled_) {
-        scheduled_ = true;
-        queue_->schedule_after(period_, [self = std::weak_ptr<ScopeReview*>{self_}] {
-            if (const auto alive = self.lock()) {
-                (*alive)->tick();
-            }
-        });
-    }
-}
-
-void ScopeReview::tick() {
-    scheduled_ = false;
-    if (!running_) {
-        return;
-    }
-    sweep(queue_->now());
-    start();
-}
-
-void ScopeReview::restore(State state, core::Instant now) {
-    detail::normalize_review_state(state.pending, state.dismissed);
-    pending_ = std::move(state.pending);
-    dismissed_ = std::move(state.dismissed);
-    sweep(now);
 }
 
 void ScopeReview::sweep(core::Instant now) {
@@ -70,7 +30,7 @@ void ScopeReview::sweep(core::Instant now) {
     }
     const auto tree_idle = [&](core::ObjectId scope) {
         const auto it = tree_unused.find(scope);
-        return it != tree_unused.end() && now >= it->second && now - it->second >= idle_;
+        return it != tree_unused.end() && idle_at(it->second, now);
     };
     // A subtree is suggested once, by its root: a scope whose parent's tree is idle too is left
     // to the parent's suggestion.
@@ -81,36 +41,21 @@ void ScopeReview::sweep(core::Instant now) {
             unused.emplace(entry.scope, it->second);
         }
     }
-    const auto same = [&](const Idle& i) {
-        const auto it = unused.find(i.scope);
-        return it != unused.end() && it->second == i.since;
-    };
     // A suggestion or dismissal lapses once the scope is used again or can no longer be read.
-    // A suggestion must also still be idle long enough (a restored one may not be).
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
-    std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
+    std::vector<Idle> found;
+    found.reserve(unused.size());
     for (const auto& [scope, since] : unused) {
-        const Idle idle{scope, since};
-        if (now < since || now - since < idle_ || std::ranges::contains(pending_, idle) ||
-            std::ranges::contains(dismissed_, idle)) {
-            continue;
-        }
-        pending_.push_back(idle);
+        found.push_back(Idle{scope, since});
     }
+    update(now, found, [](const Idle&) { return true; });
 }
 
 bool ScopeReview::dismiss(core::ObjectId scope) {
-    const auto it = std::ranges::find(pending_, scope, &Idle::scope);
-    if (it == pending_.end()) {
-        return false;
-    }
-    dismissed_.push_back(*it);
-    pending_.erase(it);
-    return true;
+    return dismiss_if([&](const Idle& i) { return i.scope == scope; });
 }
 
 bool ScopeReview::reconsider(core::ObjectId scope) {
-    return std::erase_if(dismissed_, [&](const Idle& i) { return i.scope == scope; }) > 0;
+    return reconsider_if([&](const Idle& i) { return i.scope == scope; });
 }
 
 }  // namespace aios::sim
