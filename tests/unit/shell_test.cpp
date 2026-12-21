@@ -9,6 +9,19 @@
 
 using aios::shell::Shell;
 
+namespace aios::shell {
+/// Acts as another principal, which no shell command does: opens their space and recalls from it
+/// at the shell's current time, so the user's grants to them get used (M2.141).
+struct ShellTestAccess {
+    static void recall_as(Shell& sh, core::PrincipalId who, core::ObjectId space) {
+        (void)sh.memory_.open_space(space, who);
+        core::CapSet caps;
+        caps.add(*sh.table_.mint_root(who, space, core::Rights::Read));
+        REQUIRE(sh.memory_.recall(caps, space, services::Pattern{}, sh.now_).has_value());
+    }
+};
+}  // namespace aios::shell
+
 namespace {
 bool has(const std::string& text, const std::string& part) {
     return text.find(part) != std::string::npos;
@@ -415,9 +428,9 @@ TEST_CASE("unshare drops one grant and shares lists the user's grants (M2.120)")
     REQUIRE(has(sh.handle("share 2 7"), "shared"));
     REQUIRE(has(sh.handle("share 2 8"), "shared"));
     auto listed = sh.handle("shares");
-    CHECK(has(listed, "claim#1 with principal#7, granted at tick 2\n"));
-    CHECK(has(listed, "claim#2 with principal#7, granted at tick 2\n"));
-    CHECK(has(listed, "claim#2 with principal#8, granted at tick 2\n"));
+    CHECK(has(listed, "claim#1 with principal#7, granted at tick 2, never recalled\n"));
+    CHECK(has(listed, "claim#2 with principal#7, granted at tick 2, never recalled\n"));
+    CHECK(has(listed, "claim#2 with principal#8, granted at tick 2, never recalled\n"));
 
     CHECK(has(sh.handle("unshare 2 7"), "stopped sharing memory claim#2 with principal#7"));
     listed = sh.handle("shares");
@@ -614,6 +627,19 @@ TEST_CASE("ask <scope> <predicate> lists only the believed Claims with that pred
     CHECK_FALSE(has(named, "note:"));
     CHECK(has(sh.handle("ask plans colour"), "holds nothing believed now with predicate \"colour\""));
     CHECK(has(sh.handle("ask plans note extra"), "usage: ask <scope> [<predicate>]"));
+}
+
+TEST_CASE("shares shows when each grant was last recalled by the principal it was shared with (M2.141)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // moves the clock to tick 3
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    const auto listed = sh.handle("shares");
+    CHECK(has(listed, "claim#1 with principal#7, granted at tick 2, last recalled at tick 3\n"));
+    CHECK(has(listed, "claim#2 with principal#8, granted at tick 2, never recalled\n"));
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {

@@ -83,6 +83,7 @@ public:
                                                                                std::span<const std::uint8_t> file);
 
 private:
+    friend struct ShellTestAccess;  ///< Tests act as another principal through it (M2.141).
     static core::ContractRegistry registry();
     static std::string help();
     /// `help <command>` (M2.137): usage, what it changes and its contracts, or its help line.
