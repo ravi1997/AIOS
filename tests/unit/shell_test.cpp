@@ -664,6 +664,21 @@ TEST_CASE("history keeps a bounded record of typed commands and says how many it
     CHECK(has(sh.handle("audit"), "verified"));  // the audit log keeps every record
 }
 
+TEST_CASE("shares <principal> lists only the grants to that principal (M2.143)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares [<principal>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    const auto seven = sh.handle("shares 7");
+    CHECK(has(seven, "claim#1 with principal#7, granted at tick 2, never recalled\n"));
+    CHECK_FALSE(has(seven, "principal#8"));
+    CHECK(has(sh.handle("shares 9"), "nothing shared with principal#9"));
+    CHECK(has(sh.handle("shares x"), "usage: shares [<principal>]"));
+    CHECK(has(sh.handle("shares 7 8"), "usage"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

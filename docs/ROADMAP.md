@@ -233,7 +233,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.140 Shell `ask <scope> <predicate>` lists only the believed Claims with that predicate (a Pattern on predicate)
 - [x] M2.141 Shell `shares` shows each grant's last recall by the principal it was shared with (GrantEntry::last_recall), or "never recalled"
 - [x] M2.142 Shell keeps its typed-command record bounded (the last N entries; history says how many earlier ones were dropped), so a long session's memory stays bounded
-- [ ] M2.143 Shell `shares <principal>` lists only the grants to that principal (MemoryService::shared_with), with the same grant and last-recall times as `shares`
+- [x] M2.143 Shell `shares <principal>` lists only the grants to that principal (MemoryService::shared_with), with the same grant and last-recall times as `shares`
 - [ ] M2.144 Shell `why <memory claim>` explains a Memory record: kind, the records it cites, the records citing it (recall_stats cited_by), and who it is shared with
 - [ ] M2.145 Shell `retractions <scope>` lists the scope's retractions with their reasons (KnowledgeService::retractions_page, RetractionReason), newest first, paged by `more`
 - [ ] M2.146 Shell `history <n>` shows only the last n typed commands (and says how many earlier ones there are)
