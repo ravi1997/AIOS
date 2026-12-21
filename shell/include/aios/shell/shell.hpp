@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -44,7 +45,7 @@ namespace aios::shell {
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
 /// approve, cancel, history, explain, audit, outbox, share <claim> <principal>, unshare <claim> <principal>, shares,
-/// scope <name>, note <scope> <text>, ask <scope>, forget <claim>, close <scope>, reviews, keep <n>, snooze <n>
+/// scope <name>, scopes, note <scope> <text>, ask <scope>, forget <claim>, close <scope>, reviews, keep <n>, snooze <n>
 /// <ticks>, drop <n>, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns
 /// it into a question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
 /// CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate completers run beside it in shadow
@@ -113,6 +114,8 @@ private:
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
     std::string make_scope(const std::string& name);
+    /// `scopes` (M2.124): each Knowledge scope the user can read, its name, believed Claims and last use.
+    std::string scopes() const;
     /// `note <scope> <text>`: asserts the user's text as a Claim in one of their scopes (M2.117).
     std::string note(core::ObjectId scope, const std::string& text);
     /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
@@ -236,6 +239,8 @@ private:
     std::uint64_t next_drop_{0};
     std::uint64_t next_share_{0};
     std::uint64_t next_scope_{0};
+    /// The name each `scope` gave its scope, also asserted there as its "scope.name" Claim.
+    std::map<core::ObjectId, std::string> scope_names_;
     std::uint64_t next_note_{0};
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;
