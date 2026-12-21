@@ -1853,3 +1853,16 @@ TEST_CASE("shares by use lists grants least recently recalled first (M2.179)") {
     CHECK(eight < seven);  // never recalled before recalled
     CHECK(has(sh.handle("shares by use now"), "usage: shares [<principal> | by use]"));
 }
+
+TEST_CASE("remember <text> until <tick> keeps a note that Memory erases at that tick (M2.180)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "remember <text> [as <kind>] [until <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // the clock at tick 1
+    CHECK(has(sh.handle("remember pay rent until 1"), "tick 1 has passed"));
+    CHECK(has(sh.handle("remember pay rent until x"), "usage: remember <text> [as <kind>] [until <tick>]"));
+    const auto kept = sh.handle("remember pay rent until 5");
+    CHECK(has(kept, "remembered as memory claim#"));
+    CHECK(has(kept, ", until tick 5\n"));
+    CHECK(has(sh.handle("records note"), ", expires at tick 5"));
+    CHECK(has(sh.handle("find rent"), "pay rent"));
+}

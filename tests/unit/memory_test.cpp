@@ -417,3 +417,23 @@ TEST_CASE("memory.list needs Read on the space and drops what was forgotten") {
     REQUIRE(after.has_value());
     CHECK(after->empty());
 }
+
+TEST_CASE("a record whose Claim stops being valid is erased then, or earlier by its kind's TTL (M2.180)") {
+    Harness h;
+    h.memory.set_retention("conversation", 100);
+    Claim brief = episode(1, "until 20");
+    brief.valid_to = 20;
+    h.record(kAliceSpace, alice(Rights::Create), brief, "note");
+    Claim capped = episode(2, "until 500");
+    capped.valid_to = 500;
+    h.record(kAliceSpace, alice(Rights::Create), capped, "conversation");  // TTL ends at 110
+    const auto listed = h.memory.list(alice(Rights::Read), kAliceSpace);
+    REQUIRE(listed.has_value());
+    REQUIRE(listed->size() == 2);
+    CHECK((*listed)[0].expires_at == std::optional<Instant>{20});
+    CHECK((*listed)[1].expires_at == std::optional<Instant>{110});
+    CHECK(h.memory.expire(19) == 0);
+    CHECK(h.memory.expire(20) == 1);
+    CHECK(h.memory.owner_of(ClaimId{1}) == std::nullopt);
+    CHECK(h.memory.expire(110) == 1);
+}

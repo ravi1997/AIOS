@@ -361,18 +361,28 @@ std::string Shell::handle(std::string_view line) {
         return record ? recall(core::ClaimId{*record}) : "usage: recall <memory claim id>\n";
     }
     if (cmd == "remember") {
-        // remember <text> [as <kind>] (M2.159): a trailing "as <kind>" names the record's kind.
+        // remember <text> [as <kind>] [until <tick>] (M2.159, M2.180): a trailing "until <tick>"
+        // ends the note's validity, and Memory erases it then; "as <kind>" names its kind.
+        constexpr const char* kUsage = "usage: remember <text> [as <kind>] [until <tick>]\n";
         std::size_t end = w.size();
+        std::optional<core::Instant> until;
+        if (end >= 4 && w[end - 2] == "until") {
+            until = number(w[end - 1]);
+            if (!until) {
+                return kUsage;
+            }
+            end -= 2;
+        }
         std::string kind = "note";
-        if (w.size() >= 4 && w[w.size() - 2] == "as") {
-            kind = std::string(w.back());
-            end = w.size() - 2;
+        if (end >= 4 && w[end - 2] == "as") {
+            kind = std::string(w[end - 1]);
+            end -= 2;
         }
         std::string text;
         for (std::size_t i = 1; i < end; ++i) {
             text += (i > 1 ? " " : "") + std::string(w[i]);
         }
-        return text.empty() ? "usage: remember <text> [as <kind>]\n" : remember_text(text, kind);
+        return text.empty() ? kUsage : remember_text(text, kind, until);
     }
     if (cmd == "declare") {
         // declare <kind> [max <bytes>] [predicates <p>...] (M2.158)
@@ -726,7 +736,7 @@ std::string Shell::help() {
            "  share <claim> <principal> [until <tick>]  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
-           "  remember <text> [as <kind>]  keep a note in your memory (of a declared kind)\n"
+           "  remember <text> [as <kind>] [until <tick>]  keep a note in your memory (of a declared kind)\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
            "  records by use         list your memory records, least recently recalled first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
@@ -2660,7 +2670,10 @@ std::string Shell::recall(core::ClaimId record) const {
            std::to_string(now_) + ")\n";
 }
 
-std::string Shell::remember_text(const std::string& text, const std::string& kind) {
+std::string Shell::remember_text(const std::string& text, const std::string& kind, std::optional<core::Instant> until) {
+    if (until && *until <= now_) {
+        return "tick " + std::to_string(*until) + " has passed; the clock is at tick " + std::to_string(now_) + "\n";
+    }
     // memory.record of a user-asserted note (M2.152), so the user can keep something without
     // stating an intent; the typed Step is their own approval for this record only.
     // An exact duplicate of a note the user already keeps adds nothing (M2.154): name the one
@@ -2685,6 +2698,7 @@ std::string Shell::remember_text(const std::string& text, const std::string& kin
     kept.predicate = "note";
     kept.object = text;
     kept.valid_from = now_;
+    kept.valid_to = until;  // Memory erases it then (M2.180)
     kept.recorded_at = now_;
     kept.status = core::EpistemicStatus::UserAsserted;
     kept.owner = kUser;
@@ -2708,7 +2722,8 @@ std::string Shell::remember_text(const std::string& text, const std::string& kin
             default: return "remembering was refused\n";
         }
     }
-    return "remembered as memory claim#" + std::to_string(id.v) + "\n";
+    return "remembered as memory claim#" + std::to_string(id.v) +
+           (until ? ", until tick " + std::to_string(*until) : std::string{}) + "\n";
 }
 
 std::string Shell::declare(const std::string& kind, const services::MemoryKind& rules) {
