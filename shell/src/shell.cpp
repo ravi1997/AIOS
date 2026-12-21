@@ -566,6 +566,9 @@ std::string Shell::handle(std::string_view line) {
         }
         return close(*scope);
     }
+    if (cmd == "forget" && w.size() == 3 && w[1] == "all") {
+        return forget_all(std::string(w[2]));
+    }
     if (cmd == "forget") {
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
         if (!claim) {
@@ -725,6 +728,7 @@ std::string Shell::help() {
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
+           "  forget all <kind>      show, then on approve forget every record of that kind\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
@@ -973,6 +977,9 @@ std::string Shell::approve() {
     if (const auto* forget = std::get_if<PendingForget>(&waited)) {
         return approve_forget(*forget);
     }
+    if (const auto* all = std::get_if<PendingForgetAll>(&waited)) {
+        return approve_forget_all(*all);
+    }
     if (const auto* unshare = std::get_if<PendingUnshareAll>(&waited)) {
         return approve_unshare_all(*unshare);
     }
@@ -1169,6 +1176,9 @@ std::string Shell::cancel() {
     }
     if (std::holds_alternative<PendingClose>(waited)) {
         return "close cancelled; nothing ran\n";
+    }
+    if (std::holds_alternative<PendingForgetAll>(waited)) {
+        return "forget cancelled; nothing ran\n";
     }
     if (std::holds_alternative<PendingUnshareAll>(waited)) {
         return "unshare cancelled; nothing ran\n";
@@ -2323,29 +2333,32 @@ std::string Shell::forget(core::ClaimId record) {
     return out + "\nThe forget cannot be undone. Type approve to go ahead, or cancel.\n";
 }
 
-std::string Shell::approve_forget(const PendingForget& f) {
-    // The user approved the cascade they were shown; check it still stands.
+std::optional<std::string> Shell::forget_changed(const PendingForget& f) const {
+    // The user approved the cascade and copies they were shown; check they still stand.
     if (cascade_of(f.record) != std::optional{f.along}) {
         return "what forgetting claim#" + std::to_string(f.record.v) + " takes changed; nothing ran\n";
     }
     if (promoted_copies(f.record, f.along) != f.copies) {
         return "the knowledge copies of claim#" + std::to_string(f.record.v) + " changed; nothing ran\n";
     }
-    explain_as("forget: memory claim#" + std::to_string(f.record.v));
-    std::string out = "approved;";
+    return std::nullopt;
+}
+
+std::optional<std::string> Shell::run_forget(const PendingForget& f, std::string& out) {
+    // Retracts the believed copies, then forgets the record; nullopt once forgotten, else why not.
     for (const core::ClaimId copy : f.copies) {
         const auto found = knowledge_claim(copy);
         if (!found) {
-            return out + " claim#" + std::to_string(copy.v) + " is gone; nothing was forgotten\n";
+            return " claim#" + std::to_string(copy.v) + " is gone; nothing more was forgotten\n";
         }
         if (auto refused = retract_typed(copy, found->scope)) {
             // Retractions already done stay done: each one can be restored (M2.130).
-            return out + " " + *refused + "nothing was forgotten\n";
+            return " " + *refused + "nothing more was forgotten\n";
         }
         out += " retracted claim#" + std::to_string(copy.v) + ",";
     }
     if (auto copied = promoted_block(f.record, f.along)) {
-        return out + " " + *copied;
+        return " " + *copied;
     }
     // The Effect memory.forget checks; its Irreversible floor makes the Governor want the
     // user's approval, which typing approve gives for this Step only.
@@ -2354,9 +2367,93 @@ std::string Shell::approve_forget(const PendingForget& f) {
                                         core::ContentRef::of(services::MemoryService::payload_for(f.record)),
                                         core::Reversibility::Irreversible, core::kTrusted, "memory.forget"});
     if (!auth || !memory_.forget(*auth, f.record)) {
-        return out + " the governor refused to forget claim#" + std::to_string(f.record.v) + "\n";
+        return " the governor refused to forget claim#" + std::to_string(f.record.v) + "\n";
     }
-    return out + " forgot memory claim#" + std::to_string(f.record.v) + "\n";
+    out += " forgot memory claim#" + std::to_string(f.record.v);
+    return std::nullopt;
+}
+
+std::string Shell::approve_forget(const PendingForget& f) {
+    if (auto changed = forget_changed(f)) {
+        return *changed;
+    }
+    explain_as("forget: memory claim#" + std::to_string(f.record.v));
+    std::string out = "approved;";
+    if (auto refused = run_forget(f, out)) {
+        return out + *refused;
+    }
+    return out + "\n";
+}
+
+std::vector<Shell::PendingForget> Shell::forget_all_items(const std::string& kind) {
+    // One forget per record of the kind, leaving out records another one's cascade takes (M2.164).
+    std::vector<core::ClaimId> records;
+    for (const services::RecordEntry& r :
+         memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        if (r.kind == kind) {
+            records.push_back(r.id);
+        }
+    }
+    std::set<core::ClaimId> taken;
+    std::vector<std::vector<core::ClaimId>> alongs;
+    for (const core::ClaimId r : records) {
+        alongs.push_back(cascade_of(r).value_or(std::vector<core::ClaimId>{}));
+        taken.insert(alongs.back().begin(), alongs.back().end());
+    }
+    std::vector<PendingForget> items;
+    for (std::size_t i = 0; i < records.size(); ++i) {
+        if (!taken.contains(records[i])) {
+            auto copies = promoted_copies(records[i], alongs[i]);
+            items.push_back(PendingForget{records[i], std::move(alongs[i]), core::StepId{}, std::move(copies)});
+        }
+    }
+    return items;
+}
+
+std::string Shell::forget_all(const std::string& kind) {
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
+    }
+    auto items = forget_all_items(kind);
+    if (items.empty()) {
+        return "no memory records of kind \"" + kind + "\"\n";
+    }
+    std::string out = "plan: forget every memory record of kind \"" + kind + "\"";
+    for (PendingForget& f : items) {
+        f.step = core::StepId{kForgetSteps + ++next_forget_};
+        for (const core::ClaimId c : f.copies) {
+            out += "\n  retract knowledge claim#" + std::to_string(c.v) + " (promoted from your memory)";
+        }
+        out += "\n  forget memory claim#" + std::to_string(f.record.v);
+        if (!f.along.empty()) {
+            out += ", and the records citing it:";
+            for (const core::ClaimId c : f.along) {
+                out += " claim#" + std::to_string(c.v);
+            }
+        }
+    }
+    waiting_ = PendingForgetAll{kind, std::move(items)};
+    return out + "\nThe forgets cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::approve_forget_all(const PendingForgetAll& a) {
+    const auto now = forget_all_items(a.kind);
+    const auto same = [](const PendingForget& x, const PendingForget& y) {
+        return x.record == y.record && x.along == y.along && x.copies == y.copies;
+    };
+    if (!std::ranges::equal(now, a.items, same)) {
+        return "the records of kind \"" + a.kind + "\" changed since you saw them; nothing ran\n";
+    }
+    explain_as("forget all: memory kind \"" + a.kind + "\"");
+    std::string out = "approved;";
+    for (const PendingForget& f : a.items) {
+        if (auto refused = run_forget(f, out)) {
+            return out + *refused;
+        }
+        out += ",";
+    }
+    out.pop_back();
+    return out + "\n";
 }
 
 std::vector<core::ClaimId> Shell::promoted_copies(core::ClaimId record, std::span<const core::ClaimId> along) const {

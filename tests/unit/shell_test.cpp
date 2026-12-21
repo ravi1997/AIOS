@@ -1217,6 +1217,42 @@ TEST_CASE("why explains a record shared with the user, without its content (M2.1
     CHECK(has(sh.handle("recall 900"), "note: secret plan"));  // the content, through a recall
 }
 
+TEST_CASE("forget all <kind> forgets every record of that kind in one approval (M2.164)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "forget all <kind>"));
+    CHECK(has(sh.handle("forget all task"), "no memory records of kind \"task\""));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // an intent: kept
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    REQUIRE(has(sh.handle("remember call the bank"), "remembered"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto notes = sh.handle("records note");
+    const auto first = notes.find("claim#") + 6;
+    const std::string a = notes.substr(first, notes.find(' ', first) - first);
+    const auto promoted = sh.handle("promote " + a + " plans");
+    const auto from = promoted.find("as claim#") + 9;
+    const std::string copy = promoted.substr(from, promoted.find('\n') - from);
+
+    const auto shown = sh.handle("forget all note");
+    CHECK(has(shown, "retract knowledge claim#" + copy));
+    CHECK(std::count(shown.begin(), shown.end(), '\n') == 5);  // header, retract, 2 forgets, prompt
+    CHECK(has(sh.handle("forget 1"), "waiting for approval"));
+    CHECK(has(sh.handle("cancel"), "forget cancelled; nothing ran"));
+    CHECK(has(sh.handle("records note"), "claim#" + a));
+
+    REQUIRE(has(sh.handle("forget all note"), "approve"));
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));  // a new note while it waits
+    CHECK(has(sh.handle("approve"), "changed since you saw them; nothing ran"));
+
+    REQUIRE(has(sh.handle("forget all note"), "approve"));
+    const auto done = sh.handle("approve");
+    CHECK(has(done, "retracted claim#" + copy));
+    CHECK(has(done, "forgot memory claim#" + a));
+    CHECK(has(sh.handle("records note"), "no memory records of kind \"note\""));
+    CHECK(has(sh.handle("records"), "claim#1 intent"));  // other kinds stay
+    CHECK(has(sh.handle("history"), "forget all: memory kind \"note\":"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

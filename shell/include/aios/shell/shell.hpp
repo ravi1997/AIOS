@@ -270,6 +270,23 @@ private:
     std::string run_close(core::ObjectId scope, core::GoalId goal, core::StepId first, core::ClaimId retractions);
     /// `approve` for a waiting forget: runs it only if the cascade is still what was shown.
     std::string approve_forget(const PendingForget& f);
+    /// Why a waiting forget no longer stands as shown (cascade or copies changed), or nullopt.
+    [[nodiscard]] std::optional<std::string> forget_changed(const PendingForget& f) const;
+    /// Retracts `f`'s copies, then forgets its record, appending what it did to `out`; nullopt
+    /// once forgotten, else why it stopped.
+    std::optional<std::string> run_forget(const PendingForget& f, std::string& out);
+    /// A `forget all <kind>` waiting for approve or cancel (M2.164): one forget per record of the
+    /// kind that no other one's cascade takes, as shown.
+    struct PendingForgetAll {
+        std::string kind;
+        std::vector<PendingForget> items;
+    };
+    /// The forgets `forget all <kind>` would run now, steps unset.
+    std::vector<PendingForget> forget_all_items(const std::string& kind);
+    /// `forget all <kind>`: shows every forget and retraction it takes, and waits.
+    std::string forget_all(const std::string& kind);
+    /// `approve` for it: runs it only if the same forgets would run now.
+    std::string approve_forget_all(const PendingForgetAll& a);
     /// The believed Knowledge copies promoted from `record` or any of `along`, ascending (M2.138).
     std::vector<core::ClaimId> promoted_copies(core::ClaimId record, std::span<const core::ClaimId> along) const;
     /// Retracts one Knowledge Claim through a typed Step; nullopt once done, else why not.
@@ -317,7 +334,8 @@ private:
     std::vector<ShadowDisagreement> shadow_log_;
     /// The one thing waiting for approve or cancel (M2.125): a goal, drop, forget or close. Every
     /// command that would start another checks here, through refuse_if_waiting.
-    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose, PendingUnshareAll>;
+    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose, PendingUnshareAll,
+                                 PendingForgetAll>;
     Waiting waiting_;
     /// The refusal for a command that would start something while anything waits; nullopt if none.
     [[nodiscard]] std::optional<std::string> refuse_if_waiting() const;
