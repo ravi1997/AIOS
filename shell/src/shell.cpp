@@ -71,6 +71,8 @@ constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
 constexpr std::uint64_t kPromotes = std::uint64_t{1} << 51;
 /// `remember` records and their Steps (M2.152): kRemembers + n.
 constexpr std::uint64_t kRemembers = std::uint64_t{1} << 53;
+/// `declare` Steps (M2.158): kDeclares + n.
+constexpr std::uint64_t kDeclares = std::uint64_t{1} << 55;
 /// `export` Steps (M2.156): kExports + n.
 constexpr std::uint64_t kExports = std::uint64_t{1} << 54;
 /// `unshare all` Steps (M2.147): kUnshareAllSteps + (n << 8) + k for the n-th one's k-th Step.
@@ -337,6 +339,32 @@ std::string Shell::handle(std::string_view line) {
             text += (i > 1 ? " " : "") + std::string(w[i]);
         }
         return text.empty() ? "usage: remember <text>\n" : remember_text(text);
+    }
+    if (cmd == "declare") {
+        // declare <kind> [max <bytes>] [predicates <p>...] (M2.158)
+        constexpr const char* kUsage = "usage: declare <kind> [max <bytes>] [predicates <predicate>...]\n";
+        if (w.size() < 2) {
+            return kUsage;
+        }
+        services::MemoryKind rules;
+        std::size_t at = 2;
+        if (at < w.size() && w[at] == "max") {
+            const auto most = at + 1 < w.size() ? number(w[at + 1]) : std::nullopt;
+            if (!most) {
+                return kUsage;
+            }
+            rules.max_bytes = most;
+            at += 2;
+        }
+        if (at < w.size()) {
+            if (w[at] != "predicates" || at + 1 == w.size()) {
+                return kUsage;
+            }
+            for (std::size_t i = at + 1; i < w.size(); ++i) {
+                rules.predicates.emplace_back(w[i]);
+            }
+        }
+        return declare(std::string(w[1]), rules);
     }
     if (cmd == "kinds") {
         return w.size() == 1 ? kinds() : "usage: kinds (no arguments)\n";
@@ -632,6 +660,7 @@ std::string Shell::help() {
            "  find <word>            your memory records that mention a word; counts as using them\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
+           "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -2313,10 +2342,45 @@ std::string Shell::remember_text(const std::string& text) {
                            core::Effect{core::Operation::Create, kMemorySpace,
                                         core::ContentRef::of(services::MemoryService::payload_for(id)),
                                         core::Reversibility::Reversible, core::kTrusted, "memory.record"});
-    if (!auth || !memory_.record(*auth, kept, "note")) {
+    if (!auth) {
         return "remembering was refused\n";
     }
+    if (auto done = memory_.record(*auth, kept, "note"); !done) {
+        // Kinds declared with `declare` (M2.158) bind notes too: say which rule refused it.
+        using Code = services::MemoryError::Code;
+        switch (done.error().code) {
+            case Code::UndeclaredKind: return "remembering was refused: kind \"note\" is not declared (declare note)\n";
+            case Code::KindViolation:
+                return "remembering was refused: it breaks the rules of kind \"note\" (see kinds)\n";
+            default: return "remembering was refused\n";
+        }
+    }
     return "remembered as memory claim#" + std::to_string(id.v) + "\n";
+}
+
+std::string Shell::declare(const std::string& kind, const services::MemoryKind& rules) {
+    // memory.declare_kind as the user's typed Step (M2.158). Once a space declares any kind,
+    // records of undeclared kinds are refused; the shell records every intent the user states,
+    // so the first declaration also declares "intent" with no rules, in its own Step.
+    explain_as("declare: memory kind \"" + kind + "\"");
+    const auto step = [this](const std::string& name, const services::MemoryKind& r) -> bool {
+        auto auth = typed_step(core::StepId{kDeclares + ++next_declare_}, "declare a memory kind",
+                               core::Effect{core::Operation::Write, kMemorySpace,
+                                            core::ContentRef::of(services::MemoryService::kind_payload(name, r)),
+                                            core::Reversibility::Reversible, core::kTrusted, "memory.declare_kind"});
+        return auth && memory_.declare_kind(*auth, name, r).has_value();
+    };
+    std::string out;
+    if (kind != "intent" && !memory_.kind(kMemorySpace, "intent")) {
+        if (!step("intent", services::MemoryKind{})) {
+            return "declaring memory kinds was refused\n";
+        }
+        out += "declared memory kind \"intent\" with no rules, so your intents are still kept\n";
+    }
+    if (!step(kind, rules)) {
+        return out + "declaring memory kind \"" + kind + "\" was refused\n";
+    }
+    return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
 }
 
 std::string Shell::kinds() const {

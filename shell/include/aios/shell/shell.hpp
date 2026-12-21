@@ -252,6 +252,9 @@ private:
     std::string export_memory();
     /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
     std::string kinds() const;
+    /// `declare <kind> ...` (M2.158): memory.declare_kind as a typed Step ("intent" too, the first time).
+    std::string declare(const std::string& kind, const services::MemoryKind& rules);
+    std::uint64_t next_declare_{0};
     std::uint64_t next_export_{0};
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
     std::string approve_unshare_all(const PendingUnshareAll& u);

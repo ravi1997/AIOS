@@ -1002,6 +1002,27 @@ TEST_CASE("shares, records and why leave out a grant that has ended (review of #
     CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
 }
 
+TEST_CASE("declare <kind> declares a memory kind, and notes must then fit it (M2.158)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "declare <kind>"));
+    CHECK(has(sh.handle("declare"), "usage: declare"));
+    CHECK(has(sh.handle("declare note max"), "usage"));
+    CHECK(has(sh.handle("declare note predicates"), "usage"));
+    REQUIRE(has(sh.handle("remember before kinds"), "remembered"));
+    const auto declared = sh.handle("declare note max 80 predicates note");
+    CHECK(has(declared, "declared memory kind \"intent\" with no rules"));
+    CHECK(has(declared, "declared memory kind \"note\""));
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "note: 1 record, at most 80 bytes each, predicates: note"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // intents are still kept
+    CHECK(has(sh.handle("kinds"), "intent: 1 record\n"));
+    CHECK(has(sh.handle("remember short"), "remembered"));
+    CHECK(has(sh.handle("remember " + std::string(80, 'x')), "breaks the rules of kind \"note\""));
+    CHECK(has(sh.handle("history"),
+              "declare: memory kind \"note\": Allowed memory.declare_kind, Allowed memory.declare_kind"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
