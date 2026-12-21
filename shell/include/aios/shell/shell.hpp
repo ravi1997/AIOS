@@ -44,9 +44,9 @@ namespace aios::shell {
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
 /// approve, cancel, history, explain, audit, outbox, share <claim> <principal>, unshare <claim> <principal>, shares,
-/// scope <name>, note <scope> <text>, ask <scope>, forget <claim>, reviews, keep <n>, snooze <n> <ticks>, drop <n>,
-/// quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns it into a
-/// question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
+/// scope <name>, note <scope> <text>, ask <scope>, forget <claim>, close <scope>, reviews, keep <n>, snooze <n>
+/// <ticks>, drop <n>, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns
+/// it into a question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
 /// CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate completers run beside it in shadow
 /// and `shadow` lists where they disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants,
 /// unused scopes, intents not used for a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that
@@ -173,6 +173,17 @@ private:
     /// `forget <claim>`: shows what forgetting one of the user's records takes with it and waits
     /// for approve or cancel. Nothing is forgotten until then.
     std::string forget(core::ClaimId record);
+    /// A `close <scope>` waiting for approve or cancel (M2.123).
+    struct PendingClose {
+        core::ObjectId scope;
+        core::GoalId goal;
+        core::StepId first;
+        core::Digest shown;  ///< Digest of the close_tree_plan the user was shown.
+    };
+    /// `close <scope>`: shows the close of a scope tree (close_tree_plan) and waits for approve.
+    std::string close(core::ObjectId scope);
+    /// Runs a scope tree's close through CloseTreeRunner, each Step with the user's approval.
+    std::string run_close(core::ObjectId scope, core::GoalId goal, core::StepId first, core::ClaimId retractions);
     /// `approve` for a waiting forget: runs it only if the cascade is still what was shown.
     std::string approve_forget(const PendingForget& f);
     /// The records citing `record` in the user's space, transitively, ascending; nullopt if the
@@ -219,6 +230,8 @@ private:
     std::optional<Pending> pending_;
     std::optional<PendingDrop> pending_drop_;
     std::optional<PendingForget> pending_forget_;
+    std::optional<PendingClose> pending_close_;
+    std::uint64_t next_close_{0};
     std::uint64_t next_forget_{0};
     std::uint64_t next_drop_{0};
     std::uint64_t next_share_{0};

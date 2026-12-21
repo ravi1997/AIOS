@@ -510,6 +510,32 @@ TEST_CASE("forget <claim> forgets one of the user's records, shown first and onl
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
+TEST_CASE("close <scope> closes a scope tree, shown first and only once approved (M2.123)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "close <scope>"));
+    CHECK(has(sh.handle("close 2001"), "refused"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    const auto shown = sh.handle("close 2001");
+    CHECK(has(shown, "close knowledge scope#2001, retracting 2 claim(s)"));
+    CHECK(has(shown, "cannot be undone"));
+    CHECK(has(sh.handle("forget 1"), "waiting for approval"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("ask 2001"), "call the bank"));  // still open
+
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("note 2001 one more"), "noted"));  // the scope changed since it was shown
+    CHECK(has(sh.handle("approve"), "changed"));
+    REQUIRE(has(sh.handle("close 2001"), "retracting 3 claim(s)"));
+    CHECK(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "close: knowledge scope#2001"));
+    CHECK(has(why, "knowledge.close_scope"));
+    CHECK(has(sh.handle("ask 2001"), "refused"));
+    CHECK(has(sh.handle("close x"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("a goal approved after typed commands ran while it waited explains its own decisions only (M2.121)") {
     Shell sh;
     REQUIRE(has(sh.handle("do read 1"), "completed"));
