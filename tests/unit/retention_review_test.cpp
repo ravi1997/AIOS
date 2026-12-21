@@ -164,6 +164,10 @@ TEST_CASE("RetentionReview does not suggest a record whose forgetting would take
     CHECK(review.takes(ClaimId{2}) == std::vector{ClaimId{3}});
     CHECK(review.takes(ClaimId{3}).empty());
     CHECK(review.takes(ClaimId{4}).empty());
+    // A dismissed record is no longer pending, so it takes nothing, before any further sweep.
+    REQUIRE(review.dismiss(ClaimId{2}));
+    CHECK(review.takes(ClaimId{2}).empty());
+    REQUIRE(review.reconsider(ClaimId{2}));
     // Using a dependent again withdraws what would cascade into it.
     h.recall(2, 210);
     review.sweep(250);

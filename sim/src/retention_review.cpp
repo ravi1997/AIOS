@@ -136,6 +136,7 @@ bool RetentionReview::dismiss(core::ClaimId record) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    takes_.erase(record);  // only pending records take anything (review of #672)
     return true;
 }
 
