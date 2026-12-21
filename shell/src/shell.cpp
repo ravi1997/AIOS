@@ -403,8 +403,11 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
     }
     if (cmd == "records") {
+        if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
+            return records(std::nullopt, true);
+        }
         if (w.size() > 2) {
-            return "usage: records [<kind>]\n";
+            return "usage: records [<kind> | by use]\n";
         }
         return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
     }
@@ -711,6 +714,7 @@ std::string Shell::help() {
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  remember <text> [as <kind>]  keep a note in your memory (of a declared kind)\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
+           "  records by use         list your memory records, least recently recalled first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records that mention a word; counts as using them\n"
@@ -2802,7 +2806,7 @@ std::string Shell::usage() const {
     return out;
 }
 
-std::string Shell::records(const std::optional<std::string>& kind) const {
+std::string Shell::records(const std::optional<std::string>& kind, bool by_use) const {
     // memory.list (M2.148): the user's own records without content; listing is not recall, so it
     // never keeps a record out of the Retention review.
     const auto listed = memory_.list(caps_, kMemorySpace);
@@ -2815,12 +2819,13 @@ std::string Shell::records(const std::optional<std::string>& kind) const {
          memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
         last.emplace(st.record, st.last_recall);
     }
-    std::string out;
+    // With `by_use` (M2.174): least recently recalled first, never-recalled before all; ties by id.
+    std::vector<std::pair<std::pair<std::optional<core::Instant>, core::ClaimId>, std::string>> lines;
     for (const services::RecordEntry& r : *listed) {
         if (kind && r.kind != *kind) {
             continue;  // one kind only (M2.153)
         }
-        out +=
+        std::string out =
             "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " + std::to_string(r.recorded_at);
         if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
             out += ", expires at tick " + std::to_string(*expires);
@@ -2837,7 +2842,15 @@ std::string Shell::records(const std::optional<std::string>& kind) const {
             const std::optional<core::Instant>& at = it->second;
             out += at ? ", last recalled at tick " + std::to_string(*at) : std::string(", never recalled");
         }
-        out += "\n";
+        const auto it = last.find(r.id);
+        lines.emplace_back(std::pair{it == last.end() ? std::nullopt : it->second, r.id}, out + "\n");
+    }
+    if (by_use) {
+        std::ranges::stable_sort(lines, {}, [](const auto& l) { return l.first; });
+    }
+    std::string out;
+    for (const auto& line : lines) {
+        out += line.second;
     }
     if (out.empty()) {
         return kind ? "no memory records of kind \"" + *kind + "\"\n" : "no memory records\n";
