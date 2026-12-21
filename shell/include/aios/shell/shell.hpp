@@ -239,6 +239,8 @@ private:
     std::string usage() const;
     /// `recall <claim>` (M2.149): one of the user's records, read as a use (memory.recall).
     std::string recall(core::ClaimId record) const;
+    /// `find <word>` (M2.155): the user's records whose content mentions `word`, as a recall.
+    std::string find_word(const std::string& word) const;
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
     std::string approve_unshare_all(const PendingUnshareAll& u);
     std::uint64_t next_unshare_all_{0};

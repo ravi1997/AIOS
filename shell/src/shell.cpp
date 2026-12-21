@@ -335,6 +335,9 @@ std::string Shell::handle(std::string_view line) {
         }
         return text.empty() ? "usage: remember <text>\n" : remember_text(text);
     }
+    if (cmd == "find") {
+        return w.size() == 2 ? find_word(std::string(w[1])) : "usage: find <word>\n";
+    }
     if (cmd == "usage") {
         return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
     }
@@ -617,6 +620,7 @@ std::string Shell::help() {
            "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
+           "  find <word>            your memory records that mention a word; counts as using them\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -2276,6 +2280,32 @@ std::string Shell::remember_text(const std::string& text) {
         return "remembering was refused\n";
     }
     return "remembered as memory claim#" + std::to_string(id.v) + "\n";
+}
+
+std::string Shell::find_word(const std::string& word) const {
+    // The user's records whose content has the word (M2.155). Matching reads with list + read_own,
+    // which note no recall; then only the matches are recalled, so only they count as used.
+    const std::string want = lower(word);
+    std::vector<core::ClaimId> matches;
+    for (const services::RecordEntry& r :
+         memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id);
+            own && lower(own->object).find(want) != std::string::npos) {
+            matches.push_back(r.id);
+        }
+    }
+    if (matches.empty()) {
+        return "no memory record mentions \"" + word + "\"\n";
+    }
+    const auto recalled = memory_.recall(caps_, kMemorySpace, services::Pattern{}, now_, matches);
+    if (!recalled) {
+        return "recalling your memory was refused\n";
+    }
+    std::string out;
+    for (const core::Claim& c : *recalled) {
+        out += "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + "\n";
+    }
+    return out + "(recalled at tick " + std::to_string(now_) + ": these count as used)\n";
 }
 
 std::string Shell::usage() const {
