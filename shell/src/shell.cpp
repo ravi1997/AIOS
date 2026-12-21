@@ -2345,7 +2345,10 @@ std::string Shell::remember_text(const std::string& text, const std::string& kin
         if (r.kind != kind) {
             continue;
         }
-        if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id); own && own->object == text) {
+        // Only a note the user kept with `remember` is a duplicate: an intent recorded by `do` can
+        // share its kind and text but is not a note (review of #724).
+        if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id);
+            own && own->predicate == "note" && own->subject == kMemorySpace && own->object == text) {
             return "already remembered as memory claim#" + std::to_string(r.id.v) + "\n";
         }
     }
