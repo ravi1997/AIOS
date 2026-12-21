@@ -44,3 +44,25 @@ TEST_CASE("the Plan digest still covers the Step name") {
     CHECK(plan_digest(plan("a")) == plan_digest(plan("a")));
     CHECK(plan_digest(plan("a")) != plan_digest(plan("b")));
 }
+
+TEST_CASE("the Plan digest distinguishes optional version guards") {
+    const Effect write{Operation::Write,          ObjectId{7}, ContentRef::of("after"),
+                       Reversibility::Reversible, kTrusted,    "object.write"};
+    const auto make = [](const Effect& effect) {
+        return Plan{GoalId{1}, {StepSpec{StepId{1}, "write", {effect}, Budget{}}}, {}};
+    };
+    const auto unguarded = plan_digest(make(write));
+
+    auto missing = write;
+    missing.expected_version = VersionPrecondition::missing();
+    auto matching = write;
+    matching.expected_version = VersionPrecondition::matching(Sha256::hash("before"));
+    auto malformed = write;
+    malformed.expected_version.version = Sha256::hash("orphan digest");
+
+    CHECK(plan_digest(make(write)) == unguarded);
+    CHECK(plan_digest(make(missing)) != unguarded);
+    CHECK(plan_digest(make(matching)) != unguarded);
+    CHECK(plan_digest(make(matching)) != plan_digest(make(missing)));
+    CHECK(plan_digest(make(malformed)) != unguarded);
+}

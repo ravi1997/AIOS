@@ -230,6 +230,105 @@ TEST_CASE("fresh read authorisations stay distinct after audit exhaustion") {
     CHECK(write_denied.error().reason == core::DenialReason::AuditUnavailable);
 }
 
+TEST_CASE("M3.2b1a: a committed local write yields one explicitly owned undo receipt") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    store.put(kDoc, "before");
+    const auto old_version = *store.version(kDoc);
+    const auto replacement = store.content().put("after");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
+    auto authorized = gov.authorize(proposal(core::StepId{8}, {write(kDoc, replacement)}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+
+    auto ran = executor.run_with_receipt(*authorized);
+    REQUIRE(ran.has_value());
+    std::optional<sim::UndoReceipt> receipt{std::move(*ran)};
+
+    REQUIRE(receipt.has_value());
+    CHECK(receipt->transaction() == 1);
+    CHECK(receipt->authorization() == authorized->audit());
+    REQUIRE(receipt->entries().size() == 1);
+    const auto& entry = receipt->entries().front();
+    CHECK(entry.effect == authorized->value().effects.front());
+    REQUIRE(entry.before.has_value());
+    REQUIRE(entry.after.has_value());
+    CHECK(entry.before->digest == old_version);
+    CHECK(entry.after->digest == store.version(kDoc));
+    CHECK(entry.inverse == core::ContractId{"object.write"});
+    const auto retained = core::ContentRef{old_version, 6};
+    CHECK(store.content().holds(retained) == 1);
+    receipt.reset();
+    CHECK(store.content().holds(retained) == 0);
+}
+
+TEST_CASE("M3.2b1a: a returned receipt safely outlives its originating ObjectStore") {
+    std::optional<sim::UndoReceipt> late;
+    {
+        constexpr core::PrincipalId kUser{1};
+        constexpr core::ObjectId kDoc{5};
+        sim::ObjectStore store;
+        store.put(kDoc, "before");
+        const auto replacement = store.content().put("after");
+        sim::Outbox outbox;
+        core::AuditLog log;
+        const auto contracts = core::ContractRegistry::builtin();
+        core::CapTable table;
+        core::Governor gov{core::Policy{}, contracts, table, log};
+        sim::Executor executor{store, outbox, gov};
+        core::CapSet held;
+        held.add(*table.mint_root(kUser, kDoc, core::Rights::Write));
+        auto authorized = gov.authorize(proposal(core::StepId{8}, {write(kDoc, replacement)}), held, kPlenty);
+        REQUIRE(authorized.has_value());
+        auto ran = executor.run_with_receipt(*authorized);
+        REQUIRE(ran.has_value());
+        late.emplace(std::move(*ran));
+    }
+    REQUIRE(late.has_value());
+    REQUIRE(late->entries().size() == 1);
+    late.reset();  // ASan regression: retained content has stable shared backing state.
+}
+
+TEST_CASE("M3.2b1a: receipt versions follow same-target effects in deterministic order") {
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    store.put(kDoc, "zero");
+    const auto zero = *store.version(kDoc);
+    const auto one = store.content().put("one");
+    const auto two = store.content().put("two");
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(core::PrincipalId{1}, kDoc, core::Rights::Write));
+    auto authorized = gov.authorize(proposal(core::StepId{1}, {write(kDoc, one), write(kDoc, two)}), held, kPlenty);
+    REQUIRE(authorized.has_value());
+
+    auto receipt = executor.run_with_receipt(*authorized);
+
+    REQUIRE(receipt.has_value());
+    REQUIRE(receipt->entries().size() == 2);
+    REQUIRE(receipt->entries()[0].before.has_value());
+    REQUIRE(receipt->entries()[0].after.has_value());
+    REQUIRE(receipt->entries()[1].before.has_value());
+    REQUIRE(receipt->entries()[1].after.has_value());
+    CHECK(receipt->entries()[0].before->digest == zero);
+    CHECK(receipt->entries()[0].after == one);
+    CHECK(receipt->entries()[1].before == one);
+    CHECK(receipt->entries()[1].after == two);
+    CHECK(store.get(kDoc) == "two");
+}
+
 TEST_CASE("a staging failure does not consume an authorisation") {
     constexpr core::PrincipalId kUser{1};
     constexpr core::ObjectId kMissing{9};
@@ -280,7 +379,10 @@ TEST_CASE("a mixed local and outbound Step publishes only once") {
     auto authorized = gov.authorize(proposal(core::StepId{1}, {write(kDoc, local), send}), held, kPlenty);
     REQUIRE(authorized.has_value());
 
-    REQUIRE(executor.run(*authorized).has_value());
+    auto receipt = executor.run_with_receipt(*authorized);
+    REQUIRE(receipt.has_value());
+    REQUIRE(receipt->entries().size() == 1);
+    CHECK(receipt->entries().front().effect.op == core::Operation::Write);
     auto repeated = executor.run(*authorized);
 
     REQUIRE_FALSE(repeated.has_value());

@@ -4,7 +4,6 @@
 // Step ran (or was refused) never loses committed or sent content, and leaks nothing.
 
 #include <cstddef>
-#include <optional>
 #include <string_view>
 #include <type_traits>
 #include <utility>
@@ -43,6 +42,18 @@ TEST_CASE("a ContentHold releases its one hold when it goes away") {
     }
     CHECK_FALSE(store.contains(ref));
     CHECK(store.bytes() == 0);
+}
+
+TEST_CASE("a ContentHold may safely release after its ContentStore is destroyed") {
+    core::ContentHold late;
+    {
+        core::ContentStore store;
+        late = store.hold("retained past store scope");
+        CHECK(late.held());
+    }
+    CHECK(late.held());
+    late.release();  // ASan regression: shared backing state means no dangling store.
+    CHECK_FALSE(late.held());
 }
 
 TEST_CASE("a moved-from ContentHold releases nothing, and move assignment releases the old hold") {

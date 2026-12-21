@@ -172,6 +172,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
     commit boundary; replayed or foreign authorisations are refused and audited without local or
     outbound publication
   - [ ] M3.2b Reversible undo log and compensable contract inverses
+    - [x] M3.2b1a Version-guarded, bounded local undo receipts record ordered before/after versions,
+      declared inverse contracts and the original audit decision; old content has an explicit owner
+    - [ ] M3.2b1b Build inverse Effects in reverse order and submit them as a new governed Step;
+      reject missing inverses, stale/replayed receipts, revoked authority and missing retained content
+    - [ ] M3.2b2 Compensable external inverses and durable receipt encoding (with M3.6)
 - [ ] M3.3 Event system: typed events from Steps become Observations, then Claims
 - [ ] M3.4 Run recorder and replayer (E3 at service level: seed, judge versions, model hashes, inputs)
 - [ ] M3.5 E4 at service level: reorganise 500 objects through the Governor, abort, identical store hash
