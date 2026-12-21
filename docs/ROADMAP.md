@@ -280,6 +280,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
 - [ ] M5.51 The intent classifier and slot tagger served over IPC like the completer (one request: a line; reply: intent, confidence bits, slots), replacing the fixed lines in `aios-user-intent`
 - [ ] M5.52 Top-k completions (k <= 3) in one reply: hosted `CommandCompleter::complete_k` and the freestanding service agree bit for bit
+  - [x] M5.52a `CommandCompleter::complete_k` and freestanding `fs::complete_k` (k best first tokens by repeated arg-max, each continued greedily; the first is `complete()`), equal bit for bit
+  - [ ] M5.52b The completer service answers a kTopTag request with up to 3 alternatives in one reply
 - [x] M5.53 Property test of the completer service: 1,500 seeded random requests (any length, any bytes, on the heap at their exact size under ASan) get `kBadRequest` past the buffer and otherwise exactly the hosted completer's answer or refusal (replaces a shell client of the protocol: the shell keeps its versioned judge registry)
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
