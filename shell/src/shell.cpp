@@ -26,6 +26,8 @@ constexpr core::ObjectId kMemorySpace{1000};  ///< The user's Memory space: wher
 /// How many ticks of the shell's clock (one per intent) something may go unused before `reviews`
 /// suggests it (M2.100).
 constexpr core::Instant kReviewIdle = 5;
+/// Step ids for `drop` (M2.106a), far from goal, intent and activation ids.
+constexpr std::uint64_t kDropSteps = std::uint64_t{1} << 41;
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
@@ -139,7 +141,9 @@ Shell::Shell() {
         caps_.add(*cap);
     }
     (void)memory_.open_space(kMemorySpace, kUser);
-    if (auto cap = table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create)) {
+    // Delete lets the user forget their own records (M2.106a); the Governor still asks each time.
+    if (auto cap =
+            table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create | core::Rights::Delete)) {
         caps_.add(*cap);
     }
     share_review_ = std::make_unique<sim::ShareReviewSweep>(review_queue_, memory_, caps_, kReviewIdle, 1);
@@ -243,6 +247,14 @@ std::string Shell::handle(std::string_view line) {
         }
         return keep(n);
     }
+    if (cmd == "drop") {
+        std::size_t n = 0;
+        if (w.size() != 2 ||
+            std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
+            return "usage: drop <n> (a number from reviews)\n";
+        }
+        return drop(n);
+    }
     if (cmd == "quit" || cmd == "exit") {
         done_ = true;
         return "bye\n";
@@ -268,6 +280,7 @@ std::string Shell::help() {
            "  outbox                 show what left the machine\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
+           "  drop <n>               show the step that drops item n of reviews; approve runs it\n"
            "  quit                   leave\n";
 }
 
@@ -435,6 +448,9 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return "internal error: intent not recorded\n";
     }
     const core::Claim& intent = *recorded_intent;
+    if (pending_drop_) {
+        return "a drop is waiting for approval; type approve or cancel first\n";
+    }
     if (pending_) {
         // Kept in history, but not run: the goal waiting for approval comes first.
         return "goal #" + std::to_string(pending_->goal.id().v) +
@@ -485,6 +501,11 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
 }
 
 std::string Shell::approve() {
+    if (pending_drop_) {
+        const PendingDrop d = *pending_drop_;
+        pending_drop_.reset();
+        return approve_drop(d);
+    }
     if (!pending_) {
         return "nothing is waiting for approval\n";
     }
@@ -657,6 +678,10 @@ const core::Claim* Shell::destination_of(core::ClaimId intent) const {
 }
 
 std::string Shell::cancel() {
+    if (pending_drop_) {
+        pending_drop_.reset();
+        return "drop cancelled; nothing ran\n";
+    }
     if (!pending_) {
         return "nothing is waiting for approval\n";
     }
@@ -749,7 +774,7 @@ std::string Shell::reviews() {
     return out + "(suggestions only: `keep <n>` to keep one)\n";
 }
 
-std::string Shell::keep(std::size_t n) {
+std::optional<std::string> Shell::stale_item(std::size_t n) const {
     if (n == 0 || n > last_reviews_.size()) {
         return "no item " + std::to_string(n) + " in the last reviews\n";
     }
@@ -757,10 +782,66 @@ std::string Shell::keep(std::size_t n) {
         return "the reviews listing is out of date (from tick " + std::to_string(reviewed_at_) + ", now " +
                std::to_string(now_) + "); run reviews again\n";
     }
+    return std::nullopt;
+}
+
+std::string Shell::keep(std::size_t n) {
+    if (auto why = stale_item(n)) {
+        return *why;
+    }
     if (!inbox_->dismiss(last_reviews_[n - 1])) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
     return "kept item " + std::to_string(n) + "\n";
+}
+
+std::string Shell::drop(std::size_t n) {
+    if (pending_ || pending_drop_) {
+        return "something is waiting for approval; type approve or cancel first\n";
+    }
+    if (auto why = stale_item(n)) {
+        return *why;
+    }
+    const sim::ReviewInbox::Item& item = last_reviews_[n - 1];
+    if (item.kind != sim::ReviewInbox::Item::Kind::Retention || !item.record) {
+        // TODO(roadmap M2.106b): grants and scopes through UnshareAllRunner and CloseTreeRunner.
+        return "only memory records can be dropped here so far\n";
+    }
+    const core::GoalId goal{next_goal_++};
+    const core::StepId first{kDropSteps + ++next_drop_};
+    const auto plan = inbox_->propose(item, goal, first);
+    if (!plan) {
+        return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
+    }
+    pending_drop_ = PendingDrop{item, goal, first, *item.record, core::plan_digest(*plan)};
+    std::string out =
+        "plan for goal #" + std::to_string(goal.v) + ": forget memory claim#" + std::to_string(item.record->v);
+    if (const auto along = retention_review_->takes(*item.record); !along.empty()) {
+        out += ", and the records citing it:";
+        for (const core::ClaimId c : along) {
+            out += " claim#" + std::to_string(c.v);
+        }
+    }
+    return out + "\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::approve_drop(const PendingDrop& d) {
+    // The user approved what they were shown; check it still stands before acting on it.
+    retention_review_->sweep(now_);
+    const auto plan = inbox_->propose(d.item, d.goal, d.first);
+    if (!plan || core::plan_digest(*plan) != d.shown) {
+        return "the suggestion changed since you saw it; run reviews again\n";
+    }
+    for (const core::StepSpec& step : plan->steps) {
+        // Typed by the user at this console: their own approval, for this Step only.
+        auto auth =
+            governor_.authorize(core::Proposal<core::StepSpec>{step, {}, {}, core::kTrusted, {}, core::JudgeId{}},
+                                caps_, kBudget, core::UserApproval{step.id, kUser});
+        if (!auth || !memory_.forget(*auth, d.record)) {
+            return "the governor refused to forget claim#" + std::to_string(d.record.v) + "\n";
+        }
+    }
+    return "approved; forgot memory claim#" + std::to_string(d.record.v) + "\n";
 }
 
 std::string Shell::outbox() const {
