@@ -101,7 +101,8 @@ private:
     std::string outbox() const;
     /// `reviews`: sweeps the reviews at the shell's clock and lists the inbox, numbered (M2.100).
     std::string reviews();
-    /// `keep <n>`: dismisses item n of the last `reviews` listing.
+    /// `keep <n>`: dismisses item n of the last `reviews` listing. Refused when the clock moved
+    /// since that listing (M2.104): the user decided on what was true then, so they list again.
     std::string keep(std::size_t n);
     /// Records a typed intent into the user's Memory space (an authorized memory.record).
     bool remember(const core::Claim& intent);
@@ -161,6 +162,7 @@ private:
     std::unique_ptr<sim::RetentionReview> retention_review_;
     std::unique_ptr<sim::ReviewInbox> inbox_;
     std::vector<sim::ReviewInbox::Item> last_reviews_;  ///< What `keep <n>` numbers.
+    core::Instant reviewed_at_{0};                      ///< The clock when `last_reviews_` was listed.
     bool done_{false};
 };
 
