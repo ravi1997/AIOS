@@ -314,6 +314,9 @@ std::string Shell::handle(std::string_view line) {
         return cmd == "share" ? share(core::ClaimId{*claim}, core::PrincipalId{*with})
                               : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
     }
+    if (cmd == "records") {
+        return w.size() == 1 ? records() : "usage: records (no arguments)\n";
+    }
     if (cmd == "shares") {
         if (w.size() == 1) {
             return shares();
@@ -582,6 +585,7 @@ std::string Shell::help() {
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
+           "  records                list your memory records: kind, when, expiry, shares\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -2198,6 +2202,31 @@ std::string Shell::close(core::ObjectId scope) {
     waiting_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
     return out + ", retracting " + std::to_string(claims) +
            " claim(s)\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::records() const {
+    // memory.list (M2.148): the user's own records without content; listing is not recall, so it
+    // never keeps a record out of the Retention review.
+    const auto listed = memory_.list(caps_, kMemorySpace);
+    if (!listed) {
+        return "reading your memory was refused\n";
+    }
+    if (listed->empty()) {
+        return "no memory records\n";
+    }
+    std::string out;
+    for (const services::RecordEntry& r : *listed) {
+        out +=
+            "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " + std::to_string(r.recorded_at);
+        if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
+            out += ", expires at tick " + std::to_string(*expires);
+        }
+        const std::size_t shared = r.shared_with.size();
+        out += shared == 0 ? ", not shared"
+                           : ", shared with " + std::to_string(shared) + " principal" + (shared == 1 ? "" : "s");
+        out += "\n";
+    }
+    return out;
 }
 
 std::string Shell::unshare_all(core::PrincipalId with) {

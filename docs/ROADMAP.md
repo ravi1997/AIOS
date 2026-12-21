@@ -238,7 +238,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.145 Shell `retractions <scope> [all]` lists the scope's retractions with their reasons (KnowledgeService::retractions, RetractionReason), newest first; the latest 10 unless `all`
 - [x] M2.146 Shell `history <n>` shows only the last n typed commands (and says how many earlier ones there are)
 - [x] M2.147 Shell `unshare all <principal>` offers one approval that ends every grant to that principal (unshare_all_plan via UnshareAllRunner), shown in full and re-checked on approve
-- [ ] M2.148 Shell `records` lists the user's Memory records (MemoryService::list): kind, record tick, expiry, how many principals each is shared with; listing is not recall
+- [x] M2.148 Shell `records` lists the user's Memory records (MemoryService::list): kind, record tick, expiry, how many principals each is shared with; listing is not recall
 - [ ] M2.149 Shell `recall <claim>` reads one of the user's records as a use (counts in recall_stats), so a record the user still wants leaves the Retention review on its own
 - [ ] M2.150 Shell `share <claim> <principal> until <tick>`: a grant with an end time (memory.share with until, M2.38); `shares` shows the end
 - [ ] M2.151 Shell `usage` shows the memory space's bytes against its quota (MemoryService::usage) and each scope's claims against its limit
