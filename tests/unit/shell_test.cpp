@@ -3,6 +3,7 @@
 #include "aios/shell/shell.hpp"
 
 #include <string>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -573,4 +574,27 @@ TEST_CASE("scopes lists each scope's name, believed Claims and last use, and lis
     CHECK(sh.handle("scopes") == listed);
     REQUIRE(has(sh.handle("ask 2002"), "scope.name"));  // a real read is use
     CHECK(sh.handle("scopes") != listed);
+}
+
+TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
+    // Each kind of waiting state refuses every command that would start another, and approve or
+    // cancel always acts on the one that waits.
+    const std::vector<std::string> starts{"do mail 2", "forget 1", "close 2001"};
+    for (const auto& waiting : starts) {
+        CAPTURE(waiting);
+        Shell sh;
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+        REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+        REQUIRE(has(sh.handle(waiting), "approve"));
+        for (const auto& other : starts) {
+            CHECK(has(sh.handle(other), "waiting for approval"));
+        }
+        CHECK(has(sh.handle("drop 1"), "waiting for approval"));
+        CHECK(has(sh.handle("cancel"), "nothing ran"));
+        CHECK(has(sh.handle("cancel"), "nothing is waiting"));
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));
+        REQUIRE(has(sh.handle(waiting), "approve"));  // nothing ran, so it can be asked again
+        CHECK_FALSE(has(sh.handle("approve"), "nothing is waiting"));
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
+    }
 }
