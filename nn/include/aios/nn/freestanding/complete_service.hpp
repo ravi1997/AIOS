@@ -2,8 +2,8 @@
 
 // The command-completion protocol (roadmap M5.45): a client calls the completer domain with
 // kCompleteTag and a Request; the reply carries a Reply under the same tag. kInfoTag (any payload)
-// answers an Info naming the model (M5.50). kStopTag ends the server. Every struct fits one
-// 112-byte IPC message payload. Freestanding: no std, no heap.
+// answers an Info naming the model (M5.50); kTopTag answers the 3 best completions (M5.52b). kStopTag ends the server.
+// Every struct fits one 112-byte IPC message payload. Freestanding: no std, no heap.
 
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +15,7 @@ namespace aios::nn::fs::completion {
 inline constexpr std::uint64_t kCompleteTag = 0xC0'3E'0001;
 inline constexpr std::uint64_t kStopTag = 0xC0'3E'0002;
 inline constexpr std::uint64_t kInfoTag = 0xC0'3E'0003;
+inline constexpr std::uint64_t kTopTag = 0xC0'3E'0004;  ///< a Request; the reply is a TopReply (M5.52b)
 
 /// completer_eval_set_hash() and the completer floor (nn/src/eval.cpp): the held-out set a client can
 /// check the baked model passed. A test pins both to the hosted values.
@@ -38,6 +39,23 @@ struct Reply {
     std::uint32_t length = 0;
     std::uint32_t confidence_bits = 0;  ///< the float confidence, bit for bit
     char rest[kMaxText] = {};
+};
+
+/// Alternatives in a TopReply, and the room each has: three fit one message.
+inline constexpr std::uint32_t kTop = 3;
+inline constexpr std::uint32_t kTopText = 24;
+
+struct Alternative {
+    std::uint32_t length = 0;
+    std::uint32_t confidence_bits = 0;
+    char rest[kTopText] = {};
+};
+
+/// fs::complete_k with k = kTop: best first character first; alternatives[0] is the Reply's answer.
+struct TopReply {
+    std::uint32_t status = kBadRequest;
+    std::uint32_t count = 0;
+    Alternative alternatives[kTop] = {};
 };
 // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 
@@ -76,6 +94,59 @@ struct Info {
     r.length = static_cast<std::uint32_t>(n);
     r.confidence_bits = __builtin_bit_cast(std::uint32_t, confidence);
     return r;
+}
+
+/// Whether a client may read a reply that came over IPC: an answer (kOk) whose length fits its
+/// buffer. Message::as checks only the tag and the size, so a peer controls every field.
+[[nodiscard]] constexpr bool valid(const Reply& r) noexcept {
+    return r.status == kOk && r.length <= kMaxText;
+}
+
+/// As above for a TopReply: at most kTop alternatives, each no longer than kTopText. Lengths past
+/// count are never read.
+[[nodiscard]] constexpr bool valid(const TopReply& r) noexcept {
+    if (r.status != kOk || r.count > kTop) {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < r.count; ++i) {
+        if (r.alternatives[i].length > kTopText) {  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The kTop best completions of `req` (fs::complete_k). kRefused also when an alternative is longer
+/// than kTopText, which a model with max_seq <= kTopText + 1 never produces.
+[[nodiscard]] inline TopReply answer_top(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                         const Request& req, float* kv, float* work) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+    TopReply r;
+    if (req.length > kMaxText) {
+        return r;
+    }
+    char text[kTop * kTopText];
+    long lengths[kTop];
+    float confidences[kTop];
+    const long n =
+        complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work, kTop,
+                   static_cast<char*>(text), kTopText, static_cast<long*>(lengths), static_cast<float*>(confidences));
+    if (n < 0) {
+        r.status = kRefused;
+        return r;
+    }
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
+        Alternative& a = r.alternatives[i];
+        a.length = static_cast<std::uint32_t>(lengths[i]);
+        a.confidence_bits = __builtin_bit_cast(std::uint32_t, confidences[i]);
+        for (std::size_t c = 0; c < a.length; ++c) {
+            a.rest[c] = text[(i * kTopText) + c];
+        }
+    }
+    r.status = kOk;
+    r.count = static_cast<std::uint32_t>(n);
+    return r;
+    // NOLINTEND(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 }
 
 }  // namespace aios::nn::fs::completion
