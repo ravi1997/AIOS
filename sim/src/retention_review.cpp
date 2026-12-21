@@ -57,8 +57,9 @@ void RetentionReview::sweep(core::Instant now) {
         found.push_back(Idle{key.first, key.second, since});
     }
     update(now, found, [&](const Idle& i) { return cascade_idle(Key{i.space, i.record}); });
-    // What each suggestion would take along (M2.102).
-    takes_.clear();
+    // What each suggestion would take along (M2.102), built aside and swapped in, so a failure
+    // here leaves the previous lists (and a failed restore can roll back cleanly, review of #678).
+    std::map<core::ClaimId, std::vector<core::ClaimId>> takes;
     for (const Idle& i : pending()) {
         std::set<core::ClaimId> along;
         std::vector<Key> todo{Key{i.space, i.record}};
@@ -71,8 +72,9 @@ void RetentionReview::sweep(core::Instant now) {
                 }
             }
         }
-        takes_.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
+        takes.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
     }
+    takes_.swap(takes);
 }
 
 std::vector<core::ClaimId> RetentionReview::takes(core::ClaimId record) const {
