@@ -642,6 +642,28 @@ TEST_CASE("shares shows when each grant was last recalled by the principal it wa
     CHECK(has(listed, "claim#2 with principal#8, granted at tick 2, never recalled\n"));
 }
 
+TEST_CASE("history keeps a bounded record of typed commands and says how many it let go (M2.142)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    constexpr std::size_t kNotes = 200;
+    for (std::size_t i = 0; i < kNotes; ++i) {
+        REQUIRE(has(sh.handle("note plans item " + std::to_string(i)), "noted"));
+    }
+    const auto listed = sh.handle("history");
+    const auto typed = listed.substr(listed.find("typed commands:"));
+    std::size_t shown = 0;
+    for (auto at = typed.find("note: in"); at != std::string::npos; at = typed.find("note: in", at + 1)) {
+        ++shown;
+    }
+    // Each typed command opens its own range and names it: two entries per note at most.
+    CHECK(shown <= Shell::kMaxTyped / 2 + 1);
+    CHECK(shown >= Shell::kMaxTyped / 2 - 1);
+    const std::string dropped = std::to_string(kNotes + 1 - shown);  // the scope's creation too
+    CHECK(has(typed, "(" + dropped + " earlier typed commands not kept; audit has them)"));
+    CHECK_FALSE(has(typed, "scope: create"));    // the oldest went first
+    CHECK(has(sh.handle("audit"), "verified"));  // the audit log keeps every record
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

@@ -58,6 +58,8 @@ namespace aios::shell {
 class Shell {
 public:
     static constexpr core::PrincipalId kUser{1};
+    /// How many command ranges `history` keeps for its typed-commands section (M2.142).
+    static constexpr std::size_t kMaxTyped = 256;
     /// The object that names the shell's model registry; model.activate Steps write to it.
     static constexpr core::ObjectId kModelsObject{1000};
 
@@ -299,6 +301,8 @@ private:
         std::size_t audit_from;
     };
     std::vector<Typed> typed_;
+    std::size_t typed_dropped_{0};  ///< Named entries let go from the front of typed_ (M2.142).
+    void push_typed(Typed entry);
     /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
     /// after typed commands ran while it waited skips their records.
     std::vector<std::pair<std::size_t, std::size_t>> explain_before_;
