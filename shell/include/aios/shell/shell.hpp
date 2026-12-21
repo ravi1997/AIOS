@@ -230,10 +230,12 @@ private:
         std::string candidate_text;  ///< "(no answer)" when the candidate refused
     };
     std::vector<ShadowDisagreement> shadow_log_;
-    std::optional<Pending> pending_;
-    std::optional<PendingDrop> pending_drop_;
-    std::optional<PendingForget> pending_forget_;
-    std::optional<PendingClose> pending_close_;
+    /// The one thing waiting for approve or cancel (M2.125): a goal, drop, forget or close. Every
+    /// command that would start another checks here, through refuse_if_waiting.
+    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose>;
+    Waiting waiting_;
+    /// The refusal for a command that would start something while anything waits; nullopt if none.
+    [[nodiscard]] std::optional<std::string> refuse_if_waiting() const;
     std::uint64_t next_close_{0};
     std::uint64_t next_forget_{0};
     std::uint64_t next_drop_{0};
