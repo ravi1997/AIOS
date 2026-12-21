@@ -1170,6 +1170,20 @@ TEST_CASE("ask <scope> since <tick> lists only Claims recorded at or after it (M
     CHECK(has(sh.handle("ask plans since x"), "usage"));
 }
 
+TEST_CASE("history says why a typed command's Step was denied (M2.167)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));  // its root is revoked
+    const auto listed = sh.handle("history");
+    const auto at = listed.find("note: in knowledge scope#2001:");
+    REQUIRE(at != std::string::npos);
+    const auto line = listed.substr(at, listed.find('\n', at) - at);
+    CHECK(has(line, "Denied ("));
+    CHECK(has(line, ") knowledge.assert"));
+}
+
 TEST_CASE("kinds shows a declared kind's rules before any record has it (review of #723)") {
     Shell sh;
     REQUIRE(has(sh.handle("declare note max 1"), "declared memory kind \"note\""));
