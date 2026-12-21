@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/eval.hpp"
 #include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
@@ -214,4 +215,20 @@ TEST_CASE("the completion service answers requests like the hosted completer (M5
               .status == svc::kRefused);                               // longer than the window allows
     CHECK(ask("hist", svc::kMaxText + 1).status == svc::kBadRequest);  // a length past the buffer is never read
     CHECK(svc::Reply{}.status == svc::kBadRequest);
+}
+
+TEST_CASE("the completion service names its model and eval set (M5.50)") {
+    namespace svc = fs::completion;
+    static_assert(sizeof(svc::Info) <= 112, "fits one IPC message");
+    const svc::Info info = svc::info(fs::completer_model());
+    CHECK(info.model_hash == fs::kCompleterModelHash);
+    CHECK(info.model_hash == completer().model_hash());
+    CHECK(info.eval_set_hash == nn::completer_eval_set_hash());
+    CHECK(info.eval_floor ==
+          nn::evaluate_completer([](std::string_view) { return std::optional<std::string>{}; }).floor);
+    CHECK(info.max_prefix == completer().max_prefix());
+    // A shortened window is a different model: its hash and its prefix limit say so.
+    const svc::Info small = svc::info(fs::with_context(fs::completer_model(), 9));
+    CHECK(small.model_hash != fs::kCompleterModelHash);
+    CHECK(small.max_prefix == 7);
 }
