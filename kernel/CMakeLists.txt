@@ -86,6 +86,10 @@ target_compile_options(aios-user-intent PRIVATE -mno-avx -mno-avx2)
 aios_user_image(aios-user-complete user/complete.cpp)
 target_include_directories(aios-user-complete PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
 target_compile_options(aios-user-complete PRIVATE -mno-avx -mno-avx2)
+# Its client over IPC (roadmap M5.45).
+aios_user_image(aios-user-complete-client user/complete_client.cpp)
+target_include_directories(aios-user-complete-client PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+target_compile_options(aios-user-complete-client PRIVATE -mno-avx -mno-avx2)
 set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
   COMPILE_DEFINITIONS "AIOS_USER_IMAGE_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
 # Every embedded user image, one per line so that adding one touches one line.
@@ -97,6 +101,7 @@ set(aios_user_images
   aios-user-classify
   aios-user-intent
   aios-user-complete
+  aios-user-complete-client
 )
 set(aios_user_image_bins "")
 set(aios_user_image_targets "")
