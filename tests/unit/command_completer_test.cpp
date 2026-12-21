@@ -1,5 +1,6 @@
 #include "aios/nn/command_completer.hpp"
 
+#include <bit>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -175,4 +176,31 @@ TEST_CASE("bad completer files are refused without touching the registry") {
     CHECK(nn::register_completer_file(registry, "c", 4, nn::save_model(nn::TinyTransformer(wrong, 1))).error() ==
           nn::ModelFileRegistration::NotACompleter);
     CHECK(registry.size() == 1);
+}
+
+TEST_CASE("complete_k gives the k best first characters, each continued greedily (M5.52)") {
+    for (const std::string_view prefix : {"hist", "appr", "do r", "", "say cancel g"}) {
+        CAPTURE(prefix);
+        const auto one = completer().complete(prefix);
+        const auto top = completer().complete_k(prefix, 3);
+        REQUIRE(one.has_value());
+        REQUIRE(top.has_value());
+        REQUIRE(top->size() == 3);  // NOLINT(bugprone-unchecked-optional-access)
+        // The first alternative is complete(), bit for bit.
+        CHECK((*top)[0].text == one->text);  // NOLINT(bugprone-unchecked-optional-access)
+        CHECK(std::bit_cast<std::uint32_t>((*top)[0].confidence) ==
+              std::bit_cast<std::uint32_t>(one->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        // Different first characters (an empty text is the line ending at once).
+        for (std::size_t i = 0; i < top->size(); ++i) {  // NOLINT(bugprone-unchecked-optional-access)
+            for (std::size_t j = 0; j < i; ++j) {
+                CHECK((*top)[i].text.substr(0, 1) !=
+                      (*top)[j].text.substr(0, 1));  // NOLINT(bugprone-unchecked-optional-access)
+            }
+        }
+    }
+    CHECK(completer().complete_k("hist", 0)->empty());  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(completer().complete_k("hist", 1000)->size() ==
+          nn::kCommandAlphabet.size());  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK_FALSE(completer().complete_k("DO", 3).has_value());
+    CHECK_FALSE(completer().complete_k(std::string(completer().max_prefix() + 1, 'a'), 3).has_value());
 }
