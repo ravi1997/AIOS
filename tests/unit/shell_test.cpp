@@ -533,7 +533,7 @@ TEST_CASE("close <scope> closes a scope tree, shown first and only once approved
     CHECK(has(why, "close: knowledge scope#2001"));
     CHECK(has(why, "knowledge.close_scope"));
     CHECK(has(sh.handle("ask 2001"), "refused"));
-    CHECK(has(sh.handle("close x"), "usage"));
+    CHECK(has(sh.handle("close"), "usage"));
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
@@ -729,4 +729,23 @@ TEST_CASE("scope <name> limit <n> creates a scope with a Claim limit, which scop
     CHECK(has(sh.handle("note 2001 one more"), "knowledge scope#2001 is full (limit 2 claims)"));
     CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 2 of 2 claims"));
     CHECK(has(sh.handle("scopes"), "scope#2002 \"trips\": 1 of 3 claims"));
+}
+
+TEST_CASE("scope commands take a scope's name as well as its id (M2.132)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("note plans call the bank"), "noted in knowledge scope#2001"));
+    CHECK(has(sh.handle("ask plans"), "call the bank"));
+    CHECK(has(sh.handle("scope trips under plans"), "created knowledge scope#2002 \"trips\" under scope#2001"));
+    CHECK(has(sh.handle("rename trips summer"), "renamed knowledge scope#2002 to \"summer\""));
+    CHECK(has(sh.handle("ask trips"), "no knowledge scope is named \"trips\""));
+    CHECK(has(sh.handle("ask nothing"), "no knowledge scope is named \"nothing\""));
+
+    REQUIRE(has(sh.handle("scope summer"), "created knowledge scope#2003"));
+    CHECK(has(sh.handle("ask summer"), "more than one knowledge scope is named \"summer\"; use its id"));
+    CHECK(has(sh.handle("ask 2003"), "scope.name: summer"));  // an id still works
+
+    REQUIRE(has(sh.handle("close summer"), "more than one"));
+    REQUIRE(has(sh.handle("close plans"), "close knowledge scope#2001"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
 }
