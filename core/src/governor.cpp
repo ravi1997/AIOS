@@ -40,7 +40,7 @@ Digest hash_effects(const Effects& effects) {
         put_u64(h, e.payload.size);
         // Preserve every pre-M3.2b digest for an unguarded Effect. A reserved marker makes a
         // guarded suffix unambiguous from the next Effect's operation byte (which is 0..5).
-        if (e.expected_version.required) {
+        if (e.expected_version.required || e.expected_version.version.has_value()) {
             const std::array<std::uint8_t, 2> precondition{
                 0xFFU, static_cast<std::uint8_t>(e.expected_version.version.has_value())};
             h.update(precondition);
@@ -281,6 +281,9 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
         if (!consistent(c->effect, effect.op)) {
             return deny(DenialReason::ContractMismatch,
                         DenialDetail{"effect does not match contract '"}.append(c->id).append("'"));
+        }
+        if (!effect.expected_version.required && effect.expected_version.version.has_value()) {
+            return deny(DenialReason::ContractMismatch, "version guard digest has no required guard");
         }
         const bool object_contract = effect.contract == "object.read" || effect.contract == "object.create" ||
                                      effect.contract == "object.write" || effect.contract == "object.delete";

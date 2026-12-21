@@ -72,6 +72,12 @@ TEST_CASE("version guards are accepted only for object-store contracts that enfo
     CHECK(gov.authorize(object, caps(Rights::Write), kPlenty).has_value());
     CHECK(log.entries().back().effects != unguarded_digest);
 
+    auto malformed = propose(Operation::Write, Reversibility::Reversible);
+    malformed.value.effects.front().expected_version.version = Sha256::hash("orphan digest");
+    auto malformed_denied = gov.authorize(malformed, caps(Rights::Write), kPlenty);
+    REQUIRE_FALSE(malformed_denied.has_value());
+    CHECK(malformed_denied.error().reason == DenialReason::ContractMismatch);
+
     auto service = propose(Operation::Write, Reversibility::Reversible);
     service.value.effects.front().contract = "tunable.set";
     service.value.effects.front().expected_version =

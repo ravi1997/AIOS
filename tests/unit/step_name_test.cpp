@@ -61,9 +61,12 @@ TEST_CASE("the Plan digest distinguishes optional version guards") {
     missing.expected_version = VersionPrecondition::missing();
     auto matching = write;
     matching.expected_version = VersionPrecondition::matching(Sha256::hash("before"));
+    auto malformed = write;
+    malformed.expected_version.version = Sha256::hash("orphan digest");
 
     CHECK(plan_digest(make(write)) == unguarded);
     CHECK(plan_digest(make(missing)) != unguarded);
     CHECK(plan_digest(make(matching)) != unguarded);
     CHECK(plan_digest(make(matching)) != plan_digest(make(missing)));
+    CHECK(plan_digest(make(malformed)) != unguarded);
 }

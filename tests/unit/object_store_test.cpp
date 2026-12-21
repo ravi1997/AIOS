@@ -163,6 +163,13 @@ TEST_CASE("M3.2b1a: version preconditions reject stale and unexpectedly existing
     stale.rollback();
     CHECK(store.version(core::ObjectId{1}) == current);
 
+    auto malformed = store.begin();
+    auto malformed_write = stale_write;
+    malformed_write.expected_version.required = false;
+    CHECK(malformed.apply(malformed_write).error() == sim::ObjectStore::Txn::Error::VersionConflict);
+    malformed.rollback();
+    CHECK(store.version(core::ObjectId{1}) == current);
+
     auto occupied = store.begin();
     const core::Effect create{core::Operation::Create,
                               core::ObjectId{1},
