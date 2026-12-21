@@ -278,6 +278,9 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "shares") {
         return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
     }
+    if (cmd == "scopes") {
+        return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
+    }
     if (cmd == "scope") {
         std::string name;
         for (std::size_t i = 1; i < w.size(); ++i) {
@@ -385,6 +388,7 @@ std::string Shell::help() {
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  shares                 list what you share, with whom and since when\n"
+           "  scopes                 list your knowledge scopes, their claims and last use\n"
            "  scope <name>           create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
@@ -1268,7 +1272,35 @@ std::string Shell::make_scope(const std::string& name) {
     if (!asserted || !knowledge_.assert_claim(*asserted, named)) {
         return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
     }
+    scope_names_.insert_or_assign(scope, name);
     return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
+}
+
+std::string Shell::scopes() const {
+    // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
+    // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
+    const auto listed = knowledge_.list_scopes(caps_);
+    if (listed.empty()) {
+        return "no knowledge scopes\n";
+    }
+    std::string out;
+    for (const services::ScopeEntry& e : listed) {
+        const auto named = scope_names_.find(e.scope);
+        out += "  scope#" + std::to_string(e.scope.v) +
+               (named == scope_names_.end() ? std::string{} : " \"" + named->second + "\"") + ": " +
+               std::to_string(e.claims) + (e.claims == 1 ? " claim" : " claims");
+        const auto activity = knowledge_.scope_activity(caps_, e.scope);
+        std::optional<core::Instant> last;
+        if (activity) {
+            for (const auto& at : {activity->last_assert, activity->last_retraction, activity->last_read}) {
+                if (at && (!last || *at > *last)) {
+                    last = at;
+                }
+            }
+        }
+        out += last ? ", last used at tick " + std::to_string(*last) + "\n" : ", never used\n";
+    }
+    return out;
 }
 
 void Shell::explain_as(std::string what) {
