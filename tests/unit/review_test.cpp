@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -17,6 +18,7 @@ struct Unused {
     Instant since{0};
 
     friend bool operator==(const Unused&, const Unused&) = default;
+    friend auto operator<=>(const Unused&, const Unused&) = default;
 };
 
 /// The smallest review: `last_use` says since when each thing is unused; odd things are eligible.
@@ -94,4 +96,63 @@ TEST_CASE("Review restores only what holds, and a destroyed review's queued swee
     CHECK(r->sweeps == 2);  // restore's and the scheduled one
     r.reset();
     queue.run(10);  // the queued sweep finds the review gone
+}
+
+// Not in an anonymous namespace: Counted::operator== is required by the ordering concept but
+// never called, which clang would flag for an internal function.
+namespace review_test {
+
+std::size_t g_compares = 0;  ///< Comparisons of Counted, to bound the work of one sweep.
+
+struct Counted {
+    int thing{0};
+    Instant since{0};
+
+    friend bool operator==(const Counted& a, const Counted& b) {
+        ++g_compares;
+        return a.thing == b.thing && a.since == b.since;
+    }
+    friend auto operator<=>(const Counted& a, const Counted& b) {
+        ++g_compares;
+        return std::tie(a.thing, a.since) <=> std::tie(b.thing, b.since);
+    }
+};
+
+class BigReview : public aios::sim::Review<BigReview, Counted> {
+public:
+    explicit BigReview(EventQueue& queue) : Review{queue, 10, 5} {}
+    void sweep(Instant now) {
+        update(now, unused, [](const Counted& c) { return c.thing % 3 != 0; });
+    }
+    bool dismiss(int thing) {
+        return dismiss_if([&](const Counted& c) { return c.thing == thing; });
+    }
+    std::vector<Counted> unused;
+};
+
+}  // namespace review_test
+
+using review_test::BigReview;
+using review_test::Counted;
+using review_test::g_compares;
+
+TEST_CASE("a Review sweep over many unused things does O(n log n) comparisons (M2.109)") {
+    constexpr int kN = 20'000;
+    EventQueue queue;
+    BigReview r{queue};
+    for (int i = 0; i < kN; ++i) {
+        r.unused.push_back(Counted{i, 0});
+    }
+    g_compares = 0;
+    r.sweep(100);
+    CHECK(r.pending().size() == 13'333);
+    r.sweep(100);  // a second sweep keeps what stands
+    CHECK(r.pending().size() == 13'333);
+    REQUIRE(r.dismiss(1));
+    r.unused.erase(r.unused.begin() + 2);  // thing 2 is used again
+    r.sweep(100);
+    CHECK(r.pending().size() == 13'331);
+    CHECK(r.dismissed().size() == 1);
+    // Linear scans would need about kN * kN / 2 comparisons per sweep.
+    CHECK(g_compares < std::size_t{kN} * 3 * 64);
 }

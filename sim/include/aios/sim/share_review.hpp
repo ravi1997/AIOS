@@ -47,6 +47,7 @@ struct IdleGrant {
     core::Instant since{0};
 
     friend bool operator==(const IdleGrant&, const IdleGrant&) = default;
+    friend auto operator<=>(const IdleGrant&, const IdleGrant&) = default;
 };
 
 /// ShareReview on the simulator clock (roadmap M2.88): every `period` it reviews each open space
