@@ -156,3 +156,57 @@ TEST_CASE("a Review sweep over many unused things does O(n log n) comparisons (M
     // Linear scans would need about kN * kN / 2 comparisons per sweep.
     CHECK(g_compares < std::size_t{kN} * 3 * 64);
 }
+
+TEST_CASE("a snoozed dismissal lapses at its time and the thing is suggested again (M2.110)") {
+    EventQueue queue;
+    ToyReview r{queue, 10, 5};
+    r.last_use = {{1, 0}, {3, 0}};
+    r.sweep(20);
+    REQUIRE(r.pending() == std::vector{Unused{1, 0}, Unused{3, 0}});
+    CHECK_FALSE(r.snooze(Unused{1, 0}, 50));  // only a dismissal can be snoozed
+    REQUIRE(r.dismiss(1));
+    REQUIRE(r.dismiss(3));
+    CHECK(r.snooze(Unused{1, 0}, 50));
+    CHECK(r.snoozed_until(Unused{1, 0}) == 50);
+    CHECK_FALSE(r.snoozed_until(Unused{3, 0}).has_value());  // kept for good
+
+    // Saved and restored with the snooze.
+    const auto saved = r.state();
+    ToyReview again{queue, 10, 5};
+    again.last_use = r.last_use;
+    again.restore(saved, 30);
+    CHECK(again.snoozed_until(Unused{1, 0}) == 50);
+
+    r.sweep(49);
+    CHECK(r.pending().empty());
+    r.sweep(50);
+    CHECK(r.pending() == std::vector{Unused{1, 0}});  // woke, still unused
+    CHECK(r.dismissed() == std::vector{Unused{3, 0}});
+    CHECK_FALSE(r.snoozed_until(Unused{1, 0}).has_value());
+
+    // Reconsidering a snoozed dismissal drops its snooze too.
+    REQUIRE(r.dismiss(1));
+    REQUIRE(r.snooze(Unused{1, 0}, 90));
+    REQUIRE(r.reconsider(1));
+    CHECK_FALSE(r.snoozed_until(Unused{1, 0}).has_value());
+}
+
+TEST_CASE("many standing snoozes keep a sweep O(n log n) (review of #678)") {
+    constexpr int kN = 20'000;
+    EventQueue queue;
+    BigReview r{queue};
+    for (int i = 0; i < kN; ++i) {
+        r.unused.push_back(Counted{i, 0});
+    }
+    r.sweep(100);
+    for (int i = 1; i < kN; i += 3) {
+        REQUIRE(r.dismiss(i));
+        REQUIRE(r.snooze(Counted{i, 0}, i % 2 == 0 ? 200 : 300));
+    }
+    g_compares = 0;
+    r.sweep(150);  // nothing wakes
+    r.sweep(200);  // the even ones wake
+    CHECK(g_compares < std::size_t{kN} * 3 * 64);
+    CHECK_FALSE(r.snoozed_until(Counted{4, 0}).has_value());
+    CHECK(r.snoozed_until(Counted{1, 0}) == 300);
+}

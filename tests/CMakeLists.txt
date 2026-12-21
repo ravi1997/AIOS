@@ -176,7 +176,8 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
 # Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
 if(NOT AIOS_ENABLE_SANITIZERS)
-  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp)
+  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp
+                alloc/review_snooze_alloc_test.cpp alloc/retention_restore_alloc_test.cpp)
 endif()
 
 aios_add_test(services_tests
