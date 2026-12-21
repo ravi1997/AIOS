@@ -1814,3 +1814,24 @@ TEST_CASE("history <command> lists only one typed command's entries (M2.177)") {
     CHECK(has(sh.handle("history note"), "note: in knowledge scope#"));
     CHECK(has(sh.handle("history forget all"), "no forget all commands in history"));
 }
+
+TEST_CASE("shares says how many grants have ended but await the expiry sweep (M2.178)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7 until 4"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8 until 4"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    CHECK_FALSE(has(sh.handle("shares"), "ended"));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(has(sh.handle("do read 3"), "completed"));  // past tick 4
+    }
+    const auto listed = sh.handle("shares");
+    CHECK(has(listed, "claim#2 with principal#7"));
+    CHECK_FALSE(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "(2 grants have ended and await the expiry sweep; recall no longer sees them)"));
+    CHECK(has(sh.handle("shares 7"), "(1 grant has ended and awaits"));
+    const auto eight = sh.handle("shares 8");
+    CHECK(has(eight, "nothing shared with principal#8"));
+    CHECK(has(eight, "(1 grant has ended"));
+}

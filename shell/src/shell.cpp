@@ -1709,6 +1709,7 @@ bool Shell::live_grant(const std::optional<core::Instant>& until) const {
 std::string Shell::shares(std::optional<core::PrincipalId> only) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     std::string out;
+    std::size_t ended = 0;
     for (const services::Exposure& e : exposed.value_or(std::vector<services::Exposure>{})) {
         if (only && e.with != *only) {
             continue;  // one principal's grants only (M2.143)
@@ -1726,7 +1727,22 @@ std::string Shell::shares(std::optional<core::PrincipalId> only) const {
         }
     }
     if (out.empty()) {
-        return only ? "nothing shared with principal#" + std::to_string(only->v) + "\n" : "nothing shared\n";
+        out = only ? "nothing shared with principal#" + std::to_string(only->v) + "\n" : "nothing shared\n";
+    }
+    // Ended grants not yet swept are counted from the records, since exposure leaves out a
+    // principal whose grants have all ended (M2.178).
+    for (const services::RecordEntry& r :
+         memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        for (std::size_t i = 0; i < r.shared_with.size() && i < r.shared_until.size(); ++i) {
+            if ((!only || r.shared_with[i] == *only) && !live_grant(r.shared_until[i])) {
+                ++ended;
+            }
+        }
+    }
+    if (ended > 0) {  // said, not hidden silently (M2.178)
+        out += "  (" + std::to_string(ended) + " grant" + (ended == 1 ? " has" : "s have") +
+               std::string(ended == 1 ? " ended and awaits" : " ended and await") +
+               " the expiry sweep; recall no longer sees " + (ended == 1 ? "it" : "them") + ")\n";
     }
     return out;
 }
