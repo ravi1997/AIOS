@@ -1903,3 +1903,15 @@ TEST_CASE("records <kind> by use lists one kind, least recently recalled first (
     CHECK(never < recalled);
     CHECK(has(sh.handle("records task by use"), "no memory records of kind \"task\""));
 }
+
+TEST_CASE("scopes shows how many claims each scope has retracted (M2.183)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    const auto noted = sh.handle("note plans call the bank");
+    REQUIRE(has(noted, "as claim#"));
+    const auto from = noted.find("claim#") + 6;
+    const std::string id = noted.substr(from, noted.find('\n') - from);
+    CHECK_FALSE(has(sh.handle("scopes"), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id), "retracted"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 1 claim, 1 retracted"));
+}
