@@ -1691,3 +1691,25 @@ TEST_CASE("records shows the user's last recall of each record (M2.170)") {
     REQUIRE(has(sh.handle("recall 1"), "recalled at tick 2"));
     CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared, last recalled at tick 2\n"));
 }
+
+TEST_CASE("note refuses an exact duplicate of a believed note in that scope (M2.171)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope other"), "created knowledge scope#2002"));
+    const auto first = sh.handle("note plans ship friday");
+    REQUIRE(has(first, "noted in knowledge scope#2001 as claim#"));
+    const std::string id = first.substr(first.find("claim#") + 6, first.find('\n') - first.find("claim#") - 6);
+    CHECK(has(sh.handle("note plans ship friday"), "already noted in knowledge scope#2001 as claim#" + id + "\n"));
+    CHECK(has(sh.handle("note plans ship monday"), "noted in knowledge scope#2001"));
+    CHECK(has(sh.handle("note other ship friday"), "noted in knowledge scope#2002"));  // another scope
+    // Once retracted it is no longer believed, so noting it again is allowed; its restored copy
+    // then counts as the believed duplicate.
+    REQUIRE(has(sh.handle("retract " + id), "retracted"));
+    const auto again = sh.handle("note plans ship friday");
+    REQUIRE(has(again, "noted in knowledge scope#2001 as claim#"));
+    const std::string id2 = again.substr(again.find("claim#") + 6, again.find('\n') - again.find("claim#") - 6);
+    REQUIRE(has(sh.handle("retract " + id2), "retracted"));
+    const auto restored = sh.handle("restore " + id);
+    REQUIRE(has(restored, "restored"));
+    CHECK(has(sh.handle("note plans ship friday"), "already noted in knowledge scope#2001"));
+}
