@@ -257,3 +257,28 @@ TEST_CASE("snooze <n> <ticks> hides a suggestion until then, and reviews lists i
     CHECK(has(sh.handle("snooze 1"), "usage"));
     CHECK(has(sh.handle("snooze 1 0"), "usage"));
 }
+
+TEST_CASE("share and scope make grants and scopes that reviews suggests once unused (M2.111)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "share <claim> <principal>"));
+    CHECK(has(help, "scope <name>"));
+    CHECK(has(sh.handle("share 1 7"), "refused"));  // nothing recorded yet
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("share 1 1"), "yourself"));
+    CHECK(has(sh.handle("share 1 7"), "shared memory claim#1 with principal#7"));
+    CHECK(has(sh.handle("scope project notes"), "created knowledge scope#"));
+    CHECK(has(sh.handle("reviews"), "nothing to review"));  // both are new
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    CHECK(has(listed, "grant of space#1000 to principal#7 not used since 1"));
+    CHECK(has(listed, "knowledge scope#2001 not used since 1"));
+    CHECK(has(sh.handle("audit"), "verified"));
+
+    CHECK(has(sh.handle("share 1"), "usage"));
+    CHECK(has(sh.handle("share x 7"), "usage"));
+    CHECK(has(sh.handle("share 99 7"), "refused"));
+    CHECK(has(sh.handle("scope"), "usage"));
+}
