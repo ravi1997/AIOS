@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -15,6 +16,7 @@
 #include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
+#include "aios/nn/rng.hpp"
 #include "aios/nn/transformer.hpp"
 
 namespace nn = aios::nn;
@@ -231,4 +233,48 @@ TEST_CASE("the completion service names its model and eval set (M5.50)") {
     const svc::Info small = svc::info(fs::with_context(fs::completer_model(), 9));
     CHECK(small.model_hash != fs::kCompleterModelHash);
     CHECK(small.max_prefix == 7);
+}
+
+TEST_CASE("the completion service handles any request like the hosted completer, never past the buffer (M5.53)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const std::string_view alphabet(static_cast<const char*>(fs::kCompleterAlphabet),
+                                    sizeof fs::kCompleterAlphabet - 1);
+    nn::SplitMix64 rng(0x5e41ce);
+    std::size_t answered = 0;
+    std::size_t refused = 0;
+    for (int i = 0; i < 1500; ++i) {
+        // On the heap at its exact size, so ASan reports any read past the request.
+        auto req = std::make_unique<svc::Request>();
+        req->length = static_cast<std::uint32_t>(rng.next() % (2 * svc::kMaxText + 1));
+        const bool in_alphabet = rng.next() % 4 != 0;
+        for (char& c : req->prefix) {
+            const std::uint64_t r = rng.next();
+            c = in_alphabet ? alphabet[1 + (r % (alphabet.size() - 1))] : static_cast<char>(r & 0xffU);
+        }
+        const svc::Reply r = svc::answer(baked, alphabet.data(), alphabet.size(), *req, kv.data(), work.data());
+        CAPTURE(i);
+        if (req->length > svc::kMaxText) {
+            CHECK(r.status == svc::kBadRequest);
+            continue;
+        }
+        const auto hosted = completer().complete(std::string_view(static_cast<const char*>(req->prefix), req->length));
+        if (r.status == svc::kOk) {
+            ++answered;
+            REQUIRE(hosted.has_value());
+            CHECK(r.length <= svc::kMaxText);
+            CHECK(std::string_view(static_cast<const char*>(r.rest), r.length) ==
+                  hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(r.confidence_bits ==
+                  std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        } else {
+            ++refused;
+            CHECK(r.status == svc::kRefused);
+            CHECK_FALSE(hosted.has_value());
+        }
+    }
+    CHECK(answered >= 100);  // the property covered both outcomes
+    CHECK(refused >= 100);
 }
