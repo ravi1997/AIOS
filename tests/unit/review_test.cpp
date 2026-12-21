@@ -210,3 +210,25 @@ TEST_CASE("many standing snoozes keep a sweep O(n log n) (review of #678)") {
     CHECK_FALSE(r.snoozed_until(Counted{4, 0}).has_value());
     CHECK(r.snoozed_until(Counted{1, 0}) == 300);
 }
+
+TEST_CASE("Review counts what each sweep did: suggested, lapsed, woke, and what stands after (M2.115)") {
+    using Counts = ToyReview::SweepCounts;
+    EventQueue queue;
+    ToyReview r{queue, 10, 5};
+    CHECK(r.last_sweep() == Counts{});  // no sweep yet
+    r.even_ok = true;
+    r.last_use = {{1, 0}, {2, 0}, {3, 0}, {4, 0}};
+    r.sweep(10);
+    CHECK(r.last_sweep() == Counts{.suggested = 4, .pending = 4});
+
+    REQUIRE(r.dismiss(1));  // kept for good
+    REQUIRE(r.dismiss(2));  // snoozed until 20
+    REQUIRE(r.snooze(Unused{2, 0}, 20));
+    r.sweep(15);
+    CHECK(r.last_sweep() == Counts{.pending = 2, .kept = 1, .snoozed = 1});
+
+    r.last_use[1] = 14;  // the kept one was used: its dismissal lapses
+    r.last_use[3] = 14;  // a suggestion was used: it lapses
+    r.sweep(20);         // and the snooze of 2 ends: suggested again
+    CHECK(r.last_sweep() == Counts{.suggested = 1, .lapsed = 2, .woke = 1, .pending = 2});
+}

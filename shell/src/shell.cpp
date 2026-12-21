@@ -822,7 +822,28 @@ std::string Shell::reviews() {
     retention_review_->sweep(now_);
     last_reviews_ = inbox_->items();
     reviewed_at_ = now_;
-    std::string out;
+    // What this sweep did, over all three reviews (M2.115).
+    std::size_t fresh = 0;
+    std::size_t lapsed = 0;
+    std::size_t woke = 0;
+    std::size_t pending = 0;
+    std::size_t kept = 0;
+    std::size_t snoozing = 0;
+    const auto add = [&](const auto& c) {
+        fresh += c.suggested;
+        lapsed += c.lapsed;
+        woke += c.woke;
+        pending += c.pending;
+        kept += c.kept;
+        snoozing += c.snoozed;
+    };
+    add(share_review_->last_sweep());
+    add(scope_review_->last_sweep());
+    add(retention_review_->last_sweep());
+    std::string out = std::format(
+        "sweep at tick {}: {} new, {} lapsed, {} back from snooze; {} suggested, {} kept, "
+        "{} snoozed\n",
+        now_, fresh, lapsed, woke, pending, kept, snoozing);
     for (std::size_t i = 0; i < last_reviews_.size(); ++i) {
         out += "  " + std::to_string(i + 1) + ". " + describe(last_reviews_[i]) + "\n";
     }
@@ -834,7 +855,7 @@ std::string Shell::reviews() {
         }
     }
     if (last_reviews_.empty()) {
-        return "nothing to review\n" + snoozed;
+        return out + "nothing to review\n" + snoozed;
     }
     return out + snoozed + "(suggestions only: `keep <n>` to keep one, `snooze <n> <ticks>` to hide it for a while)\n";
 }
