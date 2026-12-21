@@ -1145,6 +1145,15 @@ TEST_CASE("retractions <scope> tree takes in the scopes under it (M2.163)") {
     CHECK(has(sh.handle("retractions plans tree tree"), "usage"));
 }
 
+TEST_CASE("scopes marks a scope at its claim limit as full (M2.168)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans limit 2"), "created knowledge scope#2001"));
+    CHECK_FALSE(has(sh.handle("scopes"), "full"));
+    REQUIRE(has(sh.handle("note plans one"), "noted"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 2 of 2 claims (full: a note there is refused)"));
+    CHECK(has(sh.handle("note plans two"), "is full"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

@@ -1785,8 +1785,11 @@ std::string Shell::scopes(std::optional<core::ObjectId> under) const {
         const std::size_t d = depths[i] - base;
         open.insert(e.scope);
         std::string count = std::to_string(e.claims);
-        if (e.limit) {
-            count += " of " + std::to_string(*e.limit) + " claims";
+        if (const std::optional<std::size_t>& limit = e.limit; limit) {
+            count += " of " + std::to_string(*limit) + " claims";
+            if (e.claims >= *limit) {
+                count += " (full: a note there is refused)";  // M2.168
+            }
         } else {
             count += e.claims == 1 ? " claim" : " claims";
         }
