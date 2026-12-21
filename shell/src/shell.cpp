@@ -216,7 +216,7 @@ std::string Shell::handle(std::string_view line) {
         awaiting_.reset();
     }
     if (cmd == "help") {
-        return help();
+        return w.size() == 2 ? help(w[1]) : help();
     }
     if (cmd == "ls") {
         return list();
@@ -454,6 +454,65 @@ std::string Shell::handle(std::string_view line) {
     return "unknown command '" + std::string(cmd) + "'; try help\n";
 }
 
+namespace {
+
+/// What a command that changes something does, for `help <command>` (M2.137).
+struct CommandHelp {
+    std::string_view name;
+    std::string_view usage;
+    std::string_view changes;
+    std::string_view contracts;
+};
+
+constexpr std::array<CommandHelp, 12> kCommandHelp{{
+    {"share", "share <claim> <principal>", "lets a principal recall one of your memory records", "memory.share"},
+    {"unshare", "unshare <claim> <principal>", "stops one principal recalling one record", "memory.unshare"},
+    {"scope", "scope <name> [under <scope>] [limit <n>]", "creates a knowledge scope and names it",
+     "knowledge.create_scope, knowledge.assert"},
+    {"note", "note <scope> <text>", "adds a claim of yours to a scope", "knowledge.assert"},
+    {"rename", "rename <scope> <name>", "retracts a scope's name and asserts the new one",
+     "knowledge.retract, knowledge.assert"},
+    {"retract", "retract <claim>", "stops believing one of your knowledge claims (restore undoes it)",
+     "knowledge.retract"},
+    {"restore", "restore <claim>", "believes a claim you retracted again, as a new claim", "knowledge.restore"},
+    {"promote", "promote <claim> <scope>", "copies one of your memory records into a scope", "knowledge.promote"},
+    {"forget", "forget <claim>",
+     "shows, then on approve erases a memory record and the records citing it; "
+     "cannot be undone",
+     "memory.forget"},
+    {"close", "close <scope>",
+     "shows, then on approve retracts every claim of a scope tree and closes it; "
+     "cannot be undone",
+     "knowledge.retract, knowledge.close_scope"},
+    {"drop", "drop <n>", "shows, then on approve forgets a record, stops a grant or closes a scope from reviews",
+     "memory.forget, memory.unshare, knowledge.retract, knowledge.close_scope"},
+    {"approve", "approve", "runs what waits for approval with your approval for those Steps only",
+     "those of the goal, drop, forget or close that waits"},
+}};
+
+}  // namespace
+
+std::string Shell::help(std::string_view command) {
+    for (const CommandHelp& h : kCommandHelp) {
+        if (h.name == command) {
+            return "usage: " + std::string(h.usage) + "\nchanges: " + std::string(h.changes) +
+                   "\ncontracts: " + std::string(h.contracts) + "\n";
+        }
+    }
+    // A command that changes nothing: its line from the full help.
+    const std::string all = help();
+    const std::string prefix = "  " + std::string(command) + " ";
+    for (std::size_t at = 0; at < all.size();) {
+        const std::size_t end = all.find('\n', at);
+        const std::string line = all.substr(at, end - at);
+        if (line.starts_with(prefix)) {
+            return line + "\n";
+        }
+        at = end == std::string::npos ? all.size() : end + 1;
+    }
+    return "no command " + std::string(command) + "; type help\n";
+}
+
 std::string Shell::help() {
     return "commands:\n"
            "  ls                     list objects\n"
@@ -469,6 +528,7 @@ std::string Shell::help() {
            "  history                list the intents you have stated\n"
            "  explain                show the last goal's decisions and context\n"
            "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
+           "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
