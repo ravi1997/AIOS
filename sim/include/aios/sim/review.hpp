@@ -83,6 +83,27 @@ public:
         snoozed_.insert_or_assign(i, until);
         return true;
     }
+    /// Dismisses pending `i` with `dismiss` (the derived review's own dismissal, so its side
+    /// effects apply) as a snooze until `until`. All or nothing (review of #678): the snooze is
+    /// recorded first, so if that throws nothing changed, and it is taken back if `dismiss`
+    /// refuses or throws. False if `i` is not pending or `dismiss` refuses.
+    template <typename Dismiss>
+    bool snooze_pending(const Idle& i, core::Instant until, Dismiss dismiss) {
+        if (!std::ranges::contains(pending_, i)) {
+            return false;
+        }
+        snoozed_.insert_or_assign(i, until);
+        try {
+            if (dismiss()) {
+                return true;
+            }
+        } catch (...) {
+            snoozed_.erase(i);
+            throw;
+        }
+        snoozed_.erase(i);
+        return false;
+    }
 
     [[nodiscard]] State state() const { return State{pending_, dismissed_, {snoozed_.begin(), snoozed_.end()}}; }
     /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
@@ -124,7 +145,9 @@ protected:
             return it != snoozed_.end() && now >= it->second;
         };
         std::erase_if(dismissed_, [&](const Idle& i) { return !holds(i) || woke(i); });
-        std::erase_if(snoozed_, [&](const auto& entry) { return !std::ranges::contains(dismissed_, entry.first); });
+        // The same rule as for dismissed_, by binary search, so a sweep stays O(n log n) (review of
+        // #678). snoozed_ only names dismissals: reconsider_if drops their entries too.
+        std::erase_if(snoozed_, [&](const auto& entry) { return !holds(entry.first) || now >= entry.second; });
         std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
         std::vector<Idle> known = pending_;
         known.insert(known.end(), dismissed_.begin(), dismissed_.end());

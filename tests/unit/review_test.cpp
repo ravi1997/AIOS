@@ -190,3 +190,23 @@ TEST_CASE("a snoozed dismissal lapses at its time and the thing is suggested aga
     REQUIRE(r.reconsider(1));
     CHECK_FALSE(r.snoozed_until(Unused{1, 0}).has_value());
 }
+
+TEST_CASE("many standing snoozes keep a sweep O(n log n) (review of #678)") {
+    constexpr int kN = 20'000;
+    EventQueue queue;
+    BigReview r{queue};
+    for (int i = 0; i < kN; ++i) {
+        r.unused.push_back(Counted{i, 0});
+    }
+    r.sweep(100);
+    for (int i = 1; i < kN; i += 3) {
+        REQUIRE(r.dismiss(i));
+        REQUIRE(r.snooze(Counted{i, 0}, i % 2 == 0 ? 200 : 300));
+    }
+    g_compares = 0;
+    r.sweep(150);  // nothing wakes
+    r.sweep(200);  // the even ones wake
+    CHECK(g_compares < std::size_t{kN} * 3 * 64);
+    CHECK_FALSE(r.snoozed_until(Counted{4, 0}).has_value());
+    CHECK(r.snoozed_until(Counted{1, 0}) == 300);
+}

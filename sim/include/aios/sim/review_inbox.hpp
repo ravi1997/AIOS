@@ -78,7 +78,6 @@ public:
 
 private:
     [[nodiscard]] std::vector<Item> collect(bool pending) const;
-    bool snooze_dismissed(const Item& item, core::Instant until);
 
     ShareReviewSweep* shares_;
     ScopeReview* scopes_;
