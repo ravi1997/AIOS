@@ -107,7 +107,8 @@ aios_add_test(nn_tests
   unit/freestanding_mlp_test.cpp
   unit/freestanding_intent_test.cpp
   unit/freestanding_slots_test.cpp
-  unit/freestanding_transformer_test.cpp)
+  unit/freestanding_transformer_test.cpp
+  unit/freestanding_intent_service_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
