@@ -194,6 +194,7 @@ private:
         core::ClaimId record;
         std::vector<core::ClaimId> along;  ///< The records citing it, forgotten with it, as shown.
         core::StepId step;
+        std::vector<core::ClaimId> copies;  ///< Believed promoted copies, retracted first, as shown (M2.138).
     };
     /// `forget <claim>`: shows what forgetting one of the user's records takes with it and waits
     /// for approve or cancel. Nothing is forgotten until then.
@@ -211,6 +212,10 @@ private:
     std::string run_close(core::ObjectId scope, core::GoalId goal, core::StepId first, core::ClaimId retractions);
     /// `approve` for a waiting forget: runs it only if the cascade is still what was shown.
     std::string approve_forget(const PendingForget& f);
+    /// The believed Knowledge copies promoted from `record` or any of `along`, ascending (M2.138).
+    std::vector<core::ClaimId> promoted_copies(core::ClaimId record, std::span<const core::ClaimId> along) const;
+    /// Retracts one Knowledge Claim through a typed Step; nullopt once done, else why not.
+    std::optional<std::string> retract_typed(core::ClaimId claim, core::ObjectId scope);
     /// The records citing `record` in the user's space, transitively, ascending; nullopt if the
     /// space holds no such record.
     std::optional<std::vector<core::ClaimId>> cascade_of(core::ClaimId record) const;

@@ -483,9 +483,9 @@ constexpr std::array<CommandHelp, 12> kCommandHelp{{
     {"restore", "restore <claim>", "believes a claim you retracted again, as a new claim", "knowledge.restore"},
     {"promote", "promote <claim> <scope>", "copies one of your memory records into a scope", "knowledge.promote"},
     {"forget", "forget <claim>",
-     "shows, then on approve erases a memory record and the records citing it; "
-     "cannot be undone",
-     "memory.forget"},
+     "shows, then on approve retracts its believed knowledge copies and erases a memory record "
+     "and the records citing it; the erase cannot be undone",
+     "knowledge.retract, memory.forget"},
     {"close", "close <scope>",
      "shows, then on approve retracts every claim of a scope tree and closes it; "
      "cannot be undone",
@@ -1737,9 +1737,16 @@ std::string Shell::retract(core::ClaimId claim) {
         return "claim#" + std::to_string(claim.v) + " is already retracted\n";
     }
     explain_as("retract: knowledge claim#" + std::to_string(claim.v));
+    if (auto refused = retract_typed(claim, found->scope)) {
+        return *refused;
+    }
+    return "retracted claim#" + std::to_string(claim.v) + "\n";
+}
+
+std::optional<std::string> Shell::retract_typed(core::ClaimId claim, core::ObjectId scope) {
     const core::ClaimId retraction{kRetracts + ++next_retract_};
     auto auth = typed_step(core::StepId{retraction.v}, "retract a knowledge claim",
-                           core::Effect{core::Operation::Write, found->scope,
+                           core::Effect{core::Operation::Write, scope,
                                         core::ContentRef::of(services::KnowledgeService::payload_for(claim)),
                                         core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
     if (!auth) {
@@ -1751,7 +1758,7 @@ std::string Shell::retract(core::ClaimId claim) {
                          std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + "; retract that first\n"
                    : "retracting claim#" + std::to_string(claim.v) + " was refused\n";
     }
-    return "retracted claim#" + std::to_string(claim.v) + "\n";
+    return std::nullopt;
 }
 
 std::string Shell::restore(core::ClaimId claim) {
@@ -1898,18 +1905,22 @@ std::string Shell::forget(core::ClaimId record) {
     if (!along) {
         return "no memory claim#" + std::to_string(record.v) + " in your space\n";
     }
-    if (auto copied = promoted_block(record, *along)) {
-        return *copied;
+    // Copies promoted into Knowledge are retracted first, in the same approval, so the content is
+    // not left believed there (M2.138); each retraction can be restored, the forget cannot.
+    auto copies = promoted_copies(record, *along);
+    std::string out = "plan:";
+    for (const core::ClaimId c : copies) {
+        out += "\n  retract knowledge claim#" + std::to_string(c.v) + " (promoted from your memory)";
     }
-    std::string out = "plan: forget memory claim#" + std::to_string(record.v);
+    out += "\n  forget memory claim#" + std::to_string(record.v);
     if (!along->empty()) {
         out += ", and the records citing it:";
         for (const core::ClaimId c : *along) {
             out += " claim#" + std::to_string(c.v);
         }
     }
-    waiting_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}};
-    return out + "\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+    waiting_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}, std::move(copies)};
+    return out + "\nThe forget cannot be undone. Type approve to go ahead, or cancel.\n";
 }
 
 std::string Shell::approve_forget(const PendingForget& f) {
@@ -1917,10 +1928,25 @@ std::string Shell::approve_forget(const PendingForget& f) {
     if (cascade_of(f.record) != std::optional{f.along}) {
         return "what forgetting claim#" + std::to_string(f.record.v) + " takes changed; nothing ran\n";
     }
-    if (auto copied = promoted_block(f.record, f.along)) {
-        return *copied;
+    if (promoted_copies(f.record, f.along) != f.copies) {
+        return "the knowledge copies of claim#" + std::to_string(f.record.v) + " changed; nothing ran\n";
     }
     explain_as("forget: memory claim#" + std::to_string(f.record.v));
+    std::string out = "approved;";
+    for (const core::ClaimId copy : f.copies) {
+        const auto found = knowledge_claim(copy);
+        if (!found) {
+            return out + " claim#" + std::to_string(copy.v) + " is gone; nothing was forgotten\n";
+        }
+        if (auto refused = retract_typed(copy, found->scope)) {
+            // Retractions already done stay done: each one can be restored (M2.130).
+            return out + " " + *refused + "nothing was forgotten\n";
+        }
+        out += " retracted claim#" + std::to_string(copy.v) + ",";
+    }
+    if (auto copied = promoted_block(f.record, f.along)) {
+        return out + " " + *copied;
+    }
     // The Effect memory.forget checks; its Irreversible floor makes the Governor want the
     // user's approval, which typing approve gives for this Step only.
     auto auth = typed_step(f.step, "forget a memory record",
@@ -1928,9 +1954,24 @@ std::string Shell::approve_forget(const PendingForget& f) {
                                         core::ContentRef::of(services::MemoryService::payload_for(f.record)),
                                         core::Reversibility::Irreversible, core::kTrusted, "memory.forget"});
     if (!auth || !memory_.forget(*auth, f.record)) {
-        return "the governor refused to forget claim#" + std::to_string(f.record.v) + "\n";
+        return out + " the governor refused to forget claim#" + std::to_string(f.record.v) + "\n";
     }
-    return "approved; forgot memory claim#" + std::to_string(f.record.v) + "\n";
+    return out + " forgot memory claim#" + std::to_string(f.record.v) + "\n";
+}
+
+std::vector<core::ClaimId> Shell::promoted_copies(core::ClaimId record, std::span<const core::ClaimId> along) const {
+    std::vector<core::ClaimId> sources{record};
+    sources.insert(sources.end(), along.begin(), along.end());
+    std::vector<core::ClaimId> copies;
+    for (const core::ClaimId source : sources) {
+        for (const auto& c : knowledge_.promoted_from(caps_, source)) {
+            copies.push_back(c.claim.id);
+        }
+    }
+    std::ranges::sort(copies);
+    const auto [first, last] = std::ranges::unique(copies);
+    copies.erase(first, last);
+    return copies;
 }
 
 std::string Shell::run_close(core::ObjectId scope, core::GoalId goal, core::StepId first, core::ClaimId retractions) {
