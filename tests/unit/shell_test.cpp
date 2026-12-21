@@ -830,6 +830,22 @@ TEST_CASE("share <claim> <principal> until <tick> grants until that tick (M2.150
     CHECK(has(sh.handle("shares 7"), "nothing shared with principal#7"));  // the grant lapsed
 }
 
+TEST_CASE("usage shows memory against its quota and each scope against its limit (M2.151)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "usage "));
+    CHECK(has(sh.handle("usage"), "memory: 0 records, 0 bytes, no quota"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope plans limit 3"), "created"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    const auto used = sh.handle("usage");
+    CHECK(has(used, "memory: 1 record, "));
+    CHECK_FALSE(has(used, "memory: 1 record, 0 bytes"));
+    CHECK(has(used, "scope#2001 \"plans\": 2 of 3 claims allowed"));
+    CHECK(has(used, "scope#2002 \"trips\": 1 claim, no limit"));
+    CHECK(has(sh.handle("usage now"), "usage: usage (no arguments)"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
