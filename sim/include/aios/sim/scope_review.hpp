@@ -18,6 +18,7 @@ struct IdleScope {
     core::Instant since{0};
 
     friend bool operator==(const IdleScope&, const IdleScope&) = default;
+    friend auto operator<=>(const IdleScope&, const IdleScope&) = default;
 };
 
 /// Finds Knowledge scopes nobody uses (roadmap M2.91): every `period` it looks at each scope

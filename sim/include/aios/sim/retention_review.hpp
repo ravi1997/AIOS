@@ -19,6 +19,7 @@ struct IdleRecord {
     core::Instant since{0};
 
     friend bool operator==(const IdleRecord&, const IdleRecord&) = default;
+    friend auto operator<=>(const IdleRecord&, const IdleRecord&) = default;
 };
 
 /// Finds Memory records their owner no longer uses (roadmap M2.92): every `period` it looks at

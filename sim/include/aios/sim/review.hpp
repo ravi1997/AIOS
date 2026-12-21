@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <concepts>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -14,7 +15,8 @@ namespace aios::sim {
 /// What the review sweeps share (roadmap M2.105): a sweep every `period` on the simulator clock,
 /// the suggestions (`pending`) and the user's dismissals of them, and the state saved across a
 /// restart. `Derived` supplies `sweep(now)`, which finds what is unused now and passes it to
-/// `update`; `Idle` names one unused thing and when it became unused (`since`), compared whole.
+/// `update`; `Idle` names one unused thing and when it became unused (`since`), compared whole
+/// and totally ordered (so a sweep is O(n log n), M2.109).
 ///
 /// A suggestion is something unused for at least `idle`. The user can dismiss it to keep the
 /// thing: it is not suggested again while it stays unused from the same time. Once it is used (a
@@ -22,6 +24,8 @@ namespace aios::sim {
 /// destroyed with a sweep still queued: that sweep then does nothing.
 template <typename Derived, typename Idle>
 class Review {
+    static_assert(std::totally_ordered<Idle>, "a review sweep sorts what is unused (M2.109)");
+
 public:
     /// What the user decided, to keep across a restart (M2.94): the suggestions and dismissals.
     struct State {
@@ -79,18 +83,23 @@ protected:
         return now >= since && now - since >= idle_;
     }
 
-    /// One sweep's result: `unused` is everything unused at `now`, in the order new suggestions
-    /// are added. Dismissals not in it lapse; suggestions lapse unless in it, idle long enough and
+    /// One sweep's result: `unused` is everything unused at `now`, each once, in the order new
+    /// suggestions are added. Dismissals not in it lapse; suggestions lapse unless in it, idle long enough and
     /// `eligible`; then whatever in it is idle long enough, eligible, and neither suggested nor
     /// dismissed is suggested. `eligible` may read `dismissed()`, which is already pruned.
     template <typename Eligible>
     void update(core::Instant now, const std::vector<Idle>& unused, Eligible eligible) {
-        const auto holds = [&](const Idle& i) { return std::ranges::contains(unused, i); };
+        // Sorted copies, so each membership test is a binary search (M2.109): Idle is ordered.
+        std::vector<Idle> sorted_unused = unused;
+        std::ranges::sort(sorted_unused);
+        const auto holds = [&](const Idle& i) { return std::ranges::binary_search(sorted_unused, i); };
         std::erase_if(dismissed_, [&](const Idle& i) { return !holds(i); });
         std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
+        std::vector<Idle> known = pending_;
+        known.insert(known.end(), dismissed_.begin(), dismissed_.end());
+        std::ranges::sort(known);
         for (const Idle& i : unused) {
-            if (idle_at(i.since, now) && !std::ranges::contains(pending_, i) && !std::ranges::contains(dismissed_, i) &&
-                eligible(i)) {
+            if (idle_at(i.since, now) && !std::ranges::binary_search(known, i) && eligible(i)) {
                 pending_.push_back(i);
             }
         }
