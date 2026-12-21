@@ -1750,3 +1750,23 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
     CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use]"));
 }
+
+TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records by use"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // claim#1, used at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));           // claim#2, used at tick 2
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));  // never recalled
+    REQUIRE(has(sh.handle("do read 3"), "completed"));
+    REQUIRE(has(sh.handle("recall 1"), "recalled at tick"));  // claim#1 now the most recent
+    const auto listed = sh.handle("records by use");
+    const auto note = listed.find(" note,");
+    const auto two = listed.find("claim#2 ");
+    const auto one = listed.find("claim#1 ");
+    REQUIRE(note != std::string::npos);
+    REQUIRE(two != std::string::npos);
+    REQUIRE(one != std::string::npos);
+    CHECK(note < two);
+    CHECK(two < one);
+    CHECK(has(sh.handle("records by use now"), "usage: records [<kind> | by use]"));
+}
