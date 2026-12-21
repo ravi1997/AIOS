@@ -220,6 +220,18 @@ private:
         core::StepId first;
         core::Digest shown;  ///< Digest of the close_tree_plan the user was shown.
     };
+    /// An `unshare all <principal>` waiting for approve or cancel (M2.147).
+    struct PendingUnshareAll {
+        core::PrincipalId with;
+        core::GoalId goal;
+        core::StepId first;
+        core::Digest shown;  ///< Digest of the unshare_all_plan the user was shown.
+    };
+    /// `unshare all <principal>`: shows every grant to `with` as unshare Steps and waits.
+    std::string unshare_all(core::PrincipalId with);
+    /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
+    std::string approve_unshare_all(const PendingUnshareAll& u);
+    std::uint64_t next_unshare_all_{0};
     /// `close <scope>`: shows the close of a scope tree (close_tree_plan) and waits for approve.
     std::string close(core::ObjectId scope);
     /// Runs a scope tree's close through CloseTreeRunner, each Step with the user's approval.
@@ -273,7 +285,7 @@ private:
     std::vector<ShadowDisagreement> shadow_log_;
     /// The one thing waiting for approve or cancel (M2.125): a goal, drop, forget or close. Every
     /// command that would start another checks here, through refuse_if_waiting.
-    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose>;
+    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose, PendingUnshareAll>;
     Waiting waiting_;
     /// The refusal for a command that would start something while anything waits; nullopt if none.
     [[nodiscard]] std::optional<std::string> refuse_if_waiting() const;
