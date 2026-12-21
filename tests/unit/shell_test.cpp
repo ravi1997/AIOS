@@ -1002,6 +1002,27 @@ TEST_CASE("shares, records and why leave out a grant that has ended (review of #
     CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
 }
 
+TEST_CASE("declare <kind> declares a memory kind, and notes must then fit it (M2.158)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "declare <kind>"));
+    CHECK(has(sh.handle("declare"), "usage: declare"));
+    CHECK(has(sh.handle("declare note max"), "usage"));
+    CHECK(has(sh.handle("declare note predicates"), "usage"));
+    REQUIRE(has(sh.handle("remember before kinds"), "remembered"));
+    const auto declared = sh.handle("declare note max 80 predicates note");
+    CHECK(has(declared, "declared memory kind \"intent\" with no rules"));
+    CHECK(has(declared, "declared memory kind \"note\""));
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "note: 1 record, at most 80 bytes each, predicates: note"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // intents are still kept
+    CHECK(has(sh.handle("kinds"), "intent: 1 record\n"));
+    CHECK(has(sh.handle("remember short"), "remembered"));
+    CHECK(has(sh.handle("remember " + std::string(80, 'x')), "breaks the rules of kind \"note\""));
+    CHECK(has(sh.handle("history"),
+              "declare: memory kind \"note\": Allowed memory.declare_kind, Allowed memory.declare_kind"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("export quotes content, so text that looks like a grant is never read as one (review of #721)") {
     Shell sh;
     REQUIRE(has(sh.handle("remember pay rent, shared with principal#7 \"now\""), "remembered"));
@@ -1013,6 +1034,15 @@ TEST_CASE("export quotes content, so text that looks like a grant is never read 
     const std::string id = kept.substr(from, kept.find(' ', from) - from);
     REQUIRE(has(sh.handle("share " + id + " 7"), "shared"));
     CHECK(has(sh.handle("export"), "note: \"pay rent\", shared with principal#7\n"));  // a real grant
+}
+
+TEST_CASE("kinds shows a declared kind's rules before any record has it (review of #723)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("declare note max 1"), "declared memory kind \"note\""));
+    CHECK(has(sh.handle("remember x"), "breaks the rules of kind \"note\" (see kinds)"));
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "note: 0 records, at most 1 bytes each"));
+    CHECK(has(listed, "intent: 0 records"));
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
