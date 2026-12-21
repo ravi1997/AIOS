@@ -97,14 +97,12 @@ public:
 
     /// Runs a local transaction and transfers its receipt to the caller. Ordinary run() does not
     /// retain old content; receipt ownership must be requested explicitly.
-    [[nodiscard]] std::expected<UndoReceipt, ExecError> run_with_receipt(
-        const core::Authorized<core::StepSpec>& step);
+    [[nodiscard]] std::expected<UndoReceipt, ExecError> run_with_receipt(const core::Authorized<core::StepSpec>& step);
 
     [[nodiscard]] std::uint64_t effects_committed() const noexcept { return committed_; }
 
 private:
-    [[nodiscard]] std::optional<UndoReceipt> make_receipt(
-        const core::Authorized<core::StepSpec>& step) const;
+    [[nodiscard]] std::optional<UndoReceipt> make_receipt(const core::Authorized<core::StepSpec>& step) const;
     [[nodiscard]] std::expected<std::optional<UndoReceipt>, ExecError> run_impl(
         const core::Authorized<core::StepSpec>& step, bool receipt_requested);
 

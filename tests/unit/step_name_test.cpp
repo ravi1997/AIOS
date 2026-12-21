@@ -46,12 +46,8 @@ TEST_CASE("the Plan digest still covers the Step name") {
 }
 
 TEST_CASE("the Plan digest distinguishes optional version guards") {
-    const Effect write{Operation::Write,
-                       ObjectId{7},
-                       ContentRef::of("after"),
-                       Reversibility::Reversible,
-                       kTrusted,
-                       "object.write"};
+    const Effect write{Operation::Write,          ObjectId{7}, ContentRef::of("after"),
+                       Reversibility::Reversible, kTrusted,    "object.write"};
     const auto make = [](const Effect& effect) {
         return Plan{GoalId{1}, {StepSpec{StepId{1}, "write", {effect}, Budget{}}}, {}};
     };

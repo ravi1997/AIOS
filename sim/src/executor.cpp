@@ -67,8 +67,7 @@ std::expected<void, ExecError> Executor::run(const core::Authorized<core::StepSp
     return {};
 }
 
-std::expected<UndoReceipt, ExecError> Executor::run_with_receipt(
-    const core::Authorized<core::StepSpec>& step) {
+std::expected<UndoReceipt, ExecError> Executor::run_with_receipt(const core::Authorized<core::StepSpec>& step) {
     auto ran = run_impl(step, true);
     if (!ran) {
         return std::unexpected(ran.error());
@@ -79,8 +78,8 @@ std::expected<UndoReceipt, ExecError> Executor::run_with_receipt(
     return std::move(**ran);
 }
 
-std::expected<std::optional<UndoReceipt>, ExecError> Executor::run_impl(
-    const core::Authorized<core::StepSpec>& step, bool receipt_requested) {
+std::expected<std::optional<UndoReceipt>, ExecError> Executor::run_impl(const core::Authorized<core::StepSpec>& step,
+                                                                        bool receipt_requested) {
     // Reject copied/replayed and foreign tokens before content or store state can disguise the
     // authority error. This check does not spend a fresh token; consume() does that at commit.
     if (!governor_->validate_authorization(step)) {

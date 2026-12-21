@@ -105,9 +105,8 @@ public:
     /// their reference.
     ContentRef put(std::string_view bytes) {
         const auto ref = ContentRef::of(bytes);
-        auto [it, inserted] = state_->blobs.try_emplace(
-            detail::ContentStoreState::Key{ref.digest, ref.size},
-            detail::ContentStoreState::Blob{std::string{bytes}, 0});
+        auto [it, inserted] = state_->blobs.try_emplace(detail::ContentStoreState::Key{ref.digest, ref.size},
+                                                        detail::ContentStoreState::Blob{std::string{bytes}, 0});
         ++it->second.holds;
         if (inserted) {
             state_->bytes += ref.size;
@@ -135,9 +134,7 @@ public:
     [[nodiscard]] std::expected<ContentHold, ContentError> retain_hold(const ContentRef& ref);
 
     /// Gives up one hold. NotFound if the content is not held (never a negative count).
-    std::expected<Released, ContentError> release(const ContentRef& ref) {
-        return release(state_, ref);
-    }
+    std::expected<Released, ContentError> release(const ContentRef& ref) { return release(state_, ref); }
 
     /// How many holds the content has (0 if it is not stored).
     [[nodiscard]] std::uint64_t holds(const ContentRef& ref) const {
@@ -163,8 +160,8 @@ public:
 
 private:
     friend class ContentHold;
-    static std::expected<Released, ContentError> release(
-        const std::shared_ptr<detail::ContentStoreState>& state, const ContentRef& ref) {
+    static std::expected<Released, ContentError> release(const std::shared_ptr<detail::ContentStoreState>& state,
+                                                         const ContentRef& ref) {
         const auto it = state->blobs.find(detail::ContentStoreState::Key{ref.digest, ref.size});
         if (it == state->blobs.end()) {
             return std::unexpected(ContentError::NotFound);
