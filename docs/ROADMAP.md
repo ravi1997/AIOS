@@ -196,7 +196,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.104 The shell's `reviews` sweeps before listing, and `keep <n>` refuses when the listing changed since it was shown (full Item match, as ReviewInbox::dismiss)
 - [x] M2.105 One sim::Review<Idle> base for the three reviews' scheduling, dismissal and saved state, replacing the three copies
 - [x] M2.106a The shell's `drop <n>` proposes the Plan for a memory record of the last `reviews` (ReviewInbox::propose), shows what it forgets, and runs it only on `approve`, re-proposed and digest-checked first
-- [ ] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
+- [x] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
 - [x] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen (done in the shell's `drop`, M2.106a, which also refuses if the cascade changed)
 - [ ] M2.108 (deferred until services run concurrently, M3) Partial-review reporting: today each sweep lists and reads with the same capabilities in one single-threaded call sequence, so nothing can lapse mid-sweep; once services run concurrently, count what a sweep could not read and report a partial review
 - [x] M2.109 Review::update matches by sorted lookup in O(n log n) instead of linear scans (Idle is totally ordered); a unit test bounds the comparisons of a 20k-item sweep
@@ -206,6 +206,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M2.113 The shell records inferred memories (run the ConsolidationSweep over the user's intents, so records cite records), then `reviews` shows each record's cascade (RetentionReview::takes) inline before any `drop`; today the shell only records user-asserted intents, so no cascade can arise there
 - [ ] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
 - [ ] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
+- [ ] M2.116 Shell `kept` lists what the user kept or snoozed, and `reconsider <n>` takes a keep back (ReviewInbox::reconsider), so a keep is never permanent by accident
+- [ ] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
+- [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
+- [ ] M2.119 ReviewInbox::propose returns what each Step does (records unshared, scopes closed, Claims retracted) beside the Plan, so the shell shows it without asking the services a second time
+- [ ] M2.120 Shell `unshare <claim> <principal>` drops one grant as the user's own memory.unshare Step, and `shares` lists the user's grants with their grant times
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

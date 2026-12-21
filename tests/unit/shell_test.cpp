@@ -282,3 +282,35 @@ TEST_CASE("share and scope make grants and scopes that reviews suggests once unu
     CHECK(has(sh.handle("share 99 7"), "refused"));
     CHECK(has(sh.handle("scope"), "usage"));
 }
+
+TEST_CASE("drop <n> also stops an unused grant and closes an unused scope, once approved (M2.106b)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope project notes"), "created knowledge scope#2001"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(listed, "2. knowledge scope#2001"));
+
+    const auto unshare = sh.handle("drop 1");
+    CHECK(has(unshare, "stop sharing space#1000 with principal#7: claim#1"));
+    CHECK(has(unshare, "approve"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    CHECK(has(sh.handle("approve"), "stopped sharing space#1000 with principal#7"));
+    CHECK(has(sh.handle("explain"), "drop: stop sharing space#1000 with principal#7"));
+
+    listed = sh.handle("reviews");
+    CHECK_FALSE(has(listed, "grant of"));
+    REQUIRE(has(listed, "1. knowledge scope#2001"));
+    const auto close = sh.handle("drop 1");
+    CHECK(has(close, "close knowledge scope#2001"));
+    CHECK(has(close, "cannot be undone"));
+    CHECK(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
