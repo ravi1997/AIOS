@@ -80,7 +80,7 @@ struct Tree {
         REQUIRE(knowledge.assert_claim(*auth, c).has_value());
     }
 
-    CloseTreeRunner runner() { return CloseTreeRunner{gov, knowledge, table, {caps, ClaimId{900}}}; }
+    CloseTreeRunner runner() { return CloseTreeRunner{gov, contracts, knowledge, table, {caps, ClaimId{900}}}; }
 };
 
 }  // namespace
@@ -150,7 +150,7 @@ TEST_CASE("a standing grant does not let the runner close a Step without that St
     policy.standing_grants.push_back(
         StandingGrant{ContractId{"knowledge.close_scope"}, {ContentRef::of(KnowledgeService::close_payload(kA))}});
     Governor gov{policy, t.contracts, t.table, t.audit};
-    CloseTreeRunner run{gov, t.knowledge, t.table, {t.caps, ClaimId{900}}};
+    CloseTreeRunner run{gov, t.contracts, t.knowledge, t.table, {t.caps, ClaimId{900}}};
     REQUIRE(run.start(kRoot, kGoal, kFirst).has_value());
     const std::size_t audited = t.audit.entries().size();
     CHECK(run.approve(UserApproval{StepId{kFirst.v + 7}, kUser}, 20).error() == RunError::Denied);
