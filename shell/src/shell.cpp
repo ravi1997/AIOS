@@ -1568,6 +1568,11 @@ std::string Shell::restore(core::ClaimId claim) {
     if (!found) {
         return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
     }
+    // A scope's name changes only by rename, which keeps one believed name per scope; restoring an
+    // old name Claim beside the current one would give the scope two (review of #696).
+    if (found->predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
+    }
     if (!knowledge_.retraction(caps_, claim)) {
         return "claim#" + std::to_string(claim.v) + " was not retracted\n";
     }
