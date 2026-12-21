@@ -42,13 +42,13 @@ namespace aios::shell {
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
-/// approve, cancel, history, explain, audit, outbox, reviews, keep <n>, drop <n>, quit. `say` lets the nn IntentParser
-/// propose a reading of free text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records
-/// the intent or runs the command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never
-/// runs it; candidate completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b). `reviews`
-/// lists what the review sweeps suggest (idle grants, unused scopes, intents not used for a while) and `keep <n>`
-/// dismisses one (M2.100); `drop <n>` shows the Step that acts on one and runs it only after `approve` (M2.106a).
-/// Nothing there is ever done without its own approved Step.
+/// approve, cancel, history, explain, audit, outbox, reviews, keep <n>, snooze <n> <ticks>, drop <n>, quit. `say` lets
+/// the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns it into a question, and only the
+/// user's `yes` records the intent or runs the command. `complete` shows the nn CommandCompleter's suggestion for a
+/// line (M5.38b) and never runs it; candidate completers run beside it in shadow and `shadow` lists where they
+/// disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants, unused scopes, intents not used for
+/// a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that acts on one and runs it only after
+/// `approve` (M2.106a). Nothing there is ever done without its own approved Step.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -105,6 +105,9 @@ private:
     /// `keep <n>`: dismisses item n of the last `reviews` listing. Refused when the clock moved
     /// since that listing (M2.104): the user decided on what was true then, so they list again.
     std::string keep(std::size_t n);
+    /// `snooze <n> <ticks>`: dismisses item n of the last `reviews` listing until `ticks` from now
+    /// (ReviewInbox::snooze, M2.112). Same freshness rule as `keep`.
+    std::string snooze(std::size_t n, core::Instant ticks);
     /// `drop <n>`: shows the Plan that acts on item n of the last `reviews` listing
     /// (ReviewInbox::propose) and waits for approve or cancel. Same freshness rule as `keep`.
     std::string drop(std::size_t n);
