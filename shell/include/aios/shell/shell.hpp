@@ -106,7 +106,8 @@ private:
     std::vector<core::ObjectId> lookup(std::string_view name) const;
     std::string approve();
     std::string cancel();
-    std::string history() const;
+    /// `history [<n>]`: with n, only the last n typed commands (M2.146).
+    std::string history(std::optional<std::size_t> last = std::nullopt) const;
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;

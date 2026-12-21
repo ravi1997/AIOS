@@ -236,7 +236,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.143 Shell `shares <principal>` lists only the grants to that principal (MemoryService::shared_with), with the same grant and last-recall times as `shares`
 - [x] M2.144 Shell `why <memory claim>` explains a Memory record: kind, the records it cites, the records citing it (recall_stats cited_by), and who it is shared with
 - [x] M2.145 Shell `retractions <scope> [all]` lists the scope's retractions with their reasons (KnowledgeService::retractions, RetractionReason), newest first; the latest 10 unless `all`
-- [ ] M2.146 Shell `history <n>` shows only the last n typed commands (and says how many earlier ones there are)
+- [x] M2.146 Shell `history <n>` shows only the last n typed commands (and says how many earlier ones there are)
 - [ ] M2.147 Shell `unshare all <principal>` offers one approval that ends every grant to that principal (unshare_all_plan via UnshareAllRunner), shown in full and re-checked on approve
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on

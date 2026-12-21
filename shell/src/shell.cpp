@@ -278,7 +278,11 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? answer(cmd == "yes") : "usage: " + std::string(cmd) + " (no arguments)\n";
     }
     if (cmd == "history") {
-        return w.size() == 1 ? history() : "usage: history (no arguments)\n";
+        if (w.size() == 1) {
+            return history();
+        }
+        const auto last = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return last ? history(static_cast<std::size_t>(*last)) : "usage: history [<n>]\n";
     }
     if (cmd == "approve" || cmd == "cancel") {
         if (w.size() != 1) {
@@ -563,7 +567,7 @@ std::string Shell::help() {
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
-           "  history                list the intents you have stated\n"
+           "  history [<n>]          list your intents and typed commands (or the last n commands)\n"
            "  explain                show the last goal's decisions and context\n"
            "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
@@ -1040,7 +1044,7 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
     return "something is waiting for approval; type approve or cancel first\n";
 }
 
-std::string Shell::history() const {
+std::string Shell::history(std::optional<std::size_t> last) const {
     std::string out;
     if (intents_.size() == 0) {
         out = "no intents yet\n";
@@ -1059,7 +1063,7 @@ std::string Shell::history() const {
     // Typed commands, with the Governor's decisions on their Steps (M2.136): a command is listed
     // once it reached the Governor; one refused before that changed nothing and is left out.
     const auto& entries = log_.entries();
-    std::string typed;
+    std::vector<std::string> lines;
     for (std::size_t i = 0; i < typed_.size(); ++i) {
         const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
         std::string decisions;
@@ -1068,12 +1072,22 @@ std::string Shell::history() const {
                 (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict)) + " " + entries[k].contract;
         }
         if (!decisions.empty() && !typed_[i].what.empty()) {
-            typed += "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n";
+            lines.push_back("  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n");
         }
     }
+    // `history <n>`: only the last n typed commands, saying how many earlier ones it skipped (M2.146).
+    const std::size_t skipped = last && *last < lines.size() ? lines.size() - *last : 0;
+    std::string typed;
     if (typed_dropped_ > 0) {
         typed = "  (" + std::to_string(typed_dropped_) + " earlier typed command" + (typed_dropped_ == 1 ? "" : "s") +
-                " not kept; audit has them)\n" + typed;
+                " not kept; audit has them)\n";
+    }
+    if (skipped > 0) {
+        typed += "  (" + std::to_string(skipped) + " earlier typed command" + (skipped == 1 ? "" : "s") +
+                 " not shown; history lists them)\n";
+    }
+    for (std::size_t i = skipped; i < lines.size(); ++i) {
+        typed += lines[i];
     }
     return typed.empty() ? out : out + "typed commands:\n" + typed;
 }
