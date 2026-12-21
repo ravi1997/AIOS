@@ -265,7 +265,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.172 Shell `scope <name>` and `rename` refuse a name an open scope already has, so names stay unique among open scopes
 - [x] M2.173 Shell `scopes by use` lists open scopes by last use, most recent first
 - [x] M2.174 Shell `records by use` lists the user's records by their last recall, least recently used first, so stale ones stand out
-- [ ] M2.175 Shell `forget all <kind>` shows each record's last recall in its plan, as `unshare all` does (M2.169)
+- [x] M2.175 Shell `forget all <kind>` shows each record's last recall in its plan, as `unshare all` does (M2.169)
 - [ ] M2.176 Shell `note` says how much room a limited scope has left ("2 of 3 claims used")
 - [ ] M2.177 Shell `history <command>` shows only the entries of one typed command (e.g. `history share`)
 - [ ] M2.178 Shell `shares` says how many grants have ended but are not yet swept, instead of hiding them silently

@@ -1770,3 +1770,19 @@ TEST_CASE("records by use lists records least recently recalled first (M2.174)")
     CHECK(two < one);
     CHECK(has(sh.handle("records by use now"), "usage: records [<kind> | by use]"));
 }
+
+TEST_CASE("forget all <kind> shows each record's last recall in its plan (M2.175)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    REQUIRE(has(sh.handle("remember call the bank"), "remembered"));
+    const auto notes = sh.handle("records note");
+    const auto first = notes.find("claim#") + 6;
+    const std::string a = notes.substr(first, notes.find(' ', first) - first);
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // moves the clock
+    REQUIRE(has(sh.handle("recall " + a), "recalled at tick"));
+    const auto shown = sh.handle("forget all note");
+    CHECK(has(shown, "forget memory claim#" + a + " (last recalled at tick 2)"));
+    CHECK(has(shown, " (never recalled)"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+}
