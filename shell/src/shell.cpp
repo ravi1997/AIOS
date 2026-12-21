@@ -282,6 +282,17 @@ std::string Shell::handle(std::string_view line) {
         }
         return keep(n);
     }
+    if (cmd == "kept") {
+        return w.size() == 1 ? kept() : "usage: kept (no arguments)\n";
+    }
+    if (cmd == "reconsider") {
+        std::size_t n = 0;
+        if (w.size() != 2 ||
+            std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
+            return "usage: reconsider <n> (a number from kept)\n";
+        }
+        return reconsider(n);
+    }
     if (cmd == "snooze") {
         std::size_t n = 0;
         core::Instant ticks = 0;
@@ -330,6 +341,8 @@ std::string Shell::help() {
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
            "  snooze <n> <ticks>     hide item n of reviews for that many ticks\n"
+           "  kept                   list what you kept or snoozed\n"
+           "  reconsider <n>         take back keeping item n of kept\n"
            "  drop <n>               show the step that drops item n of reviews; approve runs it\n"
            "  quit                   leave\n";
 }
@@ -858,6 +871,40 @@ std::string Shell::reviews() {
         return out + "nothing to review\n" + snoozed;
     }
     return out + snoozed + "(suggestions only: `keep <n>` to keep one, `snooze <n> <ticks>` to hide it for a while)\n";
+}
+
+std::string Shell::kept() {
+    share_review_->sweep(now_);
+    scope_review_->sweep(now_);
+    retention_review_->sweep(now_);
+    last_kept_ = inbox_->dismissed();
+    kept_at_ = now_;
+    if (last_kept_.empty()) {
+        return "nothing kept\n";
+    }
+    std::string out;
+    for (std::size_t i = 0; i < last_kept_.size(); ++i) {
+        out += "  " + std::to_string(i + 1) + ". " + describe(last_kept_[i]);
+        if (const auto until = inbox_->snoozed_until(last_kept_[i])) {
+            out += ", snoozed until tick " + std::to_string(*until);
+        }
+        out += "\n";
+    }
+    return out + "(`reconsider <n>` to have one suggested again)\n";
+}
+
+std::string Shell::reconsider(std::size_t n) {
+    if (n == 0 || n > last_kept_.size()) {
+        return "no item " + std::to_string(n) + " in the last kept listing\n";
+    }
+    if (kept_at_ != now_) {
+        return "the kept listing is out of date (from tick " + std::to_string(kept_at_) + ", now " +
+               std::to_string(now_) + "); run kept again\n";
+    }
+    if (!inbox_->reconsider(last_kept_[n - 1])) {
+        return "item " + std::to_string(n) + " is no longer kept; run kept again\n";
+    }
+    return "reconsidered item " + std::to_string(n) + "; reviews suggests it again while it stays unused\n";
 }
 
 std::string Shell::snooze(std::size_t n, core::Instant ticks) {

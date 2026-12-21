@@ -346,3 +346,27 @@ TEST_CASE("reviews starts with what the sweep did across all reviews (M2.115)") 
     CHECK(has(sh.handle("reviews"),
               "sweep at tick 8: 2 new, 0 lapsed, 1 back from snooze; 2 suggested, 1 kept, 0 snoozed"));
 }
+
+TEST_CASE("kept lists what the user kept or snoozed, and reconsider takes one back (M2.116)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "reconsider <n>"));
+    CHECK(has(sh.handle("kept"), "nothing kept"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "2. memory claim#2"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("snooze 2 5"), "snoozed item 2"));
+    const auto kept = sh.handle("kept");
+    CHECK(has(kept, "1. memory claim#1 not recalled since 1\n"));
+    CHECK(has(kept, "2. memory claim#2 not recalled since 2, snoozed until tick 12\n"));
+
+    CHECK(has(sh.handle("reconsider 1"), "reconsidered item 1"));
+    CHECK(has(sh.handle("reconsider 1"), "no longer kept"));                     // the listing still names it
+    CHECK(has(sh.handle("reviews"), "1. memory claim#1 not recalled since 1"));  // suggested again
+    REQUIRE(has(sh.handle("kept"), "1. memory claim#2"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("reconsider 1"), "out of date"));
+    CHECK(has(sh.handle("reconsider 9"), "no item 9"));
+    CHECK(has(sh.handle("reconsider x"), "usage"));
+}
