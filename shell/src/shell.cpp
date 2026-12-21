@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <stdexcept>
@@ -247,6 +248,18 @@ std::string Shell::handle(std::string_view line) {
         }
         return keep(n);
     }
+    if (cmd == "snooze") {
+        std::size_t n = 0;
+        core::Instant ticks = 0;
+        const auto parse = [](std::string_view word, auto& value) {
+            const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value);
+            return ec == std::errc{} && end == word.data() + word.size();
+        };
+        if (w.size() != 3 || !parse(w[1], n) || !parse(w[2], ticks) || ticks == 0) {
+            return "usage: snooze <n> <ticks> (a number from reviews, and how many ticks to hide it)\n";
+        }
+        return snooze(n, ticks);
+    }
     if (cmd == "drop") {
         std::size_t n = 0;
         if (w.size() != 2 ||
@@ -280,6 +293,7 @@ std::string Shell::help() {
            "  outbox                 show what left the machine\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
+           "  snooze <n> <ticks>     hide item n of reviews for that many ticks\n"
            "  drop <n>               show the step that drops item n of reviews; approve runs it\n"
            "  quit                   leave\n";
 }
@@ -745,33 +759,64 @@ std::string Shell::audit(std::string_view arg) const {
     return std::to_string(log_.entries().size()) + " records, chain " + (log_.verify() ? "verified" : "BROKEN") + "\n";
 }
 
+namespace {
+
+/// One review item as the shell shows it, without its number.
+std::string describe(const sim::ReviewInbox::Item& item) {
+    using Kind = sim::ReviewInbox::Item::Kind;
+    std::string out;
+    switch (item.kind) {
+        case Kind::Share:
+            out = "grant of space#" + std::to_string(item.target.v) + " to principal#" +
+                  std::to_string(item.with.value_or(core::PrincipalId{}).v) + " not used";
+            break;
+        case Kind::Scope: out = "knowledge scope#" + std::to_string(item.target.v) + " not used"; break;
+        case Kind::Retention:
+            out = "memory claim#" + std::to_string(item.record.value_or(core::ClaimId{}).v) + " not recalled";
+            break;
+    }
+    return out + " since " + std::to_string(item.since);
+}
+
+}  // namespace
+
 std::string Shell::reviews() {
     share_review_->sweep(now_);
     scope_review_->sweep(now_);
     retention_review_->sweep(now_);
     last_reviews_ = inbox_->items();
     reviewed_at_ = now_;
-    if (last_reviews_.empty()) {
-        return "nothing to review\n";
-    }
-    using Kind = sim::ReviewInbox::Item::Kind;
     std::string out;
     for (std::size_t i = 0; i < last_reviews_.size(); ++i) {
-        const auto& item = last_reviews_[i];
-        out += "  " + std::to_string(i + 1) + ". ";
-        switch (item.kind) {
-            case Kind::Share:
-                out += "grant of space#" + std::to_string(item.target.v) + " to principal#" +
-                       std::to_string(item.with.value_or(core::PrincipalId{}).v) + " not used";
-                break;
-            case Kind::Scope: out += "knowledge scope#" + std::to_string(item.target.v) + " not used"; break;
-            case Kind::Retention:
-                out += "memory claim#" + std::to_string(item.record.value_or(core::ClaimId{}).v) + " not recalled";
-                break;
-        }
-        out += " since " + std::to_string(item.since) + "\n";
+        out += "  " + std::to_string(i + 1) + ". " + describe(last_reviews_[i]) + "\n";
     }
-    return out + "(suggestions only: `keep <n>` to keep one)\n";
+    // Snoozed items are not numbered: they come back by themselves (M2.112).
+    std::string snoozed;
+    for (const auto& item : inbox_->dismissed()) {
+        if (const auto until = inbox_->snoozed_until(item)) {
+            snoozed += "  snoozed: " + describe(item) + ", back at tick " + std::to_string(*until) + "\n";
+        }
+    }
+    if (last_reviews_.empty()) {
+        return "nothing to review\n" + snoozed;
+    }
+    return out + snoozed + "(suggestions only: `keep <n>` to keep one, `snooze <n> <ticks>` to hide it for a while)\n";
+}
+
+std::string Shell::snooze(std::size_t n, core::Instant ticks) {
+    if (auto why = stale_item(n)) {
+        return *why;
+    }
+    // A deadline past the clock's range would wrap to one already past (review of #679).
+    if (ticks > std::numeric_limits<core::Instant>::max() - now_) {
+        return "snooze for at most " + std::to_string(std::numeric_limits<core::Instant>::max() - now_) +
+               " ticks; nothing changed\n";
+    }
+    const core::Instant until = now_ + ticks;
+    if (!inbox_->snooze(last_reviews_[n - 1], until)) {
+        return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
+    }
+    return "snoozed item " + std::to_string(n) + " until tick " + std::to_string(until) + "\n";
 }
 
 std::optional<std::string> Shell::stale_item(std::size_t n) const {
