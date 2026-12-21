@@ -250,9 +250,15 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.157 Shell `kinds` lists the kinds the user's records use, with counts and the rules the space declares for each (MemoryService::kind), or "no declared rules"
 - [x] M2.158 Shell `declare <kind> [max <bytes>] [predicates <p>...]` declares a memory kind in the user's space through a typed Step (memory.declare_kind), so `remember` and intents must fit it; `kinds` shows the rules
 - [x] M2.159 Shell `remember <text> as <kind>` records a note of a declared kind, refused with the kind's rule when it does not fit (KindViolation / UndeclaredKind)
-- [ ] M2.160 Shell `import` takes back what `export` printed (memory.import), one typed Step per record, refused as a whole if any line does not parse
+- [ ] M2.160 (deferred until the shell can read a file or multi-line input, M4) Shell `import` takes back what `export` printed (memory.import), one typed Step per record, refused as a whole if any line does not parse
 - [x] M2.161 Shell `shared` lists what other principals share with the user (MemoryService::shared_into): owner, kind, record tick and end, without content
 - [x] M2.162 Shell `audit <contract>` accepts a prefix (e.g. `audit memory.`) and lists every matching contract's records
+- [x] M2.163 Shell `retractions <scope> tree` lists the retractions of the scope and every scope under it, closed ones too (retractions_tree), each with its scope
+- [ ] M2.164 Shell `forget all <kind>` offers one approval that forgets every record of that kind, the cascade and promoted copies shown in full, re-checked on approve
+- [ ] M2.165 Shell `why <claim>` explains a record shared with the user too: owner, kind, share end (shared_into), and its content only through a recall
+- [ ] M2.166 Shell `ask <scope> since <tick>` lists only the believed Claims recorded at or after that tick
+- [ ] M2.167 Shell `history` shows why a typed command's Step was denied (the DenialReason), not only the verdict
+- [ ] M2.168 Shell `scopes` marks a scope at its claim limit as "full", so the user sees it before a `note` is refused
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

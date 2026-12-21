@@ -503,11 +503,21 @@ std::string Shell::handle(std::string_view line) {
         return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
     }
     if (cmd == "retractions") {
-        if (w.size() != 2 && (w.size() != 3 || w[2] != "all")) {
-            return "usage: retractions <scope> [all]\n";
+        // retractions <scope> [tree] [all]: `tree` takes in the scopes under it too (M2.163).
+        bool all = false;
+        bool tree = false;
+        for (std::size_t i = 2; i < w.size(); ++i) {
+            bool& flag = w[i] == "all" ? all : tree;
+            if ((w[i] != "all" && w[i] != "tree") || flag) {
+                return "usage: retractions <scope> [tree] [all]\n";
+            }
+            flag = true;
+        }
+        if (w.size() < 2) {
+            return "usage: retractions <scope> [tree] [all]\n";
         }
         const auto scope = scope_ref(w[1]);
-        return scope ? retractions(*scope, w.size() == 3) : scope.error();
+        return scope ? retractions(*scope, all, tree) : scope.error();
     }
     if (cmd == "ask") {
         if (w.size() != 2 && w.size() != 3) {
@@ -697,7 +707,7 @@ std::string Shell::help() {
            "  ask <scope> [<predicate>]  list what a scope holds (or only that predicate)\n"
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
-           "  retractions <scope> [all]  what was retracted in a scope, newest first, and why\n"
+           "  retractions <scope> [tree] [all]  what was retracted in a scope (or its tree), newest first, and why\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
@@ -1930,9 +1940,10 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
 }
 
-std::string Shell::retractions(core::ObjectId scope, bool all) const {
-    // knowledge.retractions (M2.145), newest first: the latest kShownRetractions unless `all`.
-    const auto listed = knowledge_.retractions(caps_, scope, 0);
+std::string Shell::retractions(core::ObjectId scope, bool all, bool tree) const {
+    // knowledge.retractions (M2.145), newest first: the latest kShownRetractions unless `all`;
+    // with `tree`, retractions_tree over the scope and those under it, closed ones too (M2.163).
+    const auto listed = tree ? knowledge_.retractions_tree(caps_, scope, 0) : knowledge_.retractions(caps_, scope, 0);
     if (!listed) {
         return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
@@ -1956,11 +1967,12 @@ std::string Shell::retractions(core::ObjectId scope, bool all) const {
     for (std::size_t i = 0; i < shown; ++i) {
         const services::RetractedClaim& r = *order[i];
         out += "  tick " + std::to_string(r.at) + " claim#" + std::to_string(r.claim.id.v) + " " + r.claim.predicate +
-               ": " + r.claim.object + ", retracted" + reason_text(r.note.reason) + "\n";
+               ": " + r.claim.object + ", retracted" + reason_text(r.note.reason) +
+               (tree ? " (in scope#" + std::to_string(r.scope.v) + ")" : std::string{}) + "\n";
     }
     if (const std::size_t earlier = listed->size() - shown; earlier > 0) {
         out += "  (" + std::to_string(earlier) + " earlier; retractions " + std::to_string(scope.v) +
-               " all lists every one)\n";
+               (tree ? " tree" : "") + " all lists every one)\n";
     }
     return out;
 }

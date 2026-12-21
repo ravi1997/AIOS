@@ -743,7 +743,7 @@ TEST_CASE("why <memory claim> explains one of the user's Memory records (M2.144)
 
 TEST_CASE("retractions <scope> lists what was retracted there, newest first, and why (M2.145)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "retractions <scope> [all]"));
+    CHECK(has(sh.handle("help"), "retractions <scope> [tree] [all]"));
     REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
     CHECK(has(sh.handle("retractions plans"), "nothing was retracted in knowledge scope#2001"));
     std::vector<std::string> notes;
@@ -763,7 +763,7 @@ TEST_CASE("retractions <scope> lists what was retracted there, newest first, and
     const auto every = sh.handle("retractions 2001 all");
     CHECK(has(every, "item0, retracted by you"));
     CHECK_FALSE(has(every, "earlier"));
-    CHECK(has(sh.handle("retractions plans some"), "usage: retractions <scope> [all]"));
+    CHECK(has(sh.handle("retractions plans some"), "usage: retractions <scope> [tree] [all]"));
     CHECK(has(sh.handle("retractions nothing"), "no knowledge scope is named"));
 }
 
@@ -1122,6 +1122,27 @@ TEST_CASE("export quotes content, so text that looks like a grant is never read 
     const std::string id = kept.substr(from, kept.find(' ', from) - from);
     REQUIRE(has(sh.handle("share " + id + " 7"), "shared"));
     CHECK(has(sh.handle("export"), "note: \"pay rent\", shared with principal#7\n"));  // a real grant
+}
+
+TEST_CASE("retractions <scope> tree takes in the scopes under it (M2.163)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips under plans"), "created knowledge scope#2002"));
+    const auto id_of = [&](const std::string& scope, const std::string& text) {
+        const auto out = sh.handle("note " + scope + " " + text);
+        const auto from = out.find("claim#") + 6;
+        return out.substr(from, out.find_first_not_of("0123456789", from) - from);
+    };
+    const std::string top = id_of("plans", "top");
+    const std::string below = id_of("trips", "below");
+    REQUIRE(has(sh.handle("retract " + top), "retracted"));
+    REQUIRE(has(sh.handle("retract " + below), "retracted"));
+    CHECK_FALSE(has(sh.handle("retractions plans"), "note: below"));  // the scope alone
+    const auto tree = sh.handle("retractions plans tree");
+    CHECK(has(tree, "note: below, retracted by you (in scope#2002)"));
+    CHECK(has(tree, "note: top, retracted by you (in scope#2001)"));
+    CHECK(has(sh.handle("retractions plans all tree"), "note: below"));  // in either order
+    CHECK(has(sh.handle("retractions plans tree tree"), "usage"));
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
