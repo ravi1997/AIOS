@@ -119,6 +119,8 @@ private:
     std::string unshare(core::ClaimId record, core::PrincipalId with);
     /// `shares`: every grant of the user's space, by grantee then record, with when it was made.
     /// `shares [<principal>]`: every grant, or only those to `only` (M2.143).
+    /// Whether a grant ending at `until` still holds now (review of #715): what recall enforces.
+    [[nodiscard]] bool live_grant(const std::optional<core::Instant>& until) const;
     std::string shares(std::optional<core::PrincipalId> only = std::nullopt) const;
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.

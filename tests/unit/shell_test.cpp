@@ -865,6 +865,22 @@ TEST_CASE("unshare all refuses once the same grant was made again while it waite
     CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
 }
 
+TEST_CASE("shares, records and why leave out a grant that has ended (review of #715)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 1 7 until 4"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 3: still live
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 4: ended exactly now
+    const auto listed = sh.handle("shares 7");
+    CHECK_FALSE(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "claim#2 with principal#7"));  // the open grant stays
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
+    CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

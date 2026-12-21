@@ -1517,6 +1517,11 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
            "\n";
 }
 
+bool Shell::live_grant(const std::optional<core::Instant>& until) const {
+    // As Memory's recall decides it: a grant with an end is visible while now < until.
+    return !until || now_ < *until;
+}
+
 std::string Shell::shares(std::optional<core::PrincipalId> only) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     std::string out;
@@ -1526,6 +1531,9 @@ std::string Shell::shares(std::optional<core::PrincipalId> only) const {
         }
         for (const services::GrantEntry& g :
              memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+            if (!live_grant(g.until)) {
+                continue;  // ended, though not yet swept: recall no longer sees it (review of #715)
+            }
             out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
                    ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
                    (g.until ? ", until tick " + std::to_string(*g.until) : std::string{}) +
@@ -1867,6 +1875,9 @@ std::optional<std::string> Shell::why_memory(core::ClaimId record) const {
     const auto along = cascade_of(record).value_or(std::vector<core::ClaimId>{});
     out += along.empty() ? "  no record cites it\n" : "  cited by" + ids(along) + " (forgotten with it)\n";
     for (std::size_t i = 0; i < entry->shared_with.size(); ++i) {
+        if (i < entry->shared_until.size() && !live_grant(entry->shared_until[i])) {
+            continue;  // ended (review of #715)
+        }
         out += "  shared with principal#" + std::to_string(entry->shared_with[i].v);
         if (i < entry->shared_until.size()) {
             if (const std::optional<core::Instant>& until = entry->shared_until[i]; until) {
@@ -2257,7 +2268,12 @@ std::string Shell::records() const {
         if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
             out += ", expires at tick " + std::to_string(*expires);
         }
-        const std::size_t shared = r.shared_with.size();
+        std::size_t shared = 0;
+        for (std::size_t i = 0; i < r.shared_with.size(); ++i) {
+            if (i >= r.shared_until.size() || live_grant(r.shared_until[i])) {
+                ++shared;
+            }
+        }
         out += shared == 0 ? ", not shared"
                            : ", shared with " + std::to_string(shared) + " principal" + (shared == 1 ? "" : "s");
         out += "\n";
