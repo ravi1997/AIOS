@@ -271,7 +271,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.45 `aios-user-complete` serves completions over IPC (`fs::completion` protocol: Request/Reply in one message, refusals and malformed requests answered, kStopTag ends it); client domain 20 asks for "hist" and exits 1703
 - [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
-- [ ] M5.50 The completer service answers a kInfoTag request with the baked model hash and `completer_eval_set_hash()`, so a client can check which model answers it
+- [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
 - [ ] M5.51 The intent classifier and slot tagger served over IPC like the completer (one request: a line; reply: intent, confidence bits, slots), replacing the fixed lines in `aios-user-intent`
 - [ ] M5.52 Top-k completions (k <= 3) in one reply: hosted `CommandCompleter::complete_k` and the freestanding service agree bit for bit
 - [ ] M5.53 A hosted client of the `fs::completion` protocol in the shell (`complete` goes through the same Request/Reply as the kernel domain), so both paths share one tested codec
