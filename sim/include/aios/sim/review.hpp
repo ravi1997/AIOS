@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <concepts>
+#include <cstddef>
 #include <map>
 #include <memory>
 #include <optional>
@@ -40,6 +41,21 @@ public:
         friend bool operator==(const State&, const State&) = default;
     };
 
+    /// What the last sweep did (M2.115): how many things it newly suggested, how many
+    /// suggestions or dismissals lapsed because the thing was used, gone or no longer eligible,
+    /// and how many snoozes ended; then what stands after it: suggestions pending, dismissals kept
+    /// for good and dismissals snoozed. All zero before the first sweep.
+    struct SweepCounts {
+        std::size_t suggested{0};
+        std::size_t lapsed{0};
+        std::size_t woke{0};
+        std::size_t pending{0};
+        std::size_t kept{0};
+        std::size_t snoozed{0};
+
+        friend bool operator==(const SweepCounts&, const SweepCounts&) = default;
+    };
+
     // Queued sweeps find a review through self_, so it never moves.
     Review(const Review&) = delete;  // NOLINT(bugprone-crtp-constructor-accessibility)
     Review& operator=(const Review&) = delete;
@@ -68,6 +84,8 @@ public:
     [[nodiscard]] const std::vector<Idle>& pending() const noexcept { return pending_; }
     /// The dismissals still in force, oldest first.
     [[nodiscard]] const std::vector<Idle>& dismissed() const noexcept { return dismissed_; }
+    /// What the last sweep did and left (M2.115). Decisions taken since then are not counted.
+    [[nodiscard]] const SweepCounts& last_sweep() const noexcept { return last_sweep_; }
 
     /// When dismissal `i` ends, if it was snoozed rather than kept for good.
     [[nodiscard]] std::optional<core::Instant> snoozed_until(const Idle& i) const {
@@ -127,6 +145,7 @@ public:
         std::vector<Idle> old_pending = pending_;
         std::vector<Idle> old_dismissed = dismissed_;
         std::map<Idle, core::Instant> old_snoozed = snoozed_;
+        const SweepCounts old_sweep = last_sweep_;
         pending_ = std::move(state.pending);
         dismissed_ = std::move(state.dismissed);
         snoozed_.swap(snoozed);
@@ -136,6 +155,7 @@ public:
             pending_.swap(old_pending);
             dismissed_.swap(old_dismissed);
             snoozed_.swap(old_snoozed);
+            last_sweep_ = old_sweep;
             throw;
         }
     }
@@ -160,19 +180,36 @@ protected:
             const auto it = snoozed_.find(i);
             return it != snoozed_.end() && now >= it->second;
         };
-        std::erase_if(dismissed_, [&](const Idle& i) { return !holds(i) || woke(i); });
+        SweepCounts counts;
+        std::erase_if(dismissed_, [&](const Idle& i) {
+            if (!holds(i)) {
+                ++counts.lapsed;
+                return true;
+            }
+            if (woke(i)) {
+                ++counts.woke;
+                return true;
+            }
+            return false;
+        });
         // The same rule as for dismissed_, by binary search, so a sweep stays O(n log n) (review of
         // #678). snoozed_ only names dismissals: reconsider_if drops their entries too.
         std::erase_if(snoozed_, [&](const auto& entry) { return !holds(entry.first) || now >= entry.second; });
-        std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
+        counts.lapsed +=
+            std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
         std::vector<Idle> known = pending_;
         known.insert(known.end(), dismissed_.begin(), dismissed_.end());
         std::ranges::sort(known);
         for (const Idle& i : unused) {
             if (idle_at(i.since, now) && !std::ranges::binary_search(known, i) && eligible(i)) {
                 pending_.push_back(i);
+                ++counts.suggested;
             }
         }
+        counts.pending = pending_.size();
+        counts.snoozed = snoozed_.size();
+        counts.kept = dismissed_.size() - snoozed_.size();
+        last_sweep_ = counts;
     }
 
     /// Moves the first suggestion matching `match` to the dismissals. False if none.
@@ -239,6 +276,7 @@ private:
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
     std::map<Idle, core::Instant> snoozed_;  ///< Dismissals that end at a time (M2.110).
+    SweepCounts last_sweep_;
 };
 
 }  // namespace aios::sim

@@ -333,6 +333,20 @@ TEST_CASE("snooze refuses a duration past the clock's range and leaves the item 
     CHECK(has(sh.handle("reviews"), "back at tick 18446744073709551615"));
 }
 
+TEST_CASE("reviews starts with what the sweep did across all reviews (M2.115)") {
+    Shell sh;
+    CHECK(has(sh.handle("reviews"), "sweep at tick 0: 0 new, 0 lapsed, 0 back from snooze; 0 suggested, 0 kept"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    CHECK(has(sh.handle("reviews"), "sweep at tick 7: 2 new, 0 lapsed, 0 back from snooze; 2 suggested, 0 kept"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("snooze 2 1"), "snoozed item 2"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#2 back from snooze, claim#3 newly idle
+    CHECK(has(sh.handle("reviews"),
+              "sweep at tick 8: 2 new, 0 lapsed, 1 back from snooze; 2 suggested, 1 kept, 0 snoozed"));
+}
+
 TEST_CASE("keep and snooze refuse a suggestion changed at the same tick, e.g. a grant made again (review of #680)") {
     Shell sh;
     REQUIRE(has(sh.handle("do read 1"), "completed"));
