@@ -679,6 +679,25 @@ TEST_CASE("shares <principal> lists only the grants to that principal (M2.143)")
     CHECK(has(sh.handle("shares 7 8"), "usage"));
 }
 
+TEST_CASE("why <memory claim> explains one of the user's Memory records (M2.144)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    const auto promoted = sh.handle("promote 1 plans");
+    const auto from = promoted.find("as claim#") + 9;
+    const std::string copy = promoted.substr(from, promoted.find('\n') - from);
+    const auto told = sh.handle("why 1");
+    CHECK(has(told, "memory claim#1 intent: read"));
+    CHECK(has(told, "recorded at tick"));
+    CHECK(has(told, "cites nothing"));
+    CHECK(has(told, "no record cites it"));
+    CHECK(has(told, "shared with principal#7\n"));
+    CHECK(has(told, "promoted into knowledge as claim#" + copy));
+    CHECK(has(sh.handle("why 99"), "no knowledge claim#99 you can read, and no memory claim#99 in your space"));
+    CHECK(sh.handle("why 1") == told);  // read-only: asking again changes nothing
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

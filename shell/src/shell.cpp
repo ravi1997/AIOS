@@ -555,7 +555,7 @@ std::string Shell::help() {
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope> [<predicate>]  list what a scope holds (or only that predicate)\n"
-           "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
+           "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
@@ -1723,11 +1723,63 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
 }
 
+std::optional<std::string> Shell::why_memory(core::ClaimId record) const {
+    // A Memory record (M2.144): read_own and list note no recall, so asking why is not use.
+    const auto own = memory_.read_own(caps_, kMemorySpace, record);
+    const auto listed = memory_.list(caps_, kMemorySpace);
+    if (!own || !listed) {
+        return std::nullopt;
+    }
+    const auto entry = std::ranges::find(*listed, record, &services::RecordEntry::id);
+    if (entry == listed->end()) {
+        return std::nullopt;
+    }
+    const auto ids = [](std::span<const core::ClaimId> claims) {
+        std::string out;
+        for (const core::ClaimId c : claims) {
+            out += " claim#" + std::to_string(c.v);
+        }
+        return out;
+    };
+    std::string out = "  memory claim#" + std::to_string(record.v) + " " + own->predicate + ": " + own->object + " (" +
+                      entry->kind + ", recorded at tick " + std::to_string(entry->recorded_at);
+    if (const std::optional<core::Instant>& expires = entry->expires_at; expires) {
+        out += ", expires at tick " + std::to_string(*expires);
+    }
+    out += ")\n";
+    const auto& cites = own->provenance.evidence_claims;
+    out += cites.empty() ? "  cites nothing\n" : "  cites" + ids(cites) + "\n";
+    // Who forgetting it takes along, as `forget` would show (cascade_of walks cited_by).
+    const auto along = cascade_of(record).value_or(std::vector<core::ClaimId>{});
+    out += along.empty() ? "  no record cites it\n" : "  cited by" + ids(along) + " (forgotten with it)\n";
+    for (std::size_t i = 0; i < entry->shared_with.size(); ++i) {
+        out += "  shared with principal#" + std::to_string(entry->shared_with[i].v);
+        if (i < entry->shared_until.size()) {
+            if (const std::optional<core::Instant>& until = entry->shared_until[i]; until) {
+                out += " until tick " + std::to_string(*until);
+            }
+        }
+        out += "\n";
+    }
+    std::vector<core::ClaimId> copies;
+    for (const auto& c : knowledge_.promoted_from(caps_, record)) {
+        copies.push_back(c.claim.id);
+    }
+    if (!copies.empty()) {
+        out += "  promoted into knowledge as" + ids(copies) + "\n";
+    }
+    return out;
+}
+
 std::string Shell::why(core::ClaimId claim) const {
     // knowledge.why (M2.129): read-only, each Claim of the chain once, breadth first.
     const auto chain = knowledge_.why(caps_, claim);
     if (!chain) {
-        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+        if (auto remembered = why_memory(claim)) {
+            return *remembered;
+        }
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read, and no memory claim#" +
+               std::to_string(claim.v) + " in your space\n";
     }
     std::string out;
     for (const services::WhyStep& step : *chain) {
