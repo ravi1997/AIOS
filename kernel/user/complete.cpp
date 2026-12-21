@@ -38,6 +38,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     // could compile to a memset call, which a user image cannot link.
     float kv[fs::kv_floats(kModel)];
     float work[fs::complete_floats(kModel)];
+    fs::ServiceStats stats;  // M5.56
     user::Message m;
     for (;;) {
         if (user::recv(service, m) != user::SysError::Ok) {
@@ -51,11 +52,16 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             (void)user::reply(user::Message::of(svc::kInfoTag, svc::info(kModel)));
             continue;
         }
+        if (m.tag == svc::kStatsTag) {  // M5.56: what it answered, refused and could not parse
+            (void)user::reply(user::Message::of(svc::kStatsTag, stats));
+            continue;
+        }
         if (m.tag == svc::kTopTag) {  // M5.52b: the 3 best completions in one reply
             const auto top = m.as<svc::Request>(svc::kTopTag);
             const svc::TopReply t = top ? svc::answer_top(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                           sizeof fs::kCompleterAlphabet - 1, *top, kv, work)
                                         : svc::TopReply{};
+            fs::count(stats, t.status);
             (void)user::reply(user::Message::of(svc::kTopTag, t));
             continue;
         }
@@ -63,6 +69,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         const svc::Reply r = req ? svc::answer(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                sizeof fs::kCompleterAlphabet - 1, *req, kv, work)
                                  : svc::Reply{};
+        fs::count(stats, r.status);
         // A one-way Send owes no reply, so Reply fails: drop the answer and keep serving.
         (void)user::reply(user::Message::of(svc::kCompleteTag, r));
     }

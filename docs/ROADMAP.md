@@ -287,7 +287,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.53 Property test of the completer service: 1,500 seeded random requests (any length, any bytes, on the heap at their exact size under ASan) get `kBadRequest` past the buffer and otherwise exactly the hosted completer's answer or refusal (replaces a shell client of the protocol: the shell keeps its versioned judge registry)
 - [x] M5.54 The intent reply carries the classifier's confidence bits, equal to the hosted `IntentClassifier` confidence, so a caller can apply the AskUserJudge threshold
 - [x] M5.55 The intent service answers a kInfoTag with the classifier and slot tagger hashes and their eval set hashes and floors (like M5.50)
-- [ ] M5.56 Each NN service counts answered, refused and malformed requests and reports them on a kStatsTag; the boot test checks the counts its client caused
+- [x] M5.56 Each NN service counts answered, refused and malformed requests and reports them on a kStatsTag; the boot test checks the counts its client caused
 - [ ] M5.57 `fs::complete_k` reads the prefix once and copies the KV cache per alternative, still bit-identical to the hosted `complete_k`, so top-3 costs one prompt pass
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
