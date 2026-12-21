@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -257,6 +258,7 @@ private:
     /// `declare <kind> ...` (M2.158): memory.declare_kind as a typed Step ("intent" too, the first time).
     std::string declare(const std::string& kind, const services::MemoryKind& rules);
     std::uint64_t next_declare_{0};
+    std::set<std::string> declared_kinds_;  ///< Kinds `declare` declared in the user's space (review of #723).
     std::uint64_t next_export_{0};
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
     std::string approve_unshare_all(const PendingUnshareAll& u);
