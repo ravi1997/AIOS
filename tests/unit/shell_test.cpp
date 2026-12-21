@@ -1746,7 +1746,7 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     REQUIRE(plans != std::string::npos);
     REQUIRE(trips != std::string::npos);
     CHECK(plans < trips);
-    CHECK(has(listed, "\"plans\": last used at tick 1\n"));
+    CHECK(has(listed, "\"plans\": 2 claims, last used at tick 1\n"));
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
     CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use]"));
 }
@@ -1914,4 +1914,13 @@ TEST_CASE("scopes shows how many claims each scope has retracted (M2.183)") {
     CHECK_FALSE(has(sh.handle("scopes"), "retracted"));
     REQUIRE(has(sh.handle("retract " + id), "retracted"));
     CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 1 claim, 1 retracted"));
+}
+
+TEST_CASE("scopes by use shows each scope's claims and limit (M2.184)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans limit 3"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    const auto listed = sh.handle("scopes by use");
+    CHECK(has(listed, "scope#2001 \"plans\": 1 of 3 claims, "));
+    CHECK(has(listed, "scope#2002 \"trips\": 1 claim, "));
 }
