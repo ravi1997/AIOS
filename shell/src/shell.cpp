@@ -1432,7 +1432,15 @@ std::string Shell::scopes() const {
                 }
             }
         }
-        out += last ? ", last used at tick " + std::to_string(*last) + "\n" : ", never used\n";
+        out += last ? ", last used at tick " + std::to_string(*last) : ", never used";
+        // As the last `reviews` sweep left it (M2.134), so this listing and `reviews` agree.
+        const auto is = [&e](const sim::ScopeReview::Idle& idle) { return idle.scope == e.scope; };
+        if (std::ranges::any_of(scope_review_->pending(), is)) {
+            out += ", idle: in reviews";
+        } else if (std::ranges::any_of(scope_review_->dismissed(), is)) {
+            out += ", kept in reviews";
+        }
+        out += "\n";
     }
     // Closing a scope revokes its root, so Knowledge lists it no more; in the shell only `close`
     // (or a drop that closes) takes a named scope away, so a named scope not listed is closed.

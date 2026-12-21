@@ -749,3 +749,23 @@ TEST_CASE("scope commands take a scope's name as well as its id (M2.132)") {
     REQUIRE(has(sh.handle("close plans"), "close knowledge scope#2001"));
     CHECK(has(sh.handle("cancel"), "nothing ran"));
 }
+
+TEST_CASE("scopes marks a scope the last reviews suggested or kept, as reviews does (M2.134)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    CHECK_FALSE(has(sh.handle("scopes"), "in reviews"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("ask trips"), "scope.name"));  // trips is used, plans is not
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. knowledge scope#2001"));
+    REQUIRE_FALSE(has(listed, "scope#2002"));
+    auto scopes = sh.handle("scopes");
+    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, idle: in reviews"));
+    CHECK_FALSE(has(scopes.substr(scopes.find("scope#2002")), "reviews"));
+    REQUIRE(has(sh.handle("keep 1"), "kept"));
+    scopes = sh.handle("scopes");
+    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, kept in reviews"));
+}
