@@ -1023,6 +1023,19 @@ TEST_CASE("declare <kind> declares a memory kind, and notes must then fit it (M2
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
+TEST_CASE("remember <text> as <kind> records a note of that kind, refused when it does not fit (M2.159)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "remember <text> [as <kind>]"));
+    REQUIRE(has(sh.handle("declare task max 90"), "declared memory kind \"task\""));
+    CHECK(has(sh.handle("remember pay rent as task"), "remembered as memory claim#"));
+    CHECK(has(sh.handle("records task"), " task, recorded at tick"));
+    CHECK(has(sh.handle("remember pay rent as task"), "already remembered"));  // duplicates per kind
+    CHECK(has(sh.handle("remember buy milk as chore"), "kind \"chore\" is not declared (declare chore)"));
+    CHECK(has(sh.handle("remember buy milk"), "kind \"note\" is not declared"));  // plain notes too, now
+    CHECK(has(sh.handle("remember " + std::string(40, 'y') + " as task"), "breaks the rules of kind \"task\""));
+    CHECK(has(sh.handle("remember"), "usage: remember <text> [as <kind>]"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

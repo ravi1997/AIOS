@@ -240,7 +240,7 @@ private:
     /// `records` (M2.148): the user's Memory records without content (memory.list), not a recall.
     std::string records(const std::optional<std::string>& kind = std::nullopt) const;  ///< M2.153: one kind
     /// `remember <text>` (M2.152): records a user-asserted note in Memory through a typed Step.
-    std::string remember_text(const std::string& text);
+    std::string remember_text(const std::string& text, const std::string& kind = "note");  ///< M2.159: any kind
     std::uint64_t next_remember_{0};
     /// `usage` (M2.151): memory bytes against the quota, each scope's Claims against its limit.
     std::string usage() const;

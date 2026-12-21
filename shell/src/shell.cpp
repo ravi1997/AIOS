@@ -334,11 +334,18 @@ std::string Shell::handle(std::string_view line) {
         return record ? recall(core::ClaimId{*record}) : "usage: recall <memory claim id>\n";
     }
     if (cmd == "remember") {
+        // remember <text> [as <kind>] (M2.159): a trailing "as <kind>" names the record's kind.
+        std::size_t end = w.size();
+        std::string kind = "note";
+        if (w.size() >= 4 && w[w.size() - 2] == "as") {
+            kind = std::string(w.back());
+            end = w.size() - 2;
+        }
         std::string text;
-        for (std::size_t i = 1; i < w.size(); ++i) {
+        for (std::size_t i = 1; i < end; ++i) {
             text += (i > 1 ? " " : "") + std::string(w[i]);
         }
-        return text.empty() ? "usage: remember <text>\n" : remember_text(text);
+        return text.empty() ? "usage: remember <text> [as <kind>]\n" : remember_text(text, kind);
     }
     if (cmd == "declare") {
         // declare <kind> [max <bytes>] [predicates <p>...] (M2.158)
@@ -653,7 +660,7 @@ std::string Shell::help() {
            "  share <claim> <principal> [until <tick>]  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
-           "  remember <text>        keep a note in your memory\n"
+           "  remember <text> [as <kind>]  keep a note in your memory (of a declared kind)\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
@@ -2311,14 +2318,14 @@ std::string Shell::recall(core::ClaimId record) const {
            std::to_string(now_) + ")\n";
 }
 
-std::string Shell::remember_text(const std::string& text) {
+std::string Shell::remember_text(const std::string& text, const std::string& kind) {
     // memory.record of a user-asserted note (M2.152), so the user can keep something without
     // stating an intent; the typed Step is their own approval for this record only.
     // An exact duplicate of a note the user already keeps adds nothing (M2.154): name the one
     // they have. read_own and list note no recall, so checking is not use.
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
-        if (r.kind != "note") {
+        if (r.kind != kind) {
             continue;
         }
         if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id); own && own->object == text) {
@@ -2345,13 +2352,14 @@ std::string Shell::remember_text(const std::string& text) {
     if (!auth) {
         return "remembering was refused\n";
     }
-    if (auto done = memory_.record(*auth, kept, "note"); !done) {
+    if (auto done = memory_.record(*auth, kept, kind); !done) {
         // Kinds declared with `declare` (M2.158) bind notes too: say which rule refused it.
         using Code = services::MemoryError::Code;
         switch (done.error().code) {
-            case Code::UndeclaredKind: return "remembering was refused: kind \"note\" is not declared (declare note)\n";
+            case Code::UndeclaredKind:
+                return "remembering was refused: kind \"" + kind + "\" is not declared (declare " + kind + ")\n";
             case Code::KindViolation:
-                return "remembering was refused: it breaks the rules of kind \"note\" (see kinds)\n";
+                return "remembering was refused: it breaks the rules of kind \"" + kind + "\" (see kinds)\n";
             default: return "remembering was refused\n";
         }
     }

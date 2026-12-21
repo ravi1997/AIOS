@@ -249,7 +249,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.156 Shell `export` runs memory.export as a typed Step and prints each record (id, kind, content, grants), so the user can take their memory with them
 - [x] M2.157 Shell `kinds` lists the kinds the user's records use, with counts and the rules the space declares for each (MemoryService::kind), or "no declared rules"
 - [x] M2.158 Shell `declare <kind> [max <bytes>] [predicates <p>...]` declares a memory kind in the user's space through a typed Step (memory.declare_kind), so `remember` and intents must fit it; `kinds` shows the rules
-- [ ] M2.159 Shell `remember <text> as <kind>` records a note of a declared kind, refused with the kind's rule when it does not fit (KindViolation / UndeclaredKind)
+- [x] M2.159 Shell `remember <text> as <kind>` records a note of a declared kind, refused with the kind's rule when it does not fit (KindViolation / UndeclaredKind)
 - [ ] M2.160 Shell `import` takes back what `export` printed (memory.import), one typed Step per record, refused as a whole if any line does not parse
 - [ ] M2.161 Shell `shared` lists what other principals share with the user (MemoryService::shared_into): owner, kind, record tick and end, without content
 - [ ] M2.162 Shell `audit <contract>` accepts a prefix (e.g. `audit memory.`) and lists every matching contract's records
