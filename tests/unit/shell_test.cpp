@@ -1094,6 +1094,23 @@ TEST_CASE("shared lists what other principals share with the user, without conte
     CHECK(has(sh.handle("shared x"), "usage"));
 }
 
+TEST_CASE("audit <prefix>. lists every matching contract's decisions (M2.162)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto memory = sh.handle("audit memory.");
+    CHECK(has(memory, "memory.record"));
+    CHECK(has(memory, "memory.share"));
+    CHECK_FALSE(has(memory, "knowledge."));
+    const auto knowledge = sh.handle("audit knowledge.");
+    CHECK(has(knowledge, "knowledge.create_scope"));
+    CHECK_FALSE(has(knowledge, "memory."));
+    CHECK(has(sh.handle("audit nothing."), "no decisions recorded for contracts under nothing."));
+    CHECK(has(sh.handle("audit memory.share"), "memory.share"));  // an exact contract still works
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
@@ -1161,7 +1178,7 @@ TEST_CASE("scopes shows the scope tree, and a closed scope as closed (M2.127)") 
 
 TEST_CASE("audit <contract> lists that contract's decisions, read-only (M2.128)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "audit [contract]"));
+    CHECK(has(sh.handle("help"), "audit [contract|prefix.]"));
     CHECK(has(sh.handle("audit mail.send"), "no mail.send decisions recorded"));
     CHECK(has(sh.handle("audit no.such"), "no contract named no.such"));
     CHECK(has(sh.handle("audit clear"), "cannot"));  // still not a way to change the log

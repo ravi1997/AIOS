@@ -657,7 +657,7 @@ std::string Shell::help() {
            "  cancel                 drop the goal waiting for you\n"
            "  history [<n>]          list your intents and typed commands (or the last n commands)\n"
            "  explain                show the last goal's decisions and context\n"
-           "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
+           "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal> [until <tick>]  share one of your memory records with a principal\n"
@@ -1243,6 +1243,16 @@ std::string Shell::explain() const {
 }
 
 std::string Shell::audit(std::string_view arg) const {
+    if (arg.size() > 1 && arg.ends_with('.')) {
+        // `audit <prefix>.` (M2.162): every contract under the prefix, e.g. `audit memory.`.
+        std::string out;
+        for (const core::AuditRecord& r : log_.entries()) {
+            if (r.contract.view().starts_with(arg)) {
+                out += record_line(r);
+            }
+        }
+        return out.empty() ? "no decisions recorded for contracts under " + std::string(arg) + "\n" : out;
+    }
     if (!arg.empty() && arg.find('.') != std::string_view::npos) {
         // `audit <contract>` (M2.128): that contract's decisions, read from the log, never changed.
         if (contracts_.find(arg) == nullptr) {
