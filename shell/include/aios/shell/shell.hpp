@@ -45,8 +45,8 @@ namespace aios::shell {
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
 /// approve, cancel, history, explain, audit [contract], outbox, share <claim> <principal>, unshare <claim> <principal>,
-/// shares, scope <name> [under <scope>], scopes, rename <scope> <name>, note <scope> <text>, ask <scope>, forget
-/// <claim>, close <scope>, reviews, keep <n>, snooze <n> <ticks>, drop <n>, quit. `say` lets the nn IntentParser
+/// shares, scope <name> [under <scope>], scopes, rename <scope> <name>, note <scope> <text>, ask <scope>, why <claim>,
+/// forget <claim>, close <scope>, reviews, keep <n>, snooze <n> <ticks>, drop <n>, quit. `say` lets the nn IntentParser
 /// propose a reading of free text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records
 /// the intent or runs the command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never
 /// runs it; candidate completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b). `reviews`
@@ -123,6 +123,8 @@ private:
     std::string note(core::ObjectId scope, const std::string& text);
     /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
     std::string ask(core::ObjectId scope) const;
+    /// `why <claim>` (M2.129): the Claim's evidence chain (knowledge.why) and any retraction's reason.
+    std::string why(core::ClaimId claim) const;
     /// Starts `explain`'s window at this command, titled `what` (M2.121).
     void explain_as(std::string what);
     /// A Step the user typed at this console, authorised with their own approval for it only.
