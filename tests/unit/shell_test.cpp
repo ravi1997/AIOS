@@ -486,3 +486,23 @@ TEST_CASE("explain shows the Steps of share, unshare, scope and note, not the la
     CHECK(has(why, "knowledge.assert"));
     CHECK_FALSE(has(why, "knowledge.create_scope"));
 }
+
+TEST_CASE("a goal approved after typed commands ran while it waited explains its own decisions only (M2.121)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "NeedsApproval"));
+    CHECK(has(why, "Approved"));
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "scope:"));
+    CHECK_FALSE(has(why, "unshare:"));
+    CHECK_FALSE(has(why, "knowledge."));
+    CHECK_FALSE(has(why, "memory.share"));
+    CHECK_FALSE(has(why, "memory.unshare"));
+}
