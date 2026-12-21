@@ -640,3 +640,22 @@ TEST_CASE("scopes shows the scope tree, and a closed scope as closed (M2.127)") 
     CHECK(has(listed, "  scope#2003 \"chores\": 1 claim"));
     CHECK(has(sh.handle("scope more under 2001"), "refused"));
 }
+
+TEST_CASE("audit <contract> lists that contract's decisions, read-only (M2.128)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit [contract]"));
+    CHECK(has(sh.handle("audit mail.send"), "no mail.send decisions recorded"));
+    CHECK(has(sh.handle("audit no.such"), "no contract named no.such"));
+    CHECK(has(sh.handle("audit clear"), "cannot"));  // still not a way to change the log
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto before = sh.handle("audit");
+    const auto mail = sh.handle("audit mail.send");
+    CHECK(has(mail, "NeedsApproval"));
+    CHECK(has(mail, "Approved"));
+    CHECK(has(mail, "approved by principal 1"));
+    CHECK_FALSE(has(mail, "knowledge."));
+    CHECK(has(sh.handle("audit knowledge.create_scope"), "knowledge.create_scope step"));
+    CHECK(sh.handle("audit") == before);  // listing adds no record
+}
