@@ -846,3 +846,26 @@ TEST_CASE("restore never brings back an old scope name beside the current one (r
     CHECK_FALSE(has(held, "scope.name: plans"));
     CHECK(has(sh.handle("scopes"), "scope#2001 \"chores\": 1 claim"));
 }
+
+TEST_CASE("history lists typed commands with their tick and the Governor's decisions (M2.136)") {
+    Shell sh;
+    CHECK(has(sh.handle("history"), "no intents yet"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    const auto listed = sh.handle("history");
+    CHECK(has(listed, "#1 read object#1"));
+    CHECK(has(listed, "typed commands:"));
+    CHECK(has(listed,
+              "scope: create knowledge scope \"plans\": Allowed knowledge.create_scope, Allowed knowledge.assert"));
+    CHECK(has(listed, "note: in knowledge scope#2001: Allowed knowledge.assert"));
+    CHECK(has(listed, "share: memory claim#1 with principal#7:"));
+    CHECK(listed.find("scope: create") < listed.find("note: in"));  // in the order typed
+    CHECK(has(sh.handle("rename 9999 x"), "no knowledge scope#9999"));
+    CHECK_FALSE(has(sh.handle("history"), "rename:"));  // refused before any decision: not listed
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    const auto after = sh.handle("history");
+    const auto share = after.substr(after.find("share: memory claim#1"));
+    CHECK_FALSE(has(share, "object.read"));  // a later goal's decisions are not the share's
+}
