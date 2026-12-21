@@ -157,7 +157,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.65 Retraction reasons: a retraction Claim records why (user, forgotten source, closed scope) and `knowledge.why` shows it for a retracted Claim
 - [x] M2.66 `knowledge.retractions(caps, scope, since)`: the Claims retracted in a scope since a time, with their retraction and reason, so the user can review what was removed
 - [x] M2.67 ContextService::stale reports why each source went (Memory forgotten, Knowledge retraction reason), so refresh can tell the Goal what changed
-- [ ] M2.68 `sim::CloseTreeRunner`: runs a `close_tree_plan` Step by Step, one user approval each, stopping at the first refusal and reporting which scopes stayed open
+- [x] M2.68 `sim::CloseTreeRunner`: runs a `close_tree_plan` Step by Step, one user approval each, stopping at the first refusal and reporting which planned scopes it has not closed (`pending_scopes`, the plan's remaining suffix, not live scope state)
 - [ ] M2.69 `knowledge.restore`: under user approval, a new Claim restores a Claim retracted for reason User (never ScopeClosed or SourceForgotten), citing the retraction
 - [ ] M2.70 `memory.unshare_all(space, with)`: one Step drops every grant of a space to one principal (split into Steps of EffectSet::kCapacity), audited per record
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
@@ -274,10 +274,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.45 `aios-user-complete` serves completions over IPC (`fs::completion` protocol: Request/Reply in one message, refusals and malformed requests answered, kStopTag ends it); client domain 20 asks for "hist" and exits 1703
 - [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
-- [ ] M5.50 The completer service answers a kInfoTag request with the baked model hash and `completer_eval_set_hash()`, so a client can check which model answers it
+- [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
 - [ ] M5.51 The intent classifier and slot tagger served over IPC like the completer (one request: a line; reply: intent, confidence bits, slots), replacing the fixed lines in `aios-user-intent`
 - [ ] M5.52 Top-k completions (k <= 3) in one reply: hosted `CommandCompleter::complete_k` and the freestanding service agree bit for bit
-- [ ] M5.53 A hosted client of the `fs::completion` protocol in the shell (`complete` goes through the same Request/Reply as the kernel domain), so both paths share one tested codec
+- [x] M5.53 Property test of the completer service: 1,500 seeded random requests (any length, any bytes, on the heap at their exact size under ASan) get `kBadRequest` past the buffer and otherwise exactly the hosted completer's answer or refusal (replaces a shell client of the protocol: the shell keeps its versioned judge registry)
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
