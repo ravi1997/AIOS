@@ -434,8 +434,12 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
             return records(std::string(w[1]), true);  // one kind, by use (M2.182)
         }
+        if (w.size() == 3 && w[1] == "since") {  // M2.189
+            const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+            return since ? records(std::nullopt, false, core::Instant{*since}) : "usage: records since <tick>\n";
+        }
         if (w.size() > 2) {
-            return "usage: records [<kind>] [by use]\n";
+            return "usage: records [<kind>] [by use] | records since <tick>\n";
         }
         return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
     }
@@ -751,6 +755,7 @@ std::string Shell::help() {
            "  remember <text> [as <kind>] [until <tick>]  keep a note in your memory (of a declared kind)\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
+           "  records since <tick>   list your memory records recorded at or after a tick\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records that mention a word; counts as using them\n"
@@ -2953,7 +2958,8 @@ std::map<core::ClaimId, std::optional<core::Instant>> Shell::last_recalls() cons
     return last;
 }
 
-std::string Shell::records(const std::optional<std::string>& kind, bool by_use) const {
+std::string Shell::records(const std::optional<std::string>& kind, bool by_use,
+                           std::optional<core::Instant> since) const {
     // memory.list (M2.148): the user's own records without content; listing is not recall, so it
     // never keeps a record out of the Retention review.
     const auto listed = memory_.list(caps_, kMemorySpace);
@@ -2966,6 +2972,9 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use) 
     for (const services::RecordEntry& r : *listed) {
         if (kind && r.kind != *kind) {
             continue;  // one kind only (M2.153)
+        }
+        if (since && r.recorded_at < *since) {
+            continue;  // recorded at or after `since` only (M2.189)
         }
         std::string out =
             "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " + std::to_string(r.recorded_at);
@@ -2995,6 +3004,9 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use) 
         out += line.second;
     }
     if (out.empty()) {
+        if (since) {
+            return "no memory records since tick " + std::to_string(*since) + "\n";
+        }
         return kind ? "no memory records of kind \"" + *kind + "\"\n" : "no memory records\n";
     }
     return out;

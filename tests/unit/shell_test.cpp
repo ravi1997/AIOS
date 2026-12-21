@@ -1968,3 +1968,19 @@ TEST_CASE("shared by use lists what is shared with the user, least recently reca
     CHECK_FALSE(has(sh.handle("shared"), "recalled"));  // plain `shared` is unchanged
     CHECK(has(sh.handle("shared by"), "usage: shared [by use]"));
 }
+
+TEST_CASE("records since <tick> lists only records recorded at or after that tick (M2.189)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records since <tick>"));
+    REQUIRE(has(sh.handle("remember call the bank"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                // tick 1
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));       // tick 1
+    const auto all = sh.handle("records since 0");
+    CHECK(has(all, "recorded at tick 0"));
+    CHECK(has(all, "recorded at tick 1"));
+    const auto later = sh.handle("records since 1");
+    CHECK_FALSE(has(later, "recorded at tick 0"));
+    CHECK(has(later, "note, recorded at tick 1"));
+    CHECK(has(sh.handle("records since 9"), "no memory records since tick 9"));
+    CHECK(has(sh.handle("records since x"), "usage: records since <tick>"));
+}
