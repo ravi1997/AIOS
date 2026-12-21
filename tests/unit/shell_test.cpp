@@ -168,7 +168,7 @@ TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M
     CHECK(has(listed, "not recalled since 1"));
     CHECK(has(listed, "suggestions only"));
     CHECK(has(sh.handle("keep 1"), "kept item 1"));
-    CHECK(has(sh.handle("keep 1"), "no longer suggested"));
+    CHECK(has(sh.handle("keep 1"), "run reviews again"));
     CHECK_FALSE(has(sh.handle("reviews"), "since 1\n"));
     CHECK(has(sh.handle("keep 99"), "no item 99"));
     CHECK(has(sh.handle("keep x"), "usage"));
@@ -345,4 +345,19 @@ TEST_CASE("reviews starts with what the sweep did across all reviews (M2.115)") 
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#2 back from snooze, claim#3 newly idle
     CHECK(has(sh.handle("reviews"),
               "sweep at tick 8: 2 new, 0 lapsed, 1 back from snooze; 2 suggested, 1 kept, 0 snoozed"));
+}
+
+TEST_CASE("keep and snooze refuse a suggestion changed at the same tick, e.g. a grant made again (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7 not used since 1"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // granted again at tick 7: no longer idle
+    CHECK(has(sh.handle("keep 1"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("snooze 1 5"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("drop 1"), "changed since the reviews listing"));
+    CHECK_FALSE(has(sh.handle("reviews"), "principal#7"));
 }
