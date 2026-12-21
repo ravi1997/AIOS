@@ -135,6 +135,9 @@ private:
     std::string ask(core::ObjectId scope, std::optional<std::string> predicate = std::nullopt) const;
     /// `why <claim>` (M2.129): the Claim's evidence chain (knowledge.why) and any retraction's reason.
     std::string why(core::ClaimId claim) const;
+    /// `why <claim>` for one of the user's Memory records (M2.144): content, kind, what it cites,
+    /// what cites it, its grants and promoted copies; nullopt if the space has no such record.
+    std::optional<std::string> why_memory(core::ClaimId record) const;
     /// A Knowledge Claim the user can read, as `why` shows it, and its scope; nullopt otherwise.
     using ScopedClaim = services::ScopedClaim;
     std::optional<ScopedClaim> knowledge_claim(core::ClaimId claim) const;
