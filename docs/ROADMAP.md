@@ -79,6 +79,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
     - When the caller supplies an approval whose signature verifies, `Governor::decide` records `approved_by` even if a standing grant already covers the effect (verdict stays Allowed; today it records `approved_by = nullopt`). An approval that fails verification is denied and audited even when a grant covers the Step, never ignored. Tests: a grant-covered Step with a valid approval audits the approver; a bad signature is denied although a grant covers the Step. (From M2 PR #232, CloseTreeRunner.)
   - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
+- [x] M1.9 `Governor::check(Proposal<Plan>, CapSet, Budget)`: whole-Plan preflight through the same path as `authorize` (well-formedness, rules 5, 1, 6; no approval rules), returns nothing executable, a pass audited as `Verdict::Prechecked` and denials as usual, allocation-free (for the M2 `PlanRunner`, M2.72c)
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 
