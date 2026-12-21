@@ -2043,7 +2043,15 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
         }
         return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
-    return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
+    std::string out = "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v);
+    // A limited scope says how much room it has left (M2.176).
+    const auto listed = knowledge_.list_scopes(caps_);
+    if (const auto entry = std::ranges::find(listed, scope, &services::ScopeEntry::scope); entry != listed.end()) {
+        if (const std::optional<std::size_t>& limit = entry->limit) {
+            out += " (" + std::to_string(entry->claims) + " of " + std::to_string(*limit) + " claims used)";
+        }
+    }
+    return out + "\n";
 }
 
 std::string Shell::retractions(core::ObjectId scope, bool all, bool tree) const {

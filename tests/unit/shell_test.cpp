@@ -1786,3 +1786,14 @@ TEST_CASE("forget all <kind> shows each record's last recall in its plan (M2.175
     CHECK(has(shown, " (never recalled)"));
     CHECK(has(sh.handle("cancel"), "nothing ran"));
 }
+
+TEST_CASE("note says how much room a limited scope has left (M2.176)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans limit 3"), "created"));
+    REQUIRE(has(sh.handle("scope open"), "created"));
+    CHECK(has(sh.handle("note plans call the bank"), " (2 of 3 claims used)\n"));
+    CHECK(has(sh.handle("note plans pay rent"), " (3 of 3 claims used)\n"));
+    const auto unlimited = sh.handle("note open anything");
+    CHECK(has(unlimited, "noted in knowledge scope#2002 as claim#"));
+    CHECK_FALSE(has(unlimited, "claims used"));
+}
