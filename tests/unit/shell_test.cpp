@@ -859,3 +859,23 @@ TEST_CASE("scopes shows a snoozed scope as snoozed until its tick, not as kept (
     CHECK(has(scopes, "snoozed in reviews until tick 16"));
     CHECK_FALSE(has(scopes, "kept in reviews"));
 }
+
+TEST_CASE("a restored promoted copy keeps its Memory source, so a forget cannot be undone (review of #700)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto id_after = [](const std::string& out, const std::string& marker) {
+        const auto from = out.find(marker) + marker.size();
+        return out.substr(from, out.find_first_not_of("0123456789", from) - from);
+    };
+    const std::string a = id_after(sh.handle("promote 1 plans"), "as claim#");
+    REQUIRE(has(sh.handle("retract " + a), "retracted"));
+    const std::string b = id_after(sh.handle("restore " + a), "as claim#");  // allowed: record 1 still there
+    REQUIRE_FALSE(b.empty());
+    CHECK(has(sh.handle("forget 1"), "promoted into knowledge as claim#" + b));  // the restored copy is guarded
+    REQUIRE(has(sh.handle("retract " + b), "retracted"));
+    REQUIRE(has(sh.handle("forget 1"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "forgot memory claim#1"));
+    CHECK(has(sh.handle("restore " + b), "its memory source claim#1 was forgotten"));
+    CHECK(has(sh.handle("restore " + a), "cannot be restored"));  // already restored once, and its source is gone
+}

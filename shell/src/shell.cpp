@@ -1709,6 +1709,11 @@ std::string Shell::restore(core::ClaimId claim) {
             default: return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
         }
     }
+    // The restored copy comes from the same Memory record, so a later forget guards it too and a
+    // restore of it after that forget is refused (review of #700).
+    if (const auto source = promoted_.find(claim); source != promoted_.end()) {
+        promoted_.insert_or_assign(restored, source->second);
+    }
     return "restored claim#" + std::to_string(claim.v) + " as claim#" + std::to_string(restored.v) + "\n";
 }
 
