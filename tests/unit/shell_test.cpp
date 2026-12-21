@@ -2,6 +2,7 @@
 
 #include "aios/shell/shell.hpp"
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -876,6 +877,21 @@ TEST_CASE("records <kind> lists only the user's records of that kind (M2.153)") 
     CHECK(has(intents, "claim#1 intent, "));
     CHECK_FALSE(has(intents, " note, "));
     CHECK(has(sh.handle("records photo"), "no memory records of kind \"photo\""));
+}
+
+TEST_CASE("remember refuses an exact duplicate of a kept note (M2.154)") {
+    Shell sh;
+    const auto kept = sh.handle("remember call the dentist");
+    REQUIRE(has(kept, "remembered as memory claim#"));
+    const auto from = kept.find("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find('\n') - from);
+    CHECK(has(sh.handle("remember call the dentist"), "already remembered as memory claim#" + id));
+    CHECK(has(sh.handle("remember call the bank"), "remembered as memory claim#"));  // different text
+    const auto listed = sh.handle("records note");
+    CHECK(std::count(listed.begin(), listed.end(), '\n') == 2);
+    REQUIRE(has(sh.handle("forget " + id), "approve"));
+    REQUIRE(has(sh.handle("approve"), "forgot"));
+    CHECK_FALSE(has(sh.handle("remember call the dentist"), "already"));  // forgotten: kept anew
 }
 
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
