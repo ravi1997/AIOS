@@ -238,7 +238,7 @@ private:
     /// `unshare all <principal>`: shows every grant to `with` as unshare Steps and waits.
     std::string unshare_all(core::PrincipalId with);
     /// `records` (M2.148): the user's Memory records without content (memory.list), not a recall.
-    std::string records() const;
+    std::string records(const std::optional<std::string>& kind = std::nullopt) const;  ///< M2.153: one kind
     /// `remember <text>` (M2.152): records a user-asserted note in Memory through a typed Step.
     std::string remember_text(const std::string& text);
     std::uint64_t next_remember_{0};

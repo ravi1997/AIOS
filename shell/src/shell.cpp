@@ -340,7 +340,10 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
     }
     if (cmd == "records") {
-        return w.size() == 1 ? records() : "usage: records (no arguments)\n";
+        if (w.size() > 2) {
+            return "usage: records [<kind>]\n";
+        }
+        return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
     }
     if (cmd == "shares") {
         if (w.size() == 1) {
@@ -612,7 +615,7 @@ std::string Shell::help() {
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  remember <text>        keep a note in your memory\n"
-           "  records                list your memory records: kind, when, expiry, shares\n"
+           "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
@@ -2321,18 +2324,18 @@ std::string Shell::usage() const {
     return out;
 }
 
-std::string Shell::records() const {
+std::string Shell::records(const std::optional<std::string>& kind) const {
     // memory.list (M2.148): the user's own records without content; listing is not recall, so it
     // never keeps a record out of the Retention review.
     const auto listed = memory_.list(caps_, kMemorySpace);
     if (!listed) {
         return "reading your memory was refused\n";
     }
-    if (listed->empty()) {
-        return "no memory records\n";
-    }
     std::string out;
     for (const services::RecordEntry& r : *listed) {
+        if (kind && r.kind != *kind) {
+            continue;  // one kind only (M2.153)
+        }
         out +=
             "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " + std::to_string(r.recorded_at);
         if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
@@ -2347,6 +2350,9 @@ std::string Shell::records() const {
         out += shared == 0 ? ", not shared"
                            : ", shared with " + std::to_string(shared) + " principal" + (shared == 1 ? "" : "s");
         out += "\n";
+    }
+    if (out.empty()) {
+        return kind ? "no memory records of kind \"" + *kind + "\"\n" : "no memory records\n";
     }
     return out;
 }

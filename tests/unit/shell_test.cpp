@@ -792,7 +792,7 @@ TEST_CASE("records lists the user's Memory records without recalling them (M2.14
     CHECK(has(listed, "claim#2 "));
     CHECK(has(listed, ", not shared\n"));
     CHECK(has(listed, "recorded at tick"));
-    CHECK(has(sh.handle("records x"), "usage"));
+    CHECK(has(sh.handle("records x y"), "usage"));
 }
 
 TEST_CASE("recall <claim> reads a record as a use, so it leaves the Retention review (M2.149)") {
@@ -862,6 +862,20 @@ TEST_CASE("remember <text> keeps a note in the user's memory (M2.152)") {
     CHECK(has(sh.handle("approve"), "forgot memory claim#" + id));
     CHECK(has(sh.handle("records"), "no memory records"));
     CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("records <kind> lists only the user's records of that kind (M2.153)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records [<kind>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("remember call the dentist"), "remembered"));
+    const auto notes = sh.handle("records note");
+    CHECK(has(notes, " note, recorded at tick"));
+    CHECK_FALSE(has(notes, " intent, "));
+    const auto intents = sh.handle("records intent");
+    CHECK(has(intents, "claim#1 intent, "));
+    CHECK_FALSE(has(intents, " note, "));
+    CHECK(has(sh.handle("records photo"), "no memory records of kind \"photo\""));
 }
 
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
