@@ -106,6 +106,27 @@ void RetentionReview::sweep(core::Instant now) {
     }
     // A pending suggestion whose cascade is no longer all unused is withdrawn.
     std::erase_if(pending_, [&](const Idle& i) { return !cascade_idle(Key{i.space, i.record}); });
+    // What each suggestion would take along (M2.102).
+    takes_.clear();
+    for (const Idle& i : pending_) {
+        std::set<core::ClaimId> along;
+        std::vector<Key> todo{Key{i.space, i.record}};
+        while (!todo.empty()) {
+            const Key k = todo.back();
+            todo.pop_back();
+            for (const core::ClaimId next : cited_by[k]) {
+                if (next != i.record && along.insert(next).second) {
+                    todo.emplace_back(k.first, next);
+                }
+            }
+        }
+        takes_.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
+    }
+}
+
+std::vector<core::ClaimId> RetentionReview::takes(core::ClaimId record) const {
+    const auto it = takes_.find(record);
+    return it == takes_.end() ? std::vector<core::ClaimId>{} : it->second;
 }
 
 bool RetentionReview::dismiss(core::ClaimId record) {
@@ -115,6 +136,7 @@ bool RetentionReview::dismiss(core::ClaimId record) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    takes_.erase(record);  // only pending records take anything (review of #672)
     return true;
 }
 
