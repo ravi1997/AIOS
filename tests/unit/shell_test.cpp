@@ -698,6 +698,48 @@ TEST_CASE("why <memory claim> explains one of the user's Memory records (M2.144)
     CHECK(sh.handle("why 1") == told);  // read-only: asking again changes nothing
 }
 
+TEST_CASE("retractions <scope> lists what was retracted there, newest first, and why (M2.145)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions <scope> [all]"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("retractions plans"), "nothing was retracted in knowledge scope#2001"));
+    std::vector<std::string> notes;
+    for (int i = 0; i < 12; ++i) {
+        const auto out = sh.handle("note plans item" + std::to_string(i));
+        const auto from = out.find("claim#") + 6;
+        notes.push_back(out.substr(from, out.find_first_not_of("0123456789", from) - from));
+    }
+    for (const auto& n : notes) {
+        REQUIRE(has(sh.handle("retract " + n), "retracted"));
+    }
+    const auto listed = sh.handle("retractions plans");
+    CHECK(has(listed, "claim#" + notes[11] + " note: item11, retracted by you"));
+    CHECK(listed.find("item11") < listed.find("item10"));  // newest first
+    CHECK_FALSE(has(listed, "item1,"));                    // the two oldest are not shown
+    CHECK(has(listed, "(2 earlier; retractions 2001 all lists every one)"));
+    const auto every = sh.handle("retractions 2001 all");
+    CHECK(has(every, "item0, retracted by you"));
+    CHECK_FALSE(has(every, "earlier"));
+    CHECK(has(sh.handle("retractions plans some"), "usage: retractions <scope> [all]"));
+    CHECK(has(sh.handle("retractions nothing"), "no knowledge scope is named"));
+}
+
+TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto id_of = [&](const std::string& text) {
+        const auto out = sh.handle("note plans " + text);
+        const auto from = out.find("claim#") + 6;
+        return out.substr(from, out.find_first_not_of("0123456789", from) - from);
+    };
+    const std::string a = id_of("first");
+    const std::string b = id_of("second");
+    REQUIRE(has(sh.handle("retract " + b), "retracted"));  // the higher id first...
+    REQUIRE(has(sh.handle("retract " + a), "retracted"));  // ...then the lower, at the same tick
+    const auto listed = sh.handle("retractions plans");
+    CHECK(listed.find("note: first") < listed.find("note: second"));  // a was retracted last
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
