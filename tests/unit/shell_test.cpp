@@ -718,7 +718,7 @@ TEST_CASE("shares <principal> lists only the grants to that principal (M2.143)")
     CHECK(has(seven, "claim#1 with principal#7, granted at tick 2, never recalled\n"));
     CHECK_FALSE(has(seven, "principal#8"));
     CHECK(has(sh.handle("shares 9"), "nothing shared with principal#9"));
-    CHECK(has(sh.handle("shares x"), "usage: shares [<principal>]"));
+    CHECK(has(sh.handle("shares x"), "usage: shares [<principal> | by use]"));
     CHECK(has(sh.handle("shares 7 8"), "usage"));
 }
 
@@ -1834,4 +1834,22 @@ TEST_CASE("shares says how many grants have ended but await the expiry sweep (M2
     const auto eight = sh.handle("shares 8");
     CHECK(has(eight, "nothing shared with principal#8"));
     CHECK(has(eight, "(1 grant has ended"));
+}
+
+TEST_CASE("shares by use lists grants least recently recalled first (M2.179)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares by use"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    const auto listed = sh.handle("shares by use");
+    const auto eight = listed.find("with principal#8");
+    const auto seven = listed.find("with principal#7");
+    REQUIRE(eight != std::string::npos);
+    REQUIRE(seven != std::string::npos);
+    CHECK(eight < seven);  // never recalled before recalled
+    CHECK(has(sh.handle("shares by use now"), "usage: shares [<principal> | by use]"));
 }
