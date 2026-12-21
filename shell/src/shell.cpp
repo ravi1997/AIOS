@@ -907,9 +907,7 @@ std::string Shell::reviews() {
 }
 
 std::string Shell::kept() {
-    share_review_->sweep(now_);
-    scope_review_->sweep(now_);
-    retention_review_->sweep(now_);
+    sweep_reviews();
     last_kept_ = inbox_->dismissed();
     kept_at_ = now_;
     if (last_kept_.empty()) {
@@ -933,6 +931,11 @@ std::string Shell::reconsider(std::size_t n) {
     if (kept_at_ != now_) {
         return "the kept listing is out of date (from tick " + std::to_string(kept_at_) + ", now " +
                std::to_string(now_) + "); run kept again\n";
+    }
+    // As for keep (review of #680): something may have changed at the same tick.
+    sweep_reviews();
+    if (!std::ranges::contains(inbox_->dismissed(), last_kept_[n - 1])) {
+        return "item " + std::to_string(n) + " changed since the kept listing; run kept again\n";
     }
     if (!inbox_->reconsider(last_kept_[n - 1])) {
         return "item " + std::to_string(n) + " is no longer kept; run kept again\n";
