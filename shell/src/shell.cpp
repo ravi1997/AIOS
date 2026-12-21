@@ -53,6 +53,8 @@ constexpr std::uint64_t kRenames = std::uint64_t{1} << 48;
 /// `retract` and `restore` Steps and Claims (M2.130).
 constexpr std::uint64_t kRetracts = std::uint64_t{1} << 49;
 constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
+/// `promote` Steps and Claims (M2.135).
+constexpr std::uint64_t kPromotes = std::uint64_t{1} << 51;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -340,6 +342,17 @@ std::string Shell::handle(std::string_view line) {
         }
         return make_scope(name, under.value_or(kKnowledgeRoot), limit);
     }
+    if (cmd == "promote") {
+        const auto record = w.size() == 3 ? number(w[1]) : std::nullopt;
+        if (!record) {
+            return "usage: promote <memory claim id> <scope>\n";
+        }
+        const auto scope = scope_ref(w[2]);
+        if (!scope) {
+            return scope.error();
+        }
+        return promote(core::ClaimId{*record}, *scope);
+    }
     if (cmd == "retract" || cmd == "restore") {
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
         if (!claim) {
@@ -468,6 +481,7 @@ std::string Shell::help() {
            "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
            "  restore <claim>        believe a claim you retracted again\n"
+           "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
@@ -1187,6 +1201,9 @@ std::string Shell::drop(std::size_t n) {
         case Kind::Retention: {
             record = item.record.value_or(core::ClaimId{});
             along = retention_review_->takes(record);
+            if (auto copied = promoted_block(record, along)) {
+                return *copied;
+            }
             out += "forget memory claim#" + std::to_string(record.v);
             if (!along.empty()) {
                 out += ", and the records citing it:";
@@ -1235,6 +1252,11 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     if (!plan || core::plan_digest(*plan) != d.shown ||
         (d.item.kind == Kind::Retention && retention_review_->takes(d.record) != d.along)) {
         return "the suggestion changed since you saw it; run reviews again\n";
+    }
+    if (d.item.kind == Kind::Retention) {
+        if (auto copied = promoted_block(d.record, d.along)) {
+            return *copied;
+        }
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
@@ -1605,14 +1627,17 @@ std::string Shell::why(core::ClaimId claim) const {
     return out;
 }
 
-std::optional<core::Claim> Shell::knowledge_claim(core::ClaimId claim) const {
-    // The shell's own Claims (names, notes) are about their scope, so the subject names the scope
-    // an effect targets. Knowledge still checks that scope against the Claim's own.
+std::optional<Shell::ScopedClaim> Shell::knowledge_claim(core::ClaimId claim) const {
     const auto chain = knowledge_.why(caps_, claim);
-    if (!chain || chain->empty() || !chain->front().claim) {
+    const auto scope = knowledge_.scope_of(caps_, claim);
+    if (!chain || chain->empty() || !scope) {
         return std::nullopt;
     }
-    return chain->front().claim;
+    const std::optional<core::Claim>& first = chain->front().claim;
+    if (!first) {
+        return std::nullopt;
+    }
+    return ScopedClaim{*first, *scope};
 }
 
 std::string Shell::retract(core::ClaimId claim) {
@@ -1620,7 +1645,7 @@ std::string Shell::retract(core::ClaimId claim) {
     if (!found) {
         return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
     }
-    if (found->predicate == "scope.name") {
+    if (found->claim.predicate == "scope.name") {
         return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
     }
     if (knowledge_.retraction(caps_, claim)) {
@@ -1629,7 +1654,7 @@ std::string Shell::retract(core::ClaimId claim) {
     explain_as("retract: knowledge claim#" + std::to_string(claim.v));
     const core::ClaimId retraction{kRetracts + ++next_retract_};
     auto auth = typed_step(core::StepId{retraction.v}, "retract a knowledge claim",
-                           core::Effect{core::Operation::Write, found->subject,
+                           core::Effect{core::Operation::Write, found->scope,
                                         core::ContentRef::of(services::KnowledgeService::payload_for(claim)),
                                         core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
     if (!auth) {
@@ -1651,19 +1676,24 @@ std::string Shell::restore(core::ClaimId claim) {
     }
     // A scope's name changes only by rename, which keeps one believed name per scope; restoring an
     // old name Claim beside the current one would give the scope two (review of #696).
-    if (found->predicate == "scope.name") {
+    if (found->claim.predicate == "scope.name") {
         return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
     }
     if (!knowledge_.retraction(caps_, claim)) {
         return "claim#" + std::to_string(claim.v) + " was not retracted\n";
     }
+    // A promoted copy comes back only while its Memory record does: never undo a forget (M2.135).
+    if (const auto source = promoted_.find(claim); source != promoted_.end() && !cascade_of(source->second)) {
+        return "claim#" + std::to_string(claim.v) + " cannot be restored: its memory source claim#" +
+               std::to_string(source->second.v) + " was forgotten\n";
+    }
     explain_as("restore: knowledge claim#" + std::to_string(claim.v));
     const core::ClaimId restored{kRestores + ++next_restore_};
     auto auth =
         typed_step(core::StepId{restored.v}, "restore a knowledge claim",
-                   core::Effect{core::Operation::Write, found->subject,
+                   core::Effect{core::Operation::Write, found->scope,
                                 core::ContentRef::of(services::KnowledgeService::restore_payload(claim, restored)),
-                                core::Reversibility::Compensable, found->label, "knowledge.restore"});
+                                core::Reversibility::Compensable, found->claim.label, "knowledge.restore"});
     if (!auth) {
         return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
     }
@@ -1679,7 +1709,57 @@ std::string Shell::restore(core::ClaimId claim) {
             default: return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
         }
     }
+    // The restored copy comes from the same Memory record, so a later forget guards it too and a
+    // restore of it after that forget is refused (review of #700).
+    if (const auto source = promoted_.find(claim); source != promoted_.end()) {
+        promoted_.insert_or_assign(restored, source->second);
+    }
     return "restored claim#" + std::to_string(claim.v) + " as claim#" + std::to_string(restored.v) + "\n";
+}
+
+std::string Shell::promote(core::ClaimId record, core::ObjectId scope) {
+    const std::array<core::ClaimId, 1> only{record};
+    const auto recalled = memory_.recall(caps_, kMemorySpace, services::Pattern{}, now_, only);
+    if (!recalled || recalled->empty() || cascade_of(record) == std::nullopt) {
+        return "no memory claim#" + std::to_string(record.v) + " in your space\n";
+    }
+    const core::Claim& source = recalled->front();
+    explain_as("promote: memory claim#" + std::to_string(record.v) + " into knowledge scope#" +
+               std::to_string(scope.v));
+    const core::ClaimId copy{kPromotes + ++next_promote_};
+    auto auth = typed_step(core::StepId{copy.v}, "promote a memory record into knowledge",
+                           core::Effect{core::Operation::Create, scope,
+                                        core::ContentRef::of(services::KnowledgeService::promote_payload(record, copy)),
+                                        core::Reversibility::Reversible, source.label, "knowledge.promote"});
+    if (!auth) {
+        return "promoting memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.promote(*auth, source, copy, now_); !done) {
+        return done.error().code == services::KnowledgeError::Code::QuotaExceeded
+                   ? "knowledge scope#" + std::to_string(scope.v) + " is full\n"
+                   : "promoting memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    promoted_.insert_or_assign(copy, record);
+    return "promoted memory claim#" + std::to_string(record.v) + " into knowledge scope#" + std::to_string(scope.v) +
+           " as claim#" + std::to_string(copy.v) + "\n";
+}
+
+std::optional<std::string> Shell::promoted_block(core::ClaimId record, std::span<const core::ClaimId> along) const {
+    // Forgetting a record whose copy Knowledge still believes would leave its content believed
+    // there: the user retracts the copies first (M2.135).
+    std::vector<core::ClaimId> sources{record};
+    sources.insert(sources.end(), along.begin(), along.end());
+    for (const core::ClaimId source : sources) {
+        const auto copies = knowledge_.promoted_from(caps_, source);
+        if (!copies.empty()) {
+            std::string out = "memory claim#" + std::to_string(source.v) + " was promoted into knowledge as";
+            for (const auto& c : copies) {
+                out += " claim#" + std::to_string(c.claim.id.v);
+            }
+            return out + "; retract it first\n";
+        }
+    }
+    return std::nullopt;
 }
 
 std::string Shell::ask(core::ObjectId scope) const {
@@ -1733,6 +1813,9 @@ std::string Shell::forget(core::ClaimId record) {
     if (!along) {
         return "no memory claim#" + std::to_string(record.v) + " in your space\n";
     }
+    if (auto copied = promoted_block(record, *along)) {
+        return *copied;
+    }
     std::string out = "plan: forget memory claim#" + std::to_string(record.v);
     if (!along->empty()) {
         out += ", and the records citing it:";
@@ -1748,6 +1831,9 @@ std::string Shell::approve_forget(const PendingForget& f) {
     // The user approved the cascade they were shown; check it still stands.
     if (cascade_of(f.record) != std::optional{f.along}) {
         return "what forgetting claim#" + std::to_string(f.record.v) + " takes changed; nothing ran\n";
+    }
+    if (auto copied = promoted_block(f.record, f.along)) {
+        return *copied;
     }
     explain_as("forget: memory claim#" + std::to_string(f.record.v));
     // The Effect memory.forget checks; its Irreversible floor makes the Governor want the

@@ -127,12 +127,19 @@ private:
     std::string ask(core::ObjectId scope) const;
     /// `why <claim>` (M2.129): the Claim's evidence chain (knowledge.why) and any retraction's reason.
     std::string why(core::ClaimId claim) const;
-    /// A Knowledge Claim the user can read, as `why` shows it; nullopt otherwise.
-    std::optional<core::Claim> knowledge_claim(core::ClaimId claim) const;
+    /// A Knowledge Claim the user can read, as `why` shows it, and its scope; nullopt otherwise.
+    using ScopedClaim = services::ScopedClaim;
+    std::optional<ScopedClaim> knowledge_claim(core::ClaimId claim) const;
     /// `retract <claim>` and `restore <claim>` (M2.130): Compensable knowledge.retract and
     /// knowledge.restore, each the user's own typed Step. A scope's name changes only by rename.
     std::string retract(core::ClaimId claim);
     std::string restore(core::ClaimId claim);
+    /// `promote <memory claim> <scope>` (M2.135): knowledge.promote of one of the user's records.
+    std::string promote(core::ClaimId record, core::ObjectId scope);
+    /// The refusal for forgetting `record` (and `along`) while Knowledge believes a promoted copy
+    /// of any of them; nullopt if none is.
+    [[nodiscard]] std::optional<std::string> promoted_block(core::ClaimId record,
+                                                            std::span<const core::ClaimId> along) const;
     /// Starts `explain`'s window at this command, titled `what` (M2.121).
     void explain_as(std::string what);
     /// A Step the user typed at this console, authorised with their own approval for it only.
@@ -263,6 +270,9 @@ private:
     std::uint64_t next_rename_{0};
     std::uint64_t next_retract_{0};
     std::uint64_t next_restore_{0};
+    std::uint64_t next_promote_{0};
+    /// Each promoted copy and the Memory record it came from (M2.135).
+    std::map<core::ClaimId, core::ClaimId> promoted_;
     std::uint64_t next_note_{0};
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;
