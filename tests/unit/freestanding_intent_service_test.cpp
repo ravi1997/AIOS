@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/eval.hpp"
 #include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/slot_tagger.hpp"
@@ -86,4 +87,25 @@ TEST_CASE("a client accepts only spans inside its own line, with no wraparound (
     r.destination_len = 6;
     r.kind = 5;  // not an IntentKind
     CHECK_FALSE(svc::valid(r, kSize));
+}
+
+TEST_CASE("the intent service names its models and eval sets (M5.55)") {
+    static_assert(sizeof(svc::Info) <= 112, "fits one IPC message");
+    const svc::Info info = svc::info();
+    CHECK(info.classifier_hash == trained().model_hash());
+    CHECK(info.slot_tagger_hash == SlotTagger::default_model().model_hash());
+    CHECK(info.intent_eval_set_hash == intent_eval_set_hash());
+    CHECK(info.slot_eval_set_hash == slot_eval_set_hash());
+    CHECK(info.intent_eval_floor == kIntentEvalFloor);
+    CHECK(info.slot_eval_floor == kSlotEvalFloor);
+    // The pinned set hashes are the hosted ones, and the two sets differ.
+    CHECK(svc::kIntentEvalSetHash == intent_eval_set_hash());
+    CHECK(svc::kSlotEvalSetHash == slot_eval_set_hash());
+    CHECK(intent_eval_set_hash() != slot_eval_set_hash());
+    CHECK(intent_eval_set_hash() != completer_eval_set_hash());
+    // The floors are the ones the eval gate applies.
+    const auto scores = evaluate_default_models();
+    REQUIRE(scores.size() == 3);
+    CHECK(scores[0].floor == kIntentEvalFloor);
+    CHECK(scores[1].floor == kSlotEvalFloor);
 }
