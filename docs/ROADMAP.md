@@ -267,7 +267,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.174 Shell `records by use` lists the user's records by their last recall, least recently used first, so stale ones stand out
 - [x] M2.175 Shell `forget all <kind>` shows each record's last recall in its plan, as `unshare all` does (M2.169)
 - [x] M2.176 Shell `note` says how much room a limited scope has left ("2 of 3 claims used")
-- [ ] M2.177 Shell `history <command>` shows only the entries of one typed command (e.g. `history share`)
+- [x] M2.177 Shell `history <command>` shows only the entries of one typed command (e.g. `history share`)
 - [ ] M2.178 Shell `shares` says how many grants have ended but are not yet swept, instead of hiding them silently
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on

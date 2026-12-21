@@ -306,8 +306,18 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 1) {
             return history();
         }
-        const auto last = w.size() == 2 ? number(w[1]) : std::nullopt;
-        return last ? history(static_cast<std::size_t>(*last)) : "usage: history [<n>]\n";
+        if (const auto last = w.size() == 2 ? number(w[1]) : std::nullopt) {
+            return history(static_cast<std::size_t>(*last));
+        }
+        if (w.size() == 2 && w[1].find_first_not_of("0123456789") == std::string_view::npos) {
+            return "usage: history [<n> | <command>]\n";  // 0 or too large
+        }
+        // `history <command>` (M2.177): one typed command's entries, e.g. `history forget all`.
+        std::string only;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            only += (i > 1 ? " " : "") + std::string(w[i]);
+        }
+        return history(std::nullopt, only);
     }
     if (cmd == "approve" || cmd == "cancel") {
         if (w.size() != 1) {
@@ -705,6 +715,7 @@ std::string Shell::help() {
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
            "  history [<n>]          list your intents and typed commands (or the last n commands)\n"
+           "  history <command>      list only the entries of one typed command, e.g. history share\n"
            "  explain                show the last goal's decisions and context\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
@@ -1207,12 +1218,14 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
     return "something is waiting for approval; type approve or cancel first\n";
 }
 
-std::string Shell::history(std::optional<std::size_t> last) const {
+std::string Shell::history(std::optional<std::size_t> last, const std::optional<std::string>& only) const {
     std::string out;
-    if (intents_.size() == 0) {
+    if (only) {
+        // Intents are not typed commands: a filtered history lists typed entries only (M2.177).
+    } else if (intents_.size() == 0) {
         out = "no intents yet\n";
     }
-    for (std::uint64_t i = 1; i <= intents_.size(); ++i) {
+    for (std::uint64_t i = 1; !only && i <= intents_.size(); ++i) {
         const core::Claim* c = intents_.find(core::ClaimId{i});
         if (c == nullptr || c->predicate != "intent") {
             continue;  // a destination belongs to its intent's line, not a line of its own
@@ -1237,6 +1250,9 @@ std::string Shell::history(std::optional<std::size_t> last) const {
             }
             decisions += " " + entries[k].contract;
         }
+        if (only && !typed_[i].what.starts_with(*only + ":")) {
+            continue;
+        }
         if (!decisions.empty() && !typed_[i].what.empty()) {
             lines.push_back("  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n");
         }
@@ -1254,6 +1270,9 @@ std::string Shell::history(std::optional<std::size_t> last) const {
     }
     for (std::size_t i = skipped; i < lines.size(); ++i) {
         typed += lines[i];
+    }
+    if (only && lines.empty()) {
+        return "no " + *only + " commands in history\n";
     }
     return typed.empty() ? out : out + "typed commands:\n" + typed;
 }

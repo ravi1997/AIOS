@@ -178,7 +178,7 @@ TEST_CASE("every intent typed at the shell is kept, in order, including ones tha
     CHECK(has(out, "archive object#1"));
     CHECK(has(out, "fly object#2"));
     CHECK(out.find("archive") < out.find("fly"));
-    CHECK(has(sh.handle("history x"), "usage"));
+    CHECK(has(sh.handle("history x"), "no x commands in history"));
 }
 
 TEST_CASE("an intent refused while approval is pending is still kept in history") {
@@ -782,8 +782,8 @@ TEST_CASE("history <n> shows only the last n typed commands (M2.146)") {
     CHECK(has(all, "scope: create"));
     CHECK_FALSE(has(all, "not shown"));
     CHECK(sh.handle("history 3") == sh.handle("history"));  // exactly all of them
-    CHECK(has(sh.handle("history 0"), "usage: history [<n>]"));
-    CHECK(has(sh.handle("history x"), "usage"));
+    CHECK(has(sh.handle("history 0"), "usage: history [<n> | <command>]"));
+    CHECK(has(sh.handle("history x"), "no x commands in history"));
 }
 
 TEST_CASE("unshare all <principal> ends every grant to them in one approval (M2.147)") {
@@ -1796,4 +1796,21 @@ TEST_CASE("note says how much room a limited scope has left (M2.176)") {
     const auto unlimited = sh.handle("note open anything");
     CHECK(has(unlimited, "noted in knowledge scope#2002 as claim#"));
     CHECK_FALSE(has(unlimited, "claims used"));
+}
+
+TEST_CASE("history <command> lists only one typed command's entries (M2.177)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history <command>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    const auto shares = sh.handle("history share");
+    CHECK(has(shares, "share: memory claim#1 with principal#7"));
+    CHECK(has(shares, "share: memory claim#1 with principal#8"));
+    CHECK_FALSE(has(shares, "note:"));
+    CHECK_FALSE(has(shares, "read object#1"));  // intents are not typed commands
+    CHECK(has(sh.handle("history note"), "note: in knowledge scope#"));
+    CHECK(has(sh.handle("history forget all"), "no forget all commands in history"));
 }

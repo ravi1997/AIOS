@@ -108,7 +108,9 @@ private:
     std::string approve();
     std::string cancel();
     /// `history [<n>]`: with n, only the last n typed commands (M2.146).
-    std::string history(std::optional<std::size_t> last = std::nullopt) const;
+    /// `only`: one typed command's entries (M2.177).
+    std::string history(std::optional<std::size_t> last = std::nullopt,
+                        const std::optional<std::string>& only = std::nullopt) const;
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;
