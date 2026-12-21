@@ -195,7 +195,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.103 sim::ReviewInbox::propose(item): the Proposal that acts on an item (unshare_all_plan, close_tree_plan, or a memory.forget Step); it only proposes, each Step is approved
 - [x] M2.104 The shell's `reviews` sweeps before listing, and `keep <n>` refuses when the listing changed since it was shown (full Item match, as ReviewInbox::dismiss)
 - [x] M2.105 One sim::Review<Idle> base for the three reviews' scheduling, dismissal and saved state, replacing the three copies
-- [ ] M2.106 The shell's `drop <n>` proposes the Plan for item n of the last `reviews` (ReviewInbox::propose) and runs it through the shell's approve/cancel flow, one approved Step at a time
+- [x] M2.106a The shell's `drop <n>` proposes the Plan for a memory record of the last `reviews` (ReviewInbox::propose), shows what it forgets, and runs it only on `approve`, re-proposed and digest-checked first
+- [ ] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
 - [ ] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen
 - [ ] M2.108 The review sweeps count what they could not read (a capability lapsed mid-sweep) and ReviewInbox reports a partial review instead of a silently shorter list
 - [ ] M2.109 Review::update matches by key in O(n log n) instead of linear scans, with an experiment over a 10k-record space in tests/experiments

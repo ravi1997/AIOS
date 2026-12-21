@@ -187,3 +187,46 @@ TEST_CASE("keep refuses a reviews listing made before the clock moved (M2.104)")
     REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
     CHECK(has(sh.handle("keep 1"), "kept item 1"));
 }
+
+TEST_CASE("drop <n> forgets a suggested memory record, and only once approved (M2.106a)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "drop <n>"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. memory claim#"));
+    const auto from = listed.find("claim#") + 6;
+    const std::string claim = "claim#" + listed.substr(from, listed.find(' ', from) - from);
+
+    const auto shown = sh.handle("drop 1");
+    CHECK(has(shown, "forget memory " + claim));
+    CHECK(has(shown, "approve"));
+    CHECK(has(sh.handle("drop 1"), "waiting for approval"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("reviews"), "1. memory " + claim + " "));  // still there
+
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    CHECK(has(sh.handle("approve"), "forgot memory " + claim));
+    // explain shows the drop's own decisions, not the last read's (review of #676).
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "drop: forget memory " + claim));
+    CHECK(has(why, "memory.forget"));
+    CHECK_FALSE(has(why, "object.read"));
+    CHECK_FALSE(has(why, "context:"));
+    CHECK_FALSE(has(sh.handle("reviews"), claim + " "));
+    CHECK(has(sh.handle("audit"), "verified"));
+
+    CHECK(has(sh.handle("drop 99"), "no item 99"));
+    CHECK(has(sh.handle("drop x"), "usage"));
+}
+
+TEST_CASE("drop, like keep, refuses a reviews listing made before the clock moved (M2.106a)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("drop 1"), "out of date"));  // as keep: decide on what stands now
+}
