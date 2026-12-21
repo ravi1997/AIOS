@@ -297,11 +297,28 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
     }
     if (cmd == "scope") {
+        // `scope <name> under <scope id>` creates it below one of the user's scopes (M2.127).
+        std::size_t end = w.size();
+        std::optional<core::ObjectId> under;
+        if (w.size() >= 4 && w[w.size() - 2] == "under") {
+            const auto parent = number(w.back());
+            if (!parent) {
+                return "usage: scope <name> [under <scope id>]\n";
+            }
+            under = core::ObjectId{*parent};
+            end -= 2;
+        }
         std::string name;
-        for (std::size_t i = 1; i < w.size(); ++i) {
+        for (std::size_t i = 1; i < end; ++i) {
             name += (i > 1 ? " " : "") + std::string(w[i]);
         }
-        return name.empty() ? "usage: scope <name>\n" : make_scope(name);
+        if (name.empty()) {
+            return "usage: scope <name> [under <scope id>]\n";
+        }
+        if (under && !scope_names_.contains(*under)) {
+            return "no knowledge scope#" + std::to_string(under->v) + " named here\n";
+        }
+        return make_scope(name, under.value_or(kKnowledgeRoot));
     }
     if (cmd == "ask") {
         const auto scope = w.size() == 2 ? number(w[1]) : std::nullopt;
@@ -405,7 +422,7 @@ std::string Shell::help() {
            "  shares                 list what you share, with whom and since when\n"
            "  scopes                 list your knowledge scopes, their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
-           "  scope <name>           create a knowledge scope with that name\n"
+           "  scope <name> [under <scope>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
@@ -1251,7 +1268,7 @@ std::string Shell::shares() const {
     return out.empty() ? "nothing shared\n" : out;
 }
 
-std::string Shell::make_scope(const std::string& name) {
+std::string Shell::make_scope(const std::string& name, core::ObjectId parent) {
     explain_as("scope: create knowledge scope \"" + name + "\"");
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
@@ -1259,7 +1276,7 @@ std::string Shell::make_scope(const std::string& name) {
         return typed_step(core::StepId{kScopeSteps + (2 * n) + k}, what, effect);
     };
     auto created = step(0, "create a knowledge scope",
-                        core::Effect{core::Operation::Create, kKnowledgeRoot,
+                        core::Effect{core::Operation::Create, parent,
                                      core::ContentRef::of(services::KnowledgeService::scope_payload(scope)),
                                      core::Reversibility::Reversible, core::kTrusted, "knowledge.create_scope"});
     if (!created) {
@@ -1290,23 +1307,31 @@ std::string Shell::make_scope(const std::string& name) {
         return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
     }
     scope_names_.insert_or_assign(scope, ScopeName{name, named.id});
-    return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
+    return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"" +
+           (parent == kKnowledgeRoot ? std::string{} : " under scope#" + std::to_string(parent.v)) + "\n";
 }
 
 std::string Shell::scopes() const {
     // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
     // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
-    const auto listed = knowledge_.list_scopes(caps_);
-    if (listed.empty()) {
-        return "no knowledge scopes\n";
-    }
-    std::string out;
-    for (const services::ScopeEntry& e : listed) {
-        const auto named = scope_names_.find(e.scope);
-        out += "  scope#" + std::to_string(e.scope.v) +
+    // The open scopes come as a tree (pre-order, children by id), indented by depth (M2.127).
+    const auto listed = knowledge_.list_scopes(caps_, kKnowledgeRoot);
+    const auto label = [this](core::ObjectId scope) {
+        const auto named = scope_names_.find(scope);
+        return "scope#" + std::to_string(scope.v) +
                (named == scope_names_.end() || named->second.name.empty() ? std::string{}
-                                                                          : " \"" + named->second.name + "\"") +
-               ": " + std::to_string(e.claims) + (e.claims == 1 ? " claim" : " claims");
+                                                                          : " \"" + named->second.name + "\"");
+    };
+    std::string out;
+    std::map<core::ObjectId, std::size_t> depth;
+    std::set<core::ObjectId> open;
+    for (const services::ScopeEntry& e : listed) {
+        const auto up = depth.find(e.parent);
+        const std::size_t d = up == depth.end() ? 0 : up->second + 1;
+        depth.emplace(e.scope, d);
+        open.insert(e.scope);
+        out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + std::to_string(e.claims) +
+               (e.claims == 1 ? " claim" : " claims");
         const auto activity = knowledge_.scope_activity(caps_, e.scope);
         std::optional<core::Instant> last;
         if (activity) {
@@ -1318,7 +1343,14 @@ std::string Shell::scopes() const {
         }
         out += last ? ", last used at tick " + std::to_string(*last) + "\n" : ", never used\n";
     }
-    return out;
+    // Closing a scope revokes its root, so Knowledge lists it no more; in the shell only `close`
+    // (or a drop that closes) takes a named scope away, so a named scope not listed is closed.
+    for (const auto& [scope, named] : scope_names_) {
+        if (!open.contains(scope)) {
+            out += "  " + label(scope) + ": closed\n";
+        }
+    }
+    return out.empty() ? "no knowledge scopes\n" : out;
 }
 
 std::string Shell::rename(core::ObjectId scope, const std::string& name) {
