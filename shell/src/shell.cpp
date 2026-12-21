@@ -12,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "aios/nn/command_completer.hpp"
@@ -1767,11 +1768,24 @@ std::string Shell::retractions(core::ObjectId scope, bool all) const {
     if (listed->empty()) {
         return "nothing was retracted in knowledge scope#" + std::to_string(scope.v) + "\n";
     }
-    const std::size_t shown = all ? listed->size() : std::min(listed->size(), kShownRetractions);
+    // Knowledge orders same-tick retractions by the retracted Claim's id, not by when they were
+    // made; the Governor's audit id is that order, so newest first is by (tick, audit id) (review
+    // of #710). A retraction without an audit id sorts by its own retraction id after those.
+    std::vector<const services::RetractedClaim*> order;
+    for (const services::RetractedClaim& r : *listed) {
+        order.push_back(&r);
+    }
+    const auto key = [](const services::RetractedClaim* r) {
+        return std::tuple{r->at, r->note.audit.has_value() ? 0 : 1,
+                          r->note.audit.has_value() ? r->note.audit->v : r->note.retraction.v};
+    };
+    std::ranges::stable_sort(order, [&key](const auto* a, const auto* b) { return key(a) > key(b); });
+    const std::size_t shown = all ? order.size() : std::min(order.size(), kShownRetractions);
     std::string out;
-    for (auto it = listed->rbegin(); it != listed->rbegin() + static_cast<std::ptrdiff_t>(shown); ++it) {
-        out += "  tick " + std::to_string(it->at) + " claim#" + std::to_string(it->claim.id.v) + " " +
-               it->claim.predicate + ": " + it->claim.object + ", retracted" + reason_text(it->note.reason) + "\n";
+    for (std::size_t i = 0; i < shown; ++i) {
+        const services::RetractedClaim& r = *order[i];
+        out += "  tick " + std::to_string(r.at) + " claim#" + std::to_string(r.claim.id.v) + " " + r.claim.predicate +
+               ": " + r.claim.object + ", retracted" + reason_text(r.note.reason) + "\n";
     }
     if (const std::size_t earlier = listed->size() - shown; earlier > 0) {
         out += "  (" + std::to_string(earlier) + " earlier; retractions " + std::to_string(scope.v) +
