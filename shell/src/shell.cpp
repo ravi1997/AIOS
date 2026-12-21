@@ -326,6 +326,9 @@ std::string Shell::handle(std::string_view line) {
         const auto record = w.size() == 2 ? number(w[1]) : std::nullopt;
         return record ? recall(core::ClaimId{*record}) : "usage: recall <memory claim id>\n";
     }
+    if (cmd == "usage") {
+        return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
+    }
     if (cmd == "records") {
         return w.size() == 1 ? records() : "usage: records (no arguments)\n";
     }
@@ -599,6 +602,7 @@ std::string Shell::help() {
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  records                list your memory records: kind, when, expiry, shares\n"
+           "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
@@ -2222,6 +2226,36 @@ std::string Shell::recall(core::ClaimId record) const {
     const core::Claim& c = recalled->front();
     return "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + " (recalled at tick " +
            std::to_string(now_) + ")\n";
+}
+
+std::string Shell::usage() const {
+    // What the user holds against their limits (M2.151): the memory space's bytes against its
+    // quota, then each open scope's believed Claims against its limit. Reading counts is not use.
+    std::string out;
+    if (const auto space = memory_.usage(caps_, kMemorySpace)) {
+        out += "  memory: " + std::to_string(space->records) + " record" + (space->records == 1 ? "" : "s") + ", " +
+               std::to_string(space->bytes) + " bytes";
+        if (const std::optional<std::uint64_t>& quota = space->quota; quota) {
+            out += " of " + std::to_string(*quota) + " allowed";
+        } else {
+            out += ", no quota";
+        }
+        out += "\n";
+    } else {
+        out += "  memory: reading it was refused\n";
+    }
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_, kKnowledgeRoot)) {
+        const auto named = scope_names_.find(e.scope);
+        out += "  scope#" + std::to_string(e.scope.v) +
+               (named == scope_names_.end() ? std::string{} : " \"" + named->second.name + "\"") + ": " +
+               std::to_string(e.claims);
+        if (const std::optional<std::size_t>& limit = e.limit; limit) {
+            out += " of " + std::to_string(*limit) + " claims allowed\n";
+        } else {
+            out += std::string(e.claims == 1 ? " claim" : " claims") + ", no limit\n";
+        }
+    }
+    return out;
 }
 
 std::string Shell::records() const {

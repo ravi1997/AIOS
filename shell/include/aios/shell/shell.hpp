@@ -232,6 +232,8 @@ private:
     std::string unshare_all(core::PrincipalId with);
     /// `records` (M2.148): the user's Memory records without content (memory.list), not a recall.
     std::string records() const;
+    /// `usage` (M2.151): memory bytes against the quota, each scope's Claims against its limit.
+    std::string usage() const;
     /// `recall <claim>` (M2.149): one of the user's records, read as a use (memory.recall).
     std::string recall(core::ClaimId record) const;
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
