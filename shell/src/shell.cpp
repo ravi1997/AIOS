@@ -2055,6 +2055,21 @@ std::string Shell::why(core::ClaimId claim) const {
         if (auto remembered = why_memory(claim)) {
             return *remembered;
         }
+        // A record another principal shares with the user (M2.165): its metadata, as `shared`
+        // lists it; the content only through `recall`, which counts as using the grant.
+        for (const services::SharedEntry& e :
+             memory_.shared_into(caps_, kMemorySpace, now_).value_or(std::vector<services::SharedEntry>{})) {
+            if (e.id != claim) {
+                continue;
+            }
+            std::string out = "  memory claim#" + std::to_string(claim.v) + " shared with you by principal#" +
+                              std::to_string(e.owner.v) + " (" + e.kind + ", recorded at tick " +
+                              std::to_string(e.recorded_at);
+            if (const std::optional<core::Instant>& until = e.until; until) {
+                out += ", until tick " + std::to_string(*until);
+            }
+            return out + ")\n  its content: recall " + std::to_string(claim.v) + " (counts as using the share)\n";
+        }
         return "no knowledge claim#" + std::to_string(claim.v) + " you can read, and no memory claim#" +
                std::to_string(claim.v) + " in your space\n";
     }

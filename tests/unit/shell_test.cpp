@@ -1205,6 +1205,18 @@ TEST_CASE("remember as intent is not a duplicate of a real intent with the same 
     CHECK(has(sh.handle("remember read as intent"), "already remembered as memory claim#" + id));  // a true duplicate
 }
 
+TEST_CASE("why explains a record shared with the user, without its content (M2.165)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77},
+                                                  aios::core::ClaimId{900}, "secret plan", aios::core::Instant{9});
+    const auto told = sh.handle("why 900");
+    CHECK(has(told, "memory claim#900 shared with you by principal#7 (note, recorded at tick 1, until tick 9)"));
+    CHECK(has(told, "its content: recall 900"));
+    CHECK_FALSE(has(told, "secret plan"));
+    CHECK(has(sh.handle("recall 900"), "note: secret plan"));  // the content, through a recall
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
