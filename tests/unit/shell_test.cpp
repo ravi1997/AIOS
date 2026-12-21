@@ -14,6 +14,9 @@ namespace aios::shell {
 /// Acts as another principal, which no shell command does: opens their space and recalls from it
 /// at the shell's current time, so the user's grants to them get used (M2.141).
 struct ShellTestAccess {
+    static void set_retention(Shell& sh, std::string kind, core::Instant ttl) {
+        sh.memory_.set_retention(std::move(kind), ttl);
+    }
     static void recall_as(Shell& sh, core::PrincipalId who, core::ObjectId space) {
         (void)sh.memory_.open_space(space, who);
         core::CapSet caps;
@@ -1933,4 +1936,15 @@ TEST_CASE("why <claim> for a note says which typed command wrote it and when (M2
     const auto from = noted.find("claim#") + 6;
     const std::string id = noted.substr(from, noted.find('\n') - from);
     CHECK(has(sh.handle("why " + id), "  written by \"note: in knowledge scope#2001\" at tick 1\n"));
+}
+
+TEST_CASE("kinds shows a kind's retention when one is set (M2.186)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember call the bank"), "remembered"));
+    REQUIRE(has(sh.handle("remember buy milk as errand"), "remembered"));
+    aios::shell::ShellTestAccess::set_retention(sh, "errand", 50);
+    const std::string out = sh.handle("kinds");
+    CHECK(has(out, "  errand: 1 record, expires 50 ticks after recording"));
+    CHECK(has(out, "  note: 1 record,"));
+    CHECK_FALSE(has(out, "  note: 1 record, expires"));
 }

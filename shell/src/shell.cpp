@@ -2816,6 +2816,9 @@ std::string Shell::kinds() const {
     std::string out;
     for (const auto& [name, count] : counts) {
         out += "  " + name + ": " + std::to_string(count) + " record" + (count == 1 ? "" : "s");
+        if (const std::optional<core::Instant> ttl = memory_.retention(name); ttl) {
+            out += ", expires " + std::to_string(*ttl) + " ticks after recording";  // M2.186
+        }
         const auto rules = memory_.kind(kMemorySpace, name);
         if (!rules) {
             out += ", no declared rules\n";
