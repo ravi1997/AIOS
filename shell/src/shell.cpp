@@ -352,6 +352,10 @@ std::string Shell::handle(std::string_view line) {
         }
         return share(core::ClaimId{*claim}, core::PrincipalId{*with}, core::Instant{*until});
     }
+    if (cmd == "unshare" && w.size() == 2) {  // from everyone (M2.190)
+        const auto claim = number(w[1]);
+        return claim ? unshare_everyone(core::ClaimId{*claim}) : "usage: unshare <memory claim id> [<principal id>]\n";
+    }
     if (cmd == "share" || cmd == "unshare") {
         const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
         const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
@@ -762,6 +766,7 @@ std::string Shell::help() {
            "  export                 print every memory record of yours, to take them with you\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
+           "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"
            "  shared by use          what is shared with you, least recently recalled by you first\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
@@ -1713,6 +1718,49 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
     grants_changed(with);
     return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
            "\n";
+}
+
+std::string Shell::unshare_everyone(core::ClaimId record) {
+    // `unshare <claim>` (M2.190): every grant of one record ends in one typed Step, one
+    // memory.unshare effect per principal, so the Governor audits them as a single decision.
+    const auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
+    const auto entry = std::ranges::find(listed, record, &services::RecordEntry::id);
+    if (entry == listed.end()) {
+        return "no memory claim#" + std::to_string(record.v) + " in your space\n";
+    }
+    if (entry->shared_with.empty()) {
+        return "memory claim#" + std::to_string(record.v) + " is not shared; nothing changed\n";
+    }
+    if (entry->shared_with.size() > core::EffectSet::kCapacity) {
+        return "memory claim#" + std::to_string(record.v) + " is shared with " +
+               std::to_string(entry->shared_with.size()) + " principals, more than one Step can end (" +
+               std::to_string(core::EffectSet::kCapacity) + "); unshare some one by one first\n";
+    }
+    explain_as("unshare: memory claim#" + std::to_string(record.v) + " from everyone");
+    core::StepSpec spec{
+        core::StepId{kShareSteps + ++next_share_}, "unshare a memory record from everyone", {}, core::Budget{1, 0, 0}};
+    for (const core::PrincipalId with : entry->shared_with) {
+        spec.effects.push_back(core::Effect{core::Operation::Write, kMemorySpace,
+                                            core::ContentRef::of(services::MemoryService::share_payload(record, with)),
+                                            core::Reversibility::Reversible, core::kTrusted, "memory.unshare"});
+    }
+    // Typed by the user at this console: their own approval, for this Step only.
+    auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
+                                    caps_, kBudget, core::UserApproval{spec.id, kUser});
+    if (!auth) {
+        return "unsharing memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    std::string out;
+    for (const core::PrincipalId with : entry->shared_with) {
+        if (!memory_.unshare(*auth, record, with)) {
+            return out + "unsharing memory claim#" + std::to_string(record.v) + " from principal#" +
+                   std::to_string(with.v) + " was refused\n";
+        }
+        grants_changed(with);
+        out += "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" +
+               std::to_string(with.v) + "\n";
+    }
+    return out;
 }
 
 std::string Shell::shared(bool by_use) const {

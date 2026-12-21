@@ -122,6 +122,8 @@ private:
     std::string share(core::ClaimId record, core::PrincipalId with, std::optional<core::Instant> until = std::nullopt);
     /// `unshare <claim> <principal>`: drops one grant as the user's own memory.unshare Step (M2.120).
     std::string unshare(core::ClaimId record, core::PrincipalId with);
+    /// Ends every grant of `record` in one typed Step (M2.190).
+    std::string unshare_everyone(core::ClaimId record);
     /// `shares`: every grant of the user's space, by grantee then record, with when it was made.
     /// `shares [<principal>]`: every grant, or only those to `only` (M2.143).
     /// Whether a grant ending at `until` still holds now (review of #715): what recall enforces.
