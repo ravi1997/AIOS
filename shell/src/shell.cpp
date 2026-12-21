@@ -1467,6 +1467,7 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
     if (!auth || !memory_.share(*auth, record, with)) {
         return "sharing memory claim#" + std::to_string(record.v) + " was refused\n";
     }
+    grants_changed(with);
     return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
 }
 
@@ -1485,6 +1486,7 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
     if (!auth || !memory_.unshare(*auth, record, with)) {
         return "unsharing memory claim#" + std::to_string(record.v) + " was refused\n";
     }
+    grants_changed(with);
     return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
            "\n";
 }
@@ -2225,10 +2227,16 @@ std::string Shell::unshare_all(core::PrincipalId with) {
     return out + "\nType approve to go ahead, or cancel. Sharing again undoes it.\n";
 }
 
+void Shell::grants_changed(core::PrincipalId with) {
+    if (auto* waiting = std::get_if<PendingUnshareAll>(&waiting_); waiting != nullptr && waiting->with == with) {
+        waiting->changed = true;
+    }
+}
+
 std::string Shell::approve_unshare_all(const PendingUnshareAll& u) {
     const std::string whom = "principal#" + std::to_string(u.with.v);
     const auto plan = memory_.unshare_all_plan(caps_, kMemorySpace, u.with, u.goal, u.first);
-    if (!plan || core::plan_digest(plan->plan) != u.shown) {
+    if (u.changed || !plan || core::plan_digest(plan->plan) != u.shown) {
         return "what you share with " + whom + " changed since you saw it; nothing ran\n";
     }
     explain_as("unshare all: with " + whom);

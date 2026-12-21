@@ -794,6 +794,25 @@ TEST_CASE("retractions lists same-tick retractions in the order they were made, 
     CHECK(listed.find("note: first") < listed.find("note: second"));  // a was retracted last
 }
 
+TEST_CASE("unshare all refuses once the same grant was made again while it waited (review of #712)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // the same pair, a new grant, the same tick
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // unshare then share back: same plan, new grant
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));  // another principal's grant changes nothing here
+    CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
