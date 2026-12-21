@@ -795,6 +795,24 @@ TEST_CASE("records lists the user's Memory records without recalling them (M2.14
     CHECK(has(sh.handle("records x"), "usage"));
 }
 
+TEST_CASE("recall <claim> reads a record as a use, so it leaves the Retention review (M2.149)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "recall <claim>"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. memory claim#"));
+    const auto from = listed.find("claim#") + 6;
+    const std::string claim = listed.substr(from, listed.find(' ', from) - from);
+    CHECK(has(sh.handle("records"), "claim#" + claim));  // listing is not use
+    CHECK(has(sh.handle("reviews"), "memory claim#" + claim + " not recalled"));
+    CHECK(has(sh.handle("recall " + claim), "claim#" + claim + " intent: read (recalled at tick"));
+    CHECK_FALSE(has(sh.handle("reviews"), "memory claim#" + claim + " not recalled"));
+    CHECK(has(sh.handle("recall 99"), "no memory claim#99 you can recall"));
+    CHECK(has(sh.handle("recall"), "usage: recall <memory claim id>"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));

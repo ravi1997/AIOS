@@ -314,6 +314,10 @@ std::string Shell::handle(std::string_view line) {
         return cmd == "share" ? share(core::ClaimId{*claim}, core::PrincipalId{*with})
                               : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
     }
+    if (cmd == "recall") {
+        const auto record = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return record ? recall(core::ClaimId{*record}) : "usage: recall <memory claim id>\n";
+    }
     if (cmd == "records") {
         return w.size() == 1 ? records() : "usage: records (no arguments)\n";
     }
@@ -586,6 +590,7 @@ std::string Shell::help() {
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  records                list your memory records: kind, when, expiry, shares\n"
+           "  recall <claim>         read one memory record; counts as using it\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -2202,6 +2207,19 @@ std::string Shell::close(core::ObjectId scope) {
     waiting_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
     return out + ", retracting " + std::to_string(claims) +
            " claim(s)\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::recall(core::ClaimId record) const {
+    // memory.recall of one record (M2.149): unlike records and why, this is a use, so a record
+    // the user still wants leaves the Retention review at its next sweep.
+    const std::array<core::ClaimId, 1> only{record};
+    const auto recalled = memory_.recall(caps_, kMemorySpace, services::Pattern{}, now_, only);
+    if (!recalled || recalled->empty()) {
+        return "no memory claim#" + std::to_string(record.v) + " you can recall\n";
+    }
+    const core::Claim& c = recalled->front();
+    return "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + " (recalled at tick " +
+           std::to_string(now_) + ")\n";
 }
 
 std::string Shell::records() const {
