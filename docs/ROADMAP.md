@@ -244,7 +244,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.151 Shell `usage` shows the memory space's bytes against its quota (MemoryService::usage) and each scope's claims against its limit
 - [x] M2.152 Shell `remember <text>` records a user-asserted Memory record of kind "note" through a typed Step, so the user can keep things without stating an intent
 - [x] M2.153 Shell `records <kind>` lists only the user's records of that kind (e.g. `records note`)
-- [ ] M2.154 Shell `remember` refuses an exact duplicate of a believed note ("already remembered as claim#N") instead of recording it twice
+- [x] M2.154 Shell `remember` refuses an exact duplicate of a believed note ("already remembered as claim#N") instead of recording it twice
 - [ ] M2.155 Shell `find <word>` lists the user's records whose content contains the word (a recall, so it counts as use; says so)
 - [ ] M2.156 Shell `export` runs memory.export as a typed Step and prints each record (id, kind, content, grants), so the user can take their memory with them
 - [ ] M2.157 Shell `kinds` lists the memory kinds declared in the user's space with their retention rules

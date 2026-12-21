@@ -2244,6 +2244,17 @@ std::string Shell::recall(core::ClaimId record) const {
 std::string Shell::remember_text(const std::string& text) {
     // memory.record of a user-asserted note (M2.152), so the user can keep something without
     // stating an intent; the typed Step is their own approval for this record only.
+    // An exact duplicate of a note the user already keeps adds nothing (M2.154): name the one
+    // they have. read_own and list note no recall, so checking is not use.
+    for (const services::RecordEntry& r :
+         memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        if (r.kind != "note") {
+            continue;
+        }
+        if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id); own && own->object == text) {
+            return "already remembered as memory claim#" + std::to_string(r.id.v) + "\n";
+        }
+    }
     explain_as("remember: a note in your memory");
     const core::ClaimId id{kRemembers + ++next_remember_};
     core::Claim kept{};
