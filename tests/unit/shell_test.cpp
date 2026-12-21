@@ -712,9 +712,9 @@ TEST_CASE("retract <claim> and restore <claim> undo a note, each as the user's o
     CHECK(has(why, "approved by principal 1"));
     CHECK(has(sh.handle("restore " + id), "cannot be restored"));  // once only
 
-    // A name retracted by rename cannot come back while the new one is believed.
+    // A name retracted by rename comes back only by rename.
     REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
-    CHECK(has(sh.handle("restore 2001"), "contradicts claim#"));
+    CHECK(has(sh.handle("restore 2001"), "is a scope's name; use rename"));
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
@@ -748,4 +748,36 @@ TEST_CASE("scope commands take a scope's name as well as its id (M2.132)") {
     REQUIRE(has(sh.handle("close summer"), "more than one"));
     REQUIRE(has(sh.handle("close plans"), "close knowledge scope#2001"));
     CHECK(has(sh.handle("cancel"), "nothing ran"));
+}
+
+TEST_CASE("why on a retraction says it was never believed (review of #695)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    const auto chain = sh.handle("why 2001");
+    const auto at = chain.find("retracted by claim#");
+    REQUIRE(at != std::string::npos);
+    const auto from = at + 19;
+    const std::string marker = chain.substr(from, chain.find_first_not_of("0123456789", from) - from);
+    const auto shown = sh.handle("why " + marker);
+    CHECK(has(shown, "the retraction of claim#2001, never believed"));
+    CHECK_FALSE(has(shown, ", believed"));
+    CHECK(has(sh.handle("ask 2001"), "scope.name: trips"));
+    const auto current = sh.handle("ask 2001");
+    const auto id_at = current.find("claim#") + 6;
+    const std::string id = current.substr(id_at, current.find(' ', id_at) - id_at);
+    CHECK(has(sh.handle("why " + id), ", believed"));
+}
+
+TEST_CASE("restore never brings back an old scope name beside the current one (review of #696)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    REQUIRE(has(sh.handle("rename 2001 plans"), "renamed"));
+    CHECK(has(sh.handle("restore 2001"), "use rename"));  // the same value as the current name
+    REQUIRE(has(sh.handle("rename 2001 chores"), "renamed knowledge scope#2001 to \"chores\""));
+    const auto held = sh.handle("ask 2001");
+    CHECK(has(held, "scope.name: chores"));
+    CHECK_FALSE(has(held, "scope.name: plans"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"chores\": 1 claim"));
 }
