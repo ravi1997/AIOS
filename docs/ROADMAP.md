@@ -279,6 +279,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.186 Shell `kinds` shows each kind's retention (expires after n ticks) when one is set
 - [ ] M2.187 Shell `retention <kind> <ticks>` sets a kind's retention as the user's own Step (memory.set_retention through the Governor)
 - [x] M2.188 Shell `shared by use` lists records shared into the user's memory, least recently recalled by the user first
+- [x] M2.189 Shell `records since <tick>` lists only records recorded at or after that tick
+- [ ] M2.190 Shell `unshare <claim>` without a principal ends every grant of that record in one approval
+- [ ] M2.191 Shell `why <scope>` says which typed command created the scope and at which tick, and its parent
+- [ ] M2.192 Shell `find <word>` also lists believed knowledge notes that mention the word, after the memory matches
+- [ ] M2.193 Shell `records` shows what each record counts against the space quota ("N bytes")
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
