@@ -743,6 +743,41 @@ TEST_CASE("history <n> shows only the last n typed commands (M2.146)") {
     CHECK(has(sh.handle("history x"), "usage"));
 }
 
+TEST_CASE("unshare all <principal> ends every grant to them in one approval (M2.147)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "unshare all <principal>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    CHECK(has(sh.handle("unshare all 9"), "nothing shared with principal#9"));
+    const auto shown = sh.handle("unshare all 7");
+    CHECK(has(shown, "stop sharing with principal#7"));
+    CHECK(has(shown, "memory claim#1"));
+    CHECK(has(shown, "memory claim#2"));
+    CHECK(has(shown, "approve"));
+    CHECK(has(sh.handle("forget 1"), "waiting for approval"));  // one thing waits at a time
+    CHECK(has(sh.handle("cancel"), "unshare cancelled; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+
+    // A grant made while it waits is not what the user approved: nothing runs.
+    REQUIRE(has(sh.handle("do read 3"), "completed"));
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 3 7"), "shared"));
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#3 with principal#7"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
+    CHECK(has(sh.handle("shares 7"), "nothing shared with principal#7"));
+    CHECK(has(sh.handle("shares 8"), "claim#2 with principal#8"));  // other principals keep theirs
+    CHECK(has(sh.handle("explain"), "memory.unshare"));
+    CHECK(has(sh.handle("history"), "unshare all: with principal#7:"));
+    CHECK(has(sh.handle("unshare all x"), "usage: unshare all <principal id>"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -757,6 +792,25 @@ TEST_CASE("retractions lists same-tick retractions in the order they were made, 
     REQUIRE(has(sh.handle("retract " + a), "retracted"));  // ...then the lower, at the same tick
     const auto listed = sh.handle("retractions plans");
     CHECK(listed.find("note: first") < listed.find("note: second"));  // a was retracted last
+}
+
+TEST_CASE("unshare all refuses once the same grant was made again while it waited (review of #712)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // the same pair, a new grant, the same tick
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // unshare then share back: same plan, new grant
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));  // another principal's grant changes nothing here
+    CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {

@@ -69,6 +69,8 @@ constexpr std::uint64_t kRetracts = std::uint64_t{1} << 49;
 constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
 /// `promote` Steps and Claims (M2.135).
 constexpr std::uint64_t kPromotes = std::uint64_t{1} << 51;
+/// `unshare all` Steps (M2.147): kUnshareAllSteps + (n << 8) + k for the n-th one's k-th Step.
+constexpr std::uint64_t kUnshareAllSteps = std::uint64_t{1} << 52;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -299,6 +301,10 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "outbox") {
         return outbox();
     }
+    if (cmd == "unshare" && w.size() == 3 && w[1] == "all") {
+        const auto with = number(w[2]);
+        return with ? unshare_all(core::PrincipalId{*with}) : "usage: unshare all <principal id>\n";
+    }
     if (cmd == "share" || cmd == "unshare") {
         const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
         const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
@@ -508,7 +514,8 @@ struct CommandHelp {
 
 constexpr std::array<CommandHelp, 12> kCommandHelp{{
     {"share", "share <claim> <principal>", "lets a principal recall one of your memory records", "memory.share"},
-    {"unshare", "unshare <claim> <principal>", "stops one principal recalling one record", "memory.unshare"},
+    {"unshare", "unshare <claim> <principal> | unshare all <principal>",
+     "stops one principal recalling one record, or (after approve) every record", "memory.unshare"},
     {"scope", "scope <name> [under <scope>] [limit <n>]", "creates a knowledge scope and names it",
      "knowledge.create_scope, knowledge.assert"},
     {"note", "note <scope> <text>", "adds a claim of yours to a scope", "knowledge.assert"},
@@ -574,6 +581,7 @@ std::string Shell::help() {
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
+           "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -834,6 +842,9 @@ std::string Shell::approve() {
     if (const auto* forget = std::get_if<PendingForget>(&waited)) {
         return approve_forget(*forget);
     }
+    if (const auto* unshare = std::get_if<PendingUnshareAll>(&waited)) {
+        return approve_unshare_all(*unshare);
+    }
     if (const auto* drop = std::get_if<PendingDrop>(&waited)) {
         return approve_drop(*drop);
     }
@@ -1027,6 +1038,9 @@ std::string Shell::cancel() {
     }
     if (std::holds_alternative<PendingClose>(waited)) {
         return "close cancelled; nothing ran\n";
+    }
+    if (std::holds_alternative<PendingUnshareAll>(waited)) {
+        return "unshare cancelled; nothing ran\n";
     }
     if (std::holds_alternative<PendingDrop>(waited)) {
         return "drop cancelled; nothing ran\n";
@@ -1453,6 +1467,7 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
     if (!auth || !memory_.share(*auth, record, with)) {
         return "sharing memory claim#" + std::to_string(record.v) + " was refused\n";
     }
+    grants_changed(with);
     return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
 }
 
@@ -1471,6 +1486,7 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
     if (!auth || !memory_.unshare(*auth, record, with)) {
         return "unsharing memory claim#" + std::to_string(record.v) + " was refused\n";
     }
+    grants_changed(with);
     return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
            "\n";
 }
@@ -2182,6 +2198,60 @@ std::string Shell::close(core::ObjectId scope) {
     waiting_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
     return out + ", retracting " + std::to_string(claims) +
            " claim(s)\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::unshare_all(core::PrincipalId with) {
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
+    }
+    // memory.unshare_all_plan (M2.147): every grant to `with`, a few records to a Step. Shown in
+    // full; approve runs it only if the plan is still the one shown.
+    const core::GoalId goal{next_goal_++};
+    const core::StepId first{kUnshareAllSteps + (++next_unshare_all_ << 8)};
+    const auto plan = memory_.unshare_all_plan(caps_, kMemorySpace, with, goal, first);
+    const std::string whom = "principal#" + std::to_string(with.v);
+    if (!plan) {
+        return "unsharing with " + whom + " was refused\n";
+    }
+    if (plan->plan.steps.empty()) {
+        return "nothing shared with " + whom + "\n";
+    }
+    std::string out = "plan for goal #" + std::to_string(goal.v) + ": stop sharing with " + whom;
+    for (const auto& records : plan->records) {
+        out += "\n  one Step:";
+        for (const core::ClaimId r : records) {
+            out += " memory claim#" + std::to_string(r.v);
+        }
+    }
+    waiting_ = PendingUnshareAll{with, goal, first, core::plan_digest(plan->plan)};
+    return out + "\nType approve to go ahead, or cancel. Sharing again undoes it.\n";
+}
+
+void Shell::grants_changed(core::PrincipalId with) {
+    if (auto* waiting = std::get_if<PendingUnshareAll>(&waiting_); waiting != nullptr && waiting->with == with) {
+        waiting->changed = true;
+    }
+}
+
+std::string Shell::approve_unshare_all(const PendingUnshareAll& u) {
+    const std::string whom = "principal#" + std::to_string(u.with.v);
+    const auto plan = memory_.unshare_all_plan(caps_, kMemorySpace, u.with, u.goal, u.first);
+    if (u.changed || !plan || core::plan_digest(plan->plan) != u.shown) {
+        return "what you share with " + whom + " changed since you saw it; nothing ran\n";
+    }
+    explain_as("unshare all: with " + whom);
+    sim::UnshareAllRunner runner{governor_, contracts_, memory_, caps_};
+    if (!runner.start(kMemorySpace, u.with, u.goal, u.first)) {
+        return "the governor refused to stop sharing with " + whom + "\n";
+    }
+    // One approved Step at a time; each is the user's own approval for that Step only.
+    while (const auto step = runner.next_step()) {
+        if (!runner.run_next(core::UserApproval{*step, kUser})) {
+            return "stopping sharing with " + whom + " was refused part way; see shares " + std::to_string(u.with.v) +
+                   "\n";
+        }
+    }
+    return "approved; stopped sharing with " + whom + "\n";
 }
 
 std::string Shell::outbox() const {
