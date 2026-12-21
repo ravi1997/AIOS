@@ -81,7 +81,11 @@ std::vector<core::ClaimId> RetentionReview::takes(core::ClaimId record) const {
 }
 
 bool RetentionReview::dismiss(core::ClaimId record) {
-    return dismiss_if([&](const Idle& i) { return i.record == record; });
+    if (!dismiss_if([&](const Idle& i) { return i.record == record; })) {
+        return false;
+    }
+    takes_.erase(record);  // only pending records take anything (review of #672)
+    return true;
 }
 
 bool RetentionReview::reconsider(core::ClaimId record) {
