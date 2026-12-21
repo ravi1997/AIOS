@@ -291,7 +291,11 @@ std::string Shell::handle(std::string_view line) {
                               : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
     }
     if (cmd == "shares") {
-        return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
+        if (w.size() == 1) {
+            return shares();
+        }
+        const auto with = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal>]\n";
     }
     if (cmd == "rename") {
         if (w.size() < 3) {
@@ -545,7 +549,7 @@ std::string Shell::help() {
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
-           "  shares                 list what you share, with whom and since when\n"
+           "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
@@ -1435,10 +1439,13 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
            "\n";
 }
 
-std::string Shell::shares() const {
+std::string Shell::shares(std::optional<core::PrincipalId> only) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     std::string out;
     for (const services::Exposure& e : exposed.value_or(std::vector<services::Exposure>{})) {
+        if (only && e.with != *only) {
+            continue;  // one principal's grants only (M2.143)
+        }
         for (const services::GrantEntry& g :
              memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
             out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
@@ -1447,7 +1454,10 @@ std::string Shell::shares() const {
                    "\n";
         }
     }
-    return out.empty() ? "nothing shared\n" : out;
+    if (out.empty()) {
+        return only ? "nothing shared with principal#" + std::to_string(only->v) + "\n" : "nothing shared\n";
+    }
+    return out;
 }
 
 std::string Shell::make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit) {
