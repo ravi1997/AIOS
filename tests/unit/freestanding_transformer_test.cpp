@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 #include "aios/nn/transformer.hpp"
@@ -180,4 +181,37 @@ TEST_CASE("fs::model_file_hash is the hosted model file hash, without std or hea
     fs::TransformerRef tweaked = baked;
     tweaked.w_out = w_out.data();
     CHECK(fs::model_file_hash(tweaked) != fs::kCompleterModelHash);
+}
+
+TEST_CASE("the completion service answers requests like the hosted completer (M5.45)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    static_assert(sizeof(svc::Request) <= 112 && sizeof(svc::Reply) <= 112, "each fits one IPC message");
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const auto ask = [&](std::string_view prefix, std::uint32_t length) {
+        svc::Request req;
+        for (std::size_t i = 0; i < prefix.size() && i < svc::kMaxText; ++i) {
+            req.prefix[i] = prefix[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = length;
+        return svc::answer(baked, static_cast<const char*>(fs::kCompleterAlphabet), sizeof fs::kCompleterAlphabet - 1,
+                           req, kv.data(), work.data());
+    };
+    for (const std::string_view prefix : {"hist", "appr", "do r", "say f", "", "explain"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete(prefix);
+        REQUIRE(hosted.has_value());
+        const svc::Reply r = ask(prefix, static_cast<std::uint32_t>(prefix.size()));
+        REQUIRE(r.status == svc::kOk);
+        CHECK(std::string_view(static_cast<const char*>(r.rest), r.length) ==
+              hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+        CHECK(r.confidence_bits ==
+              std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+    }
+    CHECK(ask("DO", 2).status == svc::kRefused);  // outside the alphabet
+    CHECK(ask(std::string(completer().max_prefix() + 1, 'a'), static_cast<std::uint32_t>(completer().max_prefix() + 1))
+              .status == svc::kRefused);                               // longer than the window allows
+    CHECK(ask("hist", svc::kMaxText + 1).status == svc::kBadRequest);  // a length past the buffer is never read
+    CHECK(svc::Reply{}.status == svc::kBadRequest);
 }
