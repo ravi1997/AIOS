@@ -1119,6 +1119,7 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
     if (with == kUser) {
         return "claim#" + std::to_string(record.v) + " is already yours; share it with someone other than yourself\n";
     }
+    explain_as("share: memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v));
     const core::StepSpec spec{core::StepId{kShareSteps + ++next_share_},
                               "share a memory record",
                               {core::Effect{core::Operation::Write, kMemorySpace,
@@ -1141,6 +1142,7 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
         return "memory claim#" + std::to_string(record.v) + " is not shared with principal#" + std::to_string(with.v) +
                "; nothing changed\n";
     }
+    explain_as("unshare: memory claim#" + std::to_string(record.v) + " from principal#" + std::to_string(with.v));
     auto auth = typed_step(core::StepId{kShareSteps + ++next_share_}, "unshare a memory record",
                            core::Effect{core::Operation::Write, kMemorySpace,
                                         core::ContentRef::of(services::MemoryService::share_payload(record, with)),
@@ -1167,6 +1169,7 @@ std::string Shell::shares() const {
 }
 
 std::string Shell::make_scope(const std::string& name) {
+    explain_as("scope: create knowledge scope \"" + name + "\"");
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
     const auto step = [this, n](std::uint64_t k, const char* what, const core::Effect& effect) {
@@ -1206,6 +1209,13 @@ std::string Shell::make_scope(const std::string& name) {
     return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
 }
 
+void Shell::explain_as(std::string what) {
+    // From here `explain` shows this command's decisions only, as for a goal or a drop (M2.121).
+    explain_from_ = log_.entries().size();
+    last_context_.clear();
+    last_proposal_ = std::move(what);
+}
+
 std::expected<core::Authorized<core::StepSpec>, core::Denial> Shell::typed_step(core::StepId id, const char* what,
                                                                                 const core::Effect& effect) {
     const core::StepSpec spec{id, what, {effect}, core::Budget{1, 0, 0}};
@@ -1215,6 +1225,7 @@ std::expected<core::Authorized<core::StepSpec>, core::Denial> Shell::typed_step(
 }
 
 std::string Shell::note(core::ObjectId scope, const std::string& text) {
+    explain_as("note: in knowledge scope#" + std::to_string(scope.v));
     const std::uint64_t n = ++next_note_;
     core::Claim noted{};
     noted.id = core::ClaimId{kNotes + n};

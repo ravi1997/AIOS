@@ -116,6 +116,8 @@ private:
     std::string note(core::ObjectId scope, const std::string& text);
     /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
     std::string ask(core::ObjectId scope) const;
+    /// Starts `explain`'s window at this command, titled `what` (M2.121).
+    void explain_as(std::string what);
     /// A Step the user typed at this console, authorised with their own approval for it only.
     std::expected<core::Authorized<core::StepSpec>, core::Denial> typed_step(core::StepId id, const char* what,
                                                                              const core::Effect& effect);
