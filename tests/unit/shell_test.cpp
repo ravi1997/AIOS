@@ -724,6 +724,25 @@ TEST_CASE("retractions <scope> lists what was retracted there, newest first, and
     CHECK(has(sh.handle("retractions nothing"), "no knowledge scope is named"));
 }
 
+TEST_CASE("history <n> shows only the last n typed commands (M2.146)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history [<n>]"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans one"), "noted"));
+    REQUIRE(has(sh.handle("rename plans trips"), "renamed"));
+    const auto last = sh.handle("history 2");
+    CHECK(has(last, "note: in knowledge scope#2001"));
+    CHECK(has(last, "rename: knowledge scope#2001"));
+    CHECK_FALSE(has(last, "scope: create"));
+    CHECK(has(last, "(1 earlier typed command not shown; history lists them)"));
+    const auto all = sh.handle("history 5");
+    CHECK(has(all, "scope: create"));
+    CHECK_FALSE(has(all, "not shown"));
+    CHECK(sh.handle("history 3") == sh.handle("history"));  // exactly all of them
+    CHECK(has(sh.handle("history 0"), "usage: history [<n>]"));
+    CHECK(has(sh.handle("history x"), "usage"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
