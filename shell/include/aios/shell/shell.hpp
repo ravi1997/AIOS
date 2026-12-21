@@ -120,6 +120,8 @@ private:
     /// `shares`: every grant of the user's space, by grantee then record, with when it was made.
     /// `shares [<principal>]`: every grant, or only those to `only` (M2.143).
     /// Whether a grant ending at `until` still holds now (review of #715): what recall enforces.
+    /// `shared` (M2.161): what others share with the user (memory.shared_into), without content.
+    std::string shared() const;
     [[nodiscard]] bool live_grant(const std::optional<core::Instant>& until) const;
     std::string shares(std::optional<core::PrincipalId> only = std::nullopt) const;
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
