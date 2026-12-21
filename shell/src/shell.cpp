@@ -809,7 +809,7 @@ std::string Shell::drop(std::size_t n) {
     }
     const core::GoalId goal{next_goal_++};
     const core::StepId first{kDropSteps + ++next_drop_};
-    const auto plan = inbox_->propose(item, goal, first);
+    const auto plan = inbox_->propose(item, goal, first, now_);
     if (!plan) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
@@ -826,9 +826,9 @@ std::string Shell::drop(std::size_t n) {
 }
 
 std::string Shell::approve_drop(const PendingDrop& d) {
-    // The user approved what they were shown; check it still stands before acting on it.
-    retention_review_->sweep(now_);
-    const auto plan = inbox_->propose(d.item, d.goal, d.first);
+    // The user approved what they were shown; check it still stands before acting on it
+    // (propose sweeps first).
+    const auto plan = inbox_->propose(d.item, d.goal, d.first, now_);
     if (!plan || core::plan_digest(*plan) != d.shown) {
         return "the suggestion changed since you saw it; run reviews again\n";
     }
