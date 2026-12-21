@@ -415,7 +415,7 @@ std::string Shell::help() {
            "  cancel                 drop the goal waiting for you\n"
            "  history                list the intents you have stated\n"
            "  explain                show the last goal's decisions and context\n"
-           "  audit                  verify the audit chain\n"
+           "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
@@ -901,6 +901,23 @@ std::string Shell::history() const {
     return out;
 }
 
+namespace {
+
+/// One audit record as `explain` and `audit <contract>` show it.
+std::string record_line(const core::AuditRecord& r) {
+    std::string out = "  #" + std::to_string(r.seq) + " " + name(r.verdict);
+    if (r.reason != core::DenialReason::None) {
+        out += std::string(" (") + name(r.reason) + ")";
+    }
+    out += " " + r.contract + " step " + std::to_string(r.step.v);
+    if (r.approved_by) {
+        out += " approved by principal " + std::to_string(r.approved_by->v);
+    }
+    return out + "\n";
+}
+
+}  // namespace
+
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
     if (explain_from_ >= entries.size() && explain_before_.empty()) {
@@ -917,16 +934,7 @@ std::string Shell::explain() const {
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
     for (const std::size_t i : shown) {
-        const auto& r = entries[i];
-        out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
-        if (r.reason != core::DenialReason::None) {
-            out += std::string(" (") + name(r.reason) + ")";
-        }
-        out += " " + r.contract + " step " + std::to_string(r.step.v);
-        if (r.approved_by) {
-            out += " approved by principal " + std::to_string(r.approved_by->v);
-        }
-        out += "\n";
+        out += record_line(entries[i]);
     }
     if (!last_context_.empty()) {
         out += "context:\n";
@@ -940,6 +948,19 @@ std::string Shell::explain() const {
 }
 
 std::string Shell::audit(std::string_view arg) const {
+    if (!arg.empty() && arg.find('.') != std::string_view::npos) {
+        // `audit <contract>` (M2.128): that contract's decisions, read from the log, never changed.
+        if (contracts_.find(arg) == nullptr) {
+            return "no contract named " + std::string(arg) + "\n";
+        }
+        std::string out;
+        for (const core::AuditRecord& r : log_.entries()) {
+            if (r.contract == arg) {
+                out += record_line(r);
+            }
+        }
+        return out.empty() ? "no " + std::string(arg) + " decisions recorded\n" : out;
+    }
     if (!arg.empty()) {
         return "the audit log cannot be changed by anyone, including you\n";
     }
