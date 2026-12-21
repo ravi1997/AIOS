@@ -1935,6 +1935,19 @@ std::expected<core::Authorized<core::StepSpec>, core::Denial> Shell::typed_step(
 
 std::string Shell::note(core::ObjectId scope, const std::string& text) {
     explain_as("note: in knowledge scope#" + std::to_string(scope.v));
+    // An exact duplicate of a believed note in that scope is refused (M2.171): the shell's notes
+    // and restored claims, checked without noting a read of the scope.
+    const auto same = [&](core::ClaimId id) {
+        const std::optional<services::ScopedClaim> b = knowledge_.believed(caps_, id);
+        return b && b->scope == scope && b->claim.predicate == "note" && b->claim.object == text;
+    };
+    for (std::uint64_t i = 1; i <= next_note_ + next_restore_; ++i) {
+        const core::ClaimId id{i <= next_note_ ? kNotes + i : kRestores + (i - next_note_)};
+        if (same(id)) {
+            return "already noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(id.v) +
+                   "\n";
+        }
+    }
     const std::uint64_t n = ++next_note_;
     core::Claim noted{};
     noted.id = core::ClaimId{kNotes + n};
