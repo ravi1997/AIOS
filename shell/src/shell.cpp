@@ -308,7 +308,14 @@ std::string Shell::handle(std::string_view line) {
         return rename(*scope, name);
     }
     if (cmd == "scopes") {
-        return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
+        if (w.size() == 1) {
+            return scopes();
+        }
+        if (w.size() != 2) {
+            return "usage: scopes [<scope>]\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? scopes(*scope) : scope.error();
     }
     if (cmd == "scope") {
         // `scope <name> under <scope id>` creates it below one of the user's scopes (M2.127);
@@ -539,7 +546,7 @@ std::string Shell::help() {
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  shares                 list what you share, with whom and since when\n"
-           "  scopes                 list your knowledge scopes, their claims and last use\n"
+           "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -1503,7 +1510,7 @@ std::expected<core::ObjectId, std::string> Shell::scope_ref(std::string_view wor
     return *found;
 }
 
-std::string Shell::scopes() const {
+std::string Shell::scopes(std::optional<core::ObjectId> under) const {
     // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
     // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
     // The open scopes come as a tree (pre-order, children by id), indented by depth (M2.127).
@@ -1514,13 +1521,36 @@ std::string Shell::scopes() const {
                (named == scope_names_.end() || named->second.name.empty() ? std::string{}
                                                                           : " \"" + named->second.name + "\"");
     };
-    std::string out;
     std::map<core::ObjectId, std::size_t> depth;
-    std::set<core::ObjectId> open;
+    std::vector<std::size_t> depths;
     for (const services::ScopeEntry& e : listed) {
         const auto up = depth.find(e.parent);
-        const std::size_t d = up == depth.end() ? 0 : up->second + 1;
-        depth.emplace(e.scope, d);
+        depths.push_back(up == depth.end() ? 0 : up->second + 1);
+        depth.emplace(e.scope, depths.back());
+    }
+    // Pre-order keeps a subtree contiguous: `under` and the entries after it that sit deeper (M2.139).
+    std::size_t begin = 0;
+    std::size_t end = listed.size();
+    std::size_t base = 0;
+    if (under) {
+        const auto at = std::ranges::find(listed, *under, &services::ScopeEntry::scope);
+        if (at == listed.end()) {
+            const auto named = scope_names_.find(*under);
+            return named == scope_names_.end() ? "no knowledge scope#" + std::to_string(under->v) + " you can read\n"
+                                               : "knowledge " + label(*under) + " is closed\n";
+        }
+        begin = static_cast<std::size_t>(at - listed.begin());
+        base = depths[begin];
+        end = begin + 1;
+        while (end < listed.size() && depths[end] > base) {
+            ++end;
+        }
+    }
+    std::string out;
+    std::set<core::ObjectId> open;
+    for (std::size_t i = begin; i < end; ++i) {
+        const services::ScopeEntry& e = listed[i];
+        const std::size_t d = depths[i] - base;
         open.insert(e.scope);
         std::string count = std::to_string(e.claims);
         if (e.limit) {
@@ -1557,7 +1587,7 @@ std::string Shell::scopes() const {
     // Closing a scope revokes its root, so Knowledge lists it no more; in the shell only `close`
     // (or a drop that closes) takes a named scope away, so a named scope not listed is closed.
     for (const auto& [scope, named] : scope_names_) {
-        if (!open.contains(scope)) {
+        if (!under && !open.contains(scope)) {
             out += "  " + label(scope) + ": closed\n";
         }
     }

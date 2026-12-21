@@ -118,7 +118,8 @@ private:
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
     std::string make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit);
     /// `scopes` (M2.124): each Knowledge scope the user can read, its name, believed Claims and last use.
-    std::string scopes() const;
+    /// `scopes [<scope>]`: every open scope as a tree, or `under` and its subtree only (M2.139).
+    std::string scopes(std::optional<core::ObjectId> under = std::nullopt) const;
     /// A scope by id, or by the name `scope` or `rename` gave it (M2.132); the refusal to show otherwise.
     [[nodiscard]] std::expected<core::ObjectId, std::string> scope_ref(std::string_view word) const;
     /// `rename <scope> <name>` (M2.126): retracts the scope's "scope.name" Claim and asserts the new one.

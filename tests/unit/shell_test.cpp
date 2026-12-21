@@ -560,7 +560,7 @@ TEST_CASE("a goal approved after typed commands ran while it waited explains its
 TEST_CASE("scopes lists each scope's name, believed Claims and last use, and listing is not use (M2.124)") {
     Shell sh;
     CHECK(has(sh.handle("scopes"), "no knowledge scopes"));
-    CHECK(has(sh.handle("scopes x"), "usage: scopes"));
+    CHECK(has(sh.handle("scopes x y"), "usage: scopes"));
     REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
     REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
@@ -574,6 +574,29 @@ TEST_CASE("scopes lists each scope's name, believed Claims and last use, and lis
     CHECK(sh.handle("scopes") == listed);
     REQUIRE(has(sh.handle("ask 2002"), "scope.name"));  // a real read is use
     CHECK(sh.handle("scopes") != listed);
+}
+
+TEST_CASE("scopes <scope> lists that scope and its subtree only (M2.139)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips under plans"), "created knowledge scope#2002"));
+    REQUIRE(has(sh.handle("scope summer under trips"), "created knowledge scope#2003"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2004"));
+    CHECK(has(sh.handle("help"), "scopes [<scope>]"));
+    auto listed = sh.handle("scopes trips");
+    CHECK(listed.starts_with("  scope#2002 \"trips\": 1 claim"));  // the scope itself, at the top
+    CHECK(has(listed, "\n    scope#2003 \"summer\": 1 claim"));    // one level below it
+    CHECK_FALSE(has(listed, "scope#2001"));
+    CHECK_FALSE(has(listed, "scope#2004"));
+    listed = sh.handle("scopes 2001");
+    CHECK(has(listed, "scope#2002"));
+    CHECK(has(listed, "scope#2003"));
+    CHECK_FALSE(has(listed, "scope#2004"));
+    CHECK(has(sh.handle("scopes nothing"), "no knowledge scope is named"));
+    CHECK(has(sh.handle("scopes 9999"), "no knowledge scope#9999"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed knowledge scope#2004"));
+    CHECK(has(sh.handle("scopes chores"), "knowledge scope#2004 \"chores\" is closed"));
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {

@@ -229,7 +229,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.136 Shell `history` also lists the typed commands that reached the Governor (share, scope, note, rename, retract, restore, promote, forget, close, drop) with their tick and the Governor's decisions on their Steps; goals mark their own audit ranges so their decisions are never attributed to a typed command
 - [x] M2.137 Shell `help <command>` shows one command's usage, what it changes and which contracts it uses
 - [x] M2.138 Shell `forget` with believed promoted copies offers one approval that retracts the copies first, then forgets (every Step shown in full, re-checked on approve), instead of only refusing
-- [ ] M2.139 Shell `scopes <scope>` lists one subtree only (list_scopes under that scope)
+- [x] M2.139 Shell `scopes <scope>` lists one subtree only (list_scopes under that scope)
 - [ ] M2.140 Shell `ask <scope> <predicate>` lists only the believed Claims with that predicate (a Pattern on predicate)
 - [ ] M2.141 Shell `shares` shows each grant's last recall by the principal it was shared with (GrantEntry::last_recall), or "never recalled"
 - [ ] M2.142 Shell keeps its typed-command record bounded (the last N entries; history says how many earlier ones were dropped), so a long session's memory stays bounded
