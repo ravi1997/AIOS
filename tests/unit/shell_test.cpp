@@ -362,7 +362,7 @@ TEST_CASE("kept lists what the user kept or snoozed, and reconsider takes one ba
     CHECK(has(kept, "2. memory claim#2 not recalled since 2, snoozed until tick 12\n"));
 
     CHECK(has(sh.handle("reconsider 1"), "reconsidered item 1"));
-    CHECK(has(sh.handle("reconsider 1"), "no longer kept"));                     // the listing still names it
+    CHECK(has(sh.handle("reconsider 1"), "run kept again"));                     // the listing still names it
     CHECK(has(sh.handle("reviews"), "1. memory claim#1 not recalled since 1"));  // suggested again
     REQUIRE(has(sh.handle("kept"), "1. memory claim#2"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
@@ -384,4 +384,19 @@ TEST_CASE("keep and snooze refuse a suggestion changed at the same tick, e.g. a 
     CHECK(has(sh.handle("snooze 1 5"), "changed since the reviews listing"));
     CHECK(has(sh.handle("drop 1"), "changed since the reviews listing"));
     CHECK_FALSE(has(sh.handle("reviews"), "principal#7"));
+}
+
+TEST_CASE("reconsider refuses a keep that lapsed at the same tick (review of #684)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("kept"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // granted again: the keep lapses
+    CHECK(has(sh.handle("reconsider 1"), "changed since the kept listing"));
+    CHECK(has(sh.handle("kept"), "nothing kept"));
 }
