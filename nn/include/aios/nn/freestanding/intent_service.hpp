@@ -3,7 +3,8 @@
 // The intent-reading protocol (roadmap M5.51): a client calls the intent domain with kReadTag and a
 // Request holding one line; the reply, under the same tag, is a Reply with the IntentKind index
 // (IntentClassifier) and the slots (SlotTagger::extract) as offsets into the line. kStopTag ends
-// the server. Both structs fit one 112-byte IPC message payload. Freestanding: no std, no heap.
+// the server. kInfoTag (any payload) answers an Info naming both models and their eval sets (M5.55).
+// Every struct fits one 112-byte IPC message payload. Freestanding: no std, no heap.
 
 #include <cstddef>
 #include <cstdint>
@@ -15,6 +16,15 @@ namespace aios::nn::fs::intent_service {
 
 inline constexpr std::uint64_t kReadTag = 0x1A7E'0001;
 inline constexpr std::uint64_t kStopTag = 0x1A7E'0002;
+inline constexpr std::uint64_t kInfoTag = 0x1A7E'0003;
+
+/// intent_eval_set_hash() and slot_eval_set_hash() (nn/src/eval.cpp), with the floors kIntentEvalFloor and
+/// kSlotEvalFloor: the held-out sets a client can check the models were scored against. A test pins
+/// them to the hosted values, so a change to either set or floor must update them here.
+inline constexpr std::uint64_t kIntentEvalSetHash = 0x47e67319f7dac906ULL;
+inline constexpr std::uint64_t kSlotEvalSetHash = 0xcda0be2e6002c19cULL;
+inline constexpr std::uint32_t kIntentEvalFloor = 32;
+inline constexpr std::uint32_t kSlotEvalFloor = 62;
 
 inline constexpr std::uint32_t kOk = 0;
 inline constexpr std::uint32_t kRefused = 1;     ///< more than kMaxTokens tokens
@@ -42,6 +52,29 @@ struct Reply {
     std::uint32_t confidence_bits = 0;  ///< the classifier's confidence in kind, bit for bit (M5.54)
     std::uint64_t goal = 0;
 };
+
+/// What answers: each model's parameter hash (fs::param_hash) and the held-out set and floor it is
+/// scored against.
+struct Info {
+    std::uint64_t classifier_hash = 0;
+    std::uint64_t slot_tagger_hash = 0;
+    std::uint64_t intent_eval_set_hash = 0;
+    std::uint64_t slot_eval_set_hash = 0;
+    std::uint32_t intent_eval_floor = 0;
+    std::uint32_t slot_eval_floor = 0;
+};
+
+/// Hashes the baked weights, so a server whose weights were altered names what it really runs.
+[[nodiscard]] inline Info info() noexcept {
+    const IntentModel intent = intent_model();
+    const SlotModel slots = slot_model();
+    return Info{.classifier_hash = param_hash(static_cast<const DenseRef*>(intent.layers), IntentModel::kLayers),
+                .slot_tagger_hash = param_hash(static_cast<const DenseRef*>(slots.layers), SlotModel::kLayers),
+                .intent_eval_set_hash = kIntentEvalSetHash,
+                .slot_eval_set_hash = kSlotEvalSetHash,
+                .intent_eval_floor = kIntentEvalFloor,
+                .slot_eval_floor = kSlotEvalFloor};
+}
 
 /// Whether [begin, begin + len) lies inside a text of `size` bytes, checked without overflow:
 /// begin first, then len against what is left.

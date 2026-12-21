@@ -1,5 +1,6 @@
 // A client of the intent service (roadmap M5.51). rdi is the console, rsi the intent domain's
-// service endpoint (Send). Sends a one-way request (which must not stop the server), reads
+// service endpoint (Send). Sends a one-way request (which must not stop the server), checks that
+// the service names the trained models and their eval sets (M5.55), reads
 // "cancel goal 42" and a move request, checks that a line with too many words is refused, then
 // stops the server. Exits 1000 * kind + goal for "cancel goal 42" (4042), or 10 + the step that
 // failed.
@@ -61,6 +62,20 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     if (user::send(service, user::Message::of(svc::kReadTag, request("find the budget"))) != user::SysError::Ok) {
         return 10;
     }
+    // M5.55: the service names the models it runs and the held-out sets they were scored against.
+    user::Message named;
+    if (user::call(service, user::Message::of(svc::kInfoTag, std::uint64_t{0}), named) != user::SysError::Ok) {
+        return 16;
+    }
+    const auto info = named.as<svc::Info>(svc::kInfoTag);
+    if (!info || info->classifier_hash != aios::nn::fs::kIntentModelHash ||
+        info->slot_tagger_hash != aios::nn::fs::kSlotModelHash ||
+        info->intent_eval_set_hash != svc::kIntentEvalSetHash || info->slot_eval_set_hash != svc::kSlotEvalSetHash ||
+        info->intent_eval_floor != svc::kIntentEvalFloor || info->slot_eval_floor != svc::kSlotEvalFloor) {
+        return 17;
+    }
+    (void)user::print(console,
+                      "AIOS user: intent service runs the trained classifier and slot tagger (eval floors 32, 62)\n");
     svc::Reply r;
     if (!read(service, request("cancel goal 42"), r) || !svc::valid(r, sizeof "cancel goal 42" - 1) || r.kind != 4 ||
         r.has_goal == 0) {

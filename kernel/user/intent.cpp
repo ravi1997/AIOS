@@ -1,9 +1,9 @@
 // The native intent reading as an unprivileged service (roadmap M5.35, M5.51): the baked intent
 // classifier (M5.24b) and slot tagger (M5.34) read each line a client sends with kReadTag
 // (aios/nn/freestanding/intent_service.hpp) and reply with the kind and the slots, until a client
-// sends kStopTag. rdi is the console, rsi the service endpoint (Receive). A one-way Send gets no
-// answer and does not stop it. Exits 0 after a stop, 1 if either model's weights do not hash to
-// the trained model's hash (before it answers anything), or 2 if Recv failed. Built -mno-avx
+// sends kStopTag. kInfoTag answers which models and eval sets it serves (M5.55). rdi is the console, rsi the service
+// endpoint (Receive). A one-way Send gets no answer and does not stop it. Exits 0 after a stop, 1 if either model's
+// weights do not hash to the trained model's hash (before it answers anything), or 2 if Recv failed. Built -mno-avx
 // -ffp-contract=off like aios-user-classify, so every answer is bit-identical to the hosted
 // IntentParser.
 
@@ -34,6 +34,10 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         if (m.tag == svc::kStopTag) {  // the tag alone stops it; any payload is ignored
             (void)user::reply(user::Message::of(svc::kStopTag, std::uint64_t{0}));
             return 0;
+        }
+        if (m.tag == svc::kInfoTag) {  // any payload
+            (void)user::reply(user::Message::of(svc::kInfoTag, svc::info()));
+            continue;
         }
         const auto req = m.as<svc::Request>(svc::kReadTag);
         const svc::Reply r = req ? svc::answer(*req) : svc::Reply{};
