@@ -2737,6 +2737,12 @@ std::string Shell::records(const std::optional<std::string>& kind) const {
     if (!listed) {
         return "reading your memory was refused\n";
     }
+    // The user's own last recall of each record (M2.170); reading stats is not a recall either.
+    std::map<core::ClaimId, std::optional<core::Instant>> last;
+    for (const services::RecallStat& st :
+         memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
+        last.emplace(st.record, st.last_recall);
+    }
     std::string out;
     for (const services::RecordEntry& r : *listed) {
         if (kind && r.kind != *kind) {
@@ -2755,6 +2761,10 @@ std::string Shell::records(const std::optional<std::string>& kind) const {
         }
         out += shared == 0 ? ", not shared"
                            : ", shared with " + std::to_string(shared) + " principal" + (shared == 1 ? "" : "s");
+        if (const auto it = last.find(r.id); it != last.end()) {
+            const std::optional<core::Instant>& at = it->second;
+            out += at ? ", last recalled at tick " + std::to_string(*at) : std::string(", never recalled");
+        }
         out += "\n";
     }
     if (out.empty()) {

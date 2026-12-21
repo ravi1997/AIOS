@@ -831,9 +831,9 @@ TEST_CASE("records lists the user's Memory records without recalling them (M2.14
     REQUIRE(has(sh.handle("share 1 8"), "shared"));
     const auto listed = sh.handle("records");
     CHECK(has(listed, "claim#1 "));
-    CHECK(has(listed, ", shared with 2 principals\n"));
+    CHECK(has(listed, ", shared with 2 principals, last recalled at tick 1\n"));
     CHECK(has(listed, "claim#2 "));
-    CHECK(has(listed, ", not shared\n"));
+    CHECK(has(listed, ", not shared, last recalled at tick 2\n"));
     CHECK(has(listed, "recorded at tick"));
     CHECK(has(sh.handle("records x y"), "usage"));
 }
@@ -1679,4 +1679,15 @@ TEST_CASE("unshare all shows each grant's last recall in its plan (M2.169)") {
     REQUIRE(has(sh.handle("do read 4"), "completed"));
     REQUIRE(has(sh.handle("share 4 8"), "shared"));
     CHECK(has(sh.handle("unshare all 8"), "memory claim#4 (never recalled)"));
+}
+
+TEST_CASE("records shows the user's last recall of each record (M2.170)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // the goal itself uses its record
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared, last recalled at tick 1\n"));
+    CHECK(has(sh.handle("records"), " note, recorded at tick 1, not shared, never recalled\n"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // moves the clock
+    REQUIRE(has(sh.handle("recall 1"), "recalled at tick 2"));
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared, last recalled at tick 2\n"));
 }
