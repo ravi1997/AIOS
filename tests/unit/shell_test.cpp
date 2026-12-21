@@ -1731,3 +1731,22 @@ TEST_CASE("scope and rename refuse a name an open scope already has (M2.172)") {
     CHECK(has(sh.handle("rename 2002 travel"), "renamed"));
     CHECK(has(sh.handle("scope trips"), "created knowledge scope#2003"));  // the old name is free again
 }
+
+TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by use"));
+    CHECK(has(sh.handle("scopes by use"), "no knowledge scopes"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // moves the clock
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    const auto listed = sh.handle("scopes by use");
+    const auto plans = listed.find("scope#2001");
+    const auto trips = listed.find("scope#2002");
+    REQUIRE(plans != std::string::npos);
+    REQUIRE(trips != std::string::npos);
+    CHECK(plans < trips);
+    CHECK(has(listed, "\"plans\": last used at tick 1\n"));
+    CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
+    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use]"));
+}

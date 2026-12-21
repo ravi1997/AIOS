@@ -131,6 +131,12 @@ private:
     /// `scopes` (M2.124): each Knowledge scope the user can read, its name, believed Claims and last use.
     /// `scopes [<scope>]`: every open scope as a tree, or `under` and its subtree only (M2.139).
     std::string scopes(std::optional<core::ObjectId> under = std::nullopt) const;
+    /// `scopes by use` (M2.173): open scopes, most recently used first.
+    [[nodiscard]] std::string scopes_by_use() const;
+    /// The latest of a scope's asserts, retractions and reads.
+    [[nodiscard]] std::optional<core::Instant> last_use(core::ObjectId scope) const;
+    /// "scope#N" and its name, if it has one.
+    [[nodiscard]] std::string scope_label(core::ObjectId scope) const;
     /// A scope by id, or by the name `scope` or `rename` gave it (M2.132); the refusal to show otherwise.
     [[nodiscard]] std::expected<core::ObjectId, std::string> scope_ref(std::string_view word) const;
     /// Why `name` cannot name a scope: an open scope other than `except` has it (M2.172).
