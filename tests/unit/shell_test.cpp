@@ -20,6 +20,48 @@ struct ShellTestAccess {
         caps.add(*sh.table_.mint_root(who, space, core::Rights::Read));
         REQUIRE(sh.memory_.recall(caps, space, services::Pattern{}, sh.now_).has_value());
     }
+    /// Another principal records `text` in their own space and shares it with the user (M2.161).
+    static void share_into_user(Shell& sh, core::PrincipalId who, core::ObjectId space, core::ClaimId id,
+                                const std::string& text, std::optional<core::Instant> until) {
+        (void)sh.memory_.open_space(space, who);
+        core::CapSet caps;
+        caps.add(*sh.table_.mint_root(
+            who, space, core::Rights::Read | core::Rights::Write | core::Rights::Create | core::Rights::Delegate));
+        const auto authorize = [&](core::StepId step, core::Operation op, const std::string& payload,
+                                   const char* contract) {
+            const core::StepSpec spec{step,
+                                      contract,
+                                      {core::Effect{op, space, core::ContentRef::of(payload),
+                                                    core::Reversibility::Reversible, core::kTrusted, contract}},
+                                      core::Budget{1, 0, 0}};
+            auto auth = sh.governor_.authorize(
+                core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}}, caps,
+                core::Budget{1000, 0, 0}, core::UserApproval{step, who});
+            REQUIRE(auth.has_value());
+            return std::move(*auth);
+        };
+        core::Claim c{};
+        c.id = id;
+        c.subject = space;
+        c.predicate = "note";
+        c.object = text;
+        c.valid_from = sh.now_;
+        c.recorded_at = sh.now_;
+        c.status = core::EpistemicStatus::UserAsserted;
+        c.owner = who;
+        c.label = core::kTrusted;
+        c.provenance.step = core::StepId{id.v};
+        REQUIRE(sh.memory_
+                    .record(authorize(core::StepId{id.v}, core::Operation::Create,
+                                      services::MemoryService::payload_for(id), "memory.record"),
+                            c, "note")
+                    .has_value());
+        REQUIRE(sh.memory_
+                    .share(authorize(core::StepId{id.v + 1}, core::Operation::Write,
+                                     services::MemoryService::share_payload(id, Shell::kUser, until), "memory.share"),
+                           id, Shell::kUser, until)
+                    .has_value());
+    }
 };
 }  // namespace aios::shell
 
@@ -1034,6 +1076,22 @@ TEST_CASE("remember <text> as <kind> records a note of that kind, refused when i
     CHECK(has(sh.handle("remember buy milk"), "kind \"note\" is not declared"));  // plain notes too, now
     CHECK(has(sh.handle("remember " + std::string(40, 'y') + " as task"), "breaks the rules of kind \"task\""));
     CHECK(has(sh.handle("remember"), "usage: remember <text> [as <kind>]"));
+}
+
+TEST_CASE("shared lists what other principals share with the user, without content (M2.161)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shared "));
+    CHECK(has(sh.handle("shared"), "nothing is shared with you"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77},
+                                                  aios::core::ClaimId{900}, "secret plan", std::nullopt);
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{8}, aios::core::ObjectId{88},
+                                                  aios::core::ClaimId{910}, "lunch at noon", aios::core::Instant{5});
+    const auto listed = sh.handle("shared");
+    CHECK(has(listed, "claim#900 from principal#7, note, recorded at tick 1\n"));
+    CHECK(has(listed, "claim#910 from principal#8, note, recorded at tick 1, until tick 5\n"));
+    CHECK_FALSE(has(listed, "secret plan"));  // never the content
+    CHECK(has(sh.handle("shared x"), "usage"));
 }
 
 TEST_CASE("export quotes content, so text that looks like a grant is never read as one (review of #721)") {

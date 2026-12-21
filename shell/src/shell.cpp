@@ -408,6 +408,9 @@ std::string Shell::handle(std::string_view line) {
         }
         return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
     }
+    if (cmd == "shared") {
+        return w.size() == 1 ? shared() : "usage: shared (no arguments)\n";
+    }
     if (cmd == "shares") {
         if (w.size() == 1) {
             return shares();
@@ -685,6 +688,7 @@ std::string Shell::help() {
            "  export                 print every memory record of yours, to take them with you\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
+           "  shared                 what other principals share with you (never the content)\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -1599,6 +1603,28 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
     grants_changed(with);
     return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
            "\n";
+}
+
+std::string Shell::shared() const {
+    // "What is shared with me" (M2.161): memory.shared_into lists, without content, the records
+    // other principals share into the user's space and that are visible now.
+    const auto entries = memory_.shared_into(caps_, kMemorySpace, now_);
+    if (!entries) {
+        return "reading what is shared with you was refused\n";
+    }
+    if (entries->empty()) {
+        return "nothing is shared with you\n";
+    }
+    std::string out;
+    for (const services::SharedEntry& e : *entries) {
+        out += "  claim#" + std::to_string(e.id.v) + " from principal#" + std::to_string(e.owner.v) + ", " + e.kind +
+               ", recorded at tick " + std::to_string(e.recorded_at);
+        if (const std::optional<core::Instant>& until = e.until; until) {
+            out += ", until tick " + std::to_string(*until);
+        }
+        out += "\n";
+    }
+    return out;
 }
 
 bool Shell::live_grant(const std::optional<core::Instant>& until) const {
