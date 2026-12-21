@@ -858,10 +858,14 @@ std::string describe(const sim::ReviewInbox::Item& item) {
 
 }  // namespace
 
-std::string Shell::reviews() {
+void Shell::sweep_reviews() {
     share_review_->sweep(now_);
     scope_review_->sweep(now_);
     retention_review_->sweep(now_);
+}
+
+std::string Shell::reviews() {
+    sweep_reviews();
     last_reviews_ = inbox_->items();
     reviewed_at_ = now_;
     // What this sweep did, over all three reviews (M2.115).
@@ -952,13 +956,19 @@ std::string Shell::snooze(std::size_t n, core::Instant ticks) {
     return "snoozed item " + std::to_string(n) + " until tick " + std::to_string(until) + "\n";
 }
 
-std::optional<std::string> Shell::stale_item(std::size_t n) const {
+std::optional<std::string> Shell::stale_item(std::size_t n) {
     if (n == 0 || n > last_reviews_.size()) {
         return "no item " + std::to_string(n) + " in the last reviews\n";
     }
     if (reviewed_at_ != now_) {
         return "the reviews listing is out of date (from tick " + std::to_string(reviewed_at_) + ", now " +
                std::to_string(now_) + "); run reviews again\n";
+    }
+    // Something may have changed at the same tick (e.g. a grant made again, review of #680):
+    // sweep, and act only if exactly the listed suggestion still stands.
+    sweep_reviews();
+    if (!std::ranges::contains(inbox_->items(), last_reviews_[n - 1])) {
+        return "item " + std::to_string(n) + " changed since the reviews listing; run reviews again\n";
     }
     return std::nullopt;
 }
