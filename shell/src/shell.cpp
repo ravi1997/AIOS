@@ -428,8 +428,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 1) {
             return shares();
         }
+        if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
+            return shares(std::nullopt, true);
+        }
         const auto with = w.size() == 2 ? number(w[1]) : std::nullopt;
-        return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal>]\n";
+        return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal> | by use]\n";
     }
     if (cmd == "rename") {
         if (w.size() < 3) {
@@ -734,6 +737,7 @@ std::string Shell::help() {
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  shared                 what other principals share with you (never the content)\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
+           "  shares by use          list what you share, least recently recalled first\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -1706,9 +1710,10 @@ bool Shell::live_grant(const std::optional<core::Instant>& until) const {
     return !until || now_ < *until;
 }
 
-std::string Shell::shares(std::optional<core::PrincipalId> only) const {
+std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
-    std::string out;
+    // With `by_use` (M2.179): least recently recalled first, never-recalled before all.
+    std::vector<std::pair<std::optional<core::Instant>, std::string>> lines;
     std::size_t ended = 0;
     for (const services::Exposure& e : exposed.value_or(std::vector<services::Exposure>{})) {
         if (only && e.with != *only) {
@@ -1719,12 +1724,21 @@ std::string Shell::shares(std::optional<core::PrincipalId> only) const {
             if (!live_grant(g.until)) {
                 continue;  // ended, though not yet swept: recall no longer sees it (review of #715)
             }
-            out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
-                   ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
-                   (g.until ? ", until tick " + std::to_string(*g.until) : std::string{}) +
-                   (g.last_recall ? ", last recalled at tick " + std::to_string(*g.last_recall) : ", never recalled") +
-                   "\n";
+            lines.emplace_back(
+                g.last_recall,
+                "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
+                    ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
+                    (g.until ? ", until tick " + std::to_string(*g.until) : std::string{}) +
+                    (g.last_recall ? ", last recalled at tick " + std::to_string(*g.last_recall) : ", never recalled") +
+                    "\n");
         }
+    }
+    if (by_use) {
+        std::ranges::stable_sort(lines, {}, [](const auto& l) { return l.first; });
+    }
+    std::string out;
+    for (const auto& line : lines) {
+        out += line.second;
     }
     if (out.empty()) {
         out = only ? "nothing shared with principal#" + std::to_string(only->v) + "\n" : "nothing shared\n";
