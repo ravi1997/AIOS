@@ -226,7 +226,12 @@ private:
         core::GoalId goal;
         core::StepId first;
         core::Digest shown;  ///< Digest of the unshare_all_plan the user was shown.
+        /// Set when the user shares or unshares with `with` while this waits: a regrant of the
+        /// same record keeps the plan's digest but is a new grant, never the one approved.
+        bool changed{false};
     };
+    /// Marks a waiting `unshare all` for `with` as changed (review of #712).
+    void grants_changed(core::PrincipalId with);
     /// `unshare all <principal>`: shows every grant to `with` as unshare Steps and waits.
     std::string unshare_all(core::PrincipalId with);
     /// `records` (M2.148): the user's Memory records without content (memory.list), not a recall.
