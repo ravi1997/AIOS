@@ -211,6 +211,12 @@ std::string Shell::handle(std::string_view line) {
         return {};
     }
     const std::string_view cmd = w[0];
+    // Every command starts its own audit range in history, closing the typed command before it:
+    // what a command audits without naming itself (a drop's precheck, a model activation) is
+    // never listed under an earlier typed command (review of #701).
+    if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
+        typed_.push_back(Typed{now_, {}, log_.entries().size()});
+    }
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
         awaiting_.reset();
