@@ -1663,3 +1663,20 @@ TEST_CASE("a restored promoted copy keeps its Memory source, so a forget cannot 
     CHECK(has(sh.handle("restore " + b), "its memory source claim#1 was forgotten"));
     CHECK(has(sh.handle("restore " + a), "cannot be restored"));  // already restored once, and its source is gone
 }
+
+TEST_CASE("unshare all shows each grant's last recall in its plan (M2.169)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // moves the clock to tick 3
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    const auto shown = sh.handle("unshare all 7");
+    CHECK(has(shown, "memory claim#1 (last recalled at tick 3)"));
+    CHECK(has(shown, "memory claim#2 (last recalled at tick 3)"));
+    CHECK(has(sh.handle("cancel"), "cancel"));
+    REQUIRE(has(sh.handle("do read 4"), "completed"));
+    REQUIRE(has(sh.handle("share 4 8"), "shared"));
+    CHECK(has(sh.handle("unshare all 8"), "memory claim#4 (never recalled)"));
+}

@@ -259,7 +259,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.166 Shell `ask <scope> since <tick>` lists only the believed Claims recorded at or after that tick
 - [x] M2.167 Shell `history` shows why a typed command's Step was denied (the DenialReason), not only the verdict
 - [x] M2.168 Shell `scopes` marks a scope at its claim limit as "full", so the user sees it before a `note` is refused
-- [ ] M2.169 Shell `unshare all <principal>` shows each grant's last recall in its plan, so the user sees what is still in use before approving
+- [x] M2.169 Shell `unshare all <principal>` shows each grant's last recall in its plan, so the user sees what is still in use before approving
 - [ ] M2.170 Shell `records` shows each record's last recall by the user (recall_stats) or "never recalled"
 - [ ] M2.171 Shell `note <scope> <text>` refuses an exact duplicate of a believed note in that scope ("already noted as claim#N")
 - [ ] M2.172 Shell `scope <name>` and `rename` refuse a name an open scope already has, so names stay unique among open scopes
