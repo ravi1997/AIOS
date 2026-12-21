@@ -786,11 +786,45 @@ TEST_CASE("promote <memory claim> <scope> copies a record into Knowledge, citing
     CHECK(has(sh.handle("explain"), "knowledge.promote"));
 
     // Forgetting the record while its copy is believed would leave the content in Knowledge.
-    CHECK(has(sh.handle("forget 1"), "promoted into knowledge as claim#" + copy + "; retract it first"));
+    CHECK(has(sh.handle("forget 1"), "retract knowledge claim#" + copy));  // offered first (M2.138)
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
     REQUIRE(has(sh.handle("retract " + copy), "retracted"));
-    REQUIRE(has(sh.handle("forget 1"), "approve"));
+    CHECK_FALSE(has(sh.handle("forget 1"), "retract knowledge claim#"));  // retracted: nothing to offer
     REQUIRE(has(sh.handle("approve"), "forgot memory claim#1"));
     CHECK(has(sh.handle("restore " + copy), "its memory source claim#1 was forgotten"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("forget offers one approval that retracts believed promoted copies first (M2.138)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    const auto copy_in = [&](const std::string& scope) {
+        const auto out = sh.handle("promote 1 " + scope);
+        const auto from = out.find("as claim#") + 9;
+        return out.substr(from, out.find('\n') - from);
+    };
+    const std::string a = copy_in("plans");
+    const std::string b = copy_in("notes");
+    const auto shown = sh.handle("forget 1");
+    CHECK(has(shown, "retract knowledge claim#" + a));
+    CHECK(has(shown, "retract knowledge claim#" + b));
+    CHECK(shown.find("retract knowledge claim#") < shown.find("forget memory claim#1"));  // copies first
+    CHECK(has(shown, "approve"));
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("ask plans"), "claim#" + a));  // cancel retracted nothing
+
+    REQUIRE(has(sh.handle("forget 1"), "approve"));
+    const auto done = sh.handle("approve");
+    CHECK(has(done, "retracted claim#" + a));
+    CHECK(has(done, "retracted claim#" + b));
+    CHECK(has(done, "forgot memory claim#1"));
+    CHECK_FALSE(has(sh.handle("ask plans"), "claim#" + a));
+    const auto explained = sh.handle("explain");
+    CHECK(has(explained, "knowledge.retract"));
+    CHECK(has(explained, "memory.forget"));
+    CHECK(has(sh.handle("restore " + a), "its memory source claim#1 was forgotten"));
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
@@ -944,7 +978,8 @@ TEST_CASE("a restored promoted copy keeps its Memory source, so a forget cannot 
     REQUIRE(has(sh.handle("retract " + a), "retracted"));
     const std::string b = id_after(sh.handle("restore " + a), "as claim#");  // allowed: record 1 still there
     REQUIRE_FALSE(b.empty());
-    CHECK(has(sh.handle("forget 1"), "promoted into knowledge as claim#" + b));  // the restored copy is guarded
+    CHECK(has(sh.handle("forget 1"), "retract knowledge claim#" + b));  // the restored copy is guarded
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
     REQUIRE(has(sh.handle("retract " + b), "retracted"));
     REQUIRE(has(sh.handle("forget 1"), "approve"));
     REQUIRE(has(sh.handle("approve"), "forgot memory claim#1"));
