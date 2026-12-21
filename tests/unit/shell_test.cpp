@@ -778,6 +778,23 @@ TEST_CASE("unshare all <principal> ends every grant to them in one approval (M2.
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
+TEST_CASE("records lists the user's Memory records without recalling them (M2.148)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records"));
+    CHECK(has(sh.handle("records"), "no memory records"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    const auto listed = sh.handle("records");
+    CHECK(has(listed, "claim#1 "));
+    CHECK(has(listed, ", shared with 2 principals\n"));
+    CHECK(has(listed, "claim#2 "));
+    CHECK(has(listed, ", not shared\n"));
+    CHECK(has(listed, "recorded at tick"));
+    CHECK(has(sh.handle("records x"), "usage"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.

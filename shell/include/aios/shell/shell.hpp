@@ -229,6 +229,8 @@ private:
     };
     /// `unshare all <principal>`: shows every grant to `with` as unshare Steps and waits.
     std::string unshare_all(core::PrincipalId with);
+    /// `records` (M2.148): the user's Memory records without content (memory.list), not a recall.
+    std::string records() const;
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
     std::string approve_unshare_all(const PendingUnshareAll& u);
     std::uint64_t next_unshare_all_{0};
