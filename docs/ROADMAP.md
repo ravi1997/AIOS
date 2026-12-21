@@ -159,7 +159,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.66 `knowledge.retractions(caps, scope, since)`: the Claims retracted in a scope since a time, with their retraction and reason, so the user can review what was removed
 - [x] M2.67 ContextService::stale reports why each source went (Memory forgotten, Knowledge retraction reason), so refresh can tell the Goal what changed
 - [x] M2.68 `sim::CloseTreeRunner`: runs a `close_tree_plan` Step by Step, one user approval each, stopping at the first refusal and reporting which planned scopes it has not closed (`pending_scopes`, the plan's remaining suffix, not live scope state)
-- [ ] M2.69 `knowledge.restore`: under user approval, a new Claim restores a Claim retracted for reason User (never ScopeClosed or SourceForgotten), citing the retraction
+- [x] M2.69 `knowledge.restore`: a Compensable Step (the default policy asks the user; only a policy or standing grant the user set can waive that, as for any Compensable contract), a new Claim restores a Claim retracted for reason User (never ScopeClosed or SourceForgotten), citing the retraction
 - [ ] M2.70 `memory.unshare_all(space, with)`: one Step drops every grant of a space to one principal (split into Steps of EffectSet::kCapacity), audited per record
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
