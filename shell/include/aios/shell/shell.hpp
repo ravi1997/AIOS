@@ -251,6 +251,8 @@ private:
     /// `unshare all <principal>`: shows every grant to `with` as unshare Steps and waits.
     std::string unshare_all(core::PrincipalId with);
     /// `records` (M2.148): the user's Memory records without content (memory.list), not a recall.
+    /// The user's own last recall of each of their records (M2.170, M2.175).
+    [[nodiscard]] std::map<core::ClaimId, std::optional<core::Instant>> last_recalls() const;
     /// M2.153: one kind; M2.174: `by_use` sorts least recently recalled first.
     std::string records(const std::optional<std::string>& kind = std::nullopt, bool by_use = false) const;
     /// `remember <text>` (M2.152): records a user-asserted note in Memory through a typed Step.

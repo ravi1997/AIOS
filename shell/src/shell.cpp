@@ -2494,6 +2494,7 @@ std::string Shell::forget_all(const std::string& kind) {
     if (items.empty()) {
         return "no memory records of kind \"" + kind + "\"\n";
     }
+    const auto last = last_recalls();  // shown per record, so the user sees what is still in use (M2.175)
     std::string out = "plan: forget every memory record of kind \"" + kind + "\"";
     for (PendingForget& f : items) {
         f.step = core::StepId{kForgetSteps + ++next_forget_};
@@ -2501,6 +2502,10 @@ std::string Shell::forget_all(const std::string& kind) {
             out += "\n  retract knowledge claim#" + std::to_string(c.v) + " (promoted from your memory)";
         }
         out += "\n  forget memory claim#" + std::to_string(f.record.v);
+        if (const auto it = last.find(f.record); it != last.end()) {
+            const std::optional<core::Instant>& at = it->second;
+            out += at ? " (last recalled at tick " + std::to_string(*at) + ")" : std::string(" (never recalled)");
+        }
         if (!f.along.empty()) {
             out += ", and the records citing it:";
             for (const core::ClaimId c : f.along) {
@@ -2806,6 +2811,16 @@ std::string Shell::usage() const {
     return out;
 }
 
+std::map<core::ClaimId, std::optional<core::Instant>> Shell::last_recalls() const {
+    // The user's own last recall of each record (M2.170); reading stats is not a recall either.
+    std::map<core::ClaimId, std::optional<core::Instant>> last;
+    for (const services::RecallStat& st :
+         memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
+        last.emplace(st.record, st.last_recall);
+    }
+    return last;
+}
+
 std::string Shell::records(const std::optional<std::string>& kind, bool by_use) const {
     // memory.list (M2.148): the user's own records without content; listing is not recall, so it
     // never keeps a record out of the Retention review.
@@ -2813,12 +2828,7 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use) 
     if (!listed) {
         return "reading your memory was refused\n";
     }
-    // The user's own last recall of each record (M2.170); reading stats is not a recall either.
-    std::map<core::ClaimId, std::optional<core::Instant>> last;
-    for (const services::RecallStat& st :
-         memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
-        last.emplace(st.record, st.last_recall);
-    }
+    const auto last = last_recalls();
     // With `by_use` (M2.174): least recently recalled first, never-recalled before all; ties by id.
     std::vector<std::pair<std::pair<std::optional<core::Instant>, core::ClaimId>, std::string>> lines;
     for (const services::RecordEntry& r : *listed) {
