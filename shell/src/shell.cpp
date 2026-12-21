@@ -286,15 +286,18 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
     }
     if (cmd == "rename") {
-        const auto scope = w.size() >= 3 ? number(w[1]) : std::nullopt;
+        if (w.size() < 3) {
+            return "usage: rename <scope> <name>\n";
+        }
+        const auto scope = scope_ref(w[1]);
         if (!scope) {
-            return "usage: rename <scope id> <name>\n";
+            return scope.error();
         }
         std::string name;
         for (std::size_t i = 2; i < w.size(); ++i) {
             name += (i > 2 ? " " : "") + std::string(w[i]);
         }
-        return rename(core::ObjectId{*scope}, name);
+        return rename(*scope, name);
     }
     if (cmd == "scopes") {
         return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
@@ -318,11 +321,11 @@ std::string Shell::handle(std::string_view line) {
         }
         std::optional<core::ObjectId> under;
         if (end >= 4 && w[end - 2] == "under") {
-            const auto parent = number(w[end - 1]);
+            const auto parent = scope_ref(w[end - 1]);
             if (!parent) {
-                return kUsage;
+                return parent.error();
             }
-            under = core::ObjectId{*parent};
+            under = *parent;
             end -= 2;
         }
         std::string name;
@@ -349,29 +352,38 @@ std::string Shell::handle(std::string_view line) {
         return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
     }
     if (cmd == "ask") {
-        const auto scope = w.size() == 2 ? number(w[1]) : std::nullopt;
-        if (!scope) {
-            return "usage: ask <scope id>\n";
+        if (w.size() != 2) {
+            return "usage: ask <scope>\n";
         }
-        return ask(core::ObjectId{*scope});
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        return ask(*scope);
     }
     if (cmd == "note") {
-        const auto scope = w.size() >= 3 ? number(w[1]) : std::nullopt;
+        if (w.size() < 3) {
+            return "usage: note <scope> <text>\n";
+        }
+        const auto scope = scope_ref(w[1]);
         if (!scope) {
-            return "usage: note <scope id> <text>\n";
+            return scope.error();
         }
         std::string text;
         for (std::size_t i = 2; i < w.size(); ++i) {
             text += (i > 2 ? " " : "") + std::string(w[i]);
         }
-        return note(core::ObjectId{*scope}, text);
+        return note(*scope, text);
     }
     if (cmd == "close") {
-        const auto scope = w.size() == 2 ? number(w[1]) : std::nullopt;
-        if (!scope) {
-            return "usage: close <scope id>\n";
+        if (w.size() != 2) {
+            return "usage: close <scope>\n";
         }
-        return close(core::ObjectId{*scope});
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        return close(*scope);
     }
     if (cmd == "forget") {
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
@@ -1362,6 +1374,27 @@ std::string Shell::make_scope(const std::string& name, core::ObjectId parent, st
     return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"" +
            (parent == kKnowledgeRoot ? std::string{} : " under scope#" + std::to_string(parent.v)) +
            (limit ? " (limit " + std::to_string(*limit) + " claims)" : std::string{}) + "\n";
+}
+
+std::expected<core::ObjectId, std::string> Shell::scope_ref(std::string_view word) const {
+    // A number is an id, even when a scope is also named by it; anything else is a name (M2.132).
+    if (const auto id = number(word)) {
+        return core::ObjectId{*id};
+    }
+    std::optional<core::ObjectId> found;
+    for (const auto& [scope, named] : scope_names_) {
+        if (named.name == word) {
+            if (found) {
+                return std::unexpected("more than one knowledge scope is named \"" + std::string(word) +
+                                       "\"; use its id (see scopes)\n");
+            }
+            found = scope;
+        }
+    }
+    if (!found) {
+        return std::unexpected("no knowledge scope is named \"" + std::string(word) + "\"\n");
+    }
+    return *found;
 }
 
 std::string Shell::scopes() const {
