@@ -1049,6 +1049,15 @@ TEST_CASE("export quotes content, so text that looks like a grant is never read 
     CHECK(has(sh.handle("export"), "note: \"pay rent\", shared with principal#7\n"));  // a real grant
 }
 
+TEST_CASE("kinds shows a declared kind's rules before any record has it (review of #723)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("declare note max 1"), "declared memory kind \"note\""));
+    CHECK(has(sh.handle("remember x"), "breaks the rules of kind \"note\" (see kinds)"));
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "note: 0 records, at most 1 bytes each"));
+    CHECK(has(listed, "intent: 0 records"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
