@@ -8,6 +8,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -182,6 +183,11 @@ private:
         core::Goal goal;
         core::ClaimId intent;  ///< In intents_.
         core::Digest shown;    ///< Digest of the plan the user was shown and is approving.
+        /// The goal's own audit records before it waited, [explain_from, explain_to), and what
+        /// the model proposed: `approve` restores them if a typed command moved explain meanwhile.
+        std::size_t explain_from{0};
+        std::size_t explain_to{0};
+        std::string proposal;
     };
 
     sim::ObjectStore store_;
@@ -224,6 +230,9 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
+    /// after typed commands ran while it waited skips their records.
+    std::vector<std::pair<std::size_t, std::size_t>> explain_before_;
     /// Why each Claim was in the last goal's context view (M2.14b).
     std::vector<services::ContextReason> last_context_;
     /// What the model proposed for the last goal and that the user confirmed it (M5.37); empty for `do`.
