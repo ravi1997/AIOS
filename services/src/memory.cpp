@@ -804,10 +804,8 @@ std::size_t MemoryService::expire(Instant now) {
     // Collect first: erasing a record also erases the inferences citing it (M2.26).
     std::vector<ClaimId> due;
     for (const auto& [id, r] : records_) {
-        const auto ttl = retention_.find(r.kind);
-        const Instant at = r.claim.recorded_at;
-        if (ttl != retention_.end() && now >= at && now - at >= ttl->second) {
-            due.push_back(id);
+        if (const std::optional<Instant> by = deadline(r); by && now >= *by) {
+            due.push_back(id);  // its kind's TTL or the end of its validity (M2.180)
         }
     }
     std::size_t n = 0;
@@ -824,12 +822,17 @@ std::size_t MemoryService::expire(Instant now) {
 }
 
 std::optional<Instant> MemoryService::deadline(const Record& r) const {
-    const auto ttl = retention_.find(r.kind);
-    if (ttl == retention_.end()) {
-        return std::nullopt;
+    // A record whose Claim stops being valid is erased then too (M2.180), or by its kind's TTL if
+    // that comes first.
+    std::optional<Instant> due = r.claim.valid_to;
+    if (const auto ttl = retention_.find(r.kind); ttl != retention_.end()) {
+        const Instant at = r.claim.recorded_at;
+        const Instant by_kind = ttl->second > UINT64_MAX - at ? UINT64_MAX : at + ttl->second;
+        if (!due || by_kind < *due) {
+            due = by_kind;
+        }
     }
-    const Instant at = r.claim.recorded_at;
-    return ttl->second > UINT64_MAX - at ? UINT64_MAX : at + ttl->second;
+    return due;
 }
 
 std::optional<Instant> MemoryService::next_expiry() const {

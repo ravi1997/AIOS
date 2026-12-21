@@ -445,8 +445,8 @@ public:
     void keep_share_history(std::size_t window);
     static constexpr std::size_t kShareHistoryWindow = 1024;
 
-    /// Erases every record past its kind's retention at `now` and drops every share whose end
-    /// time is at or before `now`. Returns how many records were erased.
+    /// Erases every record past its retention deadline at `now` (`deadline`: kind TTL or Claim validity)
+    /// and drops every share whose end time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
     /// How many timed grants `expire` has dropped so far (M2.80).
     [[nodiscard]] std::uint64_t expired_grants() const noexcept { return expired_grants_; }
@@ -524,7 +524,8 @@ private:
     friend struct MemoryContentProbe;
 
     [[nodiscard]] core::Digest next_salt();
-    /// When retention erases `r` (recorded time plus its kind's TTL, saturating), if ever.
+    /// When retention erases `r`: the earlier of recorded time plus its kind's TTL (saturating) and
+    /// the end of its Claim's validity (M2.180), if either.
     [[nodiscard]] std::optional<Instant> deadline(const Record& r) const;
 
     /// The record named by an authorized effect of `contract`, checked against `need`.
