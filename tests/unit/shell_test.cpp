@@ -168,7 +168,7 @@ TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M
     CHECK(has(listed, "not recalled since 1"));
     CHECK(has(listed, "suggestions only"));
     CHECK(has(sh.handle("keep 1"), "kept item 1"));
-    CHECK(has(sh.handle("keep 1"), "no longer suggested"));
+    CHECK(has(sh.handle("keep 1"), "run reviews again"));
     CHECK_FALSE(has(sh.handle("reviews"), "since 1\n"));
     CHECK(has(sh.handle("keep 99"), "no item 99"));
     CHECK(has(sh.handle("keep x"), "usage"));
@@ -258,6 +258,31 @@ TEST_CASE("snooze <n> <ticks> hides a suggestion until then, and reviews lists i
     CHECK(has(sh.handle("snooze 1 0"), "usage"));
 }
 
+TEST_CASE("share and scope make grants and scopes that reviews suggests once unused (M2.111)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "share <claim> <principal>"));
+    CHECK(has(help, "scope <name>"));
+    CHECK(has(sh.handle("share 1 7"), "refused"));  // nothing recorded yet
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("share 1 1"), "yourself"));
+    CHECK(has(sh.handle("share 1 7"), "shared memory claim#1 with principal#7"));
+    CHECK(has(sh.handle("scope project notes"), "created knowledge scope#"));
+    CHECK(has(sh.handle("reviews"), "nothing to review"));  // both are new
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    CHECK(has(listed, "grant of space#1000 to principal#7 not used since 1"));
+    CHECK(has(listed, "knowledge scope#2001 not used since 1"));
+    CHECK(has(sh.handle("audit"), "verified"));
+
+    CHECK(has(sh.handle("share 1"), "usage"));
+    CHECK(has(sh.handle("share x 7"), "usage"));
+    CHECK(has(sh.handle("share 99 7"), "refused"));
+    CHECK(has(sh.handle("scope"), "usage"));
+}
+
 TEST_CASE("snooze refuses a duration past the clock's range and leaves the item suggested (review of #679)") {
     Shell sh;
     for (int i = 0; i < 7; ++i) {
@@ -274,4 +299,19 @@ TEST_CASE("snooze refuses a duration past the clock's range and leaves the item 
     // The longest representable snooze is taken.
     CHECK(has(sh.handle("snooze 1 18446744073709551608"), "until tick 18446744073709551615"));
     CHECK(has(sh.handle("reviews"), "back at tick 18446744073709551615"));
+}
+
+TEST_CASE("keep and snooze refuse a suggestion changed at the same tick, e.g. a grant made again (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7 not used since 1"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // granted again at tick 7: no longer idle
+    CHECK(has(sh.handle("keep 1"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("snooze 1 5"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("drop 1"), "changed since the reviews listing"));
+    CHECK_FALSE(has(sh.handle("reviews"), "principal#7"));
 }

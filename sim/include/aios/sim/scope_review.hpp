@@ -56,6 +56,9 @@ public:
     /// The service this review reads and the capabilities it reads with (M2.103).
     [[nodiscard]] const services::KnowledgeService& knowledge() const noexcept { return *knowledge_; }
     [[nodiscard]] const core::CapSet& caps() const noexcept { return caps_; }
+    /// Reviews with one more capability from now on, e.g. the root of a scope the user just
+    /// created (M2.111). The next sweep sees the scopes it can read.
+    void read_with(const core::Cap& cap) { caps_.add(cap); }
 
 private:
     const services::KnowledgeService* knowledge_;

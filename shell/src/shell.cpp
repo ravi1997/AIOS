@@ -1,5 +1,6 @@
 #include "aios/shell/shell.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
@@ -29,6 +30,12 @@ constexpr core::ObjectId kMemorySpace{1000};  ///< The user's Memory space: wher
 constexpr core::Instant kReviewIdle = 5;
 /// Step ids for `drop` (M2.106a), far from goal, intent and activation ids.
 constexpr std::uint64_t kDropSteps = std::uint64_t{1} << 41;
+/// Step ids for `share` and `scope` (M2.111), far from the others.
+constexpr std::uint64_t kShareSteps = std::uint64_t{1} << 42;
+constexpr std::uint64_t kScopeSteps = std::uint64_t{1} << 43;
+/// The object Knowledge scopes are created under, and where their ids and name Claims start.
+constexpr core::ObjectId kKnowledgeRoot{1001};
+constexpr std::uint64_t kScopeBase = 2000;
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
@@ -142,11 +149,20 @@ Shell::Shell() {
         caps_.add(*cap);
     }
     (void)memory_.open_space(kMemorySpace, kUser);
-    // Delete lets the user forget their own records (M2.106a); the Governor still asks each time.
-    if (auto cap =
-            table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create | core::Rights::Delete)) {
+    // Delete lets the user forget their own records (M2.106a), Write and Delegate share them
+    // (M2.111); the Governor still asks each time.
+    if (auto cap = table_.mint_root(kUser, kMemorySpace,
+                                    core::Rights::Read | core::Rights::Create | core::Rights::Delete |
+                                        core::Rights::Write | core::Rights::Delegate)) {
         caps_.add(*cap);
     }
+    if (auto cap = table_.mint_root(kUser, kKnowledgeRoot, core::Rights::Create)) {
+        caps_.add(*cap);
+    }
+    // Audit times and Knowledge reads are on the shell's clock, so the reviews can tell when a
+    // grant was made and when a scope was last read.
+    log_.set_clock([this] { return now_; });
+    knowledge_.set_read_clock([this] { return now_; });
     share_review_ = std::make_unique<sim::ShareReviewSweep>(review_queue_, memory_, caps_, kReviewIdle, 1);
     scope_review_ = std::make_unique<sim::ScopeReview>(review_queue_, knowledge_, caps_, kReviewIdle, 1);
     retention_review_ = std::make_unique<sim::RetentionReview>(review_queue_, memory_, caps_, kReviewIdle, 1);
@@ -237,6 +253,21 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "outbox") {
         return outbox();
     }
+    if (cmd == "share") {
+        const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
+        const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
+        if (!claim || !with) {
+            return "usage: share <memory claim id> <principal id>\n";
+        }
+        return share(core::ClaimId{*claim}, core::PrincipalId{*with});
+    }
+    if (cmd == "scope") {
+        std::string name;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            name += (i > 1 ? " " : "") + std::string(w[i]);
+        }
+        return name.empty() ? "usage: scope <name>\n" : make_scope(name);
+    }
     if (cmd == "reviews") {
         return w.size() == 1 ? reviews() : "usage: reviews (no arguments)\n";
     }
@@ -291,6 +322,8 @@ std::string Shell::help() {
            "  explain                show the last goal's decisions and context\n"
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
+           "  share <claim> <principal>  share one of your memory records with a principal\n"
+           "  scope <name>           create a knowledge scope with that name\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
            "  snooze <n> <ticks>     hide item n of reviews for that many ticks\n"
@@ -780,10 +813,14 @@ std::string describe(const sim::ReviewInbox::Item& item) {
 
 }  // namespace
 
-std::string Shell::reviews() {
+void Shell::sweep_reviews() {
     share_review_->sweep(now_);
     scope_review_->sweep(now_);
     retention_review_->sweep(now_);
+}
+
+std::string Shell::reviews() {
+    sweep_reviews();
     last_reviews_ = inbox_->items();
     reviewed_at_ = now_;
     std::string out;
@@ -819,13 +856,19 @@ std::string Shell::snooze(std::size_t n, core::Instant ticks) {
     return "snoozed item " + std::to_string(n) + " until tick " + std::to_string(until) + "\n";
 }
 
-std::optional<std::string> Shell::stale_item(std::size_t n) const {
+std::optional<std::string> Shell::stale_item(std::size_t n) {
     if (n == 0 || n > last_reviews_.size()) {
         return "no item " + std::to_string(n) + " in the last reviews\n";
     }
     if (reviewed_at_ != now_) {
         return "the reviews listing is out of date (from tick " + std::to_string(reviewed_at_) + ", now " +
                std::to_string(now_) + "); run reviews again\n";
+    }
+    // Something may have changed at the same tick (e.g. a grant made again, review of #680):
+    // sweep, and act only if exactly the listed suggestion still stands.
+    sweep_reviews();
+    if (!std::ranges::contains(inbox_->items(), last_reviews_[n - 1])) {
+        return "item " + std::to_string(n) + " changed since the reviews listing; run reviews again\n";
     }
     return std::nullopt;
 }
@@ -893,6 +936,68 @@ std::string Shell::approve_drop(const PendingDrop& d) {
         }
     }
     return "approved; forgot memory claim#" + std::to_string(d.record.v) + "\n";
+}
+
+std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
+    if (with == kUser) {
+        return "claim#" + std::to_string(record.v) + " is already yours; share it with someone other than yourself\n";
+    }
+    const core::StepSpec spec{core::StepId{kShareSteps + ++next_share_},
+                              "share a memory record",
+                              {core::Effect{core::Operation::Write, kMemorySpace,
+                                            core::ContentRef::of(services::MemoryService::share_payload(record, with)),
+                                            core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
+                              core::Budget{1, 0, 0}};
+    // Typed by the user at this console: their own approval, for this grant only.
+    auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
+                                    caps_, kBudget, core::UserApproval{spec.id, kUser});
+    if (!auth || !memory_.share(*auth, record, with)) {
+        return "sharing memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
+}
+
+std::string Shell::make_scope(const std::string& name) {
+    const std::uint64_t n = ++next_scope_;
+    const core::ObjectId scope{kScopeBase + n};
+    const auto step = [this, n](std::uint64_t k, const char* what, core::Effect effect) {
+        const core::StepSpec spec{core::StepId{kScopeSteps + (2 * n) + k}, what, {effect}, core::Budget{1, 0, 0}};
+        // Typed by the user at this console: their own approval, for this Step only.
+        return governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
+                                   caps_, kBudget, core::UserApproval{spec.id, kUser});
+    };
+    auto created = step(0, "create a knowledge scope",
+                        core::Effect{core::Operation::Create, kKnowledgeRoot,
+                                     core::ContentRef::of(services::KnowledgeService::scope_payload(scope)),
+                                     core::Reversibility::Reversible, core::kTrusted, "knowledge.create_scope"});
+    if (!created) {
+        return "creating a knowledge scope was refused\n";
+    }
+    auto root = knowledge_.create_scope(*created, table_, scope);
+    if (!root) {
+        return "creating a knowledge scope was refused\n";
+    }
+    caps_.add(*root);
+    scope_review_->read_with(*root);
+    // The scope's name is the user's first Claim in it, so the scope is in use from now on.
+    core::Claim named{};
+    named.id = core::ClaimId{kScopeBase + n};
+    named.subject = scope;
+    named.predicate = "scope.name";
+    named.object = name;
+    named.valid_from = now_;
+    named.recorded_at = now_;
+    named.status = core::EpistemicStatus::UserAsserted;
+    named.owner = kUser;
+    named.label = core::kTrusted;
+    auto asserted = step(1, "name the knowledge scope",
+                         core::Effect{core::Operation::Create, scope,
+                                      core::ContentRef::of(services::KnowledgeService::payload_for(named.id)),
+                                      core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
+    if (!asserted || !knowledge_.assert_claim(*asserted, named)) {
+        return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
+    }
+    return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
 }
 
 std::string Shell::outbox() const {

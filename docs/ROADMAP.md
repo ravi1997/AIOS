@@ -201,7 +201,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M2.108 (deferred until services run concurrently, M3) Partial-review reporting: today each sweep lists and reads with the same capabilities in one single-threaded call sequence, so nothing can lapse mid-sweep; once services run concurrently, count what a sweep could not read and report a partial review
 - [x] M2.109 Review::update matches by sorted lookup in O(n log n) instead of linear scans (Idle is totally ordered); a unit test bounds the comparisons of a 20k-item sweep
 - [x] M2.110 ReviewInbox::snooze(item, until): a dismissal that lapses at a time (Review::snooze/snoozed_until), kept in the saved State
-- [ ] M2.111 Shell commands to share a memory record with a principal and to create a Knowledge scope, so idle grants and unused scopes can show up in `reviews` (prerequisite for M2.106b)
+- [x] M2.111 Shell commands to share a memory record with a principal and to create a Knowledge scope, so idle grants and unused scopes can show up in `reviews` (prerequisite for M2.106b)
 - [x] M2.112 Shell `snooze <n> <ticks>` (ReviewInbox::snooze) and `reviews` lists snoozed items with their end time
 - [ ] M2.113 The shell records inferred memories (run the ConsolidationSweep over the user's intents, so records cite records), then `reviews` shows each record's cascade (RetentionReview::takes) inline before any `drop`; today the shell only records user-asserted intents, so no cascade can arise there
 - [ ] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
