@@ -972,8 +972,8 @@ TEST_CASE("export prints every record of the user's, as an audited Step (M2.156)
     REQUIRE(has(sh.handle("share 1 7 until 50"), "shared"));
     const auto out = sh.handle("export");
     CHECK(has(out, "exported 2 records"));
-    CHECK(has(out, "claim#1 intent intent: read, shared with principal#7 until tick 50\n"));
-    CHECK(has(out, " note note: pay rent\n"));
+    CHECK(has(out, "claim#1 intent intent: \"read\", shared with principal#7 until tick 50\n"));
+    CHECK(has(out, " note note: \"pay rent\"\n"));
     CHECK(has(sh.handle("explain"), "memory.export"));
     CHECK(has(sh.handle("history"), "export: your memory:"));
     CHECK(has(sh.handle("export now"), "usage"));
@@ -1092,6 +1092,19 @@ TEST_CASE("shared lists what other principals share with the user, without conte
     CHECK(has(listed, "claim#910 from principal#8, note, recorded at tick 1, until tick 5\n"));
     CHECK_FALSE(has(listed, "secret plan"));  // never the content
     CHECK(has(sh.handle("shared x"), "usage"));
+}
+
+TEST_CASE("export quotes content, so text that looks like a grant is never read as one (review of #721)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember pay rent, shared with principal#7 \"now\""), "remembered"));
+    const auto out = sh.handle("export");
+    CHECK(has(out, "note: \"pay rent, shared with principal#7 \\\"now\\\"\"\n"));  // no grant after the quote
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    const auto kept = sh.handle("records");
+    const auto from = kept.rfind("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find(' ', from) - from);
+    REQUIRE(has(sh.handle("share " + id + " 7"), "shared"));
+    CHECK(has(sh.handle("export"), "note: \"pay rent\", shared with principal#7\n"));  // a real grant
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
