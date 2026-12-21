@@ -718,6 +718,19 @@ TEST_CASE("retract <claim> and restore <claim> undo a note, each as the user's o
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
+TEST_CASE("scope <name> limit <n> creates a scope with a Claim limit, which scopes and note show (M2.131)") {
+    Shell sh;
+    CHECK(has(sh.handle("scope plans limit 0"), "at least 1"));  // its name is its first Claim
+    CHECK(has(sh.handle("scope plans limit x"), "usage"));
+    REQUIRE(has(sh.handle("scope plans limit 2"), "created knowledge scope#2001 \"plans\" (limit 2 claims)"));
+    REQUIRE(has(sh.handle("scope trips under 2001 limit 3"), "under scope#2001 (limit 3 claims)"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 1 of 2 claims"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    CHECK(has(sh.handle("note 2001 one more"), "knowledge scope#2001 is full (limit 2 claims)"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 2 of 2 claims"));
+    CHECK(has(sh.handle("scopes"), "scope#2002 \"trips\": 1 of 3 claims"));
+}
+
 TEST_CASE("why on a retraction says it was never believed (review of #695)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
