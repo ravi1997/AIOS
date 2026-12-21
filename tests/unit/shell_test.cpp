@@ -1924,3 +1924,13 @@ TEST_CASE("scopes by use shows each scope's claims and limit (M2.184)") {
     CHECK(has(listed, "scope#2001 \"plans\": 1 of 3 claims, "));
     CHECK(has(listed, "scope#2002 \"trips\": 1 claim, "));
 }
+
+TEST_CASE("why <claim> for a note says which typed command wrote it and when (M2.185)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    const auto noted = sh.handle("note plans call the bank");
+    const auto from = noted.find("claim#") + 6;
+    const std::string id = noted.substr(from, noted.find('\n') - from);
+    CHECK(has(sh.handle("why " + id), "  written by \"note: in knowledge scope#2001\" at tick 1\n"));
+}

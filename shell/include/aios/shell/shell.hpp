@@ -144,6 +144,8 @@ private:
     [[nodiscard]] std::string scope_label(core::ObjectId scope) const;
     /// A scope by id, or by the name `scope` or `rename` gave it (M2.132); the refusal to show otherwise.
     [[nodiscard]] std::expected<core::ObjectId, std::string> scope_ref(std::string_view word) const;
+    /// "written by <typed command> at tick T" for a Claim a typed Step wrote, else empty (M2.185).
+    [[nodiscard]] std::string written_by(core::ClaimId claim) const;
     /// Why `name` cannot name a scope: an open scope other than `except` has it (M2.172).
     [[nodiscard]] std::optional<std::string> name_taken(std::string_view name,
                                                         std::optional<core::ObjectId> except) const;
