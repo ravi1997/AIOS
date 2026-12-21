@@ -1948,3 +1948,23 @@ TEST_CASE("kinds shows a kind's retention when one is set (M2.186)") {
     CHECK(has(out, "  note: 1 record,"));
     CHECK_FALSE(has(out, "  note: 1 record, expires"));
 }
+
+TEST_CASE("shared by use lists what is shared with the user, least recently recalled first (M2.188)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shared by use"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77},
+                                                  aios::core::ClaimId{900}, "secret plan", std::nullopt);
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{8}, aios::core::ObjectId{88},
+                                                  aios::core::ClaimId{910}, "lunch at noon", std::nullopt);
+    REQUIRE(has(sh.handle("recall 900"), "secret plan"));
+    const auto listed = sh.handle("shared by use");
+    const auto never = listed.find("claim#910 from principal#8, note, recorded at tick 1, never recalled\n");
+    const auto used = listed.find("claim#900 from principal#7, note, recorded at tick 1, last recalled at tick 1\n");
+    REQUIRE(never != std::string::npos);
+    REQUIRE(used != std::string::npos);
+    CHECK(never < used);
+    CHECK_FALSE(has(listed, "secret plan"));
+    CHECK_FALSE(has(sh.handle("shared"), "recalled"));  // plain `shared` is unchanged
+    CHECK(has(sh.handle("shared by"), "usage: shared [by use]"));
+}
