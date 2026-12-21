@@ -15,7 +15,9 @@
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
 #include "aios/nn/intent_parser.hpp"
+#include "aios/sim/close_tree_runner.hpp"
 #include "aios/sim/goal_runner.hpp"
+#include "aios/sim/unshare_all_runner.hpp"
 
 namespace aios::shell {
 namespace {
@@ -36,6 +38,8 @@ constexpr std::uint64_t kScopeSteps = std::uint64_t{1} << 43;
 /// The object Knowledge scopes are created under, and where their ids and name Claims start.
 constexpr core::ObjectId kKnowledgeRoot{1001};
 constexpr std::uint64_t kScopeBase = 2000;
+/// Knowledge Claim ids for the retractions a `drop` of a scope makes (M2.106b).
+constexpr std::uint64_t kRetractionClaims = std::uint64_t{1} << 44;
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
@@ -890,52 +894,122 @@ std::string Shell::drop(std::size_t n) {
     if (auto why = stale_item(n)) {
         return *why;
     }
+    using Kind = sim::ReviewInbox::Item::Kind;
     const sim::ReviewInbox::Item& item = last_reviews_[n - 1];
-    if (item.kind != sim::ReviewInbox::Item::Kind::Retention || !item.record) {
-        // TODO(roadmap M2.106b): grants and scopes through UnshareAllRunner and CloseTreeRunner.
-        return "only memory records can be dropped here so far\n";
-    }
     const core::GoalId goal{next_goal_++};
-    const core::StepId first{kDropSteps + ++next_drop_};
+    // Room for a whole Plan's Step ids (at most kMaxPlanSteps) between two drops.
+    const core::StepId first{kDropSteps + (++next_drop_ << 8)};
     const auto plan = inbox_->propose(item, goal, first, now_);
     if (!plan) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
-    auto along = retention_review_->takes(*item.record);
-    std::string out =
-        "plan for goal #" + std::to_string(goal.v) + ": forget memory claim#" + std::to_string(item.record->v);
-    if (!along.empty()) {
-        out += ", and the records citing it:";
-        for (const core::ClaimId c : along) {
-            out += " claim#" + std::to_string(c.v);
+    std::string out = "plan for goal #" + std::to_string(goal.v) + ": ";
+    std::string warning = "This cannot be undone. ";
+    core::ClaimId record{};
+    std::vector<core::ClaimId> along;
+    switch (item.kind) {
+        case Kind::Retention: {
+            record = item.record.value_or(core::ClaimId{});
+            along = retention_review_->takes(record);
+            out += "forget memory claim#" + std::to_string(record.v);
+            if (!along.empty()) {
+                out += ", and the records citing it:";
+                for (const core::ClaimId c : along) {
+                    out += " claim#" + std::to_string(c.v);
+                }
+            }
+            break;
+        }
+        case Kind::Share: {
+            const core::PrincipalId with = item.with.value_or(core::PrincipalId{});
+            out += "stop sharing space#" + std::to_string(item.target.v) + " with principal#" + std::to_string(with.v) +
+                   ":";
+            for (const auto& grant :
+                 memory_.shared_with(caps_, item.target, with).value_or(std::vector<services::GrantEntry>{})) {
+                out += " claim#" + std::to_string(grant.record.v);
+            }
+            warning.clear();  // sharing again restores a grant
+            break;
+        }
+        case Kind::Scope: {
+            out += "close knowledge scope#" + std::to_string(item.target.v);
+            if (const auto tree = knowledge_.close_tree_plan(caps_, item.target, goal, first)) {
+                std::size_t claims = 0;
+                for (const auto& closing : tree->closings) {
+                    claims += closing.targets.size();
+                    if (closing.scope != item.target) {
+                        out += ", scope#" + std::to_string(closing.scope.v);
+                    }
+                }
+                out += ", retracting " + std::to_string(claims) + " claim(s)";
+            }
+            break;
         }
     }
-    pending_drop_ = PendingDrop{item, goal, first, *item.record, std::move(along), core::plan_digest(*plan)};
-    return out + "\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+    pending_drop_ = PendingDrop{item, goal, first, record, std::move(along), core::plan_digest(*plan)};
+    return out + "\n" + warning + "Type approve to go ahead, or cancel.\n";
 }
 
 std::string Shell::approve_drop(const PendingDrop& d) {
+    using Kind = sim::ReviewInbox::Item::Kind;
     // The user approved what they were shown; check it still stands before acting on it
     // (propose sweeps first).
     const auto plan = inbox_->propose(d.item, d.goal, d.first, now_);
-    // The Plan names the root only; what its forgetting takes along must be what was shown too.
-    if (!plan || core::plan_digest(*plan) != d.shown || retention_review_->takes(d.record) != d.along) {
+    // A forget's Plan names the root only; what it takes along must be what was shown too.
+    if (!plan || core::plan_digest(*plan) != d.shown ||
+        (d.item.kind == Kind::Retention && retention_review_->takes(d.record) != d.along)) {
         return "the suggestion changed since you saw it; run reviews again\n";
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
     last_context_.clear();
-    last_proposal_ = "drop: forget memory claim#" + std::to_string(d.record.v) + " (reviews item)";
-    for (const core::StepSpec& step : plan->steps) {
-        // Typed by the user at this console: their own approval, for this Step only.
-        auto auth =
-            governor_.authorize(core::Proposal<core::StepSpec>{step, {}, {}, core::kTrusted, {}, core::JudgeId{}},
-                                caps_, kBudget, core::UserApproval{step.id, kUser});
-        if (!auth || !memory_.forget(*auth, d.record)) {
-            return "the governor refused to forget claim#" + std::to_string(d.record.v) + "\n";
+    const std::string target = "space#" + std::to_string(d.item.target.v) + " with principal#" +
+                               std::to_string(d.item.with.value_or(core::PrincipalId{}).v);
+    switch (d.item.kind) {
+        case Kind::Retention: {
+            last_proposal_ = "drop: forget memory claim#" + std::to_string(d.record.v) + " (reviews item)";
+            for (const core::StepSpec& step : plan->steps) {
+                // Typed by the user at this console: their own approval, for this Step only.
+                auto auth = governor_.authorize(
+                    core::Proposal<core::StepSpec>{step, {}, {}, core::kTrusted, {}, core::JudgeId{}}, caps_, kBudget,
+                    core::UserApproval{step.id, kUser});
+                if (!auth || !memory_.forget(*auth, d.record)) {
+                    return "the governor refused to forget claim#" + std::to_string(d.record.v) + "\n";
+                }
+            }
+            return "approved; forgot memory claim#" + std::to_string(d.record.v) + "\n";
+        }
+        case Kind::Share: {
+            last_proposal_ = "drop: stop sharing " + target + " (reviews item)";
+            sim::UnshareAllRunner runner{governor_, contracts_, memory_, caps_};
+            if (!runner.start(d.item.target, d.item.with.value_or(core::PrincipalId{}), d.goal, d.first)) {
+                return "the governor refused to stop sharing " + target + "\n";
+            }
+            // One approved Step at a time; each is the user's own approval for that Step only.
+            while (const auto step = runner.next_step()) {
+                if (!runner.run_next(core::UserApproval{*step, kUser})) {
+                    return "stopping sharing " + target + " was refused part way; run reviews again\n";
+                }
+            }
+            return "approved; stopped sharing " + target + "\n";
+        }
+        case Kind::Scope: {
+            const std::string scope = "knowledge scope#" + std::to_string(d.item.target.v);
+            last_proposal_ = "drop: close " + scope + " (reviews item)";
+            const core::ClaimId retractions{kRetractionClaims + (next_drop_ << 16)};
+            sim::CloseTreeRunner runner{governor_, contracts_, knowledge_, table_, {caps_, retractions}};
+            if (!runner.start(d.item.target, d.goal, d.first)) {
+                return "the governor refused to close " + scope + "\n";
+            }
+            while (const auto step = runner.next_step()) {
+                if (!runner.approve(core::UserApproval{*step, kUser}, now_)) {
+                    return "closing " + scope + " was refused part way; run reviews again\n";
+                }
+            }
+            return "approved; closed " + scope + "\n";
         }
     }
-    return "approved; forgot memory claim#" + std::to_string(d.record.v) + "\n";
+    return "nothing ran\n";
 }
 
 std::string Shell::share(core::ClaimId record, core::PrincipalId with) {

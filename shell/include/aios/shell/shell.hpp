@@ -48,7 +48,8 @@ namespace aios::shell {
 /// CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate completers run beside it in shadow
 /// and `shadow` lists where they disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants,
 /// unused scopes, intents not used for a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that
-/// acts on one and runs it only after `approve` (M2.106a). Nothing there is ever done without its own approved Step.
+/// acts on one and runs it only after `approve`: forgetting a record (M2.106a), or stopping a grant or closing a scope
+/// through UnshareAllRunner and CloseTreeRunner (M2.106b). Nothing there is ever done without its own approved Step.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -134,7 +135,7 @@ private:
         sim::ReviewInbox::Item item;
         core::GoalId goal;
         core::StepId first;
-        core::ClaimId record;              ///< The record it forgets.
+        core::ClaimId record;              ///< The record it forgets (Retention only).
         std::vector<core::ClaimId> along;  ///< The records citing it, forgotten with it, as shown.
         core::Digest shown;                ///< Digest of the Plan the user was shown.
     };
