@@ -873,6 +873,9 @@ TEST_CASE("history lists typed commands with their tick and the Governor's decis
 TEST_CASE("help <command> shows one command's usage, what it changes and its contracts (M2.137)") {
     Shell sh;
     CHECK(has(sh.handle("help nothing"), "no command nothing; type help"));
+    // Both aliases of the shared yes / no line have help (review fix).
+    CHECK(has(sh.handle("help yes"), "accept or drop the reading"));
+    CHECK(has(sh.handle("help no"), "accept or drop the reading"));
     CHECK(has(sh.handle("help ls"), "  ls "));  // a read-only command: its help line
     const auto rename = sh.handle("help rename");
     CHECK(has(rename, "usage: rename <scope> <name>"));

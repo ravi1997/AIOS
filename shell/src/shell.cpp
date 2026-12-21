@@ -507,12 +507,20 @@ std::string Shell::help(std::string_view command) {
     }
     // A command that changes nothing: its line from the full help.
     const std::string all = help();
-    const std::string prefix = "  " + std::string(command) + " ";
+    // The line's first column may list aliases ("yes / no"): match any of them by its first word.
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
         const std::string line = all.substr(at, end - at);
-        if (line.starts_with(prefix)) {
-            return line + "\n";
+        if (line.starts_with("  ")) {
+            const std::string_view head = std::string_view(line).substr(2, line.find("  ", 2) - 2);
+            for (std::size_t from = 0; from <= head.size();) {
+                const std::size_t bar = std::min(head.find(" / ", from), head.size());
+                const std::string_view alias = head.substr(from, bar - from);
+                if (alias.substr(0, alias.find(' ')) == command) {
+                    return line + "\n";
+                }
+                from = bar + 3;
+            }
         }
         at = end == std::string::npos ? all.size() : end + 1;
     }
