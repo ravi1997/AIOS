@@ -847,6 +847,49 @@ TEST_CASE("restore never brings back an old scope name beside the current one (r
     CHECK(has(sh.handle("scopes"), "scope#2001 \"chores\": 1 claim"));
 }
 
+TEST_CASE("history lists typed commands with their tick and the Governor's decisions (M2.136)") {
+    Shell sh;
+    CHECK(has(sh.handle("history"), "no intents yet"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    const auto listed = sh.handle("history");
+    CHECK(has(listed, "#1 read object#1"));
+    CHECK(has(listed, "typed commands:"));
+    CHECK(has(listed,
+              "scope: create knowledge scope \"plans\": Allowed knowledge.create_scope, Allowed knowledge.assert"));
+    CHECK(has(listed, "note: in knowledge scope#2001: Allowed knowledge.assert"));
+    CHECK(has(listed, "share: memory claim#1 with principal#7:"));
+    CHECK(listed.find("scope: create") < listed.find("note: in"));  // in the order typed
+    CHECK(has(sh.handle("rename 9999 x"), "no knowledge scope#9999"));
+    CHECK_FALSE(has(sh.handle("history"), "rename:"));  // refused before any decision: not listed
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    const auto after = sh.handle("history");
+    const auto share = after.substr(after.find("share: memory claim#1"));
+    CHECK_FALSE(has(share, "object.read"));  // a later goal's decisions are not the share's
+}
+
+TEST_CASE("history never shows a later command's audit records under a typed command (review of #701)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));  // its precheck is audited
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
+    REQUIRE(has(sh.handle("model use completer 1"), "completer v1 is active"));
+    const auto listed = sh.handle("history");
+    const auto start = listed.find("share: memory claim#1");
+    REQUIRE(start != std::string::npos);
+    const auto share = listed.substr(start, listed.find('\n', start) - start);
+    CHECK(has(share, "memory.share"));
+    CHECK_FALSE(has(share, "Prechecked"));  // the drop's precheck is not the share's
+    CHECK_FALSE(has(share, "model"));       // nor is the model activation
+    CHECK_FALSE(has(share, ", "));          // one decision: the share's own
+}
+
 TEST_CASE("scopes shows a snoozed scope as snoozed until its tick, not as kept (review of #699)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));

@@ -280,6 +280,15 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    /// Each typed command, in order (M2.136): when, what, and its first audit record. Its
+    /// decisions run up to the next entry's first record; goals add entries with an empty `what`
+    /// so their decisions are never counted as a typed command's.
+    struct Typed {
+        core::Instant at;
+        std::string what;
+        std::size_t audit_from;
+    };
+    std::vector<Typed> typed_;
     /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
     /// after typed commands ran while it waited skips their records.
     std::vector<std::pair<std::size_t, std::size_t>> explain_before_;

@@ -211,6 +211,12 @@ std::string Shell::handle(std::string_view line) {
         return {};
     }
     const std::string_view cmd = w[0];
+    // Every command starts its own audit range in history, closing the typed command before it:
+    // what a command audits without naming itself (a drop's precheck, a model activation) is
+    // never listed under an earlier typed command (review of #701).
+    if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
+        typed_.push_back(Typed{now_, {}, log_.entries().size()});
+    }
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
         awaiting_.reset();
@@ -668,6 +674,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
 
     const core::GoalId goal_id{next_goal_++};
     explain_from_ = log_.entries().size();
+    typed_.push_back(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
     explain_before_.clear();
     last_context_.clear();
     last_proposal_.clear();
@@ -758,6 +765,7 @@ std::string Shell::approve() {
         return "the plan changed since you saw it; state the intent again\n";
     }
     // The approval is the user's own, typed at this console, for this goal only.
+    typed_.push_back(Typed{now_, {}, log_.entries().size()});  // the goal's, not a typed command's
     const auto result = sim::run_goal(p.goal, planner, asker, view, governor_, executor_, caps_, kBudget, kUser);
     if (result.outcome == sim::Outcome::Completed) {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
@@ -940,10 +948,10 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
 }
 
 std::string Shell::history() const {
-    if (intents_.size() == 0) {
-        return "no intents yet\n";
-    }
     std::string out;
+    if (intents_.size() == 0) {
+        out = "no intents yet\n";
+    }
     for (std::uint64_t i = 1; i <= intents_.size(); ++i) {
         const core::Claim* c = intents_.find(core::ClaimId{i});
         if (c == nullptr || c->predicate != "intent") {
@@ -955,7 +963,22 @@ std::string Shell::history() const {
         }
         out += "\n";
     }
-    return out;
+    // Typed commands, with the Governor's decisions on their Steps (M2.136): a command is listed
+    // once it reached the Governor; one refused before that changed nothing and is left out.
+    const auto& entries = log_.entries();
+    std::string typed;
+    for (std::size_t i = 0; i < typed_.size(); ++i) {
+        const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
+        std::string decisions;
+        for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
+            decisions +=
+                (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict)) + " " + entries[k].contract;
+        }
+        if (!decisions.empty() && !typed_[i].what.empty()) {
+            typed += "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n";
+        }
+    }
+    return typed.empty() ? out : out + "typed commands:\n" + typed;
 }
 
 namespace {
@@ -1260,6 +1283,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
+    typed_.push_back(Typed{now_, "drop: a reviews item", explain_from_});
     explain_before_.clear();
     last_context_.clear();
     const std::string target = "space#" + std::to_string(d.item.target.v) + " with principal#" +
@@ -1533,6 +1557,7 @@ void Shell::explain_as(std::string what) {
     explain_from_ = log_.entries().size();
     explain_before_.clear();
     last_context_.clear();
+    typed_.push_back(Typed{now_, what, explain_from_});
     last_proposal_ = std::move(what);
 }
 
