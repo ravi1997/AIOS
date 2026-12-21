@@ -2277,7 +2277,27 @@ std::string Shell::why(core::ClaimId claim) const {
             out += "    cites claim#" + std::to_string(cited.v) + "\n";
         }
     }
-    return out;
+    return out + written_by(claim);
+}
+
+std::string Shell::written_by(core::ClaimId claim) const {
+    // The typed command whose Step wrote `claim` (M2.185): the shell's typed Steps carry the id
+    // of the Claim they write, so find its audit record, then the typed range holding it.
+    const auto& entries = log_.entries();
+    const auto at = std::ranges::find_if(entries, [&](const core::AuditRecord& r) { return r.step.v == claim.v; });
+    if (at == entries.end()) {
+        return {};
+    }
+    const auto k = static_cast<std::size_t>(at - entries.begin());
+    for (std::size_t i = typed_.size(); i-- > 0;) {
+        if (typed_[i].audit_from <= k) {
+            if (typed_[i].what.empty()) {
+                return {};
+            }
+            return "  written by \"" + typed_[i].what + "\" at tick " + std::to_string(typed_[i].at) + "\n";
+        }
+    }
+    return {};
 }
 
 std::optional<Shell::ScopedClaim> Shell::knowledge_claim(core::ClaimId claim) const {
