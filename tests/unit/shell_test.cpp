@@ -208,6 +208,12 @@ TEST_CASE("drop <n> forgets a suggested memory record, and only once approved (M
 
     REQUIRE(has(sh.handle("drop 1"), "approve"));
     CHECK(has(sh.handle("approve"), "forgot memory " + claim));
+    // explain shows the drop's own decisions, not the last read's (review of #676).
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "drop: forget memory " + claim));
+    CHECK(has(why, "memory.forget"));
+    CHECK_FALSE(has(why, "object.read"));
+    CHECK_FALSE(has(why, "context:"));
     CHECK_FALSE(has(sh.handle("reviews"), claim + " "));
     CHECK(has(sh.handle("audit"), "verified"));
 

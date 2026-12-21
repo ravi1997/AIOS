@@ -813,15 +813,16 @@ std::string Shell::drop(std::size_t n) {
     if (!plan) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
-    pending_drop_ = PendingDrop{item, goal, first, *item.record, core::plan_digest(*plan)};
+    auto along = retention_review_->takes(*item.record);
     std::string out =
         "plan for goal #" + std::to_string(goal.v) + ": forget memory claim#" + std::to_string(item.record->v);
-    if (const auto along = retention_review_->takes(*item.record); !along.empty()) {
+    if (!along.empty()) {
         out += ", and the records citing it:";
         for (const core::ClaimId c : along) {
             out += " claim#" + std::to_string(c.v);
         }
     }
+    pending_drop_ = PendingDrop{item, goal, first, *item.record, std::move(along), core::plan_digest(*plan)};
     return out + "\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
 }
 
@@ -829,9 +830,14 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     // The user approved what they were shown; check it still stands before acting on it
     // (propose sweeps first).
     const auto plan = inbox_->propose(d.item, d.goal, d.first, now_);
-    if (!plan || core::plan_digest(*plan) != d.shown) {
+    // The Plan names the root only; what its forgetting takes along must be what was shown too.
+    if (!plan || core::plan_digest(*plan) != d.shown || retention_review_->takes(d.record) != d.along) {
         return "the suggestion changed since you saw it; run reviews again\n";
     }
+    // From here the last goal is this drop: explain shows its decisions only (review of #676).
+    explain_from_ = log_.entries().size();
+    last_context_.clear();
+    last_proposal_ = "drop: forget memory claim#" + std::to_string(d.record.v) + " (reviews item)";
     for (const core::StepSpec& step : plan->steps) {
         // Typed by the user at this console: their own approval, for this Step only.
         auto auth =
