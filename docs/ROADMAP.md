@@ -276,9 +276,19 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.44 Shadow evaluation in the shell: when a candidate model file is registered, `say` also runs it in shadow mode and `audit` lists disagreements, never acting on the candidate
   - [x] M5.44a `ModelRegistry::shadow(name, view, budget)` runs every inactive version, each Proposal stamped with its registered id; read-only (no activation, no swap)
   - [x] M5.44b Shell `complete` also runs registered candidate completers in shadow, records where they disagree with the active model, and a `shadow` command lists the disagreements; candidates are never shown as the suggestion
-- [ ] M5.45 `aios-user-complete` reads its prefix from an IPC message instead of a fixed string and replies with the completion (needs a client domain; the full 24-position window once user stacks grow past one page)
-- [ ] M5.46 Q8_0 freestanding transformer: `fs::step` over Q8_0 blocks, bit-identical to the hosted Q8 path, so baked completer weights shrink about 4x
+- [x] M5.45 `aios-user-complete` serves completions over IPC (`fs::completion` protocol: Request/Reply in one message, refusals and malformed requests answered, kStopTag ends it); client domain 20 asks for "hist" and exits 1703
+- [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
+- [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
+- [x] M5.51 The intent classifier and slot tagger served over IPC like the completer (`fs::intent_service`: one line per request; reply: kind and slot offsets), replacing the fixed line in `aios-user-intent`; client domain 21 exits 4042
+- [x] M5.52 Top-k completions (k <= 3) in one reply: hosted `CommandCompleter::complete_k` and the freestanding service agree bit for bit
+  - [x] M5.52a `CommandCompleter::complete_k` and freestanding `fs::complete_k` (k best first tokens by repeated arg-max, each continued greedily; the first is `complete()`), equal bit for bit
+  - [x] M5.52b The completer service answers a kTopTag request with up to 3 alternatives in one reply (`fs::completion::answer_top`, 24 chars each)
+- [x] M5.53 Property test of the completer service: 1,500 seeded random requests (any length, any bytes, on the heap at their exact size under ASan) get `kBadRequest` past the buffer and otherwise exactly the hosted completer's answer or refusal (replaces a shell client of the protocol: the shell keeps its versioned judge registry)
+- [x] M5.54 The intent reply carries the classifier's confidence bits, equal to the hosted `IntentClassifier` confidence, so a caller can apply the AskUserJudge threshold
+- [x] M5.55 The intent service answers a kInfoTag with the classifier and slot tagger hashes and their eval set hashes and floors (like M5.50)
+- [ ] M5.56 Each NN service counts answered, refused and malformed requests and reports them on a kStatsTag; the boot test checks the counts its client caused
+- [ ] M5.57 `fs::complete_k` reads the prefix once and copies the KV cache per alternative, still bit-identical to the hosted `complete_k`, so top-3 costs one prompt pass
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
