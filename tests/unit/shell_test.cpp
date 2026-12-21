@@ -370,3 +370,34 @@ TEST_CASE("kept lists what the user kept or snoozed, and reconsider takes one ba
     CHECK(has(sh.handle("reconsider 9"), "no item 9"));
     CHECK(has(sh.handle("reconsider x"), "usage"));
 }
+
+TEST_CASE("note writes into a scope and ask reads it, and both keep the scope in use (M2.117)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "note <scope> <text>"));
+    CHECK(has(help, "ask <scope>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope project notes"), "created knowledge scope#2001"));
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK(has(sh.handle("note 2001 ship the draft friday"), "noted in knowledge scope#2001"));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));  // written at tick 5: in use
+    const auto asked = sh.handle("ask 2001");
+    CHECK(has(asked, "scope.name: project notes"));
+    CHECK(has(asked, "note: ship the draft friday"));
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));  // read at tick 8: still in use
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    CHECK(has(sh.handle("reviews"), "knowledge scope#2001 not used since 8"));
+
+    CHECK(has(sh.handle("note 2001"), "usage"));
+    CHECK(has(sh.handle("note 9999 hello"), "refused"));
+    CHECK(has(sh.handle("ask 9999"), "refused"));
+    CHECK(has(sh.handle("ask"), "usage"));
+}

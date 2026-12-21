@@ -42,14 +42,15 @@ namespace aios::shell {
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
-/// approve, cancel, history, explain, audit, outbox, share <claim> <principal>, scope <name>, reviews, keep <n>, snooze
-/// <n> <ticks>, drop <n>, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver
-/// turns it into a question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
-/// CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate completers run beside it in shadow
-/// and `shadow` lists where they disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants,
-/// unused scopes, intents not used for a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that
-/// acts on one and runs it only after `approve`: forgetting a record (M2.106a), or stopping a grant or closing a scope
-/// through UnshareAllRunner and CloseTreeRunner (M2.106b). Nothing there is ever done without its own approved Step.
+/// approve, cancel, history, explain, audit, outbox, share <claim> <principal>, scope <name>, note <scope> <text>, ask
+/// <scope>, reviews, keep <n>, snooze <n> <ticks>, drop <n>, quit. `say` lets the nn IntentParser propose a reading of
+/// free text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records the intent or runs the
+/// command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate
+/// completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b). `reviews` lists what the review
+/// sweeps suggest (idle grants, unused scopes, intents not used for a while) and `keep <n>` dismisses one (M2.100);
+/// `drop <n>` shows the Step that acts on one and runs it only after `approve`: forgetting a record (M2.106a), or
+/// stopping a grant or closing a scope through UnshareAllRunner and CloseTreeRunner (M2.106b). Nothing there is ever
+/// done without its own approved Step.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -107,6 +108,13 @@ private:
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
     std::string make_scope(const std::string& name);
+    /// `note <scope> <text>`: asserts the user's text as a Claim in one of their scopes (M2.117).
+    std::string note(core::ObjectId scope, const std::string& text);
+    /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
+    std::string ask(core::ObjectId scope) const;
+    /// A Step the user typed at this console, authorised with their own approval for it only.
+    std::expected<core::Authorized<core::StepSpec>, core::Denial> typed_step(core::StepId id, const char* what,
+                                                                             const core::Effect& effect);
     /// `reviews`: sweeps the reviews at the shell's clock and lists the inbox, numbered (M2.100).
     std::string reviews();
     /// `keep <n>`: dismisses item n of the last `reviews` listing. Refused when the clock moved
@@ -183,6 +191,7 @@ private:
     std::uint64_t next_drop_{0};
     std::uint64_t next_share_{0};
     std::uint64_t next_scope_{0};
+    std::uint64_t next_note_{0};
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;
     std::uint64_t next_goal_{1};
