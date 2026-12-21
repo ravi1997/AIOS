@@ -81,6 +81,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [ ] M1.7c `UserApproval` carries an Ed25519 signature over the Step (or Plan) digest by a registered user principal key; the Governor denies and audits an approval with a bad or unknown signature
   - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
+- [x] M1.9 `Governor::check(Proposal<Plan>, CapSet, Budget)`: whole-Plan preflight through the same path as `authorize` (well-formedness, rules 5, 1, 6; no approval rules), returns nothing executable, a pass audited as `Verdict::Prechecked` and denials as usual, allocation-free (for the M2 `PlanRunner`, M2.72c)
 
 ## M2. Knowledge, Memory and Context services (Intelligence Services: Knowledge Engine, Cognitive Memory)
 

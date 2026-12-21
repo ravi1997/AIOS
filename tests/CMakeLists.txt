@@ -41,6 +41,7 @@ aios_add_test(unit_tests
   unit/service_contract_test.cpp
   unit/step_name_test.cpp
   unit/governor_rules_test.cpp
+  unit/governor_check_test.cpp
   unit/sha256_test.cpp
   unit/sha512_test.cpp
   unit/ed25519_test.cpp
