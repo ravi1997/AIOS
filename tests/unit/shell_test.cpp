@@ -938,6 +938,19 @@ TEST_CASE("export prints every record of the user's, as an audited Step (M2.156)
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
+TEST_CASE("kinds lists the kinds of record the user holds, with their rules (M2.157)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds "));
+    CHECK(has(sh.handle("kinds"), "no memory records, so no kinds in use"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "  intent: 2 records, no declared rules\n"));
+    CHECK(has(listed, "  note: 1 record, no declared rules\n"));
+    CHECK(has(sh.handle("kinds x"), "usage"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));

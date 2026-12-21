@@ -355,6 +355,9 @@ std::string Shell::handle(std::string_view line) {
         }
         return text.empty() ? "usage: remember <text>\n" : remember_text(text);
     }
+    if (cmd == "kinds") {
+        return w.size() == 1 ? kinds() : "usage: kinds (no arguments)\n";
+    }
     if (cmd == "export") {
         return w.size() == 1 ? export_memory() : "usage: export (no arguments)\n";
     }
@@ -645,6 +648,7 @@ std::string Shell::help() {
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records that mention a word; counts as using them\n"
            "  export                 print every memory record of yours, to take them with you\n"
+           "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
@@ -2330,6 +2334,39 @@ std::string Shell::remember_text(const std::string& text) {
         return "remembering was refused\n";
     }
     return "remembered as memory claim#" + std::to_string(id.v) + "\n";
+}
+
+std::string Shell::kinds() const {
+    // The kinds the user's records use (M2.157), with how many of each and the rules the space
+    // declares for it (MemoryService::kind). memory.list notes no recall, so this is not use.
+    std::map<std::string, std::size_t> counts;
+    for (const services::RecordEntry& r :
+         memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        ++counts[r.kind];
+    }
+    if (counts.empty()) {
+        return "no memory records, so no kinds in use\n";
+    }
+    std::string out;
+    for (const auto& [name, count] : counts) {
+        out += "  " + name + ": " + std::to_string(count) + " record" + (count == 1 ? "" : "s");
+        const auto rules = memory_.kind(kMemorySpace, name);
+        if (!rules) {
+            out += ", no declared rules\n";
+            continue;
+        }
+        if (const std::optional<std::uint64_t>& most = rules->max_bytes; most) {
+            out += ", at most " + std::to_string(*most) + " bytes each";
+        }
+        if (!rules->predicates.empty()) {
+            out += ", predicates:";
+            for (const std::string& p : rules->predicates) {
+                out += " " + p;
+            }
+        }
+        out += "\n";
+    }
+    return out;
 }
 
 std::string Shell::export_memory() {
