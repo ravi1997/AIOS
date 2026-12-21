@@ -894,6 +894,33 @@ TEST_CASE("remember refuses an exact duplicate of a kept note (M2.154)") {
     CHECK_FALSE(has(sh.handle("remember call the dentist"), "already"));  // forgotten: kept anew
 }
 
+TEST_CASE("find <word> lists the user's records mentioning it, as a recall (M2.155)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "find <word>"));
+    REQUIRE(has(sh.handle("remember call the Dentist on Monday"), "remembered"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    const auto found = sh.handle("find dentist");  // case does not matter
+    CHECK(has(found, "note: call the Dentist on Monday"));
+    CHECK_FALSE(has(found, "pay rent"));
+    CHECK(has(found, "these count as used"));
+    CHECK(has(sh.handle("find holiday"), "no memory record mentions \"holiday\""));
+    CHECK(has(sh.handle("find"), "usage: find <word>"));
+}
+
+TEST_CASE("find <word> counts only the records it returns as used (M2.155)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read " + std::to_string(1 + (i % 2))), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "memory claim#1 not recalled"));
+    REQUIRE(has(listed, "memory claim#2 not recalled"));
+    REQUIRE(has(sh.handle("remember read the report"), "remembered"));
+    CHECK(has(sh.handle("find report"), "note: read the report"));  // not the intents, whose object is "read"
+    const auto after = sh.handle("reviews");
+    CHECK(has(after, "memory claim#1 not recalled"));  // not returned, so not used
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
