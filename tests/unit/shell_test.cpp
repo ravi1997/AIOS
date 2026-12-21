@@ -1866,3 +1866,19 @@ TEST_CASE("remember <text> until <tick> keeps a note that Memory erases at that 
     CHECK(has(sh.handle("records note"), ", expires at tick 5"));
     CHECK(has(sh.handle("find rent"), "pay rent"));
 }
+
+TEST_CASE("history since <tick> lists only the typed commands from that tick on (M2.181)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));  // at tick 2
+    const auto recent = sh.handle("history since 2");
+    CHECK(has(recent, "principal#8"));
+    CHECK_FALSE(has(recent, "principal#7"));
+    CHECK_FALSE(has(recent, "read object#"));
+    CHECK(has(sh.handle("history since 0"), "principal#7"));
+    CHECK(has(sh.handle("history since 9"), "no typed commands since tick 9"));
+    CHECK(has(sh.handle("history since x"), "usage: history since <tick>"));
+}

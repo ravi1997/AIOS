@@ -271,7 +271,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.178 Shell `shares` says how many grants have ended but are not yet swept, instead of hiding them silently
 - [x] M2.179 Shell `shares by use` lists live grants least recently recalled first, so unused grants stand out
 - [x] M2.180 Shell `remember <text> until <tick>` keeps a note that expires at that tick (the Memory record's expiry)
-- [ ] M2.181 Shell `history since <tick>` lists only the typed commands from that tick on
+- [x] M2.181 Shell `history since <tick>` lists only the typed commands from that tick on
 - [ ] M2.182 Shell `records <kind> by use` combines the kind filter with the by-use order
 - [ ] M2.183 Shell `scopes` shows how many claims each scope has retracted ("3 retracted"), from `knowledge.retractions`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
