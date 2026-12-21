@@ -48,6 +48,8 @@ constexpr std::uint64_t kNotes = std::uint64_t{1} << 45;
 constexpr std::uint64_t kForgetSteps = std::uint64_t{1} << 46;
 /// Step ids and retraction Claim ids for `close` (M2.123).
 constexpr std::uint64_t kCloseSteps = std::uint64_t{1} << 47;
+/// `rename` Steps and Claims (M2.126): 2n retracts the old name, 2n + 1 asserts the new one.
+constexpr std::uint64_t kRenames = std::uint64_t{1} << 48;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -176,6 +178,8 @@ Shell::Shell() {
     // grant was made and when a scope was last read.
     log_.set_clock([this] { return now_; });
     knowledge_.set_read_clock([this] { return now_; });
+    // A scope has one name at a time: renaming retracts the old one first (M2.126).
+    knowledge_.declare_single_valued("scope.name");
     share_review_ = std::make_unique<sim::ShareReviewSweep>(review_queue_, memory_, caps_, kReviewIdle, 1);
     scope_review_ = std::make_unique<sim::ScopeReview>(review_queue_, knowledge_, caps_, kReviewIdle, 1);
     retention_review_ = std::make_unique<sim::RetentionReview>(review_queue_, memory_, caps_, kReviewIdle, 1);
@@ -277,6 +281,17 @@ std::string Shell::handle(std::string_view line) {
     }
     if (cmd == "shares") {
         return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
+    }
+    if (cmd == "rename") {
+        const auto scope = w.size() >= 3 ? number(w[1]) : std::nullopt;
+        if (!scope) {
+            return "usage: rename <scope id> <name>\n";
+        }
+        std::string name;
+        for (std::size_t i = 2; i < w.size(); ++i) {
+            name += (i > 2 ? " " : "") + std::string(w[i]);
+        }
+        return rename(core::ObjectId{*scope}, name);
     }
     if (cmd == "scopes") {
         return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
@@ -389,6 +404,7 @@ std::string Shell::help() {
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  shares                 list what you share, with whom and since when\n"
            "  scopes                 list your knowledge scopes, their claims and last use\n"
+           "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name>           create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
@@ -1273,7 +1289,7 @@ std::string Shell::make_scope(const std::string& name) {
     if (!asserted || !knowledge_.assert_claim(*asserted, named)) {
         return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
     }
-    scope_names_.insert_or_assign(scope, name);
+    scope_names_.insert_or_assign(scope, ScopeName{name, named.id});
     return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
 }
 
@@ -1288,8 +1304,9 @@ std::string Shell::scopes() const {
     for (const services::ScopeEntry& e : listed) {
         const auto named = scope_names_.find(e.scope);
         out += "  scope#" + std::to_string(e.scope.v) +
-               (named == scope_names_.end() ? std::string{} : " \"" + named->second + "\"") + ": " +
-               std::to_string(e.claims) + (e.claims == 1 ? " claim" : " claims");
+               (named == scope_names_.end() || named->second.name.empty() ? std::string{}
+                                                                          : " \"" + named->second.name + "\"") +
+               ": " + std::to_string(e.claims) + (e.claims == 1 ? " claim" : " claims");
         const auto activity = knowledge_.scope_activity(caps_, e.scope);
         std::optional<core::Instant> last;
         if (activity) {
@@ -1302,6 +1319,54 @@ std::string Shell::scopes() const {
         out += last ? ", last used at tick " + std::to_string(*last) + "\n" : ", never used\n";
     }
     return out;
+}
+
+std::string Shell::rename(core::ObjectId scope, const std::string& name) {
+    const auto named = scope_names_.find(scope);
+    if (named == scope_names_.end()) {
+        return "no knowledge scope#" + std::to_string(scope.v) + " named here\n";
+    }
+    ScopeName& current = named->second;
+    if (current.name == name) {
+        return "knowledge scope#" + std::to_string(scope.v) + " is already named \"" + name + "\"\n";
+    }
+    explain_as("rename: knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"");
+    const std::uint64_t n = ++next_rename_;
+    const core::ClaimId retraction{kRenames + (2 * n)};
+    const core::ClaimId renamed_id{kRenames + (2 * n) + 1};
+    // "scope.name" is single-valued: the old name goes first, then the new one is asserted. Skipped
+    // when an earlier rename already retracted the old name but was refused the new one.
+    if (!current.name.empty()) {
+        auto retracted =
+            typed_step(core::StepId{retraction.v}, "retract the scope's old name",
+                       core::Effect{core::Operation::Write, scope,
+                                    core::ContentRef::of(services::KnowledgeService::payload_for(current.claim)),
+                                    core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
+        if (!retracted || !knowledge_.retract(*retracted, current.claim, retraction, now_)) {
+            return "renaming knowledge scope#" + std::to_string(scope.v) + " was refused; nothing changed\n";
+        }
+    }
+    core::Claim renamed{};
+    renamed.id = renamed_id;
+    renamed.subject = scope;
+    renamed.predicate = "scope.name";
+    renamed.object = name;
+    renamed.valid_from = now_;
+    renamed.recorded_at = now_;
+    renamed.status = core::EpistemicStatus::UserAsserted;
+    renamed.owner = kUser;
+    renamed.label = core::kTrusted;
+    auto asserted = typed_step(core::StepId{renamed_id.v}, "name the knowledge scope",
+                               core::Effect{core::Operation::Create, scope,
+                                            core::ContentRef::of(services::KnowledgeService::payload_for(renamed.id)),
+                                            core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
+    if (!asserted || !knowledge_.assert_claim(*asserted, renamed)) {
+        current.name.clear();  // the old name is retracted either way; say so in `scopes`
+        return "knowledge scope#" + std::to_string(scope.v) + "'s old name was retracted, but naming it \"" + name +
+               "\" was refused\n";
+    }
+    current = ScopeName{name, renamed.id};
+    return "renamed knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"\n";
 }
 
 void Shell::explain_as(std::string what) {
