@@ -243,6 +243,8 @@ private:
     std::string find_word(const std::string& word) const;
     /// `export` (M2.156): memory.export as a typed Step, printed record by record.
     std::string export_memory();
+    /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
+    std::string kinds() const;
     std::uint64_t next_export_{0};
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
     std::string approve_unshare_all(const PendingUnshareAll& u);
