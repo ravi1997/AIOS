@@ -215,7 +215,7 @@ std::string Shell::handle(std::string_view line) {
     // what a command audits without naming itself (a drop's precheck, a model activation) is
     // never listed under an earlier typed command (review of #701).
     if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
-        typed_.push_back(Typed{now_, {}, log_.entries().size()});
+        push_typed(Typed{now_, {}, log_.entries().size()});
     }
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
@@ -741,7 +741,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
 
     const core::GoalId goal_id{next_goal_++};
     explain_from_ = log_.entries().size();
-    typed_.push_back(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
+    push_typed(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
     explain_before_.clear();
     last_context_.clear();
     last_proposal_.clear();
@@ -832,7 +832,7 @@ std::string Shell::approve() {
         return "the plan changed since you saw it; state the intent again\n";
     }
     // The approval is the user's own, typed at this console, for this goal only.
-    typed_.push_back(Typed{now_, {}, log_.entries().size()});  // the goal's, not a typed command's
+    push_typed(Typed{now_, {}, log_.entries().size()});  // the goal's, not a typed command's
     const auto result = sim::run_goal(p.goal, planner, asker, view, governor_, executor_, caps_, kBudget, kUser);
     if (result.outcome == sim::Outcome::Completed) {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
@@ -1044,6 +1044,10 @@ std::string Shell::history() const {
         if (!decisions.empty() && !typed_[i].what.empty()) {
             typed += "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n";
         }
+    }
+    if (typed_dropped_ > 0) {
+        typed = "  (" + std::to_string(typed_dropped_) + " earlier typed command" + (typed_dropped_ == 1 ? "" : "s") +
+                " not kept; audit has them)\n" + typed;
     }
     return typed.empty() ? out : out + "typed commands:\n" + typed;
 }
@@ -1350,7 +1354,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
-    typed_.push_back(Typed{now_, "drop: a reviews item", explain_from_});
+    push_typed(Typed{now_, "drop: a reviews item", explain_from_});
     explain_before_.clear();
     last_context_.clear();
     const std::string target = "space#" + std::to_string(d.item.target.v) + " with principal#" +
@@ -1643,12 +1647,24 @@ std::string Shell::rename(core::ObjectId scope, const std::string& name) {
     return "renamed knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"\n";
 }
 
+void Shell::push_typed(Typed entry) {
+    typed_.push_back(std::move(entry));
+    // Only the last kMaxTyped ranges are kept, so a long session's record stays bounded; history
+    // says how many typed commands were let go (M2.142). The audit log itself keeps everything.
+    if (typed_.size() > kMaxTyped) {
+        const auto cut = typed_.begin() + static_cast<std::ptrdiff_t>(typed_.size() - kMaxTyped);
+        typed_dropped_ += static_cast<std::size_t>(
+            std::count_if(typed_.begin(), cut, [](const Typed& t) { return !t.what.empty(); }));
+        typed_.erase(typed_.begin(), cut);
+    }
+}
+
 void Shell::explain_as(std::string what) {
     // From here `explain` shows this command's decisions only, as for a goal or a drop (M2.121).
     explain_from_ = log_.entries().size();
     explain_before_.clear();
     last_context_.clear();
-    typed_.push_back(Typed{now_, what, explain_from_});
+    push_typed(Typed{now_, what, explain_from_});
     last_proposal_ = std::move(what);
 }
 
