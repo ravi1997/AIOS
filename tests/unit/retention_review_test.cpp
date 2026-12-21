@@ -167,6 +167,9 @@ TEST_CASE("RetentionReview does not suggest a record whose forgetting would take
     // A dismissed record is no longer pending, so it takes nothing, before any further sweep.
     REQUIRE(review.dismiss(ClaimId{2}));
     CHECK(review.takes(ClaimId{2}).empty());
+    // Nor is 1 suggested any more: forgetting it would take the kept 2 along (review of #673).
+    CHECK_FALSE(std::ranges::contains(review.pending(), ClaimId{1}, &RetentionReview::Idle::record));
+    CHECK(review.takes(ClaimId{1}).empty());
     REQUIRE(review.reconsider(ClaimId{2}));
     // Using a dependent again withdraws what would cascade into it.
     h.recall(2, 210);
