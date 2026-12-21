@@ -2417,7 +2417,10 @@ std::string Shell::remember_text(const std::string& text, const std::string& kin
         if (r.kind != kind) {
             continue;
         }
-        if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id); own && own->object == text) {
+        // Only a note the user kept with `remember` is a duplicate: an intent recorded by `do` can
+        // share its kind and text but is not a note (review of #724).
+        if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id);
+            own && own->predicate == "note" && own->subject == kMemorySpace && own->object == text) {
             return "already remembered as memory claim#" + std::to_string(r.id.v) + "\n";
         }
     }
@@ -2465,7 +2468,11 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
                                core::Effect{core::Operation::Write, kMemorySpace,
                                             core::ContentRef::of(services::MemoryService::kind_payload(name, r)),
                                             core::Reversibility::Reversible, core::kTrusted, "memory.declare_kind"});
-        return auth && memory_.declare_kind(*auth, name, r).has_value();
+        if (!auth || !memory_.declare_kind(*auth, name, r)) {
+            return false;
+        }
+        declared_kinds_.insert(name);
+        return true;
     };
     std::string out;
     if (kind != "intent" && !memory_.kind(kMemorySpace, "intent")) {
@@ -2484,6 +2491,9 @@ std::string Shell::kinds() const {
     // The kinds the user's records use (M2.157), with how many of each and the rules the space
     // declares for it (MemoryService::kind). memory.list notes no recall, so this is not use.
     std::map<std::string, std::size_t> counts;
+    for (const std::string& declared : declared_kinds_) {
+        counts.emplace(declared, 0);  // a declared kind shows its rules before any record has it (review of #723)
+    }
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
         ++counts[r.kind];
