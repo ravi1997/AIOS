@@ -122,8 +122,9 @@ private:
         sim::ReviewInbox::Item item;
         core::GoalId goal;
         core::StepId first;
-        core::ClaimId record;  ///< The record it forgets.
-        core::Digest shown;    ///< Digest of the Plan the user was shown.
+        core::ClaimId record;              ///< The record it forgets.
+        std::vector<core::ClaimId> along;  ///< The records citing it, forgotten with it, as shown.
+        core::Digest shown;                ///< Digest of the Plan the user was shown.
     };
     /// `approve` for a waiting drop: proposes the item again, runs it only if it is still the
     /// Plan the user was shown, each Step with the user's own approval.
