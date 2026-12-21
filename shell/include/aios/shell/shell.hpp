@@ -132,8 +132,11 @@ private:
     /// `drop <n>`: shows the Plan that acts on item n of the last `reviews` listing
     /// (ReviewInbox::propose) and waits for approve or cancel. Same freshness rule as `keep`.
     std::string drop(std::size_t n);
-    /// Why item n of the last listing cannot be acted on now, or nullopt if it can.
-    std::optional<std::string> stale_item(std::size_t n) const;
+    /// Why item n of the last listing cannot be acted on now, or nullopt if it can: the clock
+    /// moved, or, swept again now, exactly that suggestion no longer stands.
+    std::optional<std::string> stale_item(std::size_t n);
+    /// Sweeps the three reviews at the shell's clock.
+    void sweep_reviews();
     /// Records a typed intent into the user's Memory space (an authorized memory.record).
     bool remember(const core::Claim& intent);
     /// The view a Judge sees for one intent: assembled by the Context service from Memory.
