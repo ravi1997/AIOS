@@ -1495,8 +1495,14 @@ std::string Shell::why(core::ClaimId claim) const {
                     break;
                 }
             }
-        } else {
+        } else if (c.valid_to && *c.valid_to == c.valid_from) {
+            // A retraction is recorded as a copy with an empty valid interval: it was never believed.
+            out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +
+                   ", never believed";
+        } else if (knowledge_.believed(caps_, step.id)) {
             out += ", believed";
+        } else {
+            out += ", not believed now";
         }
         out += "\n";
         for (const core::ClaimId cited : step.cites) {

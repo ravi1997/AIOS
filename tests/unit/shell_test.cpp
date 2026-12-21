@@ -683,3 +683,22 @@ TEST_CASE("why <claim> shows a Knowledge Claim's chain and why it was retracted 
     (void)sh.handle("why 2001");
     CHECK(sh.handle("audit") == before);  // read-only
 }
+
+TEST_CASE("why on a retraction says it was never believed (review of #695)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    const auto chain = sh.handle("why 2001");
+    const auto at = chain.find("retracted by claim#");
+    REQUIRE(at != std::string::npos);
+    const auto from = at + 19;
+    const std::string marker = chain.substr(from, chain.find_first_not_of("0123456789", from) - from);
+    const auto shown = sh.handle("why " + marker);
+    CHECK(has(shown, "the retraction of claim#2001, never believed"));
+    CHECK_FALSE(has(shown, ", believed"));
+    CHECK(has(sh.handle("ask 2001"), "scope.name: trips"));
+    const auto current = sh.handle("ask 2001");
+    const auto id_at = current.find("claim#") + 6;
+    const std::string id = current.substr(id_at, current.find(' ', id_at) - id_at);
+    CHECK(has(sh.handle("why " + id), ", believed"));
+}
