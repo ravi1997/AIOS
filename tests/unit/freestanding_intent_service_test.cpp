@@ -1,4 +1,5 @@
 // M5.51: the intent service's answers equal the hosted IntentClassifier and SlotTagger.
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -41,7 +42,9 @@ TEST_CASE("the intent service reads a line like the hosted classifier and slot t
         CAPTURE(t);
         const svc::Reply r = svc::answer(request(t, static_cast<std::uint32_t>(t.size())));
         REQUIRE(r.status == svc::kOk);
-        CHECK(r.kind == static_cast<std::uint32_t>(trained().classify(t).kind));
+        const auto hosted = trained().classify(t);
+        CHECK(r.kind == static_cast<std::uint32_t>(hosted.kind));
+        CHECK(r.confidence_bits == std::bit_cast<std::uint32_t>(hosted.confidence));  // M5.54
         const IntentSlots slots = SlotTagger::default_model().extract(t);
         CHECK(t.substr(r.object_begin, r.object_len) == slots.object);
         CHECK(t.substr(r.destination_begin, r.destination_len) == slots.destination);
