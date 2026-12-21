@@ -2779,11 +2779,23 @@ std::string Shell::unshare_all(core::PrincipalId with) {
     if (plan->plan.steps.empty()) {
         return "nothing shared with " + whom + "\n";
     }
+    // Each grant's last recall, so the user sees what is still in use (M2.169).
+    std::map<core::ClaimId, std::optional<core::Instant>> last;
+    for (const services::GrantEntry& g :
+         memory_.shared_with(caps_, kMemorySpace, with).value_or(std::vector<services::GrantEntry>{})) {
+        last.emplace(g.record, g.last_recall);
+    }
     std::string out = "plan for goal #" + std::to_string(goal.v) + ": stop sharing with " + whom;
     for (const auto& records : plan->records) {
         out += "\n  one Step:";
         for (const core::ClaimId r : records) {
             out += " memory claim#" + std::to_string(r.v);
+            const auto it = last.find(r);
+            if (it == last.end()) {
+                continue;
+            }
+            const std::optional<core::Instant>& at = it->second;
+            out += at ? " (last recalled at tick " + std::to_string(*at) + ")" : std::string(" (never recalled)");
         }
     }
     waiting_ = PendingUnshareAll{with, goal, first, core::plan_digest(plan->plan)};
