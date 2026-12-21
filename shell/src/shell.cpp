@@ -211,6 +211,12 @@ std::string Shell::handle(std::string_view line) {
         return {};
     }
     const std::string_view cmd = w[0];
+    // Every command starts its own audit range in history, closing the typed command before it:
+    // what a command audits without naming itself (a drop's precheck, a model activation) is
+    // never listed under an earlier typed command (review of #701).
+    if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
+        typed_.push_back(Typed{now_, {}, log_.entries().size()});
+    }
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
         awaiting_.reset();
@@ -1537,8 +1543,14 @@ std::string Shell::scopes() const {
         const auto is = [&e](const sim::ScopeReview::Idle& idle) { return idle.scope == e.scope; };
         if (std::ranges::any_of(scope_review_->pending(), is)) {
             out += ", idle: in reviews";
-        } else if (std::ranges::any_of(scope_review_->dismissed(), is)) {
-            out += ", kept in reviews";
+        } else if (const auto kept = std::ranges::find_if(scope_review_->dismissed(), is);
+                   kept != scope_review_->dismissed().end()) {
+            // A snooze is a dismissal with an end: say when it comes back, as `reviews` does (review of #699).
+            if (const auto until = scope_review_->snoozed_until(*kept)) {
+                out += ", snoozed in reviews until tick " + std::to_string(*until);
+            } else {
+                out += ", kept in reviews";
+            }
         }
         out += "\n";
     }
@@ -1781,6 +1793,11 @@ std::string Shell::restore(core::ClaimId claim) {
                        std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + ", believed now\n";
             default: return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
         }
+    }
+    // The restored copy comes from the same Memory record, so a later forget guards it too and a
+    // restore of it after that forget is refused (review of #700).
+    if (const auto source = promoted_.find(claim); source != promoted_.end()) {
+        promoted_.insert_or_assign(restored, source->second);
     }
     return "restored claim#" + std::to_string(claim.v) + " as claim#" + std::to_string(restored.v) + "\n";
 }
