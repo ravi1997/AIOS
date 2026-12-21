@@ -846,6 +846,57 @@ TEST_CASE("usage shows memory against its quota and each scope against its limit
     CHECK(has(sh.handle("usage now"), "usage: usage (no arguments)"));
 }
 
+TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto id_of = [&](const std::string& text) {
+        const auto out = sh.handle("note plans " + text);
+        const auto from = out.find("claim#") + 6;
+        return out.substr(from, out.find_first_not_of("0123456789", from) - from);
+    };
+    const std::string a = id_of("first");
+    const std::string b = id_of("second");
+    REQUIRE(has(sh.handle("retract " + b), "retracted"));  // the higher id first...
+    REQUIRE(has(sh.handle("retract " + a), "retracted"));  // ...then the lower, at the same tick
+    const auto listed = sh.handle("retractions plans");
+    CHECK(listed.find("note: first") < listed.find("note: second"));  // a was retracted last
+}
+
+TEST_CASE("unshare all refuses once the same grant was made again while it waited (review of #712)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // the same pair, a new grant, the same tick
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // unshare then share back: same plan, new grant
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));  // another principal's grant changes nothing here
+    CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
+}
+
+TEST_CASE("shares, records and why leave out a grant that has ended (review of #715)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 1 7 until 4"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 3: still live
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 4: ended exactly now
+    const auto listed = sh.handle("shares 7");
+    CHECK_FALSE(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "claim#2 with principal#7"));  // the open grant stays
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
+    CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
+}
+
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
     // Each kind of waiting state refuses every command that would start another, and approve or
     // cancel always acts on the one that waits.
