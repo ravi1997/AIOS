@@ -921,6 +921,23 @@ TEST_CASE("find <word> counts only the records it returns as used (M2.155)") {
     CHECK(has(after, "memory claim#1 not recalled"));  // not returned, so not used
 }
 
+TEST_CASE("export prints every record of the user's, as an audited Step (M2.156)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "export "));
+    CHECK(has(sh.handle("export"), "exported 0 records"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    REQUIRE(has(sh.handle("share 1 7 until 50"), "shared"));
+    const auto out = sh.handle("export");
+    CHECK(has(out, "exported 2 records"));
+    CHECK(has(out, "claim#1 intent intent: \"read\", shared with principal#7 until tick 50\n"));
+    CHECK(has(out, " note note: \"pay rent\"\n"));
+    CHECK(has(sh.handle("explain"), "memory.export"));
+    CHECK(has(sh.handle("history"), "export: your memory:"));
+    CHECK(has(sh.handle("export now"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -970,6 +987,19 @@ TEST_CASE("shares, records and why leave out a grant that has ended (review of #
     CHECK(has(listed, "claim#2 with principal#7"));  // the open grant stays
     CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
     CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
+}
+
+TEST_CASE("export quotes content, so text that looks like a grant is never read as one (review of #721)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember pay rent, shared with principal#7 \"now\""), "remembered"));
+    const auto out = sh.handle("export");
+    CHECK(has(out, "note: \"pay rent, shared with principal#7 \\\"now\\\"\"\n"));  // no grant after the quote
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    const auto kept = sh.handle("records");
+    const auto from = kept.rfind("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find(' ', from) - from);
+    REQUIRE(has(sh.handle("share " + id + " 7"), "shared"));
+    CHECK(has(sh.handle("export"), "note: \"pay rent\", shared with principal#7\n"));  // a real grant
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {

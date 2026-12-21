@@ -248,6 +248,9 @@ private:
     std::string recall(core::ClaimId record) const;
     /// `find <word>` (M2.155): the user's records whose content mentions `word`, as a recall.
     std::string find_word(const std::string& word) const;
+    /// `export` (M2.156): memory.export as a typed Step, printed record by record.
+    std::string export_memory();
+    std::uint64_t next_export_{0};
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
     std::string approve_unshare_all(const PendingUnshareAll& u);
     std::uint64_t next_unshare_all_{0};
