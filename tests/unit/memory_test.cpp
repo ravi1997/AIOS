@@ -437,3 +437,11 @@ TEST_CASE("a record whose Claim stops being valid is erased then, or earlier by 
     CHECK(h.memory.owner_of(ClaimId{1}) == std::nullopt);
     CHECK(h.memory.expire(110) == 1);
 }
+
+TEST_CASE("retention(kind) reads back the TTL set for a kind, nullopt when none (M2.186)") {
+    Harness h;
+    CHECK_FALSE(h.memory.retention("conversation").has_value());
+    h.memory.set_retention("conversation", 100);
+    CHECK(h.memory.retention("conversation").value_or(0) == 100);
+    CHECK_FALSE(h.memory.retention("preference").has_value());
+}

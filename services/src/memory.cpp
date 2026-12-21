@@ -230,6 +230,14 @@ void MemoryService::set_retention(std::string kind, Instant ttl) {
     retention_[std::move(kind)] = ttl;
 }
 
+std::optional<Instant> MemoryService::retention(std::string_view kind) const {
+    const auto it = retention_.find(kind);
+    if (it == retention_.end()) {
+        return std::nullopt;
+    }
+    return it->second;
+}
+
 std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec>& auth, Claim claim,
                                                        std::string kind) {
     auto found = authorized(auth, kRecord, payload_for(claim.id));

@@ -294,6 +294,8 @@ public:
 
     /// Records of a kind are erased `ttl` after they were recorded. Kinds without one are kept.
     void set_retention(std::string kind, Instant ttl);
+    /// The retention set for `kind` (ticks a record of it is kept), or nullopt if kept (M2.186).
+    [[nodiscard]] std::optional<Instant> retention(std::string_view kind) const;
 
     /// The payload of a memory.declare_kind effect: binds the kind's name and its exact rules.
     [[nodiscard]] static std::string kind_payload(std::string_view kind, const MemoryKind& rules);
