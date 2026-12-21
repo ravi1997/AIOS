@@ -486,3 +486,26 @@ TEST_CASE("explain shows the Steps of share, unshare, scope and note, not the la
     CHECK(has(why, "knowledge.assert"));
     CHECK_FALSE(has(why, "knowledge.create_scope"));
 }
+
+TEST_CASE("forget <claim> forgets one of the user's records, shown first and only once approved (M2.122)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "forget <claim>"));
+    CHECK(has(sh.handle("forget 1"), "no memory claim#1"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    const auto shown = sh.handle("forget 1");
+    CHECK(has(shown, "forget memory claim#1"));
+    CHECK(has(shown, "cannot be undone"));
+    CHECK(has(sh.handle("forget 2"), "waiting for approval"));
+    CHECK(has(sh.handle("do read 1"), "waiting for approval"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    REQUIRE(has(sh.handle("forget 1"), "approve"));
+    CHECK(has(sh.handle("approve"), "forgot memory claim#1"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "forget: memory claim#1"));
+    CHECK(has(why, "memory.forget"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("forget 1"), "no memory claim#1"));
+    CHECK(has(sh.handle("forget x"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}

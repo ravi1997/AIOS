@@ -6,8 +6,10 @@
 #include <charconv>
 #include <format>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -42,6 +44,8 @@ constexpr std::uint64_t kScopeBase = 2000;
 constexpr std::uint64_t kRetractionClaims = std::uint64_t{1} << 44;
 /// Step and Knowledge Claim ids for `note` (M2.117).
 constexpr std::uint64_t kNotes = std::uint64_t{1} << 45;
+/// Step ids for `forget` (M2.122).
+constexpr std::uint64_t kForgetSteps = std::uint64_t{1} << 46;
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
@@ -296,6 +300,13 @@ std::string Shell::handle(std::string_view line) {
         }
         return note(core::ObjectId{*scope}, text);
     }
+    if (cmd == "forget") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        if (!claim) {
+            return "usage: forget <memory claim id>\n";
+        }
+        return forget(core::ClaimId{*claim});
+    }
     if (cmd == "reviews") {
         return w.size() == 1 ? reviews() : "usage: reviews (no arguments)\n";
     }
@@ -367,6 +378,7 @@ std::string Shell::help() {
            "  scope <name>           create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
+           "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
            "  snooze <n> <ticks>     hide item n of reviews for that many ticks\n"
@@ -540,8 +552,8 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return "internal error: intent not recorded\n";
     }
     const core::Claim& intent = *recorded_intent;
-    if (pending_drop_) {
-        return "a drop is waiting for approval; type approve or cancel first\n";
+    if (pending_drop_ || pending_forget_) {
+        return "something is waiting for approval; type approve or cancel first\n";
     }
     if (pending_) {
         // Kept in history, but not run: the goal waiting for approval comes first.
@@ -593,6 +605,11 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
 }
 
 std::string Shell::approve() {
+    if (pending_forget_) {
+        const PendingForget f = *pending_forget_;
+        pending_forget_.reset();
+        return approve_forget(f);
+    }
     if (pending_drop_) {
         const PendingDrop d = *pending_drop_;
         pending_drop_.reset();
@@ -770,6 +787,10 @@ const core::Claim* Shell::destination_of(core::ClaimId intent) const {
 }
 
 std::string Shell::cancel() {
+    if (pending_forget_) {
+        pending_forget_.reset();
+        return "forget cancelled; nothing ran\n";
+    }
     if (pending_drop_) {
         pending_drop_.reset();
         return "drop cancelled; nothing ran\n";
@@ -987,7 +1008,7 @@ std::string Shell::keep(std::size_t n) {
 }
 
 std::string Shell::drop(std::size_t n) {
-    if (pending_ || pending_drop_) {
+    if (pending_ || pending_drop_ || pending_forget_) {
         return "something is waiting for approval; type approve or cancel first\n";
     }
     if (auto why = stale_item(n)) {
@@ -1260,6 +1281,71 @@ std::string Shell::ask(core::ObjectId scope) const {
         out += "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + "\n";
     }
     return out;
+}
+
+std::optional<std::vector<core::ClaimId>> Shell::cascade_of(core::ClaimId record) const {
+    const auto stats = memory_.recall_stats(caps_, kMemorySpace);
+    if (!stats) {
+        return std::nullopt;
+    }
+    std::map<core::ClaimId, const std::vector<core::ClaimId>*> cited_by;
+    for (const services::RecallStat& s : *stats) {
+        cited_by.emplace(s.record, &s.cited_by);
+    }
+    if (!cited_by.contains(record)) {
+        return std::nullopt;
+    }
+    std::set<core::ClaimId> along;
+    std::vector<core::ClaimId> todo{record};
+    while (!todo.empty()) {
+        const core::ClaimId at = todo.back();
+        todo.pop_back();
+        if (const auto it = cited_by.find(at); it != cited_by.end()) {
+            for (const core::ClaimId c : *it->second) {
+                if (along.insert(c).second) {
+                    todo.push_back(c);
+                }
+            }
+        }
+    }
+    return std::vector<core::ClaimId>(along.begin(), along.end());
+}
+
+std::string Shell::forget(core::ClaimId record) {
+    if (pending_ || pending_drop_ || pending_forget_) {
+        return "something is waiting for approval; type approve or cancel first\n";
+    }
+    auto along = cascade_of(record);
+    if (!along) {
+        return "no memory claim#" + std::to_string(record.v) + " in your space\n";
+    }
+    std::string out = "plan: forget memory claim#" + std::to_string(record.v);
+    if (!along->empty()) {
+        out += ", and the records citing it:";
+        for (const core::ClaimId c : *along) {
+            out += " claim#" + std::to_string(c.v);
+        }
+    }
+    pending_forget_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}};
+    return out + "\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::approve_forget(const PendingForget& f) {
+    // The user approved the cascade they were shown; check it still stands.
+    if (cascade_of(f.record) != std::optional{f.along}) {
+        return "what forgetting claim#" + std::to_string(f.record.v) + " takes changed; nothing ran\n";
+    }
+    explain_as("forget: memory claim#" + std::to_string(f.record.v));
+    // The Effect memory.forget checks; its Irreversible floor makes the Governor want the
+    // user's approval, which typing approve gives for this Step only.
+    auto auth = typed_step(f.step, "forget a memory record",
+                           core::Effect{core::Operation::Delete, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::payload_for(f.record)),
+                                        core::Reversibility::Irreversible, core::kTrusted, "memory.forget"});
+    if (!auth || !memory_.forget(*auth, f.record)) {
+        return "the governor refused to forget claim#" + std::to_string(f.record.v) + "\n";
+    }
+    return "approved; forgot memory claim#" + std::to_string(f.record.v) + "\n";
 }
 
 std::string Shell::outbox() const {
