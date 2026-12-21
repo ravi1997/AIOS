@@ -684,6 +684,40 @@ TEST_CASE("why <claim> shows a Knowledge Claim's chain and why it was retracted 
     CHECK(sh.handle("audit") == before);  // read-only
 }
 
+TEST_CASE("retract <claim> and restore <claim> undo a note, each as the user's own Step (M2.130)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retract <claim>"));
+    CHECK(has(sh.handle("help"), "restore <claim>"));
+    CHECK(has(sh.handle("retract x"), "usage"));
+    CHECK(has(sh.handle("restore 5"), "no knowledge claim#5 you can read"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    const auto noted = sh.handle("note 2001 call the bank");
+    REQUIRE(has(noted, "as claim#"));
+    const std::string id = noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    CHECK(has(sh.handle("restore " + id), "was not retracted"));
+    CHECK(has(sh.handle("retract 2001"), "rename"));  // a scope's name changes only by rename
+
+    CHECK(has(sh.handle("retract " + id), "retracted claim#" + id));
+    CHECK_FALSE(has(sh.handle("ask 2001"), "call the bank"));
+    CHECK(has(sh.handle("retract " + id), "already retracted"));
+    auto why = sh.handle("explain");
+    CHECK(has(why, "knowledge.retract"));
+    CHECK(has(why, "approved by principal 1"));
+
+    const auto restored = sh.handle("restore " + id);
+    CHECK(has(restored, "restored claim#" + id + " as claim#"));
+    CHECK(has(sh.handle("ask 2001"), "call the bank"));
+    why = sh.handle("explain");
+    CHECK(has(why, "knowledge.restore"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("restore " + id), "cannot be restored"));  // once only
+
+    // A name retracted by rename comes back only by rename.
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("restore 2001"), "is a scope's name; use rename"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
 TEST_CASE("why on a retraction says it was never believed (review of #695)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
@@ -701,4 +735,17 @@ TEST_CASE("why on a retraction says it was never believed (review of #695)") {
     const auto id_at = current.find("claim#") + 6;
     const std::string id = current.substr(id_at, current.find(' ', id_at) - id_at);
     CHECK(has(sh.handle("why " + id), ", believed"));
+}
+
+TEST_CASE("restore never brings back an old scope name beside the current one (review of #696)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    REQUIRE(has(sh.handle("rename 2001 plans"), "renamed"));
+    CHECK(has(sh.handle("restore 2001"), "use rename"));  // the same value as the current name
+    REQUIRE(has(sh.handle("rename 2001 chores"), "renamed knowledge scope#2001 to \"chores\""));
+    const auto held = sh.handle("ask 2001");
+    CHECK(has(held, "scope.name: chores"));
+    CHECK_FALSE(has(held, "scope.name: plans"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"chores\": 1 claim"));
 }
