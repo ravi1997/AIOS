@@ -139,7 +139,8 @@ private:
     std::string note(core::ObjectId scope, const std::string& text);
     /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
     /// With a predicate, only the Claims that have it (M2.140).
-    std::string ask(core::ObjectId scope, std::optional<std::string> predicate = std::nullopt) const;
+    std::string ask(core::ObjectId scope, std::optional<std::string> predicate = std::nullopt,
+                    std::optional<core::Instant> since = std::nullopt) const;  ///< M2.166: since a tick
     /// `why <claim>` (M2.129): the Claim's evidence chain (knowledge.why) and any retraction's reason.
     std::string why(core::ClaimId claim) const;
     /// `why <claim>` for one of the user's Memory records (M2.144): content, kind, what it cites,

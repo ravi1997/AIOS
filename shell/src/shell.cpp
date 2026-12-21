@@ -520,14 +520,27 @@ std::string Shell::handle(std::string_view line) {
         return scope ? retractions(*scope, all, tree) : scope.error();
     }
     if (cmd == "ask") {
-        if (w.size() != 2 && w.size() != 3) {
-            return "usage: ask <scope> [<predicate>]\n";
+        // ask <scope> [<predicate>] [since <tick>] (M2.140, M2.166)
+        constexpr const char* kUsage = "usage: ask <scope> [<predicate>] [since <tick>]\n";
+        std::size_t end = w.size();
+        std::optional<core::Instant> since;
+        if (end >= 4 && w[end - 2] == "since") {
+            // number() rejects 0, and "since 0" is every Claim, so take it as written.
+            const auto tick = w[end - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[end - 1]);
+            if (!tick) {
+                return kUsage;
+            }
+            since = core::Instant{*tick};
+            end -= 2;
+        }
+        if (end != 2 && end != 3) {
+            return kUsage;
         }
         const auto scope = scope_ref(w[1]);
         if (!scope) {
             return scope.error();
         }
-        return ask(*scope, w.size() == 3 ? std::optional<std::string>(w[2]) : std::nullopt);
+        return ask(*scope, end == 3 ? std::optional<std::string>(w[2]) : std::nullopt, since);
     }
     if (cmd == "note") {
         if (w.size() < 3) {
@@ -704,7 +717,8 @@ std::string Shell::help() {
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
-           "  ask <scope> [<predicate>]  list what a scope holds (or only that predicate)\n"
+           "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
+           "tick)\n"
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
            "  retractions <scope> [tree] [all]  what was retracted in a scope (or its tree), newest first, and why\n"
@@ -2213,19 +2227,26 @@ std::optional<std::string> Shell::promoted_block(core::ClaimId record, std::span
     return std::nullopt;
 }
 
-std::string Shell::ask(core::ObjectId scope, std::optional<std::string> predicate) const {
-    const std::string with = predicate ? " with predicate \"" + *predicate + "\"" : std::string{};
+std::string Shell::ask(core::ObjectId scope, std::optional<std::string> predicate,
+                       std::optional<core::Instant> since) const {
+    std::string with = predicate ? " with predicate \"" + *predicate + "\"" : std::string{};
+    if (since) {
+        with += " recorded since tick " + std::to_string(*since);
+    }
     const auto claims = knowledge_.query(caps_, scope, services::Pattern{.predicate = std::move(predicate)},
                                          services::AsOf{now_, now_});
     if (!claims) {
         return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
-    if (claims->empty()) {
-        return "knowledge scope#" + std::to_string(scope.v) + " holds nothing believed now" + with + "\n";
-    }
     std::string out;
     for (const core::Claim& c : *claims) {
+        if (since && c.recorded_at < *since) {
+            continue;  // recorded before the tick asked for (M2.166)
+        }
         out += "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + "\n";
+    }
+    if (out.empty()) {
+        return "knowledge scope#" + std::to_string(scope.v) + " holds nothing believed now" + with + "\n";
     }
     return out;
 }

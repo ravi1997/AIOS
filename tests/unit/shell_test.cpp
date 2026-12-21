@@ -660,7 +660,7 @@ TEST_CASE("ask <scope> <predicate> lists only the believed Claims with that pred
     REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
     REQUIRE(has(sh.handle("note plans pay rent"), "noted"));
-    CHECK(has(sh.handle("help"), "ask <scope> [<predicate>]"));
+    CHECK(has(sh.handle("help"), "ask <scope> [<predicate>] [since <tick>]"));
     const auto notes = sh.handle("ask plans note");
     CHECK(has(notes, "note: call the bank"));
     CHECK(has(notes, "note: pay rent"));
@@ -669,7 +669,7 @@ TEST_CASE("ask <scope> <predicate> lists only the believed Claims with that pred
     CHECK(has(named, "scope.name: plans"));
     CHECK_FALSE(has(named, "note:"));
     CHECK(has(sh.handle("ask plans colour"), "holds nothing believed now with predicate \"colour\""));
-    CHECK(has(sh.handle("ask plans note extra"), "usage: ask <scope> [<predicate>]"));
+    CHECK(has(sh.handle("ask plans note extra"), "usage: ask <scope> [<predicate>] [since <tick>]"));
 }
 
 TEST_CASE("shares shows when each grant was last recalled by the principal it was shared with (M2.141)") {
@@ -1152,6 +1152,22 @@ TEST_CASE("scopes marks a scope at its claim limit as full (M2.168)") {
     REQUIRE(has(sh.handle("note plans one"), "noted"));
     CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 2 of 2 claims (full: a note there is refused)"));
     CHECK(has(sh.handle("note plans two"), "is full"));
+}
+
+TEST_CASE("ask <scope> since <tick> lists only Claims recorded at or after it (M2.166)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("note plans early"), "noted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("note plans later"), "noted"));
+    const auto recent = sh.handle("ask plans since 1");
+    CHECK(has(recent, "note: later"));
+    CHECK_FALSE(has(recent, "note: early"));
+    CHECK_FALSE(has(recent, "scope.name"));
+    CHECK(has(sh.handle("ask plans note since 1"), "note: later"));
+    CHECK(has(sh.handle("ask plans since 0"), "note: early"));
+    CHECK(has(sh.handle("ask plans since 9"), "holds nothing believed now recorded since tick 9"));
+    CHECK(has(sh.handle("ask plans since x"), "usage"));
 }
 
 TEST_CASE("kinds shows a declared kind's rules before any record has it (review of #723)") {
