@@ -436,8 +436,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 1) {
             return scopes();
         }
+        if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
+            return scopes_by_use();
+        }
         if (w.size() != 2) {
-            return "usage: scopes [<scope>]\n";
+            return "usage: scopes [<scope> | by use]\n";
         }
         const auto scope = scope_ref(w[1]);
         return scope ? scopes(*scope) : scope.error();
@@ -717,6 +720,7 @@ std::string Shell::help() {
            "  shared                 what other principals share with you (never the content)\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
+           "  scopes by use          list your open knowledge scopes, most recently used first\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -1793,17 +1797,53 @@ std::expected<core::ObjectId, std::string> Shell::scope_ref(std::string_view wor
     return *found;
 }
 
+std::string Shell::scope_label(core::ObjectId scope) const {
+    const auto named = scope_names_.find(scope);
+    return "scope#" + std::to_string(scope.v) +
+           (named == scope_names_.end() || named->second.name.empty() ? std::string{}
+                                                                      : " \"" + named->second.name + "\"");
+}
+
+std::optional<core::Instant> Shell::last_use(core::ObjectId scope) const {
+    // The latest of a scope's asserts, retractions and reads; nullopt if never used.
+    const auto activity = knowledge_.scope_activity(caps_, scope);
+    std::optional<core::Instant> last;
+    if (activity) {
+        for (const auto& at : {activity->last_assert, activity->last_retraction, activity->last_read}) {
+            if (at && (!last || *at > *last)) {
+                last = at;
+            }
+        }
+    }
+    return last;
+}
+
+std::string Shell::scopes_by_use() const {
+    // Open scopes, most recently used first; never-used ones last; ties by id (M2.173).
+    std::vector<std::pair<std::optional<core::Instant>, core::ObjectId>> used;
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        used.emplace_back(last_use(e.scope), e.scope);
+    }
+    std::ranges::sort(used, [](const auto& a, const auto& b) {
+        if (a.first != b.first) {
+            return a.first > b.first;  // nullopt compares lowest, so never-used sort last
+        }
+        return a.second < b.second;
+    });
+    std::string out;
+    for (const auto& [last, scope] : used) {
+        out +=
+            "  " + scope_label(scope) + (last ? ": last used at tick " + std::to_string(*last) : ": never used") + "\n";
+    }
+    return out.empty() ? "no knowledge scopes\n" : out;
+}
+
 std::string Shell::scopes(std::optional<core::ObjectId> under) const {
     // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
     // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
     // The open scopes come as a tree (pre-order, children by id), indented by depth (M2.127).
     const auto listed = knowledge_.list_scopes(caps_, kKnowledgeRoot);
-    const auto label = [this](core::ObjectId scope) {
-        const auto named = scope_names_.find(scope);
-        return "scope#" + std::to_string(scope.v) +
-               (named == scope_names_.end() || named->second.name.empty() ? std::string{}
-                                                                          : " \"" + named->second.name + "\"");
-    };
+    const auto label = [this](core::ObjectId scope) { return scope_label(scope); };
     std::map<core::ObjectId, std::size_t> depth;
     std::vector<std::size_t> depths;
     for (const services::ScopeEntry& e : listed) {
@@ -1845,15 +1885,7 @@ std::string Shell::scopes(std::optional<core::ObjectId> under) const {
             count += e.claims == 1 ? " claim" : " claims";
         }
         out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + count;
-        const auto activity = knowledge_.scope_activity(caps_, e.scope);
-        std::optional<core::Instant> last;
-        if (activity) {
-            for (const auto& at : {activity->last_assert, activity->last_retraction, activity->last_read}) {
-                if (at && (!last || *at > *last)) {
-                    last = at;
-                }
-            }
-        }
+        const std::optional<core::Instant> last = last_use(e.scope);
         out += last ? ", last used at tick " + std::to_string(*last) : ", never used";
         // As the last `reviews` sweep left it (M2.134), so this listing and `reviews` agree.
         const auto is = [&e](const sim::ScopeReview::Idle& idle) { return idle.scope == e.scope; };
