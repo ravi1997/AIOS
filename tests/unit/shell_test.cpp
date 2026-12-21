@@ -801,3 +801,16 @@ TEST_CASE("restore never brings back an old scope name beside the current one (r
     CHECK_FALSE(has(held, "scope.name: plans"));
     CHECK(has(sh.handle("scopes"), "scope#2001 \"chores\": 1 claim"));
 }
+
+TEST_CASE("scopes shows a snoozed scope as snoozed until its tick, not as kept (review of #699)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. knowledge scope#2001"));
+    REQUIRE(has(sh.handle("snooze 1 10"), "snoozed"));
+    const auto scopes = sh.handle("scopes");
+    CHECK(has(scopes, "snoozed in reviews until tick 16"));
+    CHECK_FALSE(has(scopes, "kept in reviews"));
+}
