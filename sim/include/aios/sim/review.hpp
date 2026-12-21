@@ -108,6 +108,12 @@ protected:
         return true;
     }
 
+    /// Withdraws the suggestions matching `match`, without remembering them as dismissed.
+    template <typename Match>
+    void withdraw_if(Match match) {
+        std::erase_if(pending_, match);
+    }
+
     /// Drops the dismissals matching `match`. False if none.
     template <typename Match>
     bool reconsider_if(Match match) {
