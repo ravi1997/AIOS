@@ -514,6 +514,10 @@ std::string Shell::handle(std::string_view line) {
             return since ? shares(std::nullopt, false, core::Instant{*since})
                          : "usage: shares [<principal> | by use | since <tick>]\n";
         }
+        if (w.size() == 4 && w[2] == "by" && w[3] == "use") {  // one principal, by use (M2.217)
+            const auto with = number(w[1]);
+            return with ? shares(core::PrincipalId{*with}, true) : "usage: shares <principal> by use\n";
+        }
         const auto with = w.size() == 2 ? number(w[1]) : std::nullopt;
         return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal> | by use | since <tick>]\n";
     }
@@ -869,7 +873,7 @@ std::string Shell::help() {
            "  shared from <principal>  what one principal shares with you\n"
            "  shared since <tick>    what is shared with you that was recorded at or after a tick\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
-           "  shares by use          list what you share, least recently recalled first\n"
+           "  shares [<principal>] by use  list what you share (or with one principal), least recently recalled first\n"
            "  shares since <tick>    list only the grants you made at or after a tick\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  forget all <kind>      show, then on approve forget every record of that kind\n"

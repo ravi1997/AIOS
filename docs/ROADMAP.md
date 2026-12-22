@@ -307,7 +307,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.214 Shell `notes <scope> since <tick>` lists only notes written at or after that tick
 - [x] M2.215 Shell `why scope <scope>` lists the scope's renames, each with its typed command and tick
 - [x] M2.216 Shell `records <kind> since <tick>` combines the kind and tick filters
-- [ ] M2.217 Shell `shares <principal> by use` combines the principal filter with the by-use order
+- [x] M2.217 Shell `shares <principal> by use` combines the principal filter with the by-use order
 - [ ] M2.218 Shell `kinds` shows when a record of each kind was last recalled
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
