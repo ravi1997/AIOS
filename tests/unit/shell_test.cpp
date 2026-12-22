@@ -948,7 +948,7 @@ TEST_CASE("find <word> lists the user's records mentioning it, as a recall (M2.1
     CHECK(has(found, "note: call the Dentist on Monday"));
     CHECK_FALSE(has(found, "pay rent"));
     CHECK(has(found, "these count as used"));
-    CHECK(has(sh.handle("find holiday"), "no memory record mentions \"holiday\""));
+    CHECK(has(sh.handle("find holiday"), "no memory record or knowledge note mentions \"holiday\""));
     CHECK(has(sh.handle("find"), "usage: find <word>"));
 }
 
@@ -2016,4 +2016,24 @@ TEST_CASE("why scope <scope> says which typed command created it, when, and its 
     CHECK(has(child, "  created at tick 1 by the typed command scope: "));
     CHECK(has(sh.handle("why scope nope"), "nope"));
     CHECK(has(sh.handle("why x"), "usage: why <claim id> | why scope <scope>"));
+}
+
+TEST_CASE("find <word> also lists believed knowledge notes that mention it, after memory (M2.192)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "then knowledge notes"));
+    REQUIRE(has(sh.handle("remember call the Bank"), "remembered"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans bank opens at nine"), "noted"));
+    REQUIRE(has(sh.handle("note plans buy milk"), "noted"));
+    const auto out = sh.handle("find bank");
+    const auto memory = out.find("note: call the Bank");
+    const auto knowledge = out.find("knowledge notes:\n");
+    REQUIRE(memory != std::string::npos);
+    REQUIRE(knowledge != std::string::npos);
+    CHECK(memory < knowledge);
+    CHECK(has(out, "in scope#2001 \"plans\": bank opens at nine\n"));
+    CHECK_FALSE(has(out, "buy milk"));
+    const auto only_notes = sh.handle("find milk");
+    CHECK(has(only_notes, "knowledge notes:\n"));
+    CHECK_FALSE(has(only_notes, "count as used"));
 }

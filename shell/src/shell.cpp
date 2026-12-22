@@ -765,7 +765,7 @@ std::string Shell::help() {
            "  records since <tick>   list your memory records recorded at or after a tick\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
-           "  find <word>            your memory records that mention a word; counts as using them\n"
+           "  find <word>            your memory records, then knowledge notes, that mention a word; counts as use\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
@@ -2981,18 +2981,36 @@ std::string Shell::find_word(const std::string& word) const {
             matches.push_back(r.id);
         }
     }
-    if (matches.empty()) {
-        return "no memory record mentions \"" + word + "\"\n";
-    }
-    const auto recalled = memory_.recall(caps_, kMemorySpace, services::Pattern{}, now_, matches);
-    if (!recalled) {
-        return "recalling your memory was refused\n";
-    }
     std::string out;
-    for (const core::Claim& c : *recalled) {
-        out += "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + "\n";
+    if (!matches.empty()) {
+        const auto recalled = memory_.recall(caps_, kMemorySpace, services::Pattern{}, now_, matches);
+        if (!recalled) {
+            return "recalling your memory was refused\n";
+        }
+        for (const core::Claim& c : *recalled) {
+            out += "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + "\n";
+        }
+        out += "(recalled at tick " + std::to_string(now_) + ": these count as used)\n";
     }
-    return out + "(recalled at tick " + std::to_string(now_) + ": these count as used)\n";
+    // Then the believed knowledge notes that mention it (M2.192), scope by scope; a query is a
+    // read of the scope, so it counts as using the scope, as `ask` does.
+    std::string notes;
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        const auto claims =
+            knowledge_.query(caps_, e.scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_});
+        for (const core::Claim& c : claims.value_or(std::vector<core::Claim>{})) {
+            if (lower(c.object).find(want) != std::string::npos) {
+                notes += "  claim#" + std::to_string(c.id.v) + " in " + scope_label(e.scope) + ": " + c.object + "\n";
+            }
+        }
+    }
+    if (!notes.empty()) {
+        out += "knowledge notes:\n" + notes;
+    }
+    if (out.empty()) {
+        return "no memory record or knowledge note mentions \"" + word + "\"\n";
+    }
+    return out;
 }
 
 std::string Shell::usage() const {
