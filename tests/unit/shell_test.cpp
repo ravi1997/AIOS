@@ -2293,3 +2293,23 @@ TEST_CASE("scopes by size lists open scopes by believed claim count, most first 
     REQUIRE(small != std::string::npos);
     CHECK(big < small);
 }
+
+TEST_CASE("notes <scope> lists only the believed notes, with the tick each was written (M2.210)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    CHECK(has(sh.handle("notes plans"), "no notes believed in scope#2001 \"plans\""));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));     // tick 1
+    REQUIRE(has(sh.handle("note plans beta"), "noted"));
+    const auto listed = sh.handle("notes plans");
+    const auto alpha = listed.find("  tick 0 claim#35184372088833: alpha\n");
+    const auto beta = listed.find("  tick 1 claim#35184372088834: beta\n");
+    REQUIRE(alpha != std::string::npos);
+    REQUIRE(beta != std::string::npos);
+    CHECK(alpha < beta);
+    CHECK_FALSE(has(listed, "scope.name"));  // the scope's name is not a note
+    REQUIRE(has(sh.handle("retract 35184372088833"), "retracted"));
+    CHECK_FALSE(has(sh.handle("notes plans"), "alpha"));
+    CHECK(has(sh.handle("notes"), "usage: notes <scope>"));
+}
