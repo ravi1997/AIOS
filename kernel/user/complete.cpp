@@ -56,8 +56,8 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             (void)user::reply(user::Message::of(svc::kStatsTag, stats));
             continue;
         }
-        if (m.tag == svc::kTopTag) {  // M5.52b: the 3 best completions in one reply
-            const auto top = m.as<svc::Request>(svc::kTopTag);
+        if (m.tag == svc::kTopTag) {                               // M5.52b: the k best completions in one reply
+            const auto top = m.as<svc::TopRequest>(svc::kTopTag);  // M5.58: the request names k
             const svc::TopReply t = top ? svc::answer_top(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                           sizeof fs::kCompleterAlphabet - 1, *top, kv, work)
                                         : svc::TopReply{};
