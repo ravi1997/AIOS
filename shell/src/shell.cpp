@@ -452,9 +452,13 @@ std::string Shell::handle(std::string_view line) {
     }
     if (cmd == "shared") {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
-            return shared(true);
+            return shared(true, std::nullopt);
         }
-        return w.size() == 1 ? shared() : "usage: shared [by use]\n";
+        if (w.size() == 3 && w[1] == "from") {  // one principal's shares only (M2.197)
+            const auto from = number(w[2]);
+            return from ? shared(false, core::PrincipalId{*from}) : "usage: shared [by use | from <principal>]\n";
+        }
+        return w.size() == 1 ? shared() : "usage: shared [by use | from <principal>]\n";
     }
     if (cmd == "shares") {
         if (w.size() == 1) {
@@ -776,6 +780,7 @@ std::string Shell::help() {
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"
            "  shared by use          what is shared with you, least recently recalled by you first\n"
+           "  shared from <principal>  what one principal shares with you\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares by use          list what you share, least recently recalled first\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
@@ -1777,7 +1782,7 @@ std::string Shell::unshare_everyone(core::ClaimId record) {
     return out;
 }
 
-std::string Shell::shared(bool by_use) const {
+std::string Shell::shared(bool by_use, std::optional<core::PrincipalId> from) const {
     // "What is shared with me" (M2.161): memory.shared_into lists, without content, the records
     // other principals share into the user's space and that are visible now.
     const auto entries = memory_.shared_into(caps_, kMemorySpace, now_);
@@ -1788,7 +1793,15 @@ std::string Shell::shared(bool by_use) const {
         return "nothing is shared with you\n";
     }
     // With `by_use` (M2.188): least recently recalled by the user first, never-recalled before all.
-    std::vector<services::SharedEntry> sorted = *entries;
+    std::vector<services::SharedEntry> sorted;
+    for (const services::SharedEntry& e : *entries) {
+        if (!from || e.owner == *from) {
+            sorted.push_back(e);
+        }
+    }
+    if (sorted.empty()) {
+        return "principal#" + std::to_string(from.value_or(core::PrincipalId{}).v) + " shares nothing with you\n";
+    }
     if (by_use) {
         std::ranges::stable_sort(sorted, {}, [](const services::SharedEntry& e) { return e.last_recall; });
     }
