@@ -2126,7 +2126,7 @@ TEST_CASE("records shared lists only records shared with someone now (M2.198)") 
 
 TEST_CASE("records by size lists the user's records largest first (M2.199)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records by size"));
+    CHECK(has(sh.handle("help"), "records [<kind>] by size"));
     REQUIRE(has(sh.handle("remember a"), "remembered"));
     REQUIRE(has(sh.handle("remember a much longer note to keep"), "remembered"));
     REQUIRE(has(sh.handle("remember medium note"), "remembered"));
@@ -2430,4 +2430,22 @@ TEST_CASE("kinds shows when a record of each kind was last recalled (M2.218)") {
     const auto listed = sh.handle("kinds");
     CHECK(has(listed, "  errand: 1 record, 82 bytes, last recalled at tick 1"));
     CHECK(has(listed, "  note: 1 record, 80 bytes, never recalled"));
+}
+
+TEST_CASE("records <kind> by size combines the kind filter with the by-size order (M2.219)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember a"), "remembered"));
+    REQUIRE(has(sh.handle("remember a much longer note to keep"), "remembered"));
+    REQUIRE(has(sh.handle("remember an errand that is very long indeed as errand"), "remembered"));
+    const auto listed = sh.handle("records note by size");
+    CHECK_FALSE(has(listed, "errand"));
+    const auto first = listed.find(" note, ");
+    const auto second = listed.find(" note, ", first + 1);
+    REQUIRE(second != std::string::npos);
+    const auto size_at = [&listed](std::size_t from) {
+        const std::size_t end = listed.find(" bytes", from);
+        const std::size_t begin = listed.rfind(", ", end) + 2;
+        return std::stoull(listed.substr(begin, end - begin));
+    };
+    CHECK(size_at(first) > size_at(second));
 }

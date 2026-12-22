@@ -466,6 +466,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
             return records(std::string(w[1]), true);  // one kind, by use (M2.182)
         }
+        if (w.size() == 4 && w[2] == "by" && w[3] == "size") {
+            return records(std::string(w[1]), false, std::nullopt, false, true);  // one kind, by size (M2.219)
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {  // largest first (M2.199)
             return records(std::nullopt, false, std::nullopt, false, true);
         }
@@ -858,7 +861,7 @@ std::string Shell::help() {
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
-           "  records by size        list your memory records largest first\n"
+           "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records, then knowledge notes, that mention a word; counts as use\n"
