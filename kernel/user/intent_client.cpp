@@ -118,15 +118,26 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     if (!rejected || rejected->status != svc::kBadRequest) {
         return 18;
     }
+    // M5.62: a tag the server does not know is refused under that same tag and counted as malformed.
+    constexpr std::uint64_t kUnknownTag = 0x1A7E'00FF;
+    user::Message unknown;
+    if (user::call(service, user::Message::of(kUnknownTag, std::uint64_t{0}), unknown) != user::SysError::Ok) {
+        return 21;
+    }
+    const auto unknown_reply = unknown.as<svc::Reply>(kUnknownTag);
+    if (!unknown_reply || unknown_reply->status != svc::kBadRequest) {
+        return 21;
+    }
+    (void)user::print(console, "AIOS user: intent service refused an unknown tag as malformed\n");
     user::Message counted;
     if (user::call(service, user::Message::of(svc::kStatsTag, std::uint64_t{0}), counted) != user::SysError::Ok) {
         return 19;
     }
     const auto stats = counted.as<aios::nn::fs::ServiceStats>(svc::kStatsTag);
-    if (!stats || stats->answered != 3 || stats->refused != 1 || stats->malformed != 1) {
+    if (!stats || stats->answered != 3 || stats->refused != 1 || stats->malformed != 2) {
         return 20;
     }
-    (void)user::print(console, "AIOS user: intent service counted 3 answered, 1 refused, 1 malformed\n");
+    (void)user::print(console, "AIOS user: intent service counted 3 answered, 1 refused, 2 malformed\n");
     user::Message done;
     if (user::call(service, user::Message::of(svc::kStopTag, std::uint64_t{0}), done) != user::SysError::Ok) {
         return 14;

@@ -19,6 +19,12 @@ inline constexpr std::uint64_t kInfoTag = 0xC0'3E'0003;
 inline constexpr std::uint64_t kTopTag = 0xC0'3E'0004;    ///< a TopRequest; the reply is a TopReply (M5.52b, M5.58)
 inline constexpr std::uint64_t kStatsTag = 0xC0'3E'0005;  ///< any payload; the reply is a ServiceStats (M5.56)
 
+/// M5.62: the tags this service answers. Any other tag gets a default Reply (kBadRequest) under its own
+/// tag and counts as malformed, instead of being parsed as a completion request.
+constexpr bool known_tag(std::uint64_t tag) {
+    return tag == kCompleteTag || tag == kStopTag || tag == kInfoTag || tag == kTopTag || tag == kStatsTag;
+}
+
 /// completer_eval_set_hash() and the completer floor (nn/src/eval.cpp): the held-out set a client can
 /// check the baked model passed. A test pins both to the hosted values.
 inline constexpr std::uint64_t kCompleterEvalSetHash = 0xd0c632d752bae445ULL;

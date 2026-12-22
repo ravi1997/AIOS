@@ -56,6 +56,12 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             (void)user::reply(user::Message::of(svc::kStatsTag, stats));
             continue;
         }
+        if (!svc::known_tag(m.tag)) {  // M5.62: refused under its own tag, not parsed as work
+            const svc::Reply unknown{};
+            fs::count(stats, unknown.status);
+            (void)user::reply(user::Message::of(m.tag, unknown));
+            continue;
+        }
         if (m.tag == svc::kTopTag) {                               // M5.52b: the k best completions in one reply
             const auto top = m.as<svc::TopRequest>(svc::kTopTag);  // M5.58: the request names k
             const svc::TopReply t = top ? svc::answer_top(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
