@@ -305,7 +305,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.212 Shell `forget since <tick>` shows the plan that forgets every record recorded from that tick on; approve runs it
 - [x] M2.213 Shell `why <claim>` for a retracted knowledge claim names the typed command that retracted it and its tick
 - [x] M2.214 Shell `notes <scope> since <tick>` lists only notes written at or after that tick
-- [ ] M2.215 Shell `why scope <scope>` lists the scope's renames, each with its typed command and tick
+- [x] M2.215 Shell `why scope <scope>` lists the scope's renames, each with its typed command and tick
 - [ ] M2.216 Shell `records <kind> since <tick>` combines the kind and tick filters
 - [ ] M2.217 Shell `shares <principal> by use` combines the principal filter with the by-use order
 - [ ] M2.218 Shell `kinds` shows when a record of each kind was last recalled

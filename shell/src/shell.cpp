@@ -2575,6 +2575,25 @@ std::string Shell::why_scope(std::string_view word) const {
     if (const auto typed = typed_for_step(core::StepId{kScopeSteps + (2 * n)})) {
         out += "  created at tick " + std::to_string(typed->at) + " by the typed command " + typed->what + "\n";
     }
+    // Its renames, oldest first, each with the typed command and tick (M2.215); a rename the
+    // Governor refused in part changed nothing for good and is left out. Older ones than the
+    // typed history keeps are in the audit log.
+    const std::string prefix = "rename: knowledge scope#" + std::to_string(scope->v) + " to ";
+    const auto& entries = log_.entries();
+    for (std::size_t i = 0; i < typed_.size(); ++i) {
+        if (!typed_[i].what.starts_with(prefix)) {
+            continue;
+        }
+        const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
+        bool allowed = to > typed_[i].audit_from;
+        for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
+            allowed = allowed && entries[k].verdict != core::Verdict::Denied;
+        }
+        if (allowed) {
+            out +=
+                "  renamed at tick " + std::to_string(typed_[i].at) + " by the typed command " + typed_[i].what + "\n";
+        }
+    }
     return out;
 }
 

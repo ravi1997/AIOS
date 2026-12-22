@@ -2370,3 +2370,20 @@ TEST_CASE("notes <scope> since <tick> lists only notes written from that tick on
     CHECK(has(sh.handle("notes plans since 5"), "written since tick 5"));
     CHECK(has(sh.handle("notes plans since x"), "usage: notes <scope> [since <tick>]"));
 }
+
+TEST_CASE("why scope <scope> lists the scope's renames with their typed command and tick (M2.215)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("rename plans trips"), "renamed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("rename trips travel"), "renamed"));
+    const auto told = sh.handle("why scope travel");
+    const auto first =
+        told.find("  renamed at tick 1 by the typed command rename: knowledge scope#2001 to \"trips\"\n");
+    const auto second =
+        told.find("  renamed at tick 2 by the typed command rename: knowledge scope#2001 to \"travel\"\n");
+    REQUIRE(first != std::string::npos);
+    REQUIRE(second != std::string::npos);
+    CHECK(first < second);
+}
