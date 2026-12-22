@@ -288,7 +288,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.54 The intent reply carries the classifier's confidence bits, equal to the hosted `IntentClassifier` confidence, so a caller can apply the AskUserJudge threshold
 - [x] M5.55 The intent service answers a kInfoTag with the classifier and slot tagger hashes and their eval set hashes and floors (like M5.50)
 - [x] M5.56 Each NN service counts answered, refused and malformed requests and reports them on a kStatsTag; the boot test checks the counts its client caused
-- [ ] M5.57 `fs::complete_k` reads the prefix once and copies the KV cache per alternative, still bit-identical to the hosted `complete_k`, so top-3 costs one prompt pass
+- [x] M5.57 `fs::complete_k` reads the prefix once: a continuation writes only KV positions after the prompt, so each alternative restarts from the prompt's saved logits (no KV copy), still bit-identical to the hosted `complete_k`; top-3 costs one prompt pass
+- [ ] M5.58 A kTopTag request names k (1..kTop) and the reply carries that many alternatives; k outside the range is malformed
+- [ ] M5.59 `aios-nn-bench` reports model steps and time per completion for complete and complete_k (k = 1..3), so the one-pass saving of M5.57 shows in the bench output
+- [ ] M5.60 Freestanding Q8_0 matvec, bit-identical to the hosted Q8_0 path on the same blocks (first part of M5.46, testable before a 32-wide completer exists)
+- [ ] M5.61 The intent reply carries the slot tagger's confidence for each found slot, equal to the hosted SlotTagger probabilities bit for bit
+- [ ] M5.62 Both NN servers refuse a request whose tag they do not know with kBadRequest under the request's own tag, counted as malformed, instead of parsing it as a work request
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)

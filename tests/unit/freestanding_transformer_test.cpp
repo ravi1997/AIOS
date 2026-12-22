@@ -1,6 +1,7 @@
 // M5.42a: the freestanding transformer step and greedy completion are bit-identical to the hosted
 // TinyTransformer::step and CommandCompleter::complete.
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -321,6 +322,38 @@ TEST_CASE("freestanding complete_k matches the hosted complete_k, text and confi
     const std::string too_long(completer().max_prefix() + 1, 'a');
     CHECK(run(too_long, 0, kStride) == -1);
     CHECK_FALSE(completer().complete_k(too_long, 0).has_value());
+}
+
+TEST_CASE("complete_k reads the prefix once for all alternatives, bit for bit as before (M5.57)") {
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    constexpr std::size_t kStride = 32;
+    const std::size_t max_seq = baked.max_seq;
+    for (const std::string_view prefix : {"hist", "say cancel g", "", "explain", "do r"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete_k(prefix, 3);
+        REQUIRE(hosted.has_value());
+        std::string out(3 * kStride, '?');
+        std::array<long, 3> lengths{};
+        std::array<float, 3> confidences{};
+        std::size_t steps = 0;
+        const long n = fs::complete_k(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                                      sizeof fs::kCompleterAlphabet - 1, prefix.data(), prefix.size(), kv.data(),
+                                      work.data(), 3, out.data(), kStride, lengths.data(), confidences.data(), &steps);
+        REQUIRE(n == 3);
+        // One prompt pass ('\n' plus the prefix), then each alternative's own continuation steps.
+        std::size_t expected = prefix.size() + 1;
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(out.substr(i * kStride, static_cast<std::size_t>(lengths.at(i))) ==
+                  (*hosted)[i].text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(std::bit_cast<std::uint32_t>(confidences.at(i)) ==
+                  std::bit_cast<std::uint32_t>((*hosted)[i].confidence));  // NOLINT(bugprone-unchecked-optional-access)
+            expected += std::min(static_cast<std::size_t>(lengths.at(i)), max_seq - (prefix.size() + 1));
+        }
+        CHECK(steps == expected);
+        CHECK(steps < 3 * (prefix.size() + 1) + static_cast<std::size_t>(lengths[0] + lengths[1] + lengths[2]));
+    }
 }
 
 TEST_CASE("the completion service answers top-3 requests like the hosted complete_k (M5.52b)") {
