@@ -441,6 +441,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
             return records(std::string(w[1]), true);  // one kind, by use (M2.182)
         }
+        if (w.size() == 2 && w[1] == "shared") {  // only those shared with someone now (M2.198)
+            return records(std::nullopt, false, std::nullopt, true);
+        }
         if (w.size() == 3 && w[1] == "since") {  // M2.189
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? records(std::nullopt, false, core::Instant{*since}) : "usage: records since <tick>\n";
@@ -771,6 +774,7 @@ std::string Shell::help() {
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records since <tick>   list your memory records recorded at or after a tick\n"
+           "  records shared         list only your memory records shared with someone now\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records, then knowledge notes, that mention a word; counts as use\n"
@@ -3096,8 +3100,8 @@ std::map<core::ClaimId, std::optional<core::Instant>> Shell::last_recalls() cons
     return last;
 }
 
-std::string Shell::records(const std::optional<std::string>& kind, bool by_use,
-                           std::optional<core::Instant> since) const {
+std::string Shell::records(const std::optional<std::string>& kind, bool by_use, std::optional<core::Instant> since,
+                           bool only_shared) const {
     // memory.list (M2.148): the user's own records without content; listing is not recall, so it
     // never keeps a record out of the Retention review.
     const auto listed = memory_.list(caps_, kMemorySpace);
@@ -3126,6 +3130,9 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use,
                 ++shared;
             }
         }
+        if (only_shared && shared == 0) {
+            continue;
+        }
         out += shared == 0 ? ", not shared"
                            : ", shared with " + std::to_string(shared) + " principal" + (shared == 1 ? "" : "s");
         if (const auto it = last.find(r.id); it != last.end()) {
@@ -3143,6 +3150,9 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use,
         out += line.second;
     }
     if (out.empty()) {
+        if (only_shared) {
+            return "none of your memory records is shared now\n";
+        }
         if (since) {
             return "no memory records since tick " + std::to_string(*since) + "\n";
         }

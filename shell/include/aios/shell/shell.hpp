@@ -269,7 +269,7 @@ private:
     [[nodiscard]] std::map<core::ClaimId, std::optional<core::Instant>> last_recalls() const;
     /// M2.153: one kind; M2.174: `by_use` sorts least recently recalled first.
     std::string records(const std::optional<std::string>& kind = std::nullopt, bool by_use = false,
-                        std::optional<core::Instant> since = std::nullopt) const;
+                        std::optional<core::Instant> since = std::nullopt, bool only_shared = false) const;
     /// `remember <text>` (M2.152): records a user-asserted note in Memory through a typed Step.
     /// M2.159: any kind; M2.180: `until` ends the note's validity, and Memory erases it then.
     std::string remember_text(const std::string& text, const std::string& kind = "note",
