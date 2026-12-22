@@ -50,6 +50,9 @@ TEST_CASE("the intent service reads a line like the hosted classifier and slot t
         CHECK(t.substr(r.object_begin, r.object_len) == slots.object);
         CHECK(t.substr(r.destination_begin, r.destination_len) == slots.destination);
         CHECK((r.has_goal != 0) == slots.goal.has_value());
+        CHECK(r.object_confidence_bits == std::bit_cast<std::uint32_t>(slots.object_confidence));  // M5.61
+        CHECK(r.destination_confidence_bits == std::bit_cast<std::uint32_t>(slots.destination_confidence));
+        CHECK(r.goal_confidence_bits == std::bit_cast<std::uint32_t>(slots.goal_confidence));
         if (slots.goal) {
             CHECK(r.goal == *slots.goal);
         }

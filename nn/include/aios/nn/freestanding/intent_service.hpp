@@ -60,6 +60,11 @@ struct Reply {
     std::uint32_t has_goal = 0;
     std::uint32_t confidence_bits = 0;  ///< the classifier's confidence in kind, bit for bit (M5.54)
     std::uint64_t goal = 0;
+    /// The slot tagger's confidence in each slot, bit for bit IntentSlots' (M5.61); 0 when absent.
+    std::uint32_t object_confidence_bits = 0;
+    std::uint32_t destination_confidence_bits = 0;
+    std::uint32_t goal_confidence_bits = 0;
+    std::uint32_t reserved = 0;  ///< always 0, so no stack bytes ride in the padding
 };
 
 /// What answers: each model's parameter hash (fs::param_hash) and the held-out set and floor it is
@@ -110,8 +115,9 @@ struct Info {
     const char* text = static_cast<const char*>(req.text);
     TextSpan tokens[kMaxTokens];
     std::uint8_t tags[kMaxTokens];
+    float slot_confidences[kMaxTokens];
     SlotSpans found;
-    if (!extract_slots(text, req.length, tokens, tags, kMaxTokens, found)) {
+    if (!extract_slots(text, req.length, tokens, tags, kMaxTokens, found, slot_confidences)) {
         r.status = kRefused;
         return r;
     }
@@ -125,6 +131,9 @@ struct Info {
     r.destination_len = static_cast<std::uint32_t>(found.destination.len);
     r.has_goal = found.has_goal ? 1 : 0;
     r.goal = found.goal;
+    r.object_confidence_bits = __builtin_bit_cast(std::uint32_t, found.object_confidence);
+    r.destination_confidence_bits = __builtin_bit_cast(std::uint32_t, found.destination_confidence);
+    r.goal_confidence_bits = __builtin_bit_cast(std::uint32_t, found.goal_confidence);
     return r;
     // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
 }
