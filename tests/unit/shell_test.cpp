@@ -2257,3 +2257,24 @@ TEST_CASE("shared since <tick> lists only shared-in records recorded at or after
     CHECK(has(sh.handle("shared since 9"), "nothing recorded since tick 9 is shared with you"));
     CHECK(has(sh.handle("shared since x"), "usage: shared [by use | from <principal> | since <tick>]"));
 }
+
+TEST_CASE("help groups its commands under headings, and help <command> still finds each (M2.208)") {
+    Shell sh;
+    const auto all = sh.handle("help");
+    const auto goals = all.find("\ngoals and models:\n");
+    const auto memory = all.find("\nmemory:\n");
+    const auto knowledge = all.find("\nknowledge:\n");
+    const auto reviews = all.find("\nreviews:\n");
+    const auto audit = all.find("\nhistory and audit:\n");
+    REQUIRE(goals != std::string::npos);
+    REQUIRE(audit != std::string::npos);
+    CHECK(goals < memory);
+    CHECK(memory < knowledge);
+    CHECK(knowledge < reviews);
+    CHECK(reviews < audit);
+    CHECK(all.find("  remember <text>") > memory);
+    CHECK(all.find("  remember <text>") < knowledge);
+    CHECK(all.find("  note <scope> <text>") > knowledge);
+    CHECK(has(sh.handle("help shared"), "  shared "));  // a heading is never taken for a command
+    CHECK(has(sh.handle("help memory"), "no command memory"));
+}
