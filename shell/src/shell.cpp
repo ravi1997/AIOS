@@ -317,6 +317,9 @@ std::string Shell::handle(std::string_view line) {
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? history(std::nullopt, std::nullopt, core::Instant{*since}) : "usage: history since <tick>\n";
         }
+        if (w.size() == 2 && w[1] == "refused") {
+            return history(std::nullopt, std::nullopt, std::nullopt, true);  // M2.196
+        }
         // `history <command>` (M2.177): one typed command's entries, e.g. `history forget all`.
         std::string only;
         for (std::size_t i = 1; i < w.size(); ++i) {
@@ -752,6 +755,7 @@ std::string Shell::help() {
            "  history [<n>]          list your intents and typed commands (or the last n commands)\n"
            "  history <command>      list only the entries of one typed command, e.g. history share\n"
            "  history since <tick>   list only the typed commands from that tick on\n"
+           "  history refused        list only the typed commands the Governor refused, in whole or part\n"
            "  explain                show the last goal's decisions and context\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
@@ -1260,14 +1264,14 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
 }
 
 std::string Shell::history(std::optional<std::size_t> last, const std::optional<std::string>& only,
-                           std::optional<core::Instant> since) const {
+                           std::optional<core::Instant> since, bool refused) const {
     std::string out;
-    if (only || since) {
+    if (only || since || refused) {
         // Intents are not typed commands: a filtered history lists typed entries only (M2.177).
     } else if (intents_.size() == 0) {
         out = "no intents yet\n";
     }
-    for (std::uint64_t i = 1; !only && !since && i <= intents_.size(); ++i) {
+    for (std::uint64_t i = 1; !only && !since && !refused && i <= intents_.size(); ++i) {
         const core::Claim* c = intents_.find(core::ClaimId{i});
         if (c == nullptr || c->predicate != "intent") {
             continue;  // a destination belongs to its intent's line, not a line of its own
@@ -1285,14 +1289,17 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     for (std::size_t i = 0; i < typed_.size(); ++i) {
         const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
         std::string decisions;
+        bool denied = false;
         for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
+            denied = denied || entries[k].verdict == core::Verdict::Denied;
             decisions += (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict));
             if (entries[k].reason != core::DenialReason::None) {
                 decisions += std::string(" (") + name(entries[k].reason) + ")";  // why it was denied (M2.167)
             }
             decisions += " " + entries[k].contract;
         }
-        if ((only && !typed_[i].what.starts_with(*only + ":")) || (since && typed_[i].at < *since)) {
+        if ((only && !typed_[i].what.starts_with(*only + ":")) || (since && typed_[i].at < *since) ||
+            (refused && !denied)) {
             continue;
         }
         if (!decisions.empty() && !typed_[i].what.empty()) {
@@ -1315,6 +1322,9 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     }
     if (only && lines.empty()) {
         return "no " + *only + " commands in history\n";
+    }
+    if (refused && lines.empty()) {
+        return "the Governor refused none of your typed commands\n";
     }
     if (since && lines.empty()) {
         return "no typed commands since tick " + std::to_string(*since) + "\n";

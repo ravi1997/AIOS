@@ -110,9 +110,10 @@ private:
     /// `history [<n>]`: with n, only the last n typed commands (M2.146).
     /// `only`: one typed command's entries (M2.177).
     /// `since`: typed commands from that tick on (M2.181).
+    /// `refused`: only typed commands with at least one Denied decision (M2.196).
     std::string history(std::optional<std::size_t> last = std::nullopt,
                         const std::optional<std::string>& only = std::nullopt,
-                        std::optional<core::Instant> since = std::nullopt) const;
+                        std::optional<core::Instant> since = std::nullopt, bool refused = false) const;
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;
