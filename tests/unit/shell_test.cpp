@@ -2155,7 +2155,7 @@ TEST_CASE("kinds by size lists kinds by the bytes their records take, largest fi
     CHECK(zulu < alpha);
     const auto plain = sh.handle("kinds");
     CHECK(plain.find("  alpha:") < plain.find("  zulu:"));  // by name, as before
-    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size]"));
+    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size | by use]"));
 }
 
 TEST_CASE("history <command> since <tick> combines the command and tick filters (M2.201)") {
@@ -2448,4 +2448,23 @@ TEST_CASE("records <kind> by size combines the kind filter with the by-size orde
         return std::stoull(listed.substr(begin, end - begin));
     };
     CHECK(size_at(first) > size_at(second));
+}
+
+TEST_CASE("kinds by use lists kinds least recently recalled first, never-recalled first of all (M2.220)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds by use"));
+    REQUIRE(has(sh.handle("remember buy milk as errand"), "remembered"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("find milk"), "milk"));       // the errand recalled at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2: intents recalled by the goal
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    const auto listed = sh.handle("kinds by use");
+    const auto note = listed.find("  note:");
+    const auto intent = listed.find("  intent:");
+    const auto errand = listed.find("  errand:");
+    REQUIRE(note != std::string::npos);
+    REQUIRE(intent != std::string::npos);
+    REQUIRE(errand != std::string::npos);
+    CHECK(note < errand);  // never recalled first
+    CHECK(errand < intent);
 }
