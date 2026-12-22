@@ -593,7 +593,7 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
 }
 
 void MemoryService::make_room_for_share(ObjectId space) {
-    std::vector<ShareEvent>& history = share_history_[space];
+    std::vector<ShareEvent>& history = share_history_[space].events;
     // A full window drops its oldest event in note_share, so it needs no more room.
     history.reserve(std::min(history.size() + 1, share_window_));
 }
@@ -607,7 +607,29 @@ std::expected<std::vector<ShareEvent>, MemoryError> MemoryService::share_history
         return fail(Code::MissingCapability);
     }
     const auto it = share_history_.find(space);
-    return it == share_history_.end() ? std::vector<ShareEvent>{} : it->second;
+    return it == share_history_.end() ? std::vector<ShareEvent>{} : it->second.events;
+}
+
+std::expected<ShareHistoryPage, MemoryError> MemoryService::share_history_page(const core::CapSet& caps, ObjectId space,
+                                                                               std::size_t limit,
+                                                                               std::optional<ShareCursor> after) const {
+    auto all = share_history(caps, space);
+    if (!all) {
+        return std::unexpected(all.error());
+    }
+    // Events are kept in seq order, so a page is a contiguous run.
+    auto first = all->begin();
+    if (after) {
+        first = std::ranges::find_if(*all, [&](const ShareEvent& e) { return e.seq > after->seq; });
+    }
+    ShareHistoryPage page;
+    const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
+    const std::size_t take = std::min(limit, remaining);
+    page.events.assign(first, first + static_cast<std::ptrdiff_t>(take));
+    if (take < remaining) {
+        page.next = take > 0 ? ShareCursor{page.events.back().seq} : after.value_or(ShareCursor{0});
+    }
+    return page;
 }
 
 void MemoryService::keep_share_history(std::size_t window) {
@@ -615,7 +637,8 @@ void MemoryService::keep_share_history(std::size_t window) {
         throw std::invalid_argument("share history must keep at least one event");
     }
     share_window_ = window;
-    for (auto& [space, events] : share_history_) {
+    for (auto& [space, history] : share_history_) {
+        auto& events = history.events;
         if (events.size() > window) {
             events.erase(events.begin(), events.end() - static_cast<std::ptrdiff_t>(window));
         }
@@ -623,11 +646,13 @@ void MemoryService::keep_share_history(std::size_t window) {
 }
 
 void MemoryService::note_share(ObjectId space, const ShareEvent& event) {
-    auto& events = share_history_[space];
+    auto& history = share_history_[space];
+    auto& events = history.events;
     if (events.size() >= share_window_) {
         events.erase(events.begin(), events.end() - static_cast<std::ptrdiff_t>(share_window_ - 1));
     }
     events.push_back(event);
+    events.back().seq = ++history.last_seq;
 }
 
 std::size_t MemoryService::expire(Instant now) {
@@ -823,7 +848,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     tombstone.effective = Reversibility::Irreversible;
     tombstone.effects = tombstone_effects(r.claim.id, r.claim.owner);
     // Room for the grants this drops (M2.76), before the tombstone: nothing after it may throw.
-    auto& history = share_history_[r.space];
+    auto& history = share_history_[r.space].events;
     history.reserve(std::min(history.size() + r.shared_with.size(), share_window_));
     retired_.insert(it->first);  // first, so nothing after the tombstone can throw
     const auto written = audit_->append(tombstone);
