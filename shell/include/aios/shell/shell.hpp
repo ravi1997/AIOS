@@ -148,6 +148,8 @@ private:
     [[nodiscard]] std::expected<core::ObjectId, std::string> scope_ref(std::string_view word) const;
     /// "written by <typed command> at tick T" for a Claim a typed Step wrote, else empty (M2.185).
     [[nodiscard]] std::string written_by(core::ClaimId claim) const;
+    /// `why scope <scope>`: who created it, when, and its parent (M2.191).
+    [[nodiscard]] std::string why_scope(std::string_view word) const;
     /// Why `name` cannot name a scope: an open scope other than `except` has it (M2.172).
     [[nodiscard]] std::optional<std::string> name_taken(std::string_view name,
                                                         std::optional<core::ObjectId> except) const;
@@ -398,6 +400,8 @@ private:
     std::vector<Typed> typed_;
     std::size_t typed_dropped_{0};  ///< Named entries let go from the front of typed_ (M2.142).
     void push_typed(Typed entry);
+    /// The typed command whose range holds `step`'s audit record, if a named one does (M2.191).
+    [[nodiscard]] std::optional<Typed> typed_for_step(core::StepId step) const;
     /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
     /// after typed commands ran while it waited skips their records.
     std::vector<std::pair<std::size_t, std::size_t>> explain_before_;

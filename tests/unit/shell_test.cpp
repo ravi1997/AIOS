@@ -2000,3 +2000,20 @@ TEST_CASE("unshare <claim> ends every grant of a record in one Step (M2.190)") {
     CHECK(has(sh.handle("unshare 1"), "memory claim#1 is not shared; nothing changed"));
     CHECK(has(sh.handle("unshare 99"), "no memory claim#99 in your space"));
 }
+
+TEST_CASE("why scope <scope> says which typed command created it, when, and its parent (M2.191)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "why scope <scope>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope trips under plans"), "created"));
+    const auto top = sh.handle("why scope plans");
+    CHECK(has(top, "a top-level scope\n"));
+    CHECK(has(top, R"(  created at tick 0 by the typed command scope: create knowledge scope "plans")"));
+    const auto child = sh.handle("why scope trips");
+    CHECK(has(child, ", under "));
+    CHECK(has(child, "plans"));
+    CHECK(has(child, "  created at tick 1 by the typed command scope: "));
+    CHECK(has(sh.handle("why scope nope"), "nope"));
+    CHECK(has(sh.handle("why x"), "usage: why <claim id> | why scope <scope>"));
+}
