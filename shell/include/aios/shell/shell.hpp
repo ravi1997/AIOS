@@ -138,7 +138,8 @@ private:
     std::string make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit);
     /// `scopes` (M2.124): each Knowledge scope the user can read, its name, believed Claims and last use.
     /// `scopes [<scope>]`: every open scope as a tree, or `under` and its subtree only (M2.139).
-    std::string scopes(std::optional<core::ObjectId> under = std::nullopt) const;
+    std::string scopes(std::optional<core::ObjectId> under = std::nullopt,
+                       std::optional<core::Instant> since = std::nullopt) const;
     /// `scopes by use` (M2.173): open scopes, most recently used first.
     [[nodiscard]] std::string scopes_by_use() const;
     /// The latest of a scope's asserts, retractions and reads.

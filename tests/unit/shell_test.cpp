@@ -1753,7 +1753,7 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     CHECK(plans < trips);
     CHECK(has(listed, "\"plans\": 2 claims, last used at tick 1\n"));
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
-    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use]"));
+    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use | since <tick>]"));
 }
 
 TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
@@ -2181,4 +2181,18 @@ TEST_CASE("why <claim> for a memory record names the typed command that recorded
     const std::string id = kept.substr(from, kept.find('\n') - from);
     CHECK(has(sh.handle("why " + id), "  recorded by the typed command remember: a note in your memory at tick 1\n"));
     CHECK_FALSE(has(sh.handle("why 1"), "recorded by the typed command"));
+}
+
+TEST_CASE("scopes since <tick> lists only scopes created at or after that tick (M2.203)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes since <tick>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    const auto listed = sh.handle("scopes since 1");
+    CHECK(has(listed, "\"trips\""));
+    CHECK_FALSE(has(listed, "\"plans\""));
+    CHECK(has(sh.handle("scopes since 0"), "\"plans\""));
+    CHECK(has(sh.handle("scopes since 9"), "no knowledge scopes created since tick 9"));
+    CHECK(has(sh.handle("scopes since x"), "usage: scopes since <tick>"));
 }

@@ -511,8 +511,12 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return scopes_by_use();
         }
+        if (w.size() == 3 && w[1] == "since") {  // M2.203
+            const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+            return since ? scopes(std::nullopt, core::Instant{*since}) : "usage: scopes since <tick>\n";
+        }
         if (w.size() != 2) {
-            return "usage: scopes [<scope> | by use]\n";
+            return "usage: scopes [<scope> | by use | since <tick>]\n";
         }
         const auto scope = scope_ref(w[1]);
         return scope ? scopes(*scope) : scope.error();
@@ -808,6 +812,7 @@ std::string Shell::help() {
            "  shares by use          list what you share, least recently recalled first\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
+           "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -2040,7 +2045,7 @@ std::string Shell::scopes_by_use() const {
     return out.empty() ? "no knowledge scopes\n" : out;
 }
 
-std::string Shell::scopes(std::optional<core::ObjectId> under) const {
+std::string Shell::scopes(std::optional<core::ObjectId> under, std::optional<core::Instant> since) const {
     // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
     // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
     // The open scopes come as a tree (pre-order, children by id), indented by depth (M2.127).
@@ -2077,6 +2082,9 @@ std::string Shell::scopes(std::optional<core::ObjectId> under) const {
         const services::ScopeEntry& e = listed[i];
         const std::size_t d = depths[i] - base;
         open.insert(e.scope);
+        if (since && created_at(e.scope).value_or(0) < *since) {
+            continue;  // created before the tick asked for (M2.203)
+        }
         std::string count = std::to_string(e.claims);
         if (const std::optional<std::size_t>& limit = e.limit; limit) {
             count += " of " + std::to_string(*limit) + " claims";
@@ -2114,9 +2122,12 @@ std::string Shell::scopes(std::optional<core::ObjectId> under) const {
     // Closing a scope revokes its root, so Knowledge lists it no more; in the shell only `close`
     // (or a drop that closes) takes a named scope away, so a named scope not listed is closed.
     for (const auto& [scope, named] : scope_names_) {
-        if (!under && !open.contains(scope)) {
+        if (!under && !open.contains(scope) && (!since || created_at(scope).value_or(0) >= *since)) {
             out += "  " + label(scope) + ": closed\n";
         }
+    }
+    if (out.empty() && since) {
+        return "no knowledge scopes created since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no knowledge scopes\n" : out;
 }

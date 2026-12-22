@@ -293,7 +293,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.200 Shell `kinds by size` lists kinds by the bytes their records take, largest first
 - [x] M2.201 Shell `history <command> since <tick>` combines the command and tick filters
 - [x] M2.202 Shell `why <claim>` for a memory record names the typed command that recorded it and its tick
-- [ ] M2.203 Shell `scopes since <tick>` lists only scopes created at or after that tick
+- [x] M2.203 Shell `scopes since <tick>` lists only scopes created at or after that tick
+- [ ] M2.204 Shell `shares since <tick>` lists only grants made at or after that tick
+- [ ] M2.205 Shell `retractions <scope> since <tick>` lists only retractions from that tick on
+- [ ] M2.206 Shell `audit since <tick>` lists only audit records from that tick on
+- [ ] M2.207 Shell `shared since <tick>` lists only shared-in records recorded at or after that tick
+- [ ] M2.208 Shell `help` groups its commands under goals, memory, knowledge and audit headings
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
