@@ -1843,7 +1843,7 @@ TEST_CASE("shares says how many grants have ended but await the expiry sweep (M2
 
 TEST_CASE("shares by use lists grants least recently recalled first (M2.179)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares by use"));
+    CHECK(has(sh.handle("help"), "shares [<principal>] by use"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("do read 2"), "completed"));
     REQUIRE(has(sh.handle("share 1 7"), "shared"));
@@ -2399,4 +2399,24 @@ TEST_CASE("records <kind> since <tick> combines the kind and tick filters (M2.21
     CHECK_FALSE(has(listed, "intent"));
     CHECK(has(sh.handle("records intent since 2"), "no memory records of kind \"intent\" since tick 2"));
     CHECK(has(sh.handle("records note since x"), "usage: records <kind> since <tick>"));
+}
+
+TEST_CASE("shares <principal> by use combines the principal filter with the by-use order (M2.217)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    REQUIRE(has(sh.handle("unshare 2 7"), "stopped"));  // claim#1 stays recalled, claim#2 regranted unused
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    const auto listed = sh.handle("shares 7 by use");
+    const auto unused = listed.find("claim#2 with principal#7");
+    const auto used = listed.find("claim#1 with principal#7");
+    REQUIRE(unused != std::string::npos);
+    REQUIRE(used != std::string::npos);
+    CHECK(unused < used);
+    CHECK_FALSE(has(listed, "principal#8"));
+    CHECK(has(sh.handle("shares x by use"), "usage: shares <principal> by use"));
 }
