@@ -150,6 +150,8 @@ private:
     [[nodiscard]] std::string written_by(core::ClaimId claim) const;
     /// `why scope <scope>`: who created it, when, and its parent (M2.191).
     [[nodiscard]] std::string why_scope(std::string_view word) const;
+    /// The tick the shell created `scope` at, from its create_scope audit record (M2.195).
+    [[nodiscard]] std::optional<core::Instant> created_at(core::ObjectId scope) const;
     /// Why `name` cannot name a scope: an open scope other than `except` has it (M2.172).
     [[nodiscard]] std::optional<std::string> name_taken(std::string_view name,
                                                         std::optional<core::ObjectId> except) const;
