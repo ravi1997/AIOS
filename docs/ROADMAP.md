@@ -165,7 +165,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.73 Paged `knowledge.retractions` (cursor after (time, id)), like recall_page
 - [x] M2.74 `ContextService::refresh_goal(caps, goal, query)`: refreshes every live view of one Goal, returning old -> new view ids, unchanged views kept
 - [x] M2.75 `memory.share_history(caps, space)`: grants given and dropped (unshare, unshare_all, expiry) with times, so the owner can see who could read what and when
-- [ ] M2.76 `share_history` also lists grants dropped because their record was erased (forget, retention, close_space), with the tombstone's audit id; and keeps a bounded window per space
+- [x] M2.76 `share_history` also lists grants dropped because their record was erased (forget, retention, close_space), with the tombstone's audit id; and keeps a bounded window per space
 - [ ] M2.77 Paged `memory.share_history` (cursor = position in the space's history), like recall_page
 - [ ] M2.78 `memory.shared_with(caps, space, with)`: the records of a space currently shared with one principal and their end times, what unshare_all_plan would drop
 - [ ] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
