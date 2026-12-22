@@ -1,9 +1,9 @@
 // A client of the intent service (roadmap M5.51). rdi is the console, rsi the intent domain's
 // service endpoint (Send). Sends a one-way request (which must not stop the server), checks that
-// the service names the trained models and their eval sets (M5.55), reads
-// "cancel goal 42" and a move request, checks that a line with too many words is refused, then
-// stops the server. Exits 1000 * kind + goal for "cancel goal 42" (4042), or 10 + the step that
-// failed.
+// the service names the trained models and their eval sets (M5.55), reads "cancel goal 42" and a
+// move request, checks that a line with too many words is refused and that the server counted
+// every read (M5.56), then stops the server. Exits 1000 * kind + goal for "cancel goal 42" (4042), or 10 + the step
+// that failed.
 
 #include <cstddef>
 #include <cstdint>
@@ -108,6 +108,25 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 13;
     }
     (void)user::print(console, "AIOS user: intent service refused a line with too many words\n");
+    // M5.56: a read whose payload is not a Request is malformed, and the server counted every read
+    // above: the one-way request and two answers, the refusal and this one. Info is not counted.
+    user::Message bad;
+    if (user::call(service, user::Message::of(svc::kReadTag, std::uint64_t{0}), bad) != user::SysError::Ok) {
+        return 18;
+    }
+    const auto rejected = bad.as<svc::Reply>(svc::kReadTag);
+    if (!rejected || rejected->status != svc::kBadRequest) {
+        return 18;
+    }
+    user::Message counted;
+    if (user::call(service, user::Message::of(svc::kStatsTag, std::uint64_t{0}), counted) != user::SysError::Ok) {
+        return 19;
+    }
+    const auto stats = counted.as<aios::nn::fs::ServiceStats>(svc::kStatsTag);
+    if (!stats || stats->answered != 3 || stats->refused != 1 || stats->malformed != 1) {
+        return 20;
+    }
+    (void)user::print(console, "AIOS user: intent service counted 3 answered, 1 refused, 1 malformed\n");
     user::Message done;
     if (user::call(service, user::Message::of(svc::kStopTag, std::uint64_t{0}), done) != user::SysError::Ok) {
         return 14;

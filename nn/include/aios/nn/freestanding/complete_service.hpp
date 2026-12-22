@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/nn/freestanding/service_stats.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 
 namespace aios::nn::fs::completion {
@@ -15,16 +16,19 @@ namespace aios::nn::fs::completion {
 inline constexpr std::uint64_t kCompleteTag = 0xC0'3E'0001;
 inline constexpr std::uint64_t kStopTag = 0xC0'3E'0002;
 inline constexpr std::uint64_t kInfoTag = 0xC0'3E'0003;
-inline constexpr std::uint64_t kTopTag = 0xC0'3E'0004;  ///< a Request; the reply is a TopReply (M5.52b)
+inline constexpr std::uint64_t kTopTag = 0xC0'3E'0004;    ///< a Request; the reply is a TopReply (M5.52b)
+inline constexpr std::uint64_t kStatsTag = 0xC0'3E'0005;  ///< any payload; the reply is a ServiceStats (M5.56)
 
 /// completer_eval_set_hash() and the completer floor (nn/src/eval.cpp): the held-out set a client can
 /// check the baked model passed. A test pins both to the hosted values.
 inline constexpr std::uint64_t kCompleterEvalSetHash = 0xd0c632d752bae445ULL;
 inline constexpr std::uint32_t kCompleterEvalFloor = 20;
 
-inline constexpr std::uint32_t kOk = 0;
-inline constexpr std::uint32_t kRefused = 1;     ///< outside the alphabet, a '\n', or too long for the window
-inline constexpr std::uint32_t kBadRequest = 2;  ///< malformed: wrong tag or size, or a length past the buffer
+inline constexpr std::uint32_t kOk = kServiceOk;
+inline constexpr std::uint32_t kRefused =
+    kServiceRefused;  ///< outside the alphabet, a '\n', or too long for the window
+inline constexpr std::uint32_t kBadRequest =
+    kServiceBadRequest;  ///< malformed: wrong tag or size, or a length past the buffer
 
 inline constexpr std::uint32_t kMaxText = 32;
 

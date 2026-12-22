@@ -1,6 +1,7 @@
 // A client of the completer service (roadmap M5.45). rdi is the console, rsi the completer's service
 // endpoint (Send). Asks for "hist" and prints the completion, checks that a prefix outside the
-// alphabet is refused and a malformed request is rejected, then stops the server. Exits 1700 + the
+// alphabet is refused and a malformed request is rejected, checks the server counted every request
+// (M5.56), then stops the server. Exits 1700 + the
 // characters added to "hist" (1703 for "ory"), or 10 + the step that failed. A 12-character prefix
 // checks that the server uses the full window, then asks for the top 3 (M5.52b); it first asks which model answers
 // (M5.50); one-way sends first check that they do not stop it.
@@ -106,6 +107,18 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 12;
     }
     (void)user::print(console, "AIOS user: completer refused 'DO' and rejected a malformed request\n");
+
+    // M5.56: the server counted exactly the requests above: both one-way sends (one answered, one
+    // malformed), the three answers, the refusal and the malformed call. Info is not counted.
+    user::Message counted;
+    if (user::call(service, user::Message::of(svc::kStatsTag, std::uint64_t{0}), counted) != user::SysError::Ok) {
+        return 20;
+    }
+    const auto stats = counted.as<aios::nn::fs::ServiceStats>(svc::kStatsTag);
+    if (!stats || stats->answered != 4 || stats->refused != 1 || stats->malformed != 2) {
+        return 21;
+    }
+    (void)user::print(console, "AIOS user: completer service counted 4 answered, 1 refused, 2 malformed\n");
 
     user::Message done;
     if (user::call(service, user::Message::of(svc::kStopTag, std::uint64_t{0}), done) != user::SysError::Ok) {

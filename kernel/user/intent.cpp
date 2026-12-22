@@ -26,6 +26,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         (void)user::print(console, "AIOS user: intent model weights do not match their hash\n");
         return 1;
     }
+    fs::ServiceStats stats;  // M5.56
     user::Message m;
     for (;;) {
         if (user::recv(service, m) != user::SysError::Ok) {
@@ -39,8 +40,13 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             (void)user::reply(user::Message::of(svc::kInfoTag, svc::info()));
             continue;
         }
+        if (m.tag == svc::kStatsTag) {  // M5.56: what it answered, refused and could not parse
+            (void)user::reply(user::Message::of(svc::kStatsTag, stats));
+            continue;
+        }
         const auto req = m.as<svc::Request>(svc::kReadTag);
         const svc::Reply r = req ? svc::answer(*req) : svc::Reply{};
+        fs::count(stats, r.status);
         // A one-way Send owes no reply, so Reply fails: drop the answer and keep serving.
         (void)user::reply(user::Message::of(svc::kReadTag, r));
     }

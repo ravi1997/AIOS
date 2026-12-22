@@ -53,11 +53,13 @@ run boot "qemu-exit" 33 \
   "AIOS user: intent service: move '~/downloads/a.pdf' to '~/docs'" \
   "AIOS user: intent service runs the trained classifier and slot tagger (eval floors 32, 62)" \
   "AIOS user: intent service refused a line with too many words" \
+  "AIOS user: intent service counted 3 answered, 1 refused, 1 malformed" \
   "AIOS user: completer service runs the trained model (eval floor 20)" \
   "AIOS user: completer over IPC: 'hist' completes to 'history'" \
   "AIOS user: completer answered a 12-character prefix" \
   "AIOS user: completer's top 3 for 'hist': 'history' 'histbln' 'hist9yy o'" \
   "AIOS user: completer refused 'DO' and rejected a malformed request" \
+  "AIOS user: completer service counted 4 answered, 1 refused, 2 malformed" \
   "AIOS kernel: domain 17 exited with code 0" "AIOS kernel: domain 20 exited with code 1703" \
   "AIOS kernel: domain 19 syscall denied: reserved user stack guard page" \
   "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
