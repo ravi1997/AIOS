@@ -10,6 +10,7 @@
 #include <cstdint>
 
 #include "aios/nn/freestanding/intent.hpp"
+#include "aios/nn/freestanding/service_stats.hpp"
 #include "aios/nn/freestanding/slots.hpp"
 
 namespace aios::nn::fs::intent_service {
@@ -17,6 +18,7 @@ namespace aios::nn::fs::intent_service {
 inline constexpr std::uint64_t kReadTag = 0x1A7E'0001;
 inline constexpr std::uint64_t kStopTag = 0x1A7E'0002;
 inline constexpr std::uint64_t kInfoTag = 0x1A7E'0003;
+inline constexpr std::uint64_t kStatsTag = 0x1A7E'0004;  ///< any payload; the reply is a ServiceStats (M5.56)
 
 /// intent_eval_set_hash() and slot_eval_set_hash() (nn/src/eval.cpp), with the floors kIntentEvalFloor and
 /// kSlotEvalFloor: the held-out sets a client can check the models were scored against. A test pins
@@ -26,9 +28,10 @@ inline constexpr std::uint64_t kSlotEvalSetHash = 0xcda0be2e6002c19cULL;
 inline constexpr std::uint32_t kIntentEvalFloor = 32;
 inline constexpr std::uint32_t kSlotEvalFloor = 62;
 
-inline constexpr std::uint32_t kOk = 0;
-inline constexpr std::uint32_t kRefused = 1;     ///< more than kMaxTokens tokens
-inline constexpr std::uint32_t kBadRequest = 2;  ///< malformed: wrong tag or size, or a length past the buffer
+inline constexpr std::uint32_t kOk = kServiceOk;
+inline constexpr std::uint32_t kRefused = kServiceRefused;  ///< more than kMaxTokens tokens
+inline constexpr std::uint32_t kBadRequest =
+    kServiceBadRequest;  ///< malformed: wrong tag or size, or a length past the buffer
 
 inline constexpr std::uint32_t kMaxText = 96;
 inline constexpr std::size_t kMaxTokens = 16;
