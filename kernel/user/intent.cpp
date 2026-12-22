@@ -44,6 +44,12 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             (void)user::reply(user::Message::of(svc::kStatsTag, stats));
             continue;
         }
+        if (!svc::known_tag(m.tag)) {  // M5.62: refused under its own tag, not parsed as work
+            const svc::Reply unknown{};
+            fs::count(stats, unknown.status);
+            (void)user::reply(user::Message::of(m.tag, unknown));
+            continue;
+        }
         const auto req = m.as<svc::Request>(svc::kReadTag);
         const svc::Reply r = req ? svc::answer(*req) : svc::Reply{};
         fs::count(stats, r.status);

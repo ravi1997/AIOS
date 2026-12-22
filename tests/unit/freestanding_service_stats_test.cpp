@@ -59,3 +59,26 @@ TEST_CASE("the intent service's counts follow the statuses of its answers (M5.56
     CHECK(s.refused == 1);
     CHECK(s.malformed == 1);
 }
+
+TEST_CASE("each NN service knows exactly its own tags (M5.62)") {
+    namespace completion = fs::completion;
+    namespace intent = fs::intent_service;
+    for (const std::uint64_t tag : {completion::kCompleteTag, completion::kStopTag, completion::kInfoTag,
+                                    completion::kTopTag, completion::kStatsTag}) {
+        CHECK(completion::known_tag(tag));
+        CHECK_FALSE(intent::known_tag(tag));
+    }
+    for (const std::uint64_t tag : {intent::kReadTag, intent::kStopTag, intent::kInfoTag, intent::kStatsTag}) {
+        CHECK(intent::known_tag(tag));
+        CHECK_FALSE(completion::known_tag(tag));
+    }
+    for (const std::uint64_t tag : {std::uint64_t{0}, std::uint64_t{0xC0'3E'0006}, std::uint64_t{0x1A7E'0005}}) {
+        CHECK_FALSE(completion::known_tag(tag));
+        CHECK_FALSE(intent::known_tag(tag));
+    }
+    // An unknown tag is answered with a default reply, which is malformed and counted so.
+    fs::ServiceStats s;
+    fs::count(s, completion::Reply{}.status);
+    fs::count(s, intent::Reply{}.status);
+    CHECK(s.malformed == 2);
+}
