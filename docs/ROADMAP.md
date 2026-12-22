@@ -299,7 +299,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.206 Shell `audit since <tick>` lists only audit records from that tick on
 - [x] M2.207 Shell `shared since <tick>` lists only shared-in records recorded at or after that tick
 - [x] M2.208 Shell `help` groups its commands under goals, memory, knowledge and audit headings
-- [ ] M2.209 Shell `scopes by size` lists open scopes by believed claim count, most first
+- [x] M2.209 Shell `scopes by size` lists open scopes by believed claim count, most first
 - [ ] M2.210 Shell `notes <scope>` lists only the believed notes in a scope, with the tick each was written
 - [ ] M2.211 Shell `export since <tick>` exports only records recorded at or after that tick
 - [ ] M2.212 Shell `forget since <tick>` shows the plan that forgets every record recorded from that tick on; approve runs it

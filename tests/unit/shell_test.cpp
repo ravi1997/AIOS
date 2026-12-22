@@ -1753,7 +1753,7 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     CHECK(plans < trips);
     CHECK(has(listed, "\"plans\": 2 claims, last used at tick 1\n"));
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
-    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use | since <tick>]"));
+    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use | by size | since <tick>]"));
 }
 
 TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
@@ -2277,4 +2277,19 @@ TEST_CASE("help groups its commands under headings, and help <command> still fin
     CHECK(all.find("  note <scope> <text>") > knowledge);
     CHECK(has(sh.handle("help shared"), "  shared "));  // a heading is never taken for a command
     CHECK(has(sh.handle("help memory"), "no command memory"));
+}
+
+TEST_CASE("scopes by size lists open scopes by believed claim count, most first (M2.209)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by size"));
+    REQUIRE(has(sh.handle("scope small"), "created"));
+    REQUIRE(has(sh.handle("scope big"), "created"));
+    REQUIRE(has(sh.handle("note big one"), "noted"));
+    REQUIRE(has(sh.handle("note big two"), "noted"));
+    const auto listed = sh.handle("scopes by size");
+    const auto big = listed.find("\"big\": 3 claims");  // its name and two notes
+    const auto small = listed.find("\"small\": 1 claim");
+    REQUIRE(big != std::string::npos);
+    REQUIRE(small != std::string::npos);
+    CHECK(big < small);
 }

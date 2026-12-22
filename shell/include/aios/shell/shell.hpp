@@ -144,7 +144,7 @@ private:
     std::string scopes(std::optional<core::ObjectId> under = std::nullopt,
                        std::optional<core::Instant> since = std::nullopt) const;
     /// `scopes by use` (M2.173): open scopes, most recently used first.
-    [[nodiscard]] std::string scopes_by_use() const;
+    [[nodiscard]] std::string scopes_by_use(bool by_size = false) const;
     /// The latest of a scope's asserts, retractions and reads.
     [[nodiscard]] std::optional<core::Instant> last_use(core::ObjectId scope) const;
     /// "scope#N" and its name, if it has one.
