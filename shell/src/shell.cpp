@@ -2344,6 +2344,11 @@ std::optional<std::string> Shell::why_memory(core::ClaimId record) const {
     if (!copies.empty()) {
         out += "  promoted into knowledge as" + ids(copies) + "\n";
     }
+    // The typed command whose Step recorded it, if one did (M2.202): `remember` records carry
+    // their Step in provenance; a goal's records were not typed and say nothing here.
+    if (const auto typed = typed_for_step(own->provenance.step)) {
+        out += "  recorded by the typed command " + typed->what + " at tick " + std::to_string(typed->at) + "\n";
+    }
     return out;
 }
 
