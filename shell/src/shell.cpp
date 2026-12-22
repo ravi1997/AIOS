@@ -692,6 +692,10 @@ std::string Shell::handle(std::string_view line) {
         }
         return close(*scope);
     }
+    if (cmd == "forget" && w.size() == 3 && w[1] == "since") {  // M2.212
+        const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+        return since ? forget_all({}, core::Instant{*since}) : "usage: forget since <tick>\n";
+    }
     if (cmd == "forget" && w.size() == 3 && w[1] == "all") {
         return forget_all(std::string(w[2]));
     }
@@ -856,6 +860,7 @@ std::string Shell::help() {
            "  shares since <tick>    list only the grants you made at or after a tick\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  forget all <kind>      show, then on approve forget every record of that kind\n"
+           "  forget since <tick>    show, then on approve forget every record recorded from that tick on\n"
            "knowledge:\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
@@ -2853,12 +2858,13 @@ std::string Shell::approve_forget(const PendingForget& f) {
     return out + "\n";
 }
 
-std::vector<Shell::PendingForget> Shell::forget_all_items(const std::string& kind) {
-    // One forget per record of the kind, leaving out records another one's cascade takes (M2.164).
+std::vector<Shell::PendingForget> Shell::forget_all_items(const std::string& kind, std::optional<core::Instant> since) {
+    // One forget per record of the kind (or, with `since`, per record recorded from that tick on,
+    // M2.212), leaving out records another one's cascade takes (M2.164).
     std::vector<core::ClaimId> records;
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
-        if (r.kind == kind) {
+        if (since ? r.recorded_at >= *since : r.kind == kind) {
             records.push_back(r.id);
         }
     }
@@ -2878,16 +2884,17 @@ std::vector<Shell::PendingForget> Shell::forget_all_items(const std::string& kin
     return items;
 }
 
-std::string Shell::forget_all(const std::string& kind) {
+std::string Shell::forget_all(const std::string& kind, std::optional<core::Instant> since) {
     if (auto busy = refuse_if_waiting()) {
         return *busy;
     }
-    auto items = forget_all_items(kind);
+    auto items = forget_all_items(kind, since);
+    const std::string which = since ? "recorded since tick " + std::to_string(*since) : "of kind \"" + kind + "\"";
     if (items.empty()) {
-        return "no memory records of kind \"" + kind + "\"\n";
+        return "no memory records " + which + "\n";
     }
     const auto last = last_recalls();  // shown per record, so the user sees what is still in use (M2.175)
-    std::string out = "plan: forget every memory record of kind \"" + kind + "\"";
+    std::string out = "plan: forget every memory record " + which;
     for (PendingForget& f : items) {
         f.step = core::StepId{kForgetSteps + ++next_forget_};
         for (const core::ClaimId c : f.copies) {
@@ -2905,19 +2912,22 @@ std::string Shell::forget_all(const std::string& kind) {
             }
         }
     }
-    waiting_ = PendingForgetAll{kind, std::move(items)};
+    waiting_ = PendingForgetAll{kind, std::move(items), since};
     return out + "\nThe forgets cannot be undone. Type approve to go ahead, or cancel.\n";
 }
 
 std::string Shell::approve_forget_all(const PendingForgetAll& a) {
-    const auto now = forget_all_items(a.kind);
+    const auto now = forget_all_items(a.kind, a.since);
     const auto same = [](const PendingForget& x, const PendingForget& y) {
         return x.record == y.record && x.along == y.along && x.copies == y.copies;
     };
     if (!std::ranges::equal(now, a.items, same)) {
-        return "the records of kind \"" + a.kind + "\" changed since you saw them; nothing ran\n";
+        return (a.since ? "the records recorded since tick " + std::to_string(*a.since)
+                        : "the records of kind \"" + a.kind + "\"") +
+               " changed since you saw them; nothing ran\n";
     }
-    explain_as("forget all: memory kind \"" + a.kind + "\"");
+    explain_as(a.since ? "forget since: memory recorded since tick " + std::to_string(*a.since)
+                       : "forget all: memory kind \"" + a.kind + "\"");
     std::string out = "approved;";
     for (const PendingForget& f : a.items) {
         if (auto refused = run_forget(f, out)) {

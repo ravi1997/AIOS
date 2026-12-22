@@ -2327,3 +2327,22 @@ TEST_CASE("export since <tick> prints only records recorded at or after that tic
     CHECK(has(sh.handle("export since x"), "usage: export [since <tick>]"));
     CHECK(has(sh.handle("history export"), "export: your memory: Allowed memory.export"));
 }
+
+TEST_CASE("forget since <tick> shows, then on approve forgets every record from that tick on (M2.212)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "forget since <tick>"));
+    REQUIRE(has(sh.handle("remember keep me"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));          // tick 1: claim#1
+    REQUIRE(has(sh.handle("remember drop me"), "remembered"));
+    const auto plan = sh.handle("forget since 1");
+    CHECK(has(plan, "plan: forget every memory record recorded since tick 1"));
+    CHECK(has(plan, "forget memory claim#1"));
+    CHECK(has(plan, "cannot be undone"));
+    CHECK(has(sh.handle("approve"), "approved"));
+    const auto left = sh.handle("export");
+    CHECK(has(left, "\"keep me\""));
+    CHECK_FALSE(has(left, "\"drop me\""));
+    CHECK(has(sh.handle("forget since 5"), "no memory records recorded since tick 5"));
+    CHECK(has(sh.handle("forget since x"), "usage: forget since <tick>"));
+    CHECK(has(sh.handle("history forget since"), "forget since: memory recorded since tick 1: Approved memory.forget"));
+}

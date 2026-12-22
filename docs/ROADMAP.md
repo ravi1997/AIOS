@@ -302,7 +302,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.209 Shell `scopes by size` lists open scopes by believed claim count, most first
 - [x] M2.210 Shell `notes <scope>` lists only the believed notes in a scope, with the tick each was written
 - [x] M2.211 Shell `export since <tick>` exports only records recorded at or after that tick
-- [ ] M2.212 Shell `forget since <tick>` shows the plan that forgets every record recorded from that tick on; approve runs it
+- [x] M2.212 Shell `forget since <tick>` shows the plan that forgets every record recorded from that tick on; approve runs it
 - [ ] M2.213 Shell `why <claim>` for a retracted knowledge claim names the typed command that retracted it and its tick
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
