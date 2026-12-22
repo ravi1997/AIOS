@@ -2044,6 +2044,9 @@ std::string Shell::scopes(std::optional<core::ObjectId> under) const {
         out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + count;
         const std::optional<core::Instant> last = last_use(e.scope);
         out += last ? ", last used at tick " + std::to_string(*last) : ", never used";
+        if (const auto created = created_at(e.scope)) {
+            out += ", created at tick " + std::to_string(*created);  // M2.195
+        }
         // As the last `reviews` sweep left it (M2.134), so this listing and `reviews` agree.
         const auto is = [&e](const sim::ScopeReview::Idle& idle) { return idle.scope == e.scope; };
         if (std::ranges::any_of(scope_review_->pending(), is)) {
@@ -2373,6 +2376,18 @@ std::optional<Shell::Typed> Shell::typed_for_step(core::StepId step) const {
         }
     }
     return std::nullopt;
+}
+
+std::optional<core::Instant> Shell::created_at(core::ObjectId scope) const {
+    // When the shell's create_scope Step for `scope` was decided (M2.195): its audit record's time,
+    // which outlives the bounded typed-command history.
+    if (scope.v <= kScopeBase) {
+        return std::nullopt;
+    }
+    const core::StepId step{kScopeSteps + (2 * (scope.v - kScopeBase))};
+    const auto& entries = log_.entries();
+    const auto at = std::ranges::find_if(entries, [&](const core::AuditRecord& r) { return r.step == step; });
+    return at == entries.end() ? std::nullopt : std::optional<core::Instant>{at->at};
 }
 
 std::string Shell::why_scope(std::string_view word) const {

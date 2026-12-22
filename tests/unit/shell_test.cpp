@@ -1450,11 +1450,11 @@ TEST_CASE("scopes marks a scope the last reviews suggested or kept, as reviews d
     REQUIRE(has(listed, "1. knowledge scope#2001"));
     REQUIRE_FALSE(has(listed, "scope#2002"));
     auto scopes = sh.handle("scopes");
-    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, idle: in reviews"));
+    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, created at tick 0, idle: in reviews"));
     CHECK_FALSE(has(scopes.substr(scopes.find("scope#2002")), "reviews"));
     REQUIRE(has(sh.handle("keep 1"), "kept"));
     scopes = sh.handle("scopes");
-    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, kept in reviews"));
+    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, created at tick 0, kept in reviews"));
 }
 
 TEST_CASE("promote <memory claim> <scope> copies a record into Knowledge, citing it (M2.135)") {
@@ -2066,4 +2066,14 @@ TEST_CASE("kinds shows the bytes each kind's records take together (M2.194)") {
     CHECK(has(listed, "  note: 2 records, 160 bytes,"));  // 80 bytes each, as `records` shows
     CHECK(has(listed, "  errand: 0 records\n"));
     CHECK_FALSE(has(listed, " 0 bytes"));
+}
+
+TEST_CASE("scopes shows the tick each scope was created at (M2.195)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope trips under plans"), "created"));
+    const auto listed = sh.handle("scopes");
+    CHECK(has(listed, "scope#2001 \"plans\": 1 claim, last used at tick 0, created at tick 0\n"));
+    CHECK(has(listed, "scope#2002 \"trips\": 1 claim, last used at tick 1, created at tick 1\n"));
 }
