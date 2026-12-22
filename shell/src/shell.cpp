@@ -444,7 +444,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
             return kinds(true);  // M2.200
         }
-        return w.size() == 1 ? kinds() : "usage: kinds [by size]\n";
+        if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
+            return kinds(false, true);  // M2.220
+        }
+        return w.size() == 1 ? kinds() : "usage: kinds [by size | by use]\n";
     }
     if (cmd == "export") {
         if (w.size() == 3 && w[1] == "since") {  // M2.211
@@ -869,6 +872,7 @@ std::string Shell::help() {
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
+           "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"
@@ -3139,7 +3143,7 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
     return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
 }
 
-std::string Shell::kinds(bool by_size) const {
+std::string Shell::kinds(bool by_size, bool by_use) const {
     // The kinds the user's records use (M2.157), with how many of each and the rules the space
     // declares for it (MemoryService::kind). memory.list notes no recall, so this is not use.
     std::map<std::string, std::size_t> counts;
@@ -3169,6 +3173,13 @@ std::string Shell::kinds(bool by_size) const {
     if (by_size) {
         std::ranges::stable_sort(order, std::greater<>{}, [&bytes](const auto& kc) {
             return bytes.contains(kc.first) ? bytes.at(kc.first) : 0;
+        });
+    } else if (by_use) {
+        // Least recently recalled first, never-recalled first of all (M2.220); ties by name.
+        std::ranges::stable_sort(order, {}, [&last_recalled](const auto& kc) {
+            const auto it = last_recalled.find(kc.first);
+            return it == last_recalled.end() ? std::optional<core::Instant>{}
+                                             : std::optional<core::Instant>{it->second};
         });
     }
     std::string out;
