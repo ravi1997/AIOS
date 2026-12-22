@@ -760,7 +760,7 @@ std::string Shell::help() {
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  remember <text> [as <kind>] [until <tick>]  keep a note in your memory (of a declared kind)\n"
-           "  records [<kind>]       list your memory records (or one kind): kind, when, expiry, shares\n"
+           "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records since <tick>   list your memory records recorded at or after a tick\n"
            "  usage                  what your memory and scopes hold against their limits\n"
@@ -3073,6 +3073,7 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use,
         }
         std::string out =
             "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " + std::to_string(r.recorded_at);
+        out += ", " + std::to_string(r.bytes) + " bytes";  // what it counts against the quota (M2.193)
         if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
             out += ", expires at tick " + std::to_string(*expires);
         }
