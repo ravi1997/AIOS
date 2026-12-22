@@ -423,7 +423,10 @@ std::string Shell::handle(std::string_view line) {
         return declare(std::string(w[1]), rules);
     }
     if (cmd == "kinds") {
-        return w.size() == 1 ? kinds() : "usage: kinds (no arguments)\n";
+        if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
+            return kinds(true);  // M2.200
+        }
+        return w.size() == 1 ? kinds() : "usage: kinds [by size]\n";
     }
     if (cmd == "export") {
         return w.size() == 1 ? export_memory() : "usage: export (no arguments)\n";
@@ -784,6 +787,7 @@ std::string Shell::help() {
            "  find <word>            your memory records, then knowledge notes, that mention a word; counts as use\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
+           "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"
@@ -2940,7 +2944,7 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
     return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
 }
 
-std::string Shell::kinds() const {
+std::string Shell::kinds(bool by_size) const {
     // The kinds the user's records use (M2.157), with how many of each and the rules the space
     // declares for it (MemoryService::kind). memory.list notes no recall, so this is not use.
     std::map<std::string, std::size_t> counts;
@@ -2956,8 +2960,15 @@ std::string Shell::kinds() const {
     if (counts.empty()) {
         return "no memory records, so no kinds in use\n";
     }
+    // With `by_size` (M2.200): the kinds whose records take the most bytes first; ties by name.
+    std::vector<std::pair<std::string, std::size_t>> order(counts.begin(), counts.end());
+    if (by_size) {
+        std::ranges::stable_sort(order, std::greater<>{}, [&bytes](const auto& kc) {
+            return bytes.contains(kc.first) ? bytes.at(kc.first) : 0;
+        });
+    }
     std::string out;
-    for (const auto& [name, count] : counts) {
+    for (const auto& [name, count] : order) {
         out += "  " + name + ": " + std::to_string(count) + " record" + (count == 1 ? "" : "s");
         if (count > 0) {
             out += ", " + std::to_string(bytes[name]) + " bytes";

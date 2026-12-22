@@ -285,7 +285,7 @@ private:
     /// `export` (M2.156): memory.export as a typed Step, printed record by record.
     std::string export_memory();
     /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
-    std::string kinds() const;
+    std::string kinds(bool by_size = false) const;
     /// `declare <kind> ...` (M2.158): memory.declare_kind as a typed Step ("intent" too, the first time).
     std::string declare(const std::string& kind, const services::MemoryKind& rules);
     std::uint64_t next_declare_{0};
