@@ -96,12 +96,25 @@ struct Info {
     return begin <= size && len <= size - begin;
 }
 
+/// Whether a slot's confidence bits fit the slot (M5.64): a probability in (0, 1] when the slot was
+/// found, +0 exactly when it was not. NaN and infinities fail both.
+[[nodiscard]] constexpr bool slot_confidence_ok(bool found, std::uint32_t bits) noexcept {
+    if (!found) {
+        return bits == 0;
+    }
+    const float p = __builtin_bit_cast(float, bits);
+    return p > 0.0F && p <= 1.0F;
+}
+
 /// Whether a client may use a reply to a request of `size` bytes that came over IPC: an answer
-/// (kOk) with a known kind and both spans inside the request. Message::as checks only the tag and
-/// the size, so a peer controls every field.
+/// (kOk) with a known kind, both spans inside the request and each slot confidence fitting its slot
+/// (M5.64). Message::as checks only the tag and the size, so a peer controls every field.
 [[nodiscard]] constexpr bool valid(const Reply& r, std::uint32_t size) noexcept {
     return r.status == kOk && r.kind < kIntentKinds && span_ok(r.object_begin, r.object_len, size) &&
-           span_ok(r.destination_begin, r.destination_len, size);
+           span_ok(r.destination_begin, r.destination_len, size) &&
+           slot_confidence_ok(r.object_len != 0, r.object_confidence_bits) &&
+           slot_confidence_ok(r.destination_len != 0, r.destination_confidence_bits) &&
+           slot_confidence_ok(r.has_goal != 0, r.goal_confidence_bits);
 }
 
 /// Reads `req` with the baked classifier and slot tagger. Never reads past req.text, whatever
