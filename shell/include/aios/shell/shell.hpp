@@ -130,7 +130,8 @@ private:
     /// `shares [<principal>]`: every grant, or only those to `only` (M2.143).
     /// Whether a grant ending at `until` still holds now (review of #715): what recall enforces.
     /// `shared` (M2.161): what others share with the user (memory.shared_into), without content.
-    std::string shared(bool by_use = false, std::optional<core::PrincipalId> from = std::nullopt) const;
+    std::string shared(bool by_use = false, std::optional<core::PrincipalId> from = std::nullopt,
+                       std::optional<core::Instant> since = std::nullopt) const;
     [[nodiscard]] bool live_grant(const std::optional<core::Instant>& until) const;
     /// `by_use`: least recently recalled first (M2.179).
     std::string shares(std::optional<core::PrincipalId> only = std::nullopt, bool by_use = false,

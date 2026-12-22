@@ -1968,7 +1968,7 @@ TEST_CASE("shared by use lists what is shared with the user, least recently reca
     CHECK(never < used);
     CHECK_FALSE(has(listed, "secret plan"));
     CHECK_FALSE(has(sh.handle("shared"), "recalled"));  // plain `shared` is unchanged
-    CHECK(has(sh.handle("shared by"), "usage: shared [by use | from <principal>]"));
+    CHECK(has(sh.handle("shared by"), "usage: shared [by use | from <principal> | since <tick>]"));
 }
 
 TEST_CASE("records since <tick> lists only records recorded at or after that tick (M2.189)") {
@@ -2104,7 +2104,7 @@ TEST_CASE("shared from <principal> lists only what one principal shares with the
     CHECK(has(seven, "claim#900 from principal#7"));
     CHECK_FALSE(has(seven, "principal#8"));
     CHECK(has(sh.handle("shared from 9"), "principal#9 shares nothing with you"));
-    CHECK(has(sh.handle("shared from x"), "usage: shared [by use | from <principal>]"));
+    CHECK(has(sh.handle("shared from x"), "usage: shared [by use | from <principal> | since <tick>]"));
 }
 
 TEST_CASE("records shared lists only records shared with someone now (M2.198)") {
@@ -2240,4 +2240,20 @@ TEST_CASE("audit since <tick> lists only audit records from that tick on (M2.206
     CHECK(has(sh.handle("audit since 9"), "no decisions recorded since tick 9"));
     CHECK(has(sh.handle("audit since"), "usage: audit since <tick>"));
     CHECK(has(sh.handle("audit"), "verified"));  // reading it changed nothing
+}
+
+TEST_CASE("shared since <tick> lists only shared-in records recorded at or after that tick (M2.207)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shared since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77},
+                                                  aios::core::ClaimId{900}, "secret plan", std::nullopt);
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{8}, aios::core::ObjectId{88},
+                                                  aios::core::ClaimId{910}, "lunch at noon", std::nullopt);
+    const auto listed = sh.handle("shared since 2");
+    CHECK(has(listed, "claim#910 from principal#8"));
+    CHECK_FALSE(has(listed, "claim#900"));
+    CHECK(has(sh.handle("shared since 9"), "nothing recorded since tick 9 is shared with you"));
+    CHECK(has(sh.handle("shared since x"), "usage: shared [by use | from <principal> | since <tick>]"));
 }
