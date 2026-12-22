@@ -3141,6 +3141,9 @@ std::string Shell::kinds(bool by_size) const {
     // declares for it (MemoryService::kind). memory.list notes no recall, so this is not use.
     std::map<std::string, std::size_t> counts;
     std::map<std::string, std::uint64_t> bytes;  // what each kind takes together (M2.194)
+    // When a record of each kind was last recalled (M2.218); recall_stats notes no recall.
+    std::map<std::string, core::Instant> last_recalled;
+    const auto last = last_recalls();
     for (const std::string& declared : declared_kinds_) {
         counts.emplace(declared, 0);  // a declared kind shows its rules before any record has it (review of #723)
     }
@@ -3148,6 +3151,12 @@ std::string Shell::kinds(bool by_size) const {
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
         ++counts[r.kind];
         bytes[r.kind] += r.bytes;
+        if (const auto it = last.find(r.id); it != last.end()) {
+            if (const std::optional<core::Instant>& at = it->second; at) {
+                core::Instant& latest = last_recalled[r.kind];
+                latest = std::max(latest, *at);
+            }
+        }
     }
     if (counts.empty()) {
         return "no memory records, so no kinds in use\n";
@@ -3164,6 +3173,9 @@ std::string Shell::kinds(bool by_size) const {
         out += "  " + name + ": " + std::to_string(count) + " record" + (count == 1 ? "" : "s");
         if (count > 0) {
             out += ", " + std::to_string(bytes[name]) + " bytes";
+            const auto at = last_recalled.find(name);
+            out += at == last_recalled.end() ? std::string(", never recalled")
+                                             : ", last recalled at tick " + std::to_string(at->second);
         }
         if (const std::optional<core::Instant> ttl = memory_.retention(name); ttl) {
             out += ", expires " + std::to_string(*ttl) + " ticks after recording";  // M2.186
