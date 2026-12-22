@@ -59,6 +59,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: completer over IPC: 'hist' completes to 'history'" \
   "AIOS user: completer answered a 12-character prefix" \
   "AIOS user: completer's top 3 for 'hist': 'history' 'histbln' 'hist9yy o'" \
+  "AIOS user: completer's top 3 for 'hist' took fewer model steps than 3 completions" \
   "AIOS user: completer refused 'DO' and rejected a malformed request" \
   "AIOS user: completer gave the top 2 when asked for 2 and rejected k = 0" \
   "AIOS user: completer refused an unknown tag as malformed" \

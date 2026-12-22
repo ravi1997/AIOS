@@ -465,3 +465,62 @@ TEST_CASE("a client accepts only completion replies whose lengths fit their buff
     CHECK(svc::valid(top));
     CHECK_FALSE(svc::valid(svc::TopReply{}));
 }
+
+TEST_CASE("completer replies carry the model steps they took (M5.63)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    static_assert(sizeof(svc::Reply) <= 112 && sizeof(svc::TopReply) <= 112, "each fits one IPC message");
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const char* alphabet = static_cast<const char*>(fs::kCompleterAlphabet);
+    const std::size_t alen = sizeof fs::kCompleterAlphabet - 1;
+    const auto request = [](std::string_view prefix) {
+        svc::Request req;
+        for (std::size_t i = 0; i < prefix.size() && i < svc::kMaxText; ++i) {
+            req.prefix[i] = prefix[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = static_cast<std::uint32_t>(prefix.size());
+        return req;
+    };
+    for (const std::string_view prefix : {"hist", "say cancel g", ""}) {
+        CAPTURE(prefix);
+        std::array<char, 96> out{};
+        float confidence = 0.0F;
+        std::size_t steps = 0;
+        REQUIRE(fs::complete(baked, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), out.data(),
+                             out.size(), &confidence, &steps) >= 0);
+        const svc::Reply one = svc::answer(baked, alphabet, alen, request(prefix), kv.data(), work.data());
+        REQUIRE(one.status == svc::kOk);
+        CHECK(one.steps == steps);
+        for (std::uint32_t k = 1; k <= svc::kTop; ++k) {
+            CAPTURE(k);
+            std::array<char, svc::kTop * svc::kTopText> text{};
+            std::array<long, svc::kTop> lengths{};
+            std::array<float, svc::kTop> confidences{};
+            std::size_t top_steps = 0;
+            REQUIRE(fs::complete_k(baked, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), k,
+                                   text.data(), svc::kTopText, lengths.data(), confidences.data(), &top_steps) >= 0);
+            const svc::TopReply top = svc::answer_top(
+                baked, alphabet, alen, svc::TopRequest{.k = k, .request = request(prefix)}, kv.data(), work.data());
+            REQUIRE(top.status == svc::kOk);
+            CHECK(top.steps == top_steps);
+            CHECK(top.steps <= k * one.steps);
+        }
+    }
+    // A refusal reports what it cost: complete() stops at the first character outside the alphabet,
+    // complete_k() checks the whole prefix first, and a malformed request runs nothing.
+    std::array<char, 96> out{};
+    float confidence = 0.0F;
+    std::size_t refused_steps = 0;
+    REQUIRE(fs::complete(baked, alphabet, alen, "DO", 2, kv.data(), work.data(), out.data(), out.size(), &confidence,
+                         &refused_steps) < 0);
+    const svc::Reply refused = svc::answer(baked, alphabet, alen, request("DO"), kv.data(), work.data());
+    CHECK(refused.status == svc::kRefused);
+    CHECK(refused.steps == refused_steps);
+    CHECK(svc::answer_top(baked, alphabet, alen, svc::TopRequest{.k = 2, .request = request("DO")}, kv.data(),
+                          work.data())
+              .steps == 0);
+    CHECK(svc::answer_top(baked, alphabet, alen, svc::TopRequest{.k = 0, .request = request("hist")}, kv.data(),
+                          work.data())
+              .steps == 0);
+}
