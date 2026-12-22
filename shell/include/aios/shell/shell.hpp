@@ -317,11 +317,13 @@ private:
     struct PendingForgetAll {
         std::string kind;
         std::vector<PendingForget> items;
+        std::optional<core::Instant> since = std::nullopt;  ///< `forget since` (M2.212) instead of a kind.
     };
     /// The forgets `forget all <kind>` would run now, steps unset.
-    std::vector<PendingForget> forget_all_items(const std::string& kind);
+    std::vector<PendingForget> forget_all_items(const std::string& kind,
+                                                std::optional<core::Instant> since = std::nullopt);
     /// `forget all <kind>`: shows every forget and retraction it takes, and waits.
-    std::string forget_all(const std::string& kind);
+    std::string forget_all(const std::string& kind, std::optional<core::Instant> since = std::nullopt);
     /// `approve` for it: runs it only if the same forgets would run now.
     std::string approve_forget_all(const PendingForgetAll& a);
     /// The believed Knowledge copies promoted from `record` or any of `along`, ascending (M2.138).
