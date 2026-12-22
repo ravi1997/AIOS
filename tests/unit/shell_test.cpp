@@ -2172,3 +2172,13 @@ TEST_CASE("history <command> since <tick> combines the command and tick filters 
     CHECK(has(sh.handle("history remember since 5"), "no remember commands since tick 5"));
     CHECK(has(sh.handle("history remember since x"), "usage: history <command> since <tick>"));
 }
+
+TEST_CASE("why <claim> for a memory record names the typed command that recorded it (M2.202)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1; claim#1 comes from a goal
+    const auto kept = sh.handle("remember pay rent");
+    const auto from = kept.find("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find('\n') - from);
+    CHECK(has(sh.handle("why " + id), "  recorded by the typed command remember: a note in your memory at tick 1\n"));
+    CHECK_FALSE(has(sh.handle("why 1"), "recorded by the typed command"));
+}
