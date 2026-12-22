@@ -547,8 +547,11 @@ std::string Shell::handle(std::string_view line) {
         return cmd == "retract" ? retract(core::ClaimId{*claim}) : restore(core::ClaimId{*claim});
     }
     if (cmd == "why") {
+        if (w.size() == 3 && w[1] == "scope") {
+            return why_scope(w[2]);  // M2.191
+        }
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
-        return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
+        return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id> | why scope <scope>\n";
     }
     if (cmd == "retractions") {
         // retractions <scope> [tree] [all]: `tree` takes in the scopes under it too (M2.163).
@@ -779,6 +782,7 @@ std::string Shell::help() {
            "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
            "tick)\n"
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
+           "  why scope <scope>      which typed command created a scope, when, and under which scope\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
            "  retractions <scope> [tree] [all]  what was retracted in a scope (or its tree), newest first, and why\n"
            "  restore <claim>        believe a claim you retracted again\n"
@@ -2349,21 +2353,46 @@ std::string Shell::why(core::ClaimId claim) const {
 std::string Shell::written_by(core::ClaimId claim) const {
     // The typed command whose Step wrote `claim` (M2.185): the shell's typed Steps carry the id
     // of the Claim they write, so find its audit record, then the typed range holding it.
+    const auto typed = typed_for_step(core::StepId{claim.v});
+    return typed ? "  written by \"" + typed->what + "\" at tick " + std::to_string(typed->at) + "\n" : std::string{};
+}
+
+std::optional<Shell::Typed> Shell::typed_for_step(core::StepId step) const {
     const auto& entries = log_.entries();
-    const auto at = std::ranges::find_if(entries, [&](const core::AuditRecord& r) { return r.step.v == claim.v; });
+    const auto at = std::ranges::find_if(entries, [&](const core::AuditRecord& r) { return r.step == step; });
     if (at == entries.end()) {
-        return {};
+        return std::nullopt;
     }
     const auto k = static_cast<std::size_t>(at - entries.begin());
     for (std::size_t i = typed_.size(); i-- > 0;) {
         if (typed_[i].audit_from <= k) {
             if (typed_[i].what.empty()) {
-                return {};
+                return std::nullopt;
             }
-            return "  written by \"" + typed_[i].what + "\" at tick " + std::to_string(typed_[i].at) + "\n";
+            return typed_[i];
         }
     }
-    return {};
+    return std::nullopt;
+}
+
+std::string Shell::why_scope(std::string_view word) const {
+    // `why scope <scope>` (M2.191): which typed command created it, when, and under which scope.
+    const auto scope = scope_ref(word);
+    if (!scope) {
+        return scope.error();
+    }
+    std::string out = "  " + scope_label(*scope);
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        if (e.scope == *scope) {
+            out += e.parent == kKnowledgeRoot ? ", a top-level scope" : ", under " + scope_label(e.parent);
+        }
+    }
+    out += "\n";
+    const std::uint64_t n = scope->v - kScopeBase;
+    if (const auto typed = typed_for_step(core::StepId{kScopeSteps + (2 * n)})) {
+        out += "  created at tick " + std::to_string(typed->at) + " by the typed command " + typed->what + "\n";
+    }
+    return out;
 }
 
 std::optional<Shell::ScopedClaim> Shell::knowledge_claim(core::ClaimId claim) const {
