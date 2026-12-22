@@ -2140,3 +2140,20 @@ TEST_CASE("records by size lists the user's records largest first (M2.199)") {
     CHECK(sizes[0] > sizes[1]);
     CHECK(sizes[1] > sizes[2]);
 }
+
+TEST_CASE("kinds by size lists kinds by the bytes their records take, largest first (M2.200)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds by size"));
+    REQUIRE(has(sh.handle("remember a as alpha"), "remembered"));
+    REQUIRE(has(sh.handle("remember one fairly long note as zulu"), "remembered"));
+    REQUIRE(has(sh.handle("remember another fairly long note as zulu"), "remembered"));
+    const auto listed = sh.handle("kinds by size");
+    const auto zulu = listed.find("  zulu: 2 records");
+    const auto alpha = listed.find("  alpha: 1 record");
+    REQUIRE(zulu != std::string::npos);
+    REQUIRE(alpha != std::string::npos);
+    CHECK(zulu < alpha);
+    const auto plain = sh.handle("kinds");
+    CHECK(plain.find("  alpha:") < plain.find("  zulu:"));  // by name, as before
+    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size]"));
+}
