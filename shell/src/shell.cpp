@@ -487,8 +487,13 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return shares(std::nullopt, true);
         }
+        if (w.size() == 3 && w[1] == "since") {  // M2.204
+            const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+            return since ? shares(std::nullopt, false, core::Instant{*since})
+                         : "usage: shares [<principal> | by use | since <tick>]\n";
+        }
         const auto with = w.size() == 2 ? number(w[1]) : std::nullopt;
-        return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal> | by use]\n";
+        return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal> | by use | since <tick>]\n";
     }
     if (cmd == "rename") {
         if (w.size() < 3) {
@@ -810,6 +815,7 @@ std::string Shell::help() {
            "  shared from <principal>  what one principal shares with you\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares by use          list what you share, least recently recalled first\n"
+           "  shares since <tick>    list only the grants you made at or after a tick\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
@@ -1857,7 +1863,8 @@ bool Shell::live_grant(const std::optional<core::Instant>& until) const {
     return !until || now_ < *until;
 }
 
-std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use) const {
+std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use,
+                          std::optional<core::Instant> since) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     // With `by_use` (M2.179): least recently recalled first, never-recalled before all.
     std::vector<std::pair<std::optional<core::Instant>, std::string>> lines;
@@ -1870,6 +1877,9 @@ std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use) co
              memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
             if (!live_grant(g.until)) {
                 continue;  // ended, though not yet swept: recall no longer sees it (review of #715)
+            }
+            if (since && (!g.granted_at || *g.granted_at < *since)) {
+                continue;  // granted before the tick asked for (M2.204)
             }
             lines.emplace_back(
                 g.last_recall,
@@ -1887,7 +1897,9 @@ std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use) co
     for (const auto& line : lines) {
         out += line.second;
     }
-    if (out.empty()) {
+    if (out.empty() && since) {
+        out = "nothing shared since tick " + std::to_string(*since) + "\n";
+    } else if (out.empty()) {
         out = only ? "nothing shared with principal#" + std::to_string(only->v) + "\n" : "nothing shared\n";
     }
     // Ended grants not yet swept are counted from the records, since exposure leaves out a

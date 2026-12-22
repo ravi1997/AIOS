@@ -132,7 +132,8 @@ private:
     std::string shared(bool by_use = false, std::optional<core::PrincipalId> from = std::nullopt) const;
     [[nodiscard]] bool live_grant(const std::optional<core::Instant>& until) const;
     /// `by_use`: least recently recalled first (M2.179).
-    std::string shares(std::optional<core::PrincipalId> only = std::nullopt, bool by_use = false) const;
+    std::string shares(std::optional<core::PrincipalId> only = std::nullopt, bool by_use = false,
+                       std::optional<core::Instant> since = std::nullopt) const;
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
     std::string make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit);
