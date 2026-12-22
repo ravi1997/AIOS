@@ -2346,3 +2346,14 @@ TEST_CASE("forget since <tick> shows, then on approve forgets every record from 
     CHECK(has(sh.handle("forget since x"), "usage: forget since <tick>"));
     CHECK(has(sh.handle("history forget since"), "forget since: memory recorded since tick 1: Approved memory.forget"));
 }
+
+TEST_CASE("why <claim> for a retracted claim names the typed command that retracted it (M2.213)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // claim#35184372088833
+    REQUIRE(has(sh.handle("do read 1"), "completed"));     // tick 1
+    REQUIRE(has(sh.handle("retract 35184372088833"), "retracted"));
+    const auto told = sh.handle("why 35184372088833");
+    CHECK(has(told, "(typed command retract: "));
+    CHECK(has(told, " at tick 1)"));
+}

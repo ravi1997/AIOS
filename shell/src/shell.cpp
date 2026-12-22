@@ -2491,6 +2491,11 @@ std::string Shell::why(core::ClaimId claim) const {
         if (step.retracted) {
             out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v) +
                    reason_text(step.retracted->reason);
+            // The typed command that retracted it, when one did (M2.213): a typed retraction's Step
+            // carries the retraction Claim's id.
+            if (const auto typed = typed_for_step(core::StepId{step.retracted->retraction.v})) {
+                out += " (typed command " + typed->what + " at tick " + std::to_string(typed->at) + ")";
+            }
         } else if (c.valid_to && *c.valid_to == c.valid_from) {
             // A retraction is recorded as a copy with an empty valid interval: it was never believed.
             out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +
