@@ -352,7 +352,7 @@ namespace detail {
 /// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
 /// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
 /// too small. kv holds kv_floats(m) floats and work complete_floats(m). Counts the model steps in
-/// *steps if given (M5.59).
+/// *steps if given (M5.59), refusals included.
 [[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
                                    const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
                                    std::size_t out_cap, float* confidence, std::size_t* steps = nullptr) noexcept {
@@ -363,13 +363,11 @@ namespace detail {
     std::size_t counted = 0;
     const std::size_t pos =
         detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, counted);
-    if (pos == 0) {
-        return -1;
-    }
-    const long n = detail::continue_greedy(m, alphabet, kv, work, logits, pos, argmax(logits, m.vocab), out, out_cap,
-                                           confidence, counted);
+    const long n = pos == 0 ? -1
+                            : detail::continue_greedy(m, alphabet, kv, work, logits, pos, argmax(logits, m.vocab), out,
+                                                      out_cap, confidence, counted);
     if (steps != nullptr) {
-        *steps = counted;
+        *steps = counted;  // refusals included: what this call cost (M5.63)
     }
     return n;
 }
@@ -410,6 +408,9 @@ inline constexpr std::size_t kMaxTop = 8;
             const long n = detail::continue_greedy(m, alphabet, kv, work, logits, pos, next, out + (i * out_stride),
                                                    out_stride, confidences + i, counted);
             if (n < 0) {
+                if (steps != nullptr) {
+                    *steps = counted;
+                }
                 return -1;
             }
             lengths[i] = n;

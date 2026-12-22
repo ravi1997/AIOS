@@ -49,6 +49,7 @@ struct Reply {
     std::uint32_t length = 0;
     std::uint32_t confidence_bits = 0;  ///< the float confidence, bit for bit
     char rest[kMaxText] = {};
+    std::uint32_t steps = 0;  ///< model steps this request took, refused ones included (M5.63)
 };
 
 /// Alternatives in a TopReply, and the room each has: three fit one message.
@@ -66,6 +67,7 @@ struct Alternative {
 struct TopReply {
     std::uint32_t status = kBadRequest;
     std::uint32_t count = 0;
+    std::uint32_t steps = 0;  ///< model steps all alternatives took together (M5.63)
     Alternative alternatives[kTop] = {};
 };
 
@@ -101,8 +103,10 @@ struct Info {
         return r;
     }
     float confidence = 0.0F;
+    std::size_t steps = 0;
     const long n = complete(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work,
-                            static_cast<char*>(r.rest), kMaxText, &confidence);
+                            static_cast<char*>(r.rest), kMaxText, &confidence, &steps);
+    r.steps = static_cast<std::uint32_t>(steps);  // at most max_seq
     if (n < 0) {
         r.status = kRefused;
         return r;
@@ -147,9 +151,11 @@ struct Info {
     char text[kTop * kTopText];
     long lengths[kTop];
     float confidences[kTop];
-    const long n =
-        complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work, top.k,
-                   static_cast<char*>(text), kTopText, static_cast<long*>(lengths), static_cast<float*>(confidences));
+    std::size_t steps = 0;
+    const long n = complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work,
+                              top.k, static_cast<char*>(text), kTopText, static_cast<long*>(lengths),
+                              static_cast<float*>(confidences), &steps);
+    r.steps = static_cast<std::uint32_t>(steps);  // at most kTop * max_seq
     if (n < 0) {
         r.status = kRefused;
         return r;
