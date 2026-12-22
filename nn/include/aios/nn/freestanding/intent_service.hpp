@@ -20,6 +20,12 @@ inline constexpr std::uint64_t kStopTag = 0x1A7E'0002;
 inline constexpr std::uint64_t kInfoTag = 0x1A7E'0003;
 inline constexpr std::uint64_t kStatsTag = 0x1A7E'0004;  ///< any payload; the reply is a ServiceStats (M5.56)
 
+/// M5.62: the tags this service answers. Any other tag gets a default Reply (kBadRequest) under its own
+/// tag and counts as malformed, instead of being parsed as a read request.
+constexpr bool known_tag(std::uint64_t tag) {
+    return tag == kReadTag || tag == kStopTag || tag == kInfoTag || tag == kStatsTag;
+}
+
 /// intent_eval_set_hash() and slot_eval_set_hash() (nn/src/eval.cpp), with the floors kIntentEvalFloor and
 /// kSlotEvalFloor: the held-out sets a client can check the models were scored against. A test pins
 /// them to the hosted values, so a change to either set or floor must update them here.
