@@ -54,6 +54,11 @@ inline SysError wait(std::uint64_t endpoint, Message& out) noexcept {
     return static_cast<SysError>(syscall(Number::Wait, endpoint, reinterpret_cast<std::uint64_t>(&out)));
 }
 
+/// Sends a one-way message (needs Send) and waits until the receiver takes it.
+inline SysError send(std::uint64_t endpoint, const Message& m) noexcept {
+    return static_cast<SysError>(syscall(Number::Send, endpoint, reinterpret_cast<std::uint64_t>(&m)));
+}
+
 /// Sends `m` on `endpoint` (needs Send) and waits for the reply.
 inline SysError call(std::uint64_t endpoint, const Message& m, Message& reply) noexcept {
     return static_cast<SysError>(
