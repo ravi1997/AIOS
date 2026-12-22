@@ -1973,7 +1973,7 @@ TEST_CASE("shared by use lists what is shared with the user, least recently reca
 
 TEST_CASE("records since <tick> lists only records recorded at or after that tick (M2.189)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records since <tick>"));
+    CHECK(has(sh.handle("help"), "records [<kind>] since <tick>"));
     REQUIRE(has(sh.handle("remember call the bank"), "remembered"));  // tick 0
     REQUIRE(has(sh.handle("do read 1"), "completed"));                // tick 1
     REQUIRE(has(sh.handle("remember buy milk"), "remembered"));       // tick 1
@@ -2386,4 +2386,17 @@ TEST_CASE("why scope <scope> lists the scope's renames with their typed command 
     REQUIRE(first != std::string::npos);
     REQUIRE(second != std::string::npos);
     CHECK(first < second);
+}
+
+TEST_CASE("records <kind> since <tick> combines the kind and tick filters (M2.216)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember old note"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // tick 1: an intent record
+    REQUIRE(has(sh.handle("remember new note"), "remembered"));
+    const auto listed = sh.handle("records note since 1");
+    CHECK(has(listed, "note, recorded at tick 1"));
+    CHECK_FALSE(has(listed, "recorded at tick 0"));
+    CHECK_FALSE(has(listed, "intent"));
+    CHECK(has(sh.handle("records intent since 2"), "no memory records of kind \"intent\" since tick 2"));
+    CHECK(has(sh.handle("records note since x"), "usage: records <kind> since <tick>"));
 }
