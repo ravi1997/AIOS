@@ -2123,3 +2123,20 @@ TEST_CASE("records shared lists only records shared with someone now (M2.198)") 
     CHECK_FALSE(has(listed, "claim#1 intent"));
     CHECK(has(listed, "claim#2 intent, recorded at tick 2"));
 }
+
+TEST_CASE("records by size lists the user's records largest first (M2.199)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records by size"));
+    REQUIRE(has(sh.handle("remember a"), "remembered"));
+    REQUIRE(has(sh.handle("remember a much longer note to keep"), "remembered"));
+    REQUIRE(has(sh.handle("remember medium note"), "remembered"));
+    const auto listed = sh.handle("records by size");
+    std::vector<std::uint64_t> sizes;
+    for (std::size_t at = listed.find(" bytes"); at != std::string::npos; at = listed.find(" bytes", at + 1)) {
+        const std::size_t from = listed.rfind(", ", at) + 2;
+        sizes.push_back(std::stoull(listed.substr(from, at - from)));
+    }
+    REQUIRE(sizes.size() == 3);
+    CHECK(sizes[0] > sizes[1]);
+    CHECK(sizes[1] > sizes[2]);
+}
