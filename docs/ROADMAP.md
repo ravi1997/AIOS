@@ -294,7 +294,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.55 The intent service answers a kInfoTag with the classifier and slot tagger hashes and their eval set hashes and floors (like M5.50)
 - [x] M5.56 Each NN service counts answered, refused and malformed requests and reports them on a kStatsTag; the boot test checks the counts its client caused
 - [x] M5.57 `fs::complete_k` reads the prefix once: a continuation writes only KV positions after the prompt, so each alternative restarts from the prompt's saved logits (no KV copy), still bit-identical to the hosted `complete_k`; top-3 costs one prompt pass
-- [ ] M5.58 A kTopTag request names k (1..kTop) and the reply carries that many alternatives; k outside the range is malformed
+- [x] M5.58 A kTopTag request names k (1..kTop) and the reply carries that many alternatives; k outside the range is malformed
 - [ ] M5.59 `aios-nn-bench` reports model steps and time per completion for complete and complete_k (k = 1..3), so the one-pass saving of M5.57 shows in the bench output
 - [ ] M5.60 Freestanding Q8_0 matvec, bit-identical to the hosted Q8_0 path on the same blocks (first part of M5.46, testable before a 32-wide completer exists)
 - [ ] M5.61 The intent reply carries the slot tagger's confidence for each found slot, equal to the hosted SlotTagger probabilities bit for bit

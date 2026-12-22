@@ -16,7 +16,7 @@ namespace aios::nn::fs::completion {
 inline constexpr std::uint64_t kCompleteTag = 0xC0'3E'0001;
 inline constexpr std::uint64_t kStopTag = 0xC0'3E'0002;
 inline constexpr std::uint64_t kInfoTag = 0xC0'3E'0003;
-inline constexpr std::uint64_t kTopTag = 0xC0'3E'0004;    ///< a Request; the reply is a TopReply (M5.52b)
+inline constexpr std::uint64_t kTopTag = 0xC0'3E'0004;    ///< a TopRequest; the reply is a TopReply (M5.52b, M5.58)
 inline constexpr std::uint64_t kStatsTag = 0xC0'3E'0005;  ///< any payload; the reply is a ServiceStats (M5.56)
 
 /// completer_eval_set_hash() and the completer floor (nn/src/eval.cpp): the held-out set a client can
@@ -55,11 +55,18 @@ struct Alternative {
     char rest[kTopText] = {};
 };
 
-/// fs::complete_k with k = kTop: best first character first; alternatives[0] is the Reply's answer.
+/// fs::complete_k with the request's k: best first character first; alternatives[0] is the Reply's
+/// answer, and alternatives[count..kTop) are empty.
 struct TopReply {
     std::uint32_t status = kBadRequest;
     std::uint32_t count = 0;
     Alternative alternatives[kTop] = {};
+};
+
+/// A top-k request (M5.58): the k best completions, 1 <= k <= kTop; any other k is malformed.
+struct TopRequest {
+    std::uint32_t k = kTop;
+    Request request;
 };
 // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 
@@ -120,20 +127,22 @@ struct Info {
     return true;
 }
 
-/// The kTop best completions of `req` (fs::complete_k). kRefused also when an alternative is longer
-/// than kTopText, which a model with max_seq <= kTopText + 1 never produces.
+/// The top.k best completions of top.request (fs::complete_k), in alternatives[0..k); the rest stay
+/// empty. kBadRequest when k is outside 1..kTop or the length is past the buffer; kRefused also when
+/// an alternative is longer than kTopText, which a model with max_seq <= kTopText + 1 never produces.
 [[nodiscard]] inline TopReply answer_top(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                         const Request& req, float* kv, float* work) noexcept {
+                                         const TopRequest& top, float* kv, float* work) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
     TopReply r;
-    if (req.length > kMaxText) {
+    const Request& req = top.request;
+    if (top.k == 0 || top.k > kTop || req.length > kMaxText) {
         return r;
     }
     char text[kTop * kTopText];
     long lengths[kTop];
     float confidences[kTop];
     const long n =
-        complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work, kTop,
+        complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work, top.k,
                    static_cast<char*>(text), kTopText, static_cast<long*>(lengths), static_cast<float*>(confidences));
     if (n < 0) {
         r.status = kRefused;

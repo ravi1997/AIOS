@@ -59,7 +59,8 @@ run boot "qemu-exit" 33 \
   "AIOS user: completer answered a 12-character prefix" \
   "AIOS user: completer's top 3 for 'hist': 'history' 'histbln' 'hist9yy o'" \
   "AIOS user: completer refused 'DO' and rejected a malformed request" \
-  "AIOS user: completer service counted 4 answered, 1 refused, 2 malformed" \
+  "AIOS user: completer gave the top 2 when asked for 2 and rejected k = 0" \
+  "AIOS user: completer service counted 5 answered, 1 refused, 3 malformed" \
   "AIOS kernel: domain 17 exited with code 0" "AIOS kernel: domain 20 exited with code 1703" \
   "AIOS kernel: domain 19 syscall denied: reserved user stack guard page" \
   "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
