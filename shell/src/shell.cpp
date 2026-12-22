@@ -320,12 +320,23 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "refused") {
             return history(std::nullopt, std::nullopt, std::nullopt, true);  // M2.196
         }
-        // `history <command>` (M2.177): one typed command's entries, e.g. `history forget all`.
+        // `history <command>` (M2.177): one typed command's entries, e.g. `history forget all`;
+        // a trailing `since <tick>` keeps only those from that tick on (M2.201).
+        std::size_t end = w.size();
+        std::optional<core::Instant> since;
+        if (end >= 4 && w[end - 2] == "since") {
+            const auto tick = w[end - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[end - 1]);
+            if (!tick) {
+                return "usage: history <command> since <tick>\n";
+            }
+            since = core::Instant{*tick};
+            end -= 2;
+        }
         std::string only;
-        for (std::size_t i = 1; i < w.size(); ++i) {
+        for (std::size_t i = 1; i < end; ++i) {
             only += (i > 1 ? " " : "") + std::string(w[i]);
         }
-        return history(std::nullopt, only);
+        return history(std::nullopt, only, since);
     }
     if (cmd == "approve" || cmd == "cancel") {
         if (w.size() != 1) {
@@ -766,7 +777,7 @@ std::string Shell::help() {
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
            "  history [<n>]          list your intents and typed commands (or the last n commands)\n"
-           "  history <command>      list only the entries of one typed command, e.g. history share\n"
+           "  history <command> [since <tick>]  only one typed command's entries (from a tick on)\n"
            "  history since <tick>   list only the typed commands from that tick on\n"
            "  history refused        list only the typed commands the Governor refused, in whole or part\n"
            "  explain                show the last goal's decisions and context\n"
@@ -1338,6 +1349,9 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
         typed += lines[i];
     }
     if (only && lines.empty()) {
+        if (since) {
+            return "no " + *only + " commands since tick " + std::to_string(*since) + "\n";
+        }
         return "no " + *only + " commands in history\n";
     }
     if (refused && lines.empty()) {
