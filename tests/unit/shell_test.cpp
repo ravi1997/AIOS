@@ -1968,7 +1968,7 @@ TEST_CASE("shared by use lists what is shared with the user, least recently reca
     CHECK(never < used);
     CHECK_FALSE(has(listed, "secret plan"));
     CHECK_FALSE(has(sh.handle("shared"), "recalled"));  // plain `shared` is unchanged
-    CHECK(has(sh.handle("shared by"), "usage: shared [by use]"));
+    CHECK(has(sh.handle("shared by"), "usage: shared [by use | from <principal>]"));
 }
 
 TEST_CASE("records since <tick> lists only records recorded at or after that tick (M2.189)") {
@@ -2090,4 +2090,19 @@ TEST_CASE("history refused lists only typed commands with a Denied decision (M2.
     CHECK(has(listed, "note: in knowledge scope#2001: Denied ("));
     CHECK_FALSE(has(listed, "scope: create"));  // allowed commands are left out
     CHECK_FALSE(has(listed, "no intents yet"));
+}
+
+TEST_CASE("shared from <principal> lists only what one principal shares with the user (M2.197)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shared from <principal>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77},
+                                                  aios::core::ClaimId{900}, "secret plan", std::nullopt);
+    aios::shell::ShellTestAccess::share_into_user(sh, aios::core::PrincipalId{8}, aios::core::ObjectId{88},
+                                                  aios::core::ClaimId{910}, "lunch at noon", std::nullopt);
+    const auto seven = sh.handle("shared from 7");
+    CHECK(has(seven, "claim#900 from principal#7"));
+    CHECK_FALSE(has(seven, "principal#8"));
+    CHECK(has(sh.handle("shared from 9"), "principal#9 shares nothing with you"));
+    CHECK(has(sh.handle("shared from x"), "usage: shared [by use | from <principal>]"));
 }

@@ -287,7 +287,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.194 Shell `kinds` shows the bytes each kind's records take together
 - [x] M2.195 Shell `scopes` shows the tick each scope was created at
 - [x] M2.196 Shell `history refused` lists only the typed commands the Governor refused in whole or part
-- [ ] M2.197 Shell `shared from <principal>` lists only what one principal shares with the user
+- [x] M2.197 Shell `shared from <principal>` lists only what one principal shares with the user
 - [ ] M2.198 Shell `records shared` lists only the user's records that are shared with someone now
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
