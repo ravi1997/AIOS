@@ -1043,7 +1043,7 @@ TEST_CASE("shares, records and why leave out a grant that has ended (review of #
     const auto listed = sh.handle("shares 7");
     CHECK_FALSE(has(listed, "claim#1 with principal#7"));
     CHECK(has(listed, "claim#2 with principal#7"));  // the open grant stays
-    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, 80 bytes, not shared"));
     CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
 }
 
@@ -1695,11 +1695,13 @@ TEST_CASE("records shows the user's last recall of each record (M2.170)") {
     Shell sh;
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // the goal itself uses its record
     REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
-    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared, last recalled at tick 1\n"));
-    CHECK(has(sh.handle("records"), " note, recorded at tick 1, not shared, never recalled\n"));
+    CHECK(has(sh.handle("records"),
+              "claim#1 intent, recorded at tick 1, 80 bytes, not shared, last recalled at tick 1\n"));
+    CHECK(has(sh.handle("records"), " note, recorded at tick 1, 80 bytes, not shared, never recalled\n"));
     REQUIRE(has(sh.handle("do read 2"), "completed"));  // moves the clock
     REQUIRE(has(sh.handle("recall 1"), "recalled at tick 2"));
-    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared, last recalled at tick 2\n"));
+    CHECK(has(sh.handle("records"),
+              "claim#1 intent, recorded at tick 1, 80 bytes, not shared, last recalled at tick 2\n"));
 }
 
 TEST_CASE("note refuses an exact duplicate of a believed note in that scope (M2.171)") {
@@ -1994,7 +1996,7 @@ TEST_CASE("unshare <claim> ends every grant of a record in one Step (M2.190)") {
     const auto out = sh.handle("unshare 1");
     CHECK(has(out, "stopped sharing memory claim#1 with principal#7\n"));
     CHECK(has(out, "stopped sharing memory claim#1 with principal#8\n"));
-    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, 80 bytes, not shared"));
     const auto history = sh.handle("history unshare");
     CHECK(has(history, "unshare: memory claim#1 from everyone: Allowed memory.unshare, Allowed memory.unshare"));
     CHECK(has(sh.handle("unshare 1"), "memory claim#1 is not shared; nothing changed"));
@@ -2036,4 +2038,21 @@ TEST_CASE("find <word> also lists believed knowledge notes that mention it, afte
     const auto only_notes = sh.handle("find milk");
     CHECK(has(only_notes, "knowledge notes:\n"));
     CHECK_FALSE(has(only_notes, "count as used"));
+}
+
+TEST_CASE("records shows what each record counts against the space quota (M2.193)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember a"), "remembered"));
+    REQUIRE(has(sh.handle("remember a much longer note to keep"), "remembered"));
+    const auto usage = sh.handle("usage");
+    const auto listed = sh.handle("records");
+    // The two sizes differ by the text's extra length, and add up to what `usage` reports.
+    std::vector<std::uint64_t> sizes;
+    for (std::size_t at = listed.find(" bytes"); at != std::string::npos; at = listed.find(" bytes", at + 1)) {
+        const std::size_t from = listed.rfind(", ", at) + 2;
+        sizes.push_back(std::stoull(listed.substr(from, at - from)));
+    }
+    REQUIRE(sizes.size() == 2);
+    CHECK(sizes[1] - sizes[0] == std::string("a much longer note to keep").size() - 1);
+    CHECK(has(usage, "2 records, " + std::to_string(sizes[0] + sizes[1]) + " bytes"));
 }
