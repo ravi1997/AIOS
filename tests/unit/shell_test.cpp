@@ -2077,3 +2077,17 @@ TEST_CASE("scopes shows the tick each scope was created at (M2.195)") {
     CHECK(has(listed, "scope#2001 \"plans\": 1 claim, last used at tick 0, created at tick 0\n"));
     CHECK(has(listed, "scope#2002 \"trips\": 1 claim, last used at tick 1, created at tick 1\n"));
 }
+
+TEST_CASE("history refused lists only typed commands with a Denied decision (M2.196)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history refused"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("history refused"), "the Governor refused none of your typed commands"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));  // its root is revoked
+    const auto listed = sh.handle("history refused");
+    CHECK(has(listed, "note: in knowledge scope#2001: Denied ("));
+    CHECK_FALSE(has(listed, "scope: create"));  // allowed commands are left out
+    CHECK_FALSE(has(listed, "no intents yet"));
+}
