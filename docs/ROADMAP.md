@@ -308,7 +308,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.215 Shell `why scope <scope>` lists the scope's renames, each with its typed command and tick
 - [x] M2.216 Shell `records <kind> since <tick>` combines the kind and tick filters
 - [x] M2.217 Shell `shares <principal> by use` combines the principal filter with the by-use order
-- [ ] M2.218 Shell `kinds` shows when a record of each kind was last recalled
+- [x] M2.218 Shell `kinds` shows when a record of each kind was last recalled
+- [ ] M2.219 Shell `records <kind> by size` combines the kind filter with the by-size order
+- [ ] M2.220 Shell `kinds by use` lists kinds least recently recalled first, never-recalled first of all
+- [ ] M2.221 Shell `find <word> in <scope>` searches the user's memory and only that scope's notes
+- [ ] M2.222 Shell `history refused since <tick>` combines the refused and tick filters
+- [ ] M2.223 Shell `export <kind>` prints only the records of one kind
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

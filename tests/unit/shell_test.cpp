@@ -991,8 +991,8 @@ TEST_CASE("kinds lists the kinds of record the user holds, with their rules (M2.
     REQUIRE(has(sh.handle("do read 2"), "completed"));
     REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
     const auto listed = sh.handle("kinds");
-    CHECK(has(listed, "  intent: 2 records, 160 bytes, no declared rules\n"));
-    CHECK(has(listed, "  note: 1 record, 80 bytes, no declared rules\n"));
+    CHECK(has(listed, "  intent: 2 records, 160 bytes, last recalled at tick 2, no declared rules\n"));
+    CHECK(has(listed, "  note: 1 record, 80 bytes, never recalled, no declared rules\n"));
     CHECK(has(sh.handle("kinds x"), "usage"));
 }
 
@@ -1058,9 +1058,9 @@ TEST_CASE("declare <kind> declares a memory kind, and notes must then fit it (M2
     CHECK(has(declared, "declared memory kind \"intent\" with no rules"));
     CHECK(has(declared, "declared memory kind \"note\""));
     const auto listed = sh.handle("kinds");
-    CHECK(has(listed, "note: 1 record, 84 bytes, at most 80 bytes each, predicates: note"));
+    CHECK(has(listed, "note: 1 record, 84 bytes, never recalled, at most 80 bytes each, predicates: note"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // intents are still kept
-    CHECK(has(sh.handle("kinds"), "intent: 1 record, 80 bytes\n"));
+    CHECK(has(sh.handle("kinds"), "intent: 1 record, 80 bytes, last recalled at tick 1\n"));
     CHECK(has(sh.handle("remember short"), "remembered"));
     CHECK(has(sh.handle("remember " + std::string(80, 'x')), "breaks the rules of kind \"note\""));
     CHECK(has(sh.handle("history"),
@@ -1946,7 +1946,7 @@ TEST_CASE("kinds shows a kind's retention when one is set (M2.186)") {
     REQUIRE(has(sh.handle("remember buy milk as errand"), "remembered"));
     aios::shell::ShellTestAccess::set_retention(sh, "errand", 50);
     const std::string out = sh.handle("kinds");
-    CHECK(has(out, "  errand: 1 record, 82 bytes, expires 50 ticks after recording"));
+    CHECK(has(out, "  errand: 1 record, 82 bytes, never recalled, expires 50 ticks after recording"));
     CHECK(has(out, "  note: 1 record,"));
     CHECK_FALSE(has(out, "  note: 1 record, expires"));
 }
@@ -2419,4 +2419,15 @@ TEST_CASE("shares <principal> by use combines the principal filter with the by-u
     CHECK(unused < used);
     CHECK_FALSE(has(listed, "principal#8"));
     CHECK(has(sh.handle("shares x by use"), "usage: shares <principal> by use"));
+}
+
+TEST_CASE("kinds shows when a record of each kind was last recalled (M2.218)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember buy milk as errand"), "remembered"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("find milk"), "milk"));       // recalls the errand at tick 1
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "  errand: 1 record, 82 bytes, last recalled at tick 1"));
+    CHECK(has(listed, "  note: 1 record, 80 bytes, never recalled"));
 }
