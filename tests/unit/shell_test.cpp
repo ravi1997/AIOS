@@ -2311,7 +2311,7 @@ TEST_CASE("notes <scope> lists only the believed notes, with the tick each was w
     CHECK_FALSE(has(listed, "scope.name"));  // the scope's name is not a note
     REQUIRE(has(sh.handle("retract 35184372088833"), "retracted"));
     CHECK_FALSE(has(sh.handle("notes plans"), "alpha"));
-    CHECK(has(sh.handle("notes"), "usage: notes <scope>"));
+    CHECK(has(sh.handle("notes"), "usage: notes <scope> [since <tick>]"));
 }
 
 TEST_CASE("export since <tick> prints only records recorded at or after that tick (M2.211)") {
@@ -2356,4 +2356,17 @@ TEST_CASE("why <claim> for a retracted claim names the typed command that retrac
     const auto told = sh.handle("why 35184372088833");
     CHECK(has(told, "(typed command retract: "));
     CHECK(has(told, " at tick 1)"));
+}
+
+TEST_CASE("notes <scope> since <tick> lists only notes written from that tick on (M2.214)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));     // tick 1
+    REQUIRE(has(sh.handle("note plans beta"), "noted"));
+    const auto listed = sh.handle("notes plans since 1");
+    CHECK(has(listed, ": beta\n"));
+    CHECK_FALSE(has(listed, "alpha"));
+    CHECK(has(sh.handle("notes plans since 5"), "written since tick 5"));
+    CHECK(has(sh.handle("notes plans since x"), "usage: notes <scope> [since <tick>]"));
 }
