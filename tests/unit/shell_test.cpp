@@ -991,8 +991,8 @@ TEST_CASE("kinds lists the kinds of record the user holds, with their rules (M2.
     REQUIRE(has(sh.handle("do read 2"), "completed"));
     REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
     const auto listed = sh.handle("kinds");
-    CHECK(has(listed, "  intent: 2 records, no declared rules\n"));
-    CHECK(has(listed, "  note: 1 record, no declared rules\n"));
+    CHECK(has(listed, "  intent: 2 records, 160 bytes, no declared rules\n"));
+    CHECK(has(listed, "  note: 1 record, 80 bytes, no declared rules\n"));
     CHECK(has(sh.handle("kinds x"), "usage"));
 }
 
@@ -1058,9 +1058,9 @@ TEST_CASE("declare <kind> declares a memory kind, and notes must then fit it (M2
     CHECK(has(declared, "declared memory kind \"intent\" with no rules"));
     CHECK(has(declared, "declared memory kind \"note\""));
     const auto listed = sh.handle("kinds");
-    CHECK(has(listed, "note: 1 record, at most 80 bytes each, predicates: note"));
+    CHECK(has(listed, "note: 1 record, 84 bytes, at most 80 bytes each, predicates: note"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // intents are still kept
-    CHECK(has(sh.handle("kinds"), "intent: 1 record\n"));
+    CHECK(has(sh.handle("kinds"), "intent: 1 record, 80 bytes\n"));
     CHECK(has(sh.handle("remember short"), "remembered"));
     CHECK(has(sh.handle("remember " + std::string(80, 'x')), "breaks the rules of kind \"note\""));
     CHECK(has(sh.handle("history"),
@@ -1946,7 +1946,7 @@ TEST_CASE("kinds shows a kind's retention when one is set (M2.186)") {
     REQUIRE(has(sh.handle("remember buy milk as errand"), "remembered"));
     aios::shell::ShellTestAccess::set_retention(sh, "errand", 50);
     const std::string out = sh.handle("kinds");
-    CHECK(has(out, "  errand: 1 record, expires 50 ticks after recording"));
+    CHECK(has(out, "  errand: 1 record, 82 bytes, expires 50 ticks after recording"));
     CHECK(has(out, "  note: 1 record,"));
     CHECK_FALSE(has(out, "  note: 1 record, expires"));
 }
@@ -2055,4 +2055,15 @@ TEST_CASE("records shows what each record counts against the space quota (M2.193
     REQUIRE(sizes.size() == 2);
     CHECK(sizes[1] - sizes[0] == std::string("a much longer note to keep").size() - 1);
     CHECK(has(usage, "2 records, " + std::to_string(sizes[0] + sizes[1]) + " bytes"));
+}
+
+TEST_CASE("kinds shows the bytes each kind's records take together (M2.194)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    REQUIRE(has(sh.handle("declare errand"), "declared"));
+    const auto listed = sh.handle("kinds");
+    CHECK(has(listed, "  note: 2 records, 160 bytes,"));  // 80 bytes each, as `records` shows
+    CHECK(has(listed, "  errand: 0 records\n"));
+    CHECK_FALSE(has(listed, " 0 bytes"));
 }

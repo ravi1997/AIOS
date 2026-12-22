@@ -284,7 +284,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.191 Shell `why scope <scope>` says which typed command created the scope and at which tick, and its parent
 - [x] M2.192 Shell `find <word>` also lists believed knowledge notes that mention the word, after the memory matches
 - [x] M2.193 Shell `records` shows what each record counts against the space quota ("N bytes")
-- [ ] M2.194 Shell `kinds` shows the bytes each kind's records take together
+- [x] M2.194 Shell `kinds` shows the bytes each kind's records take together
 - [ ] M2.195 Shell `scopes` shows the tick each scope was created at
 - [ ] M2.196 Shell `history refused` lists only the typed commands the Governor refused in whole or part
 - [ ] M2.197 Shell `shared from <principal>` lists only what one principal shares with the user

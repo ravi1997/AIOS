@@ -2898,12 +2898,14 @@ std::string Shell::kinds() const {
     // The kinds the user's records use (M2.157), with how many of each and the rules the space
     // declares for it (MemoryService::kind). memory.list notes no recall, so this is not use.
     std::map<std::string, std::size_t> counts;
+    std::map<std::string, std::uint64_t> bytes;  // what each kind takes together (M2.194)
     for (const std::string& declared : declared_kinds_) {
         counts.emplace(declared, 0);  // a declared kind shows its rules before any record has it (review of #723)
     }
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
         ++counts[r.kind];
+        bytes[r.kind] += r.bytes;
     }
     if (counts.empty()) {
         return "no memory records, so no kinds in use\n";
@@ -2911,6 +2913,9 @@ std::string Shell::kinds() const {
     std::string out;
     for (const auto& [name, count] : counts) {
         out += "  " + name + ": " + std::to_string(count) + " record" + (count == 1 ? "" : "s");
+        if (count > 0) {
+            out += ", " + std::to_string(bytes[name]) + " bytes";
+        }
         if (const std::optional<core::Instant> ttl = memory_.retention(name); ttl) {
             out += ", expires " + std::to_string(*ttl) + " ticks after recording";  // M2.186
         }
