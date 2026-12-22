@@ -163,7 +163,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.72b CloseTreeRunner runs on PlanRunner, and a `sim::UnshareAllRunner` runs `unshare_all_plan` through it
 - [x] M2.72c PlanRunner preflights a Plan through a Governor static whole-Plan check that needs no approval (capabilities, contracts, shape, total cost), once core offers one
 - [x] M2.73 Paged `knowledge.retractions` (cursor after (time, id)), like recall_page
-- [ ] M2.74 `ContextService::refresh_goal(caps, goal, query)`: refreshes every live view of one Goal, returning old -> new view ids, unchanged views kept
+- [x] M2.74 `ContextService::refresh_goal(caps, goal, query)`: refreshes every live view of one Goal, returning old -> new view ids, unchanged views kept
 - [ ] M2.75 `memory.share_history(caps, space)`: grants given and dropped (unshare, unshare_all, expiry) with times, so the owner can see who could read what and when
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
