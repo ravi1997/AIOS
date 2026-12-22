@@ -529,12 +529,15 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return scopes_by_use();
         }
+        if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
+            return scopes_by_use(true);  // M2.209
+        }
         if (w.size() == 3 && w[1] == "since") {  // M2.203
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? scopes(std::nullopt, core::Instant{*since}) : "usage: scopes since <tick>\n";
         }
         if (w.size() != 2) {
-            return "usage: scopes [<scope> | by use | since <tick>]\n";
+            return "usage: scopes [<scope> | by use | by size | since <tick>]\n";
         }
         const auto scope = scope_ref(w[1]);
         return scope ? scopes(*scope) : scope.error();
@@ -844,6 +847,7 @@ std::string Shell::help() {
            "knowledge:\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
+           "  scopes by size         list your open knowledge scopes, most believed claims first\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
@@ -2080,15 +2084,19 @@ std::optional<core::Instant> Shell::last_use(core::ObjectId scope) const {
     return last;
 }
 
-std::string Shell::scopes_by_use() const {
+std::string Shell::scopes_by_use(bool by_size) const {
     // Open scopes, most recently used first; never-used ones last; ties by id (M2.173).
     // Each line also gives the scope's claims and limit, as `scopes` does (M2.184).
     std::vector<std::pair<std::optional<core::Instant>, services::ScopeEntry>> used;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
         used.emplace_back(last_use(e.scope), e);
     }
-    std::ranges::sort(used, [](const auto& a, const auto& b) {
-        if (a.first != b.first) {
+    // With `by_size` (M2.209): most believed claims first instead; ties by id.
+    std::ranges::sort(used, [by_size](const auto& a, const auto& b) {
+        if (by_size && a.second.claims != b.second.claims) {
+            return a.second.claims > b.second.claims;
+        }
+        if (!by_size && a.first != b.first) {
             return a.first > b.first;  // nullopt compares lowest, so never-used sort last
         }
         return a.second.scope < b.second.scope;
