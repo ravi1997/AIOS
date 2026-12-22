@@ -309,7 +309,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.216 Shell `records <kind> since <tick>` combines the kind and tick filters
 - [x] M2.217 Shell `shares <principal> by use` combines the principal filter with the by-use order
 - [x] M2.218 Shell `kinds` shows when a record of each kind was last recalled
-- [ ] M2.219 Shell `records <kind> by size` combines the kind filter with the by-size order
+- [x] M2.219 Shell `records <kind> by size` combines the kind filter with the by-size order
 - [ ] M2.220 Shell `kinds by use` lists kinds least recently recalled first, never-recalled first of all
 - [ ] M2.221 Shell `find <word> in <scope>` searches the user's memory and only that scope's notes
 - [ ] M2.222 Shell `history refused since <tick>` combines the refused and tick filters
