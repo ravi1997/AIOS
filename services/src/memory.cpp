@@ -570,7 +570,10 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     if (!r) {
         return std::unexpected(r.error());
     }
+    // Room for the event first (review of #644): once the grant changes, listing it cannot fail.
+    std::vector<ShareEvent>& history = history_with_room((*r)->space);
     (*r)->shared_with.insert_or_assign(with, until);
+    history.push_back(ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
     return {};
 }
 
@@ -580,14 +583,46 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
     if (!r) {
         return std::unexpected(r.error());
     }
+    if (!(*r)->shared_with.contains(with)) {
+        return {};
+    }
+    std::vector<ShareEvent>& history = history_with_room((*r)->space);
     (*r)->shared_with.erase(with);
+    history.push_back(ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
     return {};
+}
+
+std::vector<ShareEvent>& MemoryService::history_with_room(ObjectId space) {
+    std::vector<ShareEvent>& history = share_history_[space];
+    history.reserve(history.size() + 1);
+    return history;
+}
+
+std::expected<std::vector<ShareEvent>, MemoryError> MemoryService::share_history(const core::CapSet& caps,
+                                                                                 ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const auto it = share_history_.find(space);
+    return it == share_history_.end() ? std::vector<ShareEvent>{} : it->second;
 }
 
 std::size_t MemoryService::expire(Instant now) {
     // Ended shares first (M2.38): dropping a grant erases nothing, so it needs no tombstone.
     for (auto& [id, r] : records_) {
-        std::erase_if(r.shared_with, [now](const auto& grant) { return grant.second && *grant.second <= now; });
+        for (auto grant = r.shared_with.begin(); grant != r.shared_with.end();) {
+            const std::optional<Instant> until = grant->second;
+            if (until && *until <= now) {
+                share_history_[r.space].push_back(
+                    ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
+                grant = r.shared_with.erase(grant);
+            } else {
+                ++grant;
+            }
+        }
     }
     // Collect first: erasing a record also erases the inferences citing it (M2.26).
     std::vector<ClaimId> due;
