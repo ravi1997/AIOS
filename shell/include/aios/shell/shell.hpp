@@ -290,7 +290,7 @@ private:
     /// `find <word>` (M2.155): the user's records whose content mentions `word`, as a recall.
     std::string find_word(const std::string& word) const;
     /// `export` (M2.156): memory.export as a typed Step, printed record by record.
-    std::string export_memory();
+    std::string export_memory(std::optional<core::Instant> since = std::nullopt);
     /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
     std::string kinds(bool by_size = false) const;
     /// `declare <kind> ...` (M2.158): memory.declare_kind as a typed Step ("intent" too, the first time).

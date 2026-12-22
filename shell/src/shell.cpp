@@ -447,7 +447,11 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? kinds() : "usage: kinds [by size]\n";
     }
     if (cmd == "export") {
-        return w.size() == 1 ? export_memory() : "usage: export (no arguments)\n";
+        if (w.size() == 3 && w[1] == "since") {  // M2.211
+            const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+            return since ? export_memory(core::Instant{*since}) : "usage: export [since <tick>]\n";
+        }
+        return w.size() == 1 ? export_memory() : "usage: export [since <tick>]\n";
     }
     if (cmd == "find") {
         return w.size() == 2 ? find_word(std::string(w[1])) : "usage: find <word>\n";
@@ -838,6 +842,7 @@ std::string Shell::help() {
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records, then knowledge notes, that mention a word; counts as use\n"
            "  export                 print every memory record of yours, to take them with you\n"
+           "  export since <tick>    print only the memory records recorded at or after a tick\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
@@ -3126,7 +3131,7 @@ std::string Shell::kinds(bool by_size) const {
     return out;
 }
 
-std::string Shell::export_memory() {
+std::string Shell::export_memory(std::optional<core::Instant> since) {
     // memory.export as a typed Step (M2.156): the Governor audits it, and it exports once. Every
     // record of the user's own, with kind, expiry and grants, so they can take their memory along.
     explain_as("export: your memory");
@@ -3141,9 +3146,21 @@ std::string Shell::export_memory() {
     if (!exported) {
         return "exporting your memory was refused\n";
     }
-    std::string out =
-        "exported " + std::to_string(exported->size()) + " record" + (exported->size() == 1 ? "" : "s") + "\n";
+    // With `since` (M2.211): only records recorded at or after that tick are printed; the audited
+    // Step is the same memory.export of the space.
+    std::vector<const services::ExportedRecord*> shown;
     for (const services::ExportedRecord& r : *exported) {
+        if (!since || r.claim.recorded_at >= *since) {
+            shown.push_back(&r);
+        }
+    }
+    std::string out = "exported " + std::to_string(shown.size()) + " record" + (shown.size() == 1 ? "" : "s");
+    if (since) {
+        out += " recorded since tick " + std::to_string(*since) + " (of " + std::to_string(exported->size()) + ")";
+    }
+    out += "\n";
+    for (const services::ExportedRecord* rp : shown) {
+        const services::ExportedRecord& r = *rp;
         // The content is quoted and escaped, so text that looks like ", shared with ..." can never
         // read as a grant: everything after the closing quote is metadata (review of #721).
         out += "  claim#" + std::to_string(r.claim.id.v) + " " + r.kind + " " + r.claim.predicate + ": " +

@@ -2313,3 +2313,17 @@ TEST_CASE("notes <scope> lists only the believed notes, with the tick each was w
     CHECK_FALSE(has(sh.handle("notes plans"), "alpha"));
     CHECK(has(sh.handle("notes"), "usage: notes <scope>"));
 }
+
+TEST_CASE("export since <tick> prints only records recorded at or after that tick (M2.211)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "export since <tick>"));
+    REQUIRE(has(sh.handle("remember old note"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // tick 1
+    REQUIRE(has(sh.handle("remember new note"), "remembered"));
+    const auto out = sh.handle("export since 1");
+    CHECK(has(out, "exported 2 records recorded since tick 1 (of 3)\n"));
+    CHECK(has(out, "\"new note\""));
+    CHECK_FALSE(has(out, "\"old note\""));
+    CHECK(has(sh.handle("export since x"), "usage: export [since <tick>]"));
+    CHECK(has(sh.handle("history export"), "export: your memory: Allowed memory.export"));
+}
