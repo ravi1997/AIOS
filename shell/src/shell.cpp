@@ -348,6 +348,13 @@ std::string Shell::handle(std::string_view line) {
         return explain();
     }
     if (cmd == "audit") {
+        if (w.size() >= 2 && w[1] == "since") {  // M2.206
+            std::optional<std::uint64_t> since;
+            if (w.size() == 3) {
+                since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+            }
+            return since ? audit_since(core::Instant{*since}) : "usage: audit since <tick>\n";
+        }
         return audit(w.size() > 1 ? w[1] : std::string_view{});
     }
     if (cmd == "outbox") {
@@ -803,6 +810,7 @@ std::string Shell::help() {
            "  history refused        list only the typed commands the Governor refused, in whole or part\n"
            "  explain                show the last goal's decisions and context\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
+           "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal> [until <tick>]  share one of your memory records with a principal\n"
@@ -1431,6 +1439,17 @@ std::string Shell::explain() const {
         }
     }
     return out;
+}
+
+std::string Shell::audit_since(core::Instant since) const {
+    // `audit since <tick>` (M2.206): the decisions recorded at or after a tick, read, never changed.
+    std::string out;
+    for (const core::AuditRecord& r : log_.entries()) {
+        if (r.at >= since) {
+            out += record_line(r);
+        }
+    }
+    return out.empty() ? "no decisions recorded since tick " + std::to_string(since) + "\n" : out;
 }
 
 std::string Shell::audit(std::string_view arg) const {
