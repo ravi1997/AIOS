@@ -116,6 +116,7 @@ private:
                         std::optional<core::Instant> since = std::nullopt, bool refused = false) const;
     std::string explain() const;
     std::string audit(std::string_view arg) const;
+    std::string audit_since(core::Instant since) const;  ///< M2.206
     std::string outbox() const;
     /// `share <claim> <principal>`: shares one of the user's memory records with a principal, as
     /// the user's own memory.share Step (M2.111). Unused grants then show up in `reviews`.

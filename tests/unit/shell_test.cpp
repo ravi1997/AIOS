@@ -2226,3 +2226,18 @@ TEST_CASE("retractions <scope> since <tick> lists only retractions from that tic
     CHECK(has(sh.handle("retractions plans since 5"), "nothing was retracted in knowledge scope#2001 since tick 5"));
     CHECK(has(sh.handle("retractions plans since x"), "usage: retractions <scope> [tree] [all] [since <tick>]"));
 }
+
+TEST_CASE("audit since <tick> lists only audit records from that tick on (M2.206)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit since <tick>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    const auto listed = sh.handle("audit since 1");
+    CHECK(has(listed, "memory.share"));
+    CHECK_FALSE(has(listed, "knowledge.create_scope"));
+    CHECK(has(sh.handle("audit since 0"), "knowledge.create_scope"));
+    CHECK(has(sh.handle("audit since 9"), "no decisions recorded since tick 9"));
+    CHECK(has(sh.handle("audit since"), "usage: audit since <tick>"));
+    CHECK(has(sh.handle("audit"), "verified"));  // reading it changed nothing
+}
