@@ -2106,3 +2106,20 @@ TEST_CASE("shared from <principal> lists only what one principal shares with the
     CHECK(has(sh.handle("shared from 9"), "principal#9 shares nothing with you"));
     CHECK(has(sh.handle("shared from x"), "usage: shared [by use | from <principal>]"));
 }
+
+TEST_CASE("records shared lists only records shared with someone now (M2.198)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records shared"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // claim#2
+    CHECK(has(sh.handle("records shared"), "none of your memory records is shared now"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8 until 3"), "shared"));
+    auto listed = sh.handle("records shared");
+    CHECK(has(listed, "claim#1 intent"));
+    CHECK(has(listed, "claim#2 intent"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 3: the grant of claim#1 has ended
+    listed = sh.handle("records shared");
+    CHECK_FALSE(has(listed, "claim#1 intent"));
+    CHECK(has(listed, "claim#2 intent, recorded at tick 2"));
+}
