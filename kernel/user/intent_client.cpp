@@ -98,6 +98,15 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         r.destination_len == 0) {
         return 12;
     }
+    // M5.61: the found slots carry the tagger's confidence, a probability; the absent goal has none.
+    const auto probability = [](std::uint32_t bits) {
+        const float p = __builtin_bit_cast(float, bits);
+        return p > 0.0F && p <= 1.0F;
+    };
+    if (!probability(r.object_confidence_bits) || !probability(r.destination_confidence_bits) ||
+        r.goal_confidence_bits != 0) {
+        return 22;
+    }
     (void)user::print(console, "AIOS user: intent service: move '");
     (void)user::debug_write(console, kMove + r.object_begin, r.object_len);
     (void)user::print(console, "' to '");

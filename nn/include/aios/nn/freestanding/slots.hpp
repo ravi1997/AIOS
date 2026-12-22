@@ -36,6 +36,11 @@ struct SlotSpans {
     TextSpan destination;
     bool has_goal{false};
     std::uint64_t goal{0};
+    /// IntentSlots' confidences (M5.61): the least token confidence of each span, 0 when absent or
+    /// when the caller passed no confidences.
+    float object_confidence{0.0F};
+    float destination_confidence{0.0F};
+    float goal_confidence{0.0F};
 };
 
 /// Returned by slot_tokens when the text has more tokens than the caller's buffer.
@@ -195,9 +200,10 @@ struct SlotModel {
 }
 
 /// Tokens of text[0, n) into tokens[0, cap) and one tag per token into tags (SlotTagger::tag).
+/// When confidences is not null it gets one per token, SlotTagger::confidences bit for bit (M5.61).
 /// Returns the token count, or kTooManyTokens. About 1 KiB of stack.
 [[nodiscard]] inline std::size_t tag_slots(const char* text, std::size_t n, TextSpan* tokens, std::uint8_t* tags,
-                                           std::size_t cap) noexcept {
+                                           std::size_t cap, float* confidences = nullptr) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     const std::size_t count = slot_tokens(text, n, tokens, cap);
     if (count == kTooManyTokens) {
@@ -209,9 +215,17 @@ struct SlotModel {
     float logits[kSlotTags];
     for (std::size_t i = 0; i < count; ++i) {
         slot_features(text, tokens, count, i, x);
-        tags[i] = mlp_forward(m.layers, SlotModel::kLayers, Act::Tanh, x, scratch, 2 * kSlotHidden, logits)
-                      ? static_cast<std::uint8_t>(argmax(logits, kSlotTags))
-                      : 0;
+        const bool ran = mlp_forward(m.layers, SlotModel::kLayers, Act::Tanh, x, scratch, 2 * kSlotHidden, logits);
+        const std::size_t best = ran ? argmax(logits, kSlotTags) : 0;  // the baked shapes always run
+        tags[i] = static_cast<std::uint8_t>(best);
+        if (confidences != nullptr) {
+            // As SlotTagger::confidences: 1 / sum_j exp(z_j - z_best), summed in tag order.
+            float sum = 0.0F;
+            for (std::size_t j = 0; j < kSlotTags; ++j) {
+                sum = sum + math::exp(logits[j] - logits[best]);
+            }
+            confidences[i] = ran ? 1.0F / sum : 0.0F;
+        }
     }
     return count;
     // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
@@ -221,9 +235,19 @@ struct SlotModel {
 /// first token's start to the last one's end. A goal span must be decimal digits (optionally after
 /// '#') that fit 64 bits. Returns false when the text has more than cap tokens.
 [[nodiscard]] inline bool extract_slots(const char* text, std::size_t n, TextSpan* tokens, std::uint8_t* tags,
-                                        std::size_t cap, SlotSpans& out) noexcept {
+                                        std::size_t cap, SlotSpans& out, float* confidences = nullptr) noexcept {
     out = SlotSpans{};
-    const std::size_t count = tag_slots(text, n, tokens, tags, cap);
+    const std::size_t count = tag_slots(text, n, tokens, tags, cap, confidences);
+    const auto least = [confidences](std::size_t from, std::size_t to) {
+        if (confidences == nullptr) {
+            return 0.0F;
+        }
+        float m = confidences[from];
+        for (std::size_t k = from + 1; k < to; ++k) {
+            m = confidences[k] < m ? confidences[k] : m;
+        }
+        return m;
+    };
     if (count == kTooManyTokens) {
         return false;
     }
@@ -240,9 +264,11 @@ struct SlotModel {
         const TextSpan span{.begin = tokens[i].begin, .len = tokens[j - 1].begin + tokens[j - 1].len - tokens[i].begin};
         if (t == kTagObject && !seen_object) {
             out.object = span;
+            out.object_confidence = least(i, j);
             seen_object = true;
         } else if (t == kTagDestination && !seen_destination) {
             out.destination = span;
+            out.destination_confidence = least(i, j);
             seen_destination = true;
         } else if (t == kTagGoal && !seen_goal) {
             seen_goal = true;
@@ -262,6 +288,7 @@ struct SlotModel {
             if (ok) {
                 out.has_goal = true;
                 out.goal = v;
+                out.goal_confidence = least(i, j);
             }
         }
         i = j;
