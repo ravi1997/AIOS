@@ -634,6 +634,13 @@ std::string Shell::handle(std::string_view line) {
         const auto scope = scope_ref(w[1]);
         return scope ? retractions(*scope, all, tree, since) : scope.error();
     }
+    if (cmd == "notes") {  // M2.210
+        if (w.size() != 2) {
+            return "usage: notes <scope>\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? notes(*scope) : scope.error();
+    }
     if (cmd == "ask") {
         // ask <scope> [<predicate>] [since <tick>] (M2.140, M2.166)
         constexpr const char* kUsage = "usage: ask <scope> [<predicate>] [since <tick>]\n";
@@ -852,6 +859,7 @@ std::string Shell::help() {
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
+           "  notes <scope>          list the notes believed in a scope, oldest first, with when each was written\n"
            "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
            "tick)\n"
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
@@ -2711,6 +2719,27 @@ std::string Shell::ask(core::ObjectId scope, std::optional<std::string> predicat
         return "knowledge scope#" + std::to_string(scope.v) + " holds nothing believed now" + with + "\n";
     }
     return out;
+}
+
+std::string Shell::notes(core::ObjectId scope) const {
+    // `notes <scope>` (M2.210): the believed notes only, oldest first, with when each was written.
+    // A query is a read of the scope, as `ask` is.
+    const auto claims =
+        knowledge_.query(caps_, scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_});
+    if (!claims) {
+        return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    std::vector<const core::Claim*> order;
+    for (const core::Claim& c : *claims) {
+        order.push_back(&c);
+    }
+    std::ranges::stable_sort(order, {}, [](const core::Claim* c) { return std::pair{c->recorded_at, c->id}; });
+    std::string out;
+    for (const core::Claim* c : order) {
+        out +=
+            "  tick " + std::to_string(c->recorded_at) + " claim#" + std::to_string(c->id.v) + ": " + c->object + "\n";
+    }
+    return out.empty() ? "no notes believed in " + scope_label(scope) + "\n" : out;
 }
 
 std::optional<std::vector<core::ClaimId>> Shell::cascade_of(core::ClaimId record) const {
