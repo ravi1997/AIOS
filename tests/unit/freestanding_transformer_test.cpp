@@ -1,9 +1,11 @@
 // M5.42a: the freestanding transformer step and greedy completion are bit-identical to the hosted
 // TinyTransformer::step and CommandCompleter::complete.
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -11,8 +13,11 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/eval.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
+#include "aios/nn/rng.hpp"
 #include "aios/nn/transformer.hpp"
 
 namespace nn = aios::nn;
@@ -180,4 +185,204 @@ TEST_CASE("fs::model_file_hash is the hosted model file hash, without std or hea
     fs::TransformerRef tweaked = baked;
     tweaked.w_out = w_out.data();
     CHECK(fs::model_file_hash(tweaked) != fs::kCompleterModelHash);
+}
+
+TEST_CASE("the completion service answers requests like the hosted completer (M5.45)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    static_assert(sizeof(svc::Request) <= 112 && sizeof(svc::Reply) <= 112, "each fits one IPC message");
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const auto ask = [&](std::string_view prefix, std::uint32_t length) {
+        svc::Request req;
+        for (std::size_t i = 0; i < prefix.size() && i < svc::kMaxText; ++i) {
+            req.prefix[i] = prefix[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = length;
+        return svc::answer(baked, static_cast<const char*>(fs::kCompleterAlphabet), sizeof fs::kCompleterAlphabet - 1,
+                           req, kv.data(), work.data());
+    };
+    for (const std::string_view prefix : {"hist", "appr", "do r", "say f", "", "explain"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete(prefix);
+        REQUIRE(hosted.has_value());
+        const svc::Reply r = ask(prefix, static_cast<std::uint32_t>(prefix.size()));
+        REQUIRE(r.status == svc::kOk);
+        CHECK(std::string_view(static_cast<const char*>(r.rest), r.length) ==
+              hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+        CHECK(r.confidence_bits ==
+              std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+    }
+    CHECK(ask("DO", 2).status == svc::kRefused);  // outside the alphabet
+    CHECK(ask(std::string(completer().max_prefix() + 1, 'a'), static_cast<std::uint32_t>(completer().max_prefix() + 1))
+              .status == svc::kRefused);                               // longer than the window allows
+    CHECK(ask("hist", svc::kMaxText + 1).status == svc::kBadRequest);  // a length past the buffer is never read
+    CHECK(svc::Reply{}.status == svc::kBadRequest);
+}
+
+TEST_CASE("the completion service names its model and eval set (M5.50)") {
+    namespace svc = fs::completion;
+    static_assert(sizeof(svc::Info) <= 112, "fits one IPC message");
+    const svc::Info info = svc::info(fs::completer_model());
+    CHECK(info.model_hash == fs::kCompleterModelHash);
+    CHECK(info.model_hash == completer().model_hash());
+    CHECK(info.eval_set_hash == nn::completer_eval_set_hash());
+    CHECK(info.eval_floor ==
+          nn::evaluate_completer([](std::string_view) { return std::optional<std::string>{}; }).floor);
+    CHECK(info.max_prefix == completer().max_prefix());
+    // A shortened window is a different model: its hash and its prefix limit say so.
+    const svc::Info small = svc::info(fs::with_context(fs::completer_model(), 9));
+    CHECK(small.model_hash != fs::kCompleterModelHash);
+    CHECK(small.max_prefix == 7);
+}
+
+TEST_CASE("the completion service handles any request like the hosted completer, never past the buffer (M5.53)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const std::string_view alphabet(static_cast<const char*>(fs::kCompleterAlphabet),
+                                    sizeof fs::kCompleterAlphabet - 1);
+    nn::SplitMix64 rng(0x5e41ce);
+    std::size_t answered = 0;
+    std::size_t refused = 0;
+    for (int i = 0; i < 1500; ++i) {
+        // On the heap at its exact size, so ASan reports any read past the request.
+        auto req = std::make_unique<svc::Request>();
+        req->length = static_cast<std::uint32_t>(rng.next() % (2 * svc::kMaxText + 1));
+        const bool in_alphabet = rng.next() % 4 != 0;
+        for (char& c : req->prefix) {
+            const std::uint64_t r = rng.next();
+            c = in_alphabet ? alphabet[1 + (r % (alphabet.size() - 1))] : static_cast<char>(r & 0xffU);
+        }
+        const svc::Reply r = svc::answer(baked, alphabet.data(), alphabet.size(), *req, kv.data(), work.data());
+        CAPTURE(i);
+        if (req->length > svc::kMaxText) {
+            CHECK(r.status == svc::kBadRequest);
+            continue;
+        }
+        const auto hosted = completer().complete(std::string_view(static_cast<const char*>(req->prefix), req->length));
+        if (r.status == svc::kOk) {
+            ++answered;
+            REQUIRE(hosted.has_value());
+            CHECK(r.length <= svc::kMaxText);
+            CHECK(std::string_view(static_cast<const char*>(r.rest), r.length) ==
+                  hosted->text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(r.confidence_bits ==
+                  std::bit_cast<std::uint32_t>(hosted->confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        } else {
+            ++refused;
+            CHECK(r.status == svc::kRefused);
+            CHECK_FALSE(hosted.has_value());
+        }
+    }
+    CHECK(answered >= 100);  // the property covered both outcomes
+    CHECK(refused >= 100);
+}
+
+TEST_CASE("freestanding complete_k matches the hosted complete_k, text and confidence bits (M5.52)") {
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    constexpr std::size_t kStride = 32;
+    for (const std::string_view prefix : {"hist", "appr", "do r", "", "say cancel g", "explain"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete_k(prefix, 3);
+        REQUIRE(hosted.has_value());
+        std::string out(3 * kStride, '?');
+        std::array<long, 3> lengths{};
+        std::array<float, 3> confidences{};
+        const long n = fs::complete_k(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                                      sizeof fs::kCompleterAlphabet - 1, prefix.data(), prefix.size(), kv.data(),
+                                      work.data(), 3, out.data(), kStride, lengths.data(), confidences.data());
+        REQUIRE(n == 3);
+        for (std::size_t i = 0; i < 3; ++i) {
+            CHECK(out.substr(i * kStride, static_cast<std::size_t>(lengths.at(i))) ==
+                  (*hosted)[i].text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(std::bit_cast<std::uint32_t>(confidences.at(i)) ==
+                  std::bit_cast<std::uint32_t>((*hosted)[i].confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        }
+    }
+    std::string out(3 * kStride, '?');
+    std::array<long, fs::kMaxTop + 1> lengths{};
+    std::array<float, fs::kMaxTop + 1> confidences{};
+    const auto run = [&](std::string_view prefix, std::size_t k, std::size_t stride) {
+        return fs::complete_k(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                              sizeof fs::kCompleterAlphabet - 1, prefix.data(), prefix.size(), kv.data(), work.data(),
+                              k, out.data(), stride, lengths.data(), confidences.data());
+    };
+    CHECK(run("DO", 3, kStride) == -1);            // refused like the hosted completer
+    CHECK(run("hist", fs::kMaxTop + 1, 1) == -1);  // more than the fixed pick storage
+    CHECK(run("hist", 3, 1) == -1);                // "ory" does not fit a 1-char slot
+    CHECK(run("hist", 0, kStride) == 0);
+    // k == 0 still refuses what the hosted complete_k refuses, without running the model.
+    CHECK(run("DO", 0, kStride) == -1);
+    CHECK_FALSE(completer().complete_k("DO", 0).has_value());
+    const std::string too_long(completer().max_prefix() + 1, 'a');
+    CHECK(run(too_long, 0, kStride) == -1);
+    CHECK_FALSE(completer().complete_k(too_long, 0).has_value());
+}
+
+TEST_CASE("the completion service answers top-3 requests like the hosted complete_k (M5.52b)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    static_assert(sizeof(svc::TopReply) <= 112, "fits one IPC message");
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const auto ask = [&](std::string_view prefix, std::uint32_t length) {
+        svc::Request req;
+        for (std::size_t i = 0; i < prefix.size() && i < svc::kMaxText; ++i) {
+            req.prefix[i] = prefix[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = length;
+        return svc::answer_top(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                               sizeof fs::kCompleterAlphabet - 1, req, kv.data(), work.data());
+    };
+    for (const std::string_view prefix : {"hist", "appr", "do r", "", "say cancel g"}) {
+        CAPTURE(prefix);
+        const auto hosted = completer().complete_k(prefix, svc::kTop);
+        REQUIRE(hosted.has_value());
+        const svc::TopReply r = ask(prefix, static_cast<std::uint32_t>(prefix.size()));
+        REQUIRE(r.status == svc::kOk);
+        REQUIRE(r.count == svc::kTop);
+        for (std::size_t i = 0; i < svc::kTop; ++i) {
+            const svc::Alternative& a = r.alternatives[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            CHECK(std::string_view(static_cast<const char*>(a.rest), a.length) ==
+                  (*hosted)[i].text);  // NOLINT(bugprone-unchecked-optional-access)
+            CHECK(a.confidence_bits ==
+                  std::bit_cast<std::uint32_t>((*hosted)[i].confidence));  // NOLINT(bugprone-unchecked-optional-access)
+        }
+    }
+    CHECK(ask("DO", 2).status == svc::kRefused);
+    CHECK(ask("hist", svc::kMaxText + 1).status == svc::kBadRequest);
+    CHECK(svc::TopReply{}.status == svc::kBadRequest);
+    CHECK(svc::TopReply{}.count == 0);
+}
+
+TEST_CASE("a client accepts only completion replies whose lengths fit their buffers (M5.52b review)") {
+    namespace svc = fs::completion;
+    svc::Reply one;
+    CHECK_FALSE(svc::valid(one));  // the default is kBadRequest: not an answer
+    one.status = svc::kOk;
+    one.length = svc::kMaxText;  // boundary: fills the buffer exactly
+    CHECK(svc::valid(one));
+    one.length = svc::kMaxText + 1;
+    CHECK_FALSE(svc::valid(one));
+    one.length = 0xFFFF'FFFFU;
+    CHECK_FALSE(svc::valid(one));
+
+    svc::TopReply top;
+    top.status = svc::kOk;
+    top.count = svc::kTop;
+    top.alternatives[2].length = svc::kTopText;  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+    CHECK(svc::valid(top));
+    top.alternatives[2].length = svc::kTopText + 1;  // an oversized last alternative
+    CHECK_FALSE(svc::valid(top));
+    top.alternatives[2].length = 0;
+    top.count = svc::kTop + 1;
+    CHECK_FALSE(svc::valid(top));
+    top.count = 1;
+    top.alternatives[2].length = 0xFFFF'FFFFU;  // past count: never read, so harmless
+    CHECK(svc::valid(top));
+    CHECK_FALSE(svc::valid(svc::TopReply{}));
 }
