@@ -1,5 +1,6 @@
 #include "aios/sim/unshare_all_runner.hpp"
 
+#include <optional>
 #include <utility>
 
 namespace aios::sim {
@@ -8,6 +9,23 @@ namespace {
 
 // What the runner makes available to each Step; the plan's Steps ask for far less.
 constexpr core::Budget kUnshareBudget{1'000'000, 1'000'000, 1'000'000};
+
+/// A failed PlanRunner::start in Memory's codes (M2.72c review): the Governor's preflight denial
+/// when there is one, so a missing capability or an exhausted audit log is not reported as a
+/// Plan that is too large.
+services::MemoryError::Code start_refusal(PlanRunner::StartError error, const std::optional<core::Denial>& denial) {
+    using Code = services::MemoryError::Code;
+    if (denial) {
+        switch (denial->reason) {
+            case core::DenialReason::MissingCapability: return Code::MissingCapability;
+            case core::DenialReason::AuditUnavailable: return Code::AuditUnavailable;
+            case core::DenialReason::MalformedPlan:
+            case core::DenialReason::OverBudget: return Code::PlanTooLarge;
+            default: return Code::NotAuthorized;
+        }
+    }
+    return error == PlanRunner::StartError::Busy ? Code::NotAuthorized : Code::PlanTooLarge;
+}
 
 }  // namespace
 
@@ -22,8 +40,9 @@ std::expected<void, services::MemoryError> UnshareAllRunner::start(core::ObjectI
         return std::unexpected(planned.error());
     }
     // Memory built this Plan from its own grants: no model output is in it.
-    if (!steps_.start(core::Proposal<core::Plan>{planned->plan, {}, {}, core::kTrusted, {}, {}})) {
-        return std::unexpected(services::MemoryError{services::MemoryError::Code::PlanTooLarge});
+    if (auto started = steps_.start(core::Proposal<core::Plan>{planned->plan, {}, {}, core::kTrusted, {}, {}});
+        !started) {
+        return std::unexpected(services::MemoryError{start_refusal(started.error(), steps_.denial())});
     }
     with_ = with;
     records_ = std::move(planned->records);
