@@ -476,6 +476,11 @@ std::string Shell::handle(std::string_view line) {
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? records(std::nullopt, false, core::Instant{*since}) : "usage: records since <tick>\n";
         }
+        if (w.size() == 4 && w[2] == "since") {  // one kind, since a tick (M2.216)
+            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            return since ? records(std::string(w[1]), false, core::Instant{*since})
+                         : "usage: records <kind> since <tick>\n";
+        }
         if (w.size() > 2) {
             return "usage: records [<kind>] [by use] | records since <tick> | records by size\n";
         }
@@ -847,7 +852,7 @@ std::string Shell::help() {
            "  remember <text> [as <kind>] [until <tick>]  keep a note in your memory (of a declared kind)\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
-           "  records since <tick>   list your memory records recorded at or after a tick\n"
+           "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
            "  records by size        list your memory records largest first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
@@ -3373,7 +3378,8 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
             return "none of your memory records is shared now\n";
         }
         if (since) {
-            return "no memory records since tick " + std::to_string(*since) + "\n";
+            return "no memory records" + (kind ? " of kind \"" + *kind + "\"" : std::string{}) + " since tick " +
+                   std::to_string(*since) + "\n";
         }
         return kind ? "no memory records of kind \"" + *kind + "\"\n" : "no memory records\n";
     }
