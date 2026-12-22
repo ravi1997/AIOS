@@ -441,6 +441,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
             return records(std::string(w[1]), true);  // one kind, by use (M2.182)
         }
+        if (w.size() == 3 && w[1] == "by" && w[2] == "size") {  // largest first (M2.199)
+            return records(std::nullopt, false, std::nullopt, false, true);
+        }
         if (w.size() == 2 && w[1] == "shared") {  // only those shared with someone now (M2.198)
             return records(std::nullopt, false, std::nullopt, true);
         }
@@ -449,7 +452,7 @@ std::string Shell::handle(std::string_view line) {
             return since ? records(std::nullopt, false, core::Instant{*since}) : "usage: records since <tick>\n";
         }
         if (w.size() > 2) {
-            return "usage: records [<kind>] [by use] | records since <tick>\n";
+            return "usage: records [<kind>] [by use] | records since <tick> | records by size\n";
         }
         return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
     }
@@ -775,6 +778,7 @@ std::string Shell::help() {
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records since <tick>   list your memory records recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
+           "  records by size        list your memory records largest first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word>            your memory records, then knowledge notes, that mention a word; counts as use\n"
@@ -3101,7 +3105,7 @@ std::map<core::ClaimId, std::optional<core::Instant>> Shell::last_recalls() cons
 }
 
 std::string Shell::records(const std::optional<std::string>& kind, bool by_use, std::optional<core::Instant> since,
-                           bool only_shared) const {
+                           bool only_shared, bool by_size) const {
     // memory.list (M2.148): the user's own records without content; listing is not recall, so it
     // never keeps a record out of the Retention review.
     const auto listed = memory_.list(caps_, kMemorySpace);
@@ -3110,7 +3114,14 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
     }
     const auto last = last_recalls();
     // With `by_use` (M2.174): least recently recalled first, never-recalled before all; ties by id.
-    std::vector<std::pair<std::pair<std::optional<core::Instant>, core::ClaimId>, std::string>> lines;
+    // With `by_size` (M2.199): largest first; ties by id.
+    struct Line {
+        std::optional<core::Instant> last;
+        core::ClaimId id;
+        std::uint64_t bytes;
+        std::string text;
+    };
+    std::vector<Line> lines;
     for (const services::RecordEntry& r : *listed) {
         if (kind && r.kind != *kind) {
             continue;  // one kind only (M2.153)
@@ -3140,14 +3151,16 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
             out += at ? ", last recalled at tick " + std::to_string(*at) : std::string(", never recalled");
         }
         const auto it = last.find(r.id);
-        lines.emplace_back(std::pair{it == last.end() ? std::nullopt : it->second, r.id}, out + "\n");
+        lines.push_back(Line{it == last.end() ? std::nullopt : it->second, r.id, r.bytes, out + "\n"});
     }
     if (by_use) {
-        std::ranges::stable_sort(lines, {}, [](const auto& l) { return l.first; });
+        std::ranges::stable_sort(lines, {}, [](const Line& l) { return std::pair{l.last, l.id}; });
+    } else if (by_size) {
+        std::ranges::stable_sort(lines, std::greater<>{}, &Line::bytes);
     }
     std::string out;
-    for (const auto& line : lines) {
-        out += line.second;
+    for (const Line& line : lines) {
+        out += line.text;
     }
     if (out.empty()) {
         if (only_shared) {
