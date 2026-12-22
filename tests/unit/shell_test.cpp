@@ -2210,3 +2210,19 @@ TEST_CASE("shares since <tick> lists only grants made at or after that tick (M2.
     CHECK(has(sh.handle("shares since 9"), "nothing shared since tick 9"));
     CHECK(has(sh.handle("shares since x"), "usage: shares [<principal> | by use | since <tick>]"));
 }
+
+TEST_CASE("retractions <scope> since <tick> lists only retractions from that tick on (M2.205)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));
+    REQUIRE(has(sh.handle("note plans beta"), "noted"));
+    REQUIRE(has(sh.handle("retract 35184372088833"), "retracted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));               // tick 1
+    REQUIRE(has(sh.handle("retract 35184372088834"), "retracted"));
+    const auto listed = sh.handle("retractions plans since 1");
+    CHECK(has(listed, "note: beta, retracted"));
+    CHECK_FALSE(has(listed, "alpha"));
+    CHECK(has(sh.handle("retractions plans all since 0"), "alpha"));
+    CHECK(has(sh.handle("retractions plans since 5"), "nothing was retracted in knowledge scope#2001 since tick 5"));
+    CHECK(has(sh.handle("retractions plans since x"), "usage: retractions <scope> [tree] [all] [since <tick>]"));
+}

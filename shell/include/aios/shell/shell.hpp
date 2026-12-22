@@ -173,7 +173,8 @@ private:
     std::optional<std::string> why_memory(core::ClaimId record) const;
     /// `retractions <scope> [all]` (M2.145): the scope's retractions, newest first, with why; the
     /// latest kShownRetractions only unless `all`.
-    std::string retractions(core::ObjectId scope, bool all, bool tree = false) const;  ///< M2.163: tree
+    /// M2.163: tree; M2.205: only retractions made at or after `since`.
+    std::string retractions(core::ObjectId scope, bool all, bool tree = false, core::Instant since = 0) const;
     static constexpr std::size_t kShownRetractions = 10;
     /// A Knowledge Claim the user can read, as `why` shows it, and its scope; nullopt otherwise.
     using ScopedClaim = services::ScopedClaim;

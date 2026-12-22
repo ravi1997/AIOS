@@ -590,21 +590,33 @@ std::string Shell::handle(std::string_view line) {
         return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id> | why scope <scope>\n";
     }
     if (cmd == "retractions") {
-        // retractions <scope> [tree] [all]: `tree` takes in the scopes under it too (M2.163).
+        // retractions <scope> [tree] [all] [since <tick>]: `tree` takes in the scopes under it too
+        // (M2.163); `since` keeps only retractions made at or after that tick (M2.205).
+        constexpr const char* kUsage = "usage: retractions <scope> [tree] [all] [since <tick>]\n";
+        std::size_t end = w.size();
+        core::Instant since = 0;
+        if (end >= 4 && w[end - 2] == "since") {
+            const auto tick = w[end - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[end - 1]);
+            if (!tick) {
+                return kUsage;
+            }
+            since = core::Instant{*tick};
+            end -= 2;
+        }
         bool all = false;
         bool tree = false;
-        for (std::size_t i = 2; i < w.size(); ++i) {
+        for (std::size_t i = 2; i < end; ++i) {
             bool& flag = w[i] == "all" ? all : tree;
             if ((w[i] != "all" && w[i] != "tree") || flag) {
-                return "usage: retractions <scope> [tree] [all]\n";
+                return kUsage;
             }
             flag = true;
         }
-        if (w.size() < 2) {
-            return "usage: retractions <scope> [tree] [all]\n";
+        if (end < 2) {
+            return kUsage;
         }
         const auto scope = scope_ref(w[1]);
-        return scope ? retractions(*scope, all, tree) : scope.error();
+        return scope ? retractions(*scope, all, tree, since) : scope.error();
     }
     if (cmd == "ask") {
         // ask <scope> [<predicate>] [since <tick>] (M2.140, M2.166)
@@ -827,7 +839,8 @@ std::string Shell::help() {
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
            "  why scope <scope>      which typed command created a scope, when, and under which scope\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
-           "  retractions <scope> [tree] [all]  what was retracted in a scope (or its tree), newest first, and why\n"
+           "  retractions <scope> [tree] [all] [since <tick>]  what was retracted in a scope (or its tree), newest "
+           "first, and why\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
@@ -2282,15 +2295,17 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
     return out + "\n";
 }
 
-std::string Shell::retractions(core::ObjectId scope, bool all, bool tree) const {
+std::string Shell::retractions(core::ObjectId scope, bool all, bool tree, core::Instant since) const {
     // knowledge.retractions (M2.145), newest first: the latest kShownRetractions unless `all`;
     // with `tree`, retractions_tree over the scope and those under it, closed ones too (M2.163).
-    const auto listed = tree ? knowledge_.retractions_tree(caps_, scope, 0) : knowledge_.retractions(caps_, scope, 0);
+    const auto listed =
+        tree ? knowledge_.retractions_tree(caps_, scope, since) : knowledge_.retractions(caps_, scope, since);
     if (!listed) {
         return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
     if (listed->empty()) {
-        return "nothing was retracted in knowledge scope#" + std::to_string(scope.v) + "\n";
+        return "nothing was retracted in knowledge scope#" + std::to_string(scope.v) +
+               (since > 0 ? " since tick " + std::to_string(since) : std::string{}) + "\n";
     }
     // Knowledge orders same-tick retractions by the retracted Claim's id, not by when they were
     // made; the Governor's audit id is that order, so newest first is by (tick, audit id) (review
