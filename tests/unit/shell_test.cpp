@@ -2157,3 +2157,18 @@ TEST_CASE("kinds by size lists kinds by the bytes their records take, largest fi
     CHECK(plain.find("  alpha:") < plain.find("  zulu:"));  // by name, as before
     CHECK(has(sh.handle("kinds by"), "usage: kinds [by size]"));
 }
+
+TEST_CASE("history <command> since <tick> combines the command and tick filters (M2.201)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history <command> [since <tick>]"));
+    REQUIRE(has(sh.handle("remember first"), "remembered"));   // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));         // tick 1
+    REQUIRE(has(sh.handle("remember second"), "remembered"));  // tick 1
+    REQUIRE(has(sh.handle("scope plans"), "created"));         // tick 1
+    const auto listed = sh.handle("history remember since 1");
+    CHECK(has(listed, "tick 1 remember:"));
+    CHECK_FALSE(has(listed, "tick 0 remember:"));
+    CHECK_FALSE(has(listed, "scope:"));
+    CHECK(has(sh.handle("history remember since 5"), "no remember commands since tick 5"));
+    CHECK(has(sh.handle("history remember since x"), "usage: history <command> since <tick>"));
+}
