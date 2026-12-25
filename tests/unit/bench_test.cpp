@@ -85,3 +85,28 @@ TEST_CASE("judge cost measurement reports every judge against its declared kCost
     CHECK(json.find("\"within_budget\":") != std::string::npos);
     CHECK_THROWS_AS((void)measure_judge_costs(0), std::invalid_argument);
 }
+
+TEST_CASE("the completion bench counts the steps complete_k saves by reading the prompt once (M5.59)") {
+    const std::vector<CompletionCost> costs = measure_completion_steps("hist", 1);
+    REQUIRE(costs.size() == 4);
+    CHECK(costs[0].workload == "complete");
+    CHECK(costs[0].k == 1);
+    const std::size_t one = costs[0].steps;
+    CHECK(one > 4);  // the prompt and its continuation
+    for (std::size_t k = 1; k <= 3; ++k) {
+        const CompletionCost& c = costs[k];
+        CAPTURE(k);
+        CHECK(c.workload == "complete_k");
+        CHECK(c.k == k);
+        CHECK(c.naive_steps == k * one);  // k separate complete() calls
+        CHECK(c.steps <= c.naive_steps);
+        CHECK(c.ns > 0);
+    }
+    CHECK(costs[1].steps == one);                  // one alternative is one completion
+    CHECK(costs[3].steps < costs[3].naive_steps);  // the prompt is read once, not three times
+    const std::string json = to_json(costs);
+    CHECK(json.find("\"workload\":\"complete_k\"") != std::string::npos);
+    CHECK(json.find("\"naive_steps\":") != std::string::npos);
+    CHECK_THROWS_AS((void)measure_completion_steps("hist", 0), std::invalid_argument);
+    CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1), std::invalid_argument);  // outside the alphabet
+}

@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "aios/nn/transformer.hpp"
@@ -63,5 +64,23 @@ struct JudgeCost {
 [[nodiscard]] std::vector<JudgeCost> measure_judge_costs(std::size_t repeats);
 /// One JSON object: {"judges":[{judge, judgments, worst_ns, budget_ns, within_budget}...]}.
 [[nodiscard]] std::string to_json(const std::vector<JudgeCost>& costs);
+
+/// Model steps and time of one completion by the baked freestanding completer (roadmap M5.59):
+/// "complete" (k = 1) and "complete_k" for k = 1..3. naive_steps is what k separate complete() calls
+/// would take, so naive_steps - steps is what reading the prompt once saves (M5.57). ns is the fastest
+/// of the repeats.
+struct CompletionCost {
+    std::string workload;  ///< "complete" or "complete_k"
+    std::size_t k{1};
+    std::size_t steps{0};
+    std::size_t naive_steps{0};
+    std::uint64_t ns{0};
+};
+
+/// Completes `prefix` with complete() and complete_k(k = 1..3), `repeats` times each. Throws
+/// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
+[[nodiscard]] std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats);
+/// One JSON object: {"completions":[{workload, k, steps, naive_steps, ns}...]}.
+[[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
 
 }  // namespace aios::nn

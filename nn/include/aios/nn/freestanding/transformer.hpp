@@ -351,21 +351,27 @@ namespace detail {
 /// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
 /// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
 /// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
-/// too small. kv holds kv_floats(m) floats and work complete_floats(m).
+/// too small. kv holds kv_floats(m) floats and work complete_floats(m). Counts the model steps in
+/// *steps if given (M5.59).
 [[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
                                    const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
-                                   std::size_t out_cap, float* confidence) noexcept {
+                                   std::size_t out_cap, float* confidence, std::size_t* steps = nullptr) noexcept {
     if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
         return -1;
     }
     float* logits = work + step_floats(m);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    std::size_t steps = 0;
-    const std::size_t pos = detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, steps);
+    std::size_t counted = 0;
+    const std::size_t pos =
+        detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, counted);
     if (pos == 0) {
         return -1;
     }
-    return detail::continue_greedy(m, alphabet, kv, work, logits, pos, argmax(logits, m.vocab), out, out_cap,
-                                   confidence, steps);
+    const long n = detail::continue_greedy(m, alphabet, kv, work, logits, pos, argmax(logits, m.vocab), out, out_cap,
+                                           confidence, counted);
+    if (steps != nullptr) {
+        *steps = counted;
+    }
+    return n;
 }
 
 /// Most alternatives complete_k() gives (its pick storage is fixed).

@@ -7,11 +7,14 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/transformer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/intent_parser.hpp"
@@ -202,6 +205,62 @@ std::string to_json(const std::vector<JudgeCost>& costs) {
         const JudgeCost& c = costs[i];
         s += std::format(R"({}{{"judge":"{}","judgments":{},"worst_ns":{},"budget_ns":{},"within_budget":{}}})",
                          i == 0 ? "" : ",", c.judge, c.judgments, c.worst_ns, c.budget_ns, c.within_budget());
+    }
+    return s + "]}";
+}
+
+std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_completion_steps: repeats must be at least 1");
+    }
+    namespace fs = aios::nn::fs;
+    constexpr fs::TransformerRef m = fs::completer_model();
+    const char* alphabet = static_cast<const char*>(fs::kCompleterAlphabet);
+    const std::size_t alen = sizeof fs::kCompleterAlphabet - 1;
+    std::vector<float> kv(fs::kv_floats(m));
+    std::vector<float> work(fs::complete_floats(m));
+    constexpr std::size_t kSlot = 64;
+    std::vector<char> out(fs::kMaxTop * kSlot);
+    std::vector<long> lengths(fs::kMaxTop);
+    std::vector<float> confidences(fs::kMaxTop);
+    // Runs `once` `repeats` times; returns its steps (the same every time) and the fastest time.
+    const auto timed = [repeats](const auto& once) {
+        std::size_t steps = 0;
+        std::uint64_t best = UINT64_MAX;
+        for (std::size_t r = 0; r < repeats; ++r) {
+            const auto start = std::chrono::steady_clock::now();
+            if (!once(steps)) {
+                throw std::invalid_argument("measure_completion_steps: the completer refused the prefix");
+            }
+            const auto ns =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+            best = std::min(best, static_cast<std::uint64_t>(std::max<std::int64_t>(ns.count(), 1)));
+        }
+        return std::pair{steps, best};
+    };
+    std::vector<CompletionCost> costs;
+    const auto [one, one_ns] = timed([&](std::size_t& steps) {
+        float confidence = 0.0F;
+        return fs::complete(m, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), out.data(), kSlot,
+                            &confidence, &steps) >= 0;
+    });
+    costs.push_back({.workload = "complete", .k = 1, .steps = one, .naive_steps = one, .ns = one_ns});
+    for (std::size_t k = 1; k <= 3; ++k) {
+        const auto [steps, ns] = timed([&](std::size_t& counted) {
+            return fs::complete_k(m, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), k,
+                                  out.data(), kSlot, lengths.data(), confidences.data(), &counted) >= 0;
+        });
+        costs.push_back({.workload = "complete_k", .k = k, .steps = steps, .naive_steps = k * one, .ns = ns});
+    }
+    return costs;
+}
+
+std::string to_json(const std::vector<CompletionCost>& costs) {
+    std::string s = R"({"completions":[)";
+    for (std::size_t i = 0; i < costs.size(); ++i) {
+        const CompletionCost& c = costs[i];
+        s += std::format(R"({}{{"workload":"{}","k":{},"steps":{},"naive_steps":{},"ns":{}}})", i == 0 ? "" : ",",
+                         c.workload, c.k, c.steps, c.naive_steps, c.ns);
     }
     return s + "]}";
 }
