@@ -90,6 +90,10 @@ std::string MemoryService::share_payload(ClaimId id, PrincipalId with, std::opti
 }
 
 core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest& salt) {
+    return content_hash(claim, claim.object, salt);
+}
+
+core::Digest MemoryService::content_hash(const Claim& claim, std::string_view object, const core::Digest& salt) {
     // Salt first, then length-prefixed fields, so ("ab", "c") and ("a", "bc") hash differently.
     core::Sha256 h;
     h.update(std::span<const std::uint8_t>{salt});
@@ -101,7 +105,7 @@ core::Digest MemoryService::content_hash(const Claim& claim, const core::Digest&
     field(std::to_string(claim.id.v));
     field(std::to_string(claim.subject.v));
     field(claim.predicate);
-    field(claim.object);
+    field(object);
     return h.finish();
 }
 
@@ -145,9 +149,23 @@ bool MemoryService::open_space(ObjectId space, PrincipalId owner, std::optional<
     return true;
 }
 
+std::string_view MemoryService::object_of(const Record& r) const {
+    return content_.get(r.content).value();  // a live record always holds its content
+}
+
+Claim MemoryService::full(const Record& r) const {
+    Claim c = r.claim;
+    c.object = std::string{object_of(r)};
+    return c;
+}
+
 std::uint64_t MemoryService::record_bytes(const Claim& claim, std::string_view kind) {
+    return record_bytes(claim, claim.object.size(), kind);
+}
+
+std::uint64_t MemoryService::record_bytes(const Claim& claim, std::size_t object_size, std::string_view kind) {
     constexpr std::uint64_t kRecordOverhead = 64;
-    return kRecordOverhead + claim.predicate.size() + claim.object.size() + kind.size();
+    return kRecordOverhead + claim.predicate.size() + object_size + kind.size();
 }
 
 std::expected<SpaceUsage, MemoryError> MemoryService::usage(const core::CapSet& caps, ObjectId space) const {
@@ -262,7 +280,15 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     }
     claim.owner = space->second;  // owner = the space's principal, whatever the caller wrote
     const ClaimId id = claim.id;
-    records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt()});
+    const core::ContentRef content = content_.put(claim.object);
+    claim.object = std::string{};  // the content lives in content_ only
+    try {
+        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content});
+    } catch (...) {
+        // No record owns the hold put just took: give it back so the bytes cannot outlive it.
+        [[maybe_unused]] const auto released = content_.release(content);
+        throw;
+    }
     used += bytes;
     return {};
 }
@@ -292,7 +318,7 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
             const std::optional<Instant>& until = grant->second;
             visible = !until || now < *until;
         }
-        if (visible && pattern.matches(r.claim) && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
+        if (visible && valid_at(r.claim, now) && r.claim.recorded_at <= now && pattern.matches(full(r))) {
             hits.push_back(&r);
         }
     }
@@ -303,7 +329,7 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     std::vector<Claim> out;
     out.reserve(hits.size());
     for (const Record* r : hits) {
-        out.push_back(r->claim);
+        out.push_back(full(*r));
     }
     return out;
 }
@@ -320,22 +346,24 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall_by_meaning(
         return fail(Code::MissingCapability);
     }
     const Embedding q = embedder.embed(text);
-    std::vector<std::pair<float, const Claim*>> scored;
+    std::vector<std::pair<float, Claim>> scored;
     for (const auto& [id, r] : records_) {
         if (r.space == space && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
-            scored.emplace_back(cosine(q, embedder.embed(claim_text(r.claim))), &r.claim);
+            Claim c = full(r);
+            const float score = cosine(q, embedder.embed(claim_text(c)));
+            scored.emplace_back(score, std::move(c));
         }
     }
     // Most similar first, then lowest id: a total, deterministic order.
     std::ranges::sort(scored, [](const auto& a, const auto& b) {
-        return std::pair{b.first, a.second->id} < std::pair{a.first, b.second->id};
+        return std::pair{b.first, a.second.id} < std::pair{a.first, b.second.id};
     });
     std::vector<Claim> out;
-    for (const auto& [score, claim] : scored) {
+    for (auto& [score, claim] : scored) {
         if (out.size() == k) {
             break;
         }
-        out.push_back(*claim);
+        out.push_back(std::move(claim));
     }
     return out;
 }
@@ -351,7 +379,7 @@ std::expected<Claim, MemoryError> MemoryService::read_own(const core::CapSet& ca
     if (it == records_.end() || it->second.space != space) {
         return fail(Code::UnknownRecord);
     }
-    return it->second.claim;
+    return full(it->second);
 }
 
 std::expected<MemoryService::Record*, MemoryError> MemoryService::authorized_record(const Authorized<StepSpec>& auth,
@@ -413,7 +441,7 @@ std::expected<std::vector<ExportedRecord>, MemoryError> MemoryService::export_sp
     std::vector<ExportedRecord> out;
     for (const auto& [id, r] : records_) {
         if (r.space == space) {
-            ExportedRecord e{r.claim, r.kind, deadline(r), {}};
+            ExportedRecord e{full(r), r.kind, deadline(r), {}};
             for (const auto& [with, until] : r.shared_with) {
                 e.shares.push_back(ExportedGrant{with, until});
             }
@@ -542,7 +570,10 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     if (!r) {
         return std::unexpected(r.error());
     }
+    // Room for the event first (review of #644): once the grant changes, listing it cannot fail.
+    make_room_for_share((*r)->space);
     (*r)->shared_with.insert_or_assign(with, until);
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
     return {};
 }
 
@@ -552,14 +583,90 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
     if (!r) {
         return std::unexpected(r.error());
     }
+    if (!(*r)->shared_with.contains(with)) {
+        return {};
+    }
+    make_room_for_share((*r)->space);
     (*r)->shared_with.erase(with);
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
     return {};
+}
+
+void MemoryService::make_room_for_share(ObjectId space) {
+    std::vector<ShareEvent>& history = share_history_[space].events;
+    // A full window drops its oldest event in note_share, so it needs no more room.
+    history.reserve(std::min(history.size() + 1, share_window_));
+}
+
+std::expected<std::vector<ShareEvent>, MemoryError> MemoryService::share_history(const core::CapSet& caps,
+                                                                                 ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    const auto it = share_history_.find(space);
+    return it == share_history_.end() ? std::vector<ShareEvent>{} : it->second.events;
+}
+
+std::expected<ShareHistoryPage, MemoryError> MemoryService::share_history_page(const core::CapSet& caps, ObjectId space,
+                                                                               std::size_t limit,
+                                                                               std::optional<ShareCursor> after) const {
+    auto all = share_history(caps, space);
+    if (!all) {
+        return std::unexpected(all.error());
+    }
+    // Events are kept in seq order, so a page is a contiguous run.
+    auto first = all->begin();
+    if (after) {
+        first = std::ranges::find_if(*all, [&](const ShareEvent& e) { return e.seq > after->seq; });
+    }
+    ShareHistoryPage page;
+    const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
+    const std::size_t take = std::min(limit, remaining);
+    page.events.assign(first, first + static_cast<std::ptrdiff_t>(take));
+    if (take < remaining) {
+        page.next = take > 0 ? ShareCursor{page.events.back().seq} : after.value_or(ShareCursor{0});
+    }
+    return page;
+}
+
+void MemoryService::keep_share_history(std::size_t window) {
+    if (window == 0) {
+        throw std::invalid_argument("share history must keep at least one event");
+    }
+    share_window_ = window;
+    for (auto& [space, history] : share_history_) {
+        auto& events = history.events;
+        if (events.size() > window) {
+            events.erase(events.begin(), events.end() - static_cast<std::ptrdiff_t>(window));
+        }
+    }
+}
+
+void MemoryService::note_share(ObjectId space, const ShareEvent& event) {
+    auto& history = share_history_[space];
+    auto& events = history.events;
+    if (events.size() >= share_window_) {
+        events.erase(events.begin(), events.end() - static_cast<std::ptrdiff_t>(share_window_ - 1));
+    }
+    events.push_back(event);
+    events.back().seq = ++history.last_seq;
 }
 
 std::size_t MemoryService::expire(Instant now) {
     // Ended shares first (M2.38): dropping a grant erases nothing, so it needs no tombstone.
     for (auto& [id, r] : records_) {
-        std::erase_if(r.shared_with, [now](const auto& grant) { return grant.second && *grant.second <= now; });
+        for (auto grant = r.shared_with.begin(); grant != r.shared_with.end();) {
+            const std::optional<Instant> until = grant->second;
+            if (until && *until <= now) {
+                note_share(r.space, ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
+                grant = r.shared_with.erase(grant);
+            } else {
+                ++grant;
+            }
+        }
     }
     // Collect first: erasing a record also erases the inferences citing it (M2.26).
     std::vector<ClaimId> due;
@@ -665,6 +772,43 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
     return out;
 }
 
+std::expected<UnsharePlan, MemoryError> MemoryService::unshare_all_plan(const core::CapSet& caps, ObjectId space,
+                                                                        PrincipalId with, core::GoalId goal,
+                                                                        core::StepId first) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<ClaimId> shared;
+    for (const auto& [id, r] : records_) {
+        if (r.space == space && r.shared_with.contains(with)) {
+            shared.push_back(id);
+        }
+    }
+    constexpr std::size_t kPerStep = core::EffectSet::kCapacity;
+    if (shared.size() > core::kMaxPlanSteps * kPerStep) {
+        return fail(Code::PlanTooLarge);
+    }
+    UnsharePlan out;
+    out.plan.goal = goal;
+    for (std::size_t at = 0; at < shared.size(); at += kPerStep) {
+        const std::size_t index = out.plan.steps.size();
+        core::StepSpec step{core::StepId{first.v + index}, core::StepName{kUnshare}, {}, core::Budget{1, 0, 0}};
+        std::vector<ClaimId> ids;
+        for (std::size_t i = at; i < std::min(at + kPerStep, shared.size()); ++i) {
+            step.effects.push_back(core::Effect{core::Operation::Write, space,
+                                                core::ContentRef::of(share_payload(shared[i], with)),
+                                                core::Reversibility::Reversible, core::kTrusted, kUnshare});
+            ids.push_back(shared[i]);
+        }
+        out.plan.steps.push_back(step);
+        out.records.push_back(std::move(ids));
+    }
+    return out;
+}
+
 std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const core::CapSet& caps,
                                                                          ObjectId space) const {
     if (!owner_of_space_.contains(space)) {
@@ -676,7 +820,9 @@ std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const c
     std::vector<RecordEntry> out;
     for (const auto& [id, r] : records_) {
         if (r.space == space) {
-            RecordEntry e{id, r.kind, r.claim.recorded_at, deadline(r), {}, record_bytes(r.claim, r.kind), {}};
+            RecordEntry e{id,          r.kind, r.claim.recorded_at,
+                          deadline(r), {},     record_bytes(r.claim, object_of(r).size(), r.kind),
+                          {}};
             for (const auto& [with, until] : r.shared_with) {
                 e.shared_with.push_back(with);
                 e.shared_until.push_back(until);
@@ -689,21 +835,33 @@ std::expected<std::vector<RecordEntry>, MemoryError> MemoryService::list(const c
 
 bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId actor, core::StepId step) {
     const Record& r = it->second;
+    // Hash and count the content in place: no copy of it outlives the release below.
+    const std::string_view object = object_of(r);
     core::AuditRecord tombstone;
     tombstone.actor = actor;
     tombstone.step = step;
     tombstone.contract = kForget;
     tombstone.contract_version = core::SemVer{0, 1, 0};
-    tombstone.args = content_hash(r.claim, r.salt);
+    tombstone.args = content_hash(r.claim, object, r.salt);
     tombstone.args_label = r.claim.label;
     tombstone.verdict = core::Verdict::Committed;
     tombstone.effective = Reversibility::Irreversible;
     tombstone.effects = tombstone_effects(r.claim.id, r.claim.owner);
+    // Room for the grants this drops (M2.76), before the tombstone: nothing after it may throw.
+    auto& history = share_history_[r.space].events;
+    history.reserve(std::min(history.size() + r.shared_with.size(), share_window_));
     retired_.insert(it->first);  // first, so nothing after the tombstone can throw
-    if (!audit_->append(tombstone)) {
+    const auto written = audit_->append(tombstone);
+    if (!written) {
         return false;
     }
-    used_[r.space] -= record_bytes(r.claim, r.kind);
+    for (const auto& [with, until] : r.shared_with) {
+        note_share(r.space, ShareEvent{ShareEvent::Kind::Erased, it->first, with, {}, *written, {}});
+    }
+    used_[r.space] -= record_bytes(r.claim, object.size(), r.kind);
+    // The last hold zeroes the bytes; content another live record holds stays (M2.71). Every
+    // live record holds its content once, so this release cannot fail.
+    [[maybe_unused]] const auto released = content_.release(r.content);
     records_.erase(it);
     return true;
 }

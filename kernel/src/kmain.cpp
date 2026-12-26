@@ -35,12 +35,18 @@ extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
+extern "C" const std::byte aios_stack_image_start[];
+extern "C" const std::byte aios_stack_image_end[];
 extern "C" const std::byte aios_classify_image_start[];
 extern "C" const std::byte aios_classify_image_end[];
 extern "C" const std::byte aios_intent_image_start[];
 extern "C" const std::byte aios_intent_image_end[];
 extern "C" const std::byte aios_complete_image_start[];
 extern "C" const std::byte aios_complete_image_end[];
+extern "C" const std::byte aios_complete_client_image_start[];
+extern "C" const std::byte aios_complete_client_image_end[];
+extern "C" const std::byte aios_intent_client_image_start[];
+extern "C" const std::byte aios_intent_client_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
@@ -315,6 +321,47 @@ bool run_cxx_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
+// Domains 18 and 19 run kernel/user/stack.cpp (roadmap M6.17): user stacks are four pages with an
+// unmapped guard page below. Domain 18 uses 12 KiB of stack and exits normally; domain 19 writes
+// one byte below its stack and must be killed by a page fault, not corrupt anything.
+bool run_stack_domains() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
+    constexpr cap::SpaceId kSpace = 18;
+    constexpr cap::SpaceId kGuardSpace = 19;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    // Give the guard-test domain a valid writable frame so the mapping refusal tests the
+    // reserved address, not a missing capability.
+    auto frame = aios::kernel::create_dma_frame();
+    auto guard_frame =
+        frame ? t.delegate(cap::kBootRootSpace, *frame, kGuardSpace, cap::KRights::Read | cap::KRights::Write)
+              : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle));
+    const auto size = image_size(aios_stack_image_start, aios_stack_image_end);
+    auto deep = aios::kernel::create_domain(18, kSpace, aios_stack_image_start, size);
+    auto guard = aios::kernel::create_domain(19, kGuardSpace, aios_stack_image_start, size);
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!mine || !guard_frame || !deep || !guard || !sc || !aios::kernel::spawn(*deep, *mine, 0, *sc) ||
+        !aios::kernel::spawn(*guard, *guard_frame, 1, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const auto frame_phys = t.lookup(cap::kBootRootSpace, *frame, cap::KRights::Read)->object.id;
+    (void)t.remove(cap::kBootRootSpace, *frame);
+    (void)mm::frames().free(mm::PhysAddr{frame_phys});
+    const auto deep_exit = aios::kernel::exit_of(18);
+    const auto guard_exit = aios::kernel::exit_of(19);
+    constexpr std::uint64_t kPageFault = 14;
+    if (deep_exit.faulted || deep_exit.status < 100 || deep_exit.status > 355 || !guard_exit.faulted ||
+        guard_exit.status != kPageFault) {
+        return false;
+    }
+    aios::kernel::serial::write("AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow\n");
+    return true;
+}
+
 // Domain 14 runs the native intent classifier (kernel/user/classify.cpp, roadmap M5.24c) on a fixed
 // request: floating-point inference in an unprivileged domain, using only SSE state the kernel saves.
 // It exits with 40 + the intent kind; "cancel the running job" is Cancel (4).
@@ -338,10 +385,10 @@ bool run_classify_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
-// Domain 16 reads a whole request natively (kernel/user/intent.cpp, roadmap M5.35): the intent
-// classifier and the slot tagger find "cancel" and goal 42 in "cancel goal 42". It exits with
-// 1000 * kind + goal, so 4042. Its image is 9 pages; user images may have up to 16, and a 17-page
-// image is refused before anything is allocated.
+// Domain 16 reads whole requests natively (kernel/user/intent.cpp, roadmap M5.35, M5.51): the
+// intent classifier and the slot tagger serve lines over IPC, and client domain 21 finds "cancel"
+// and goal 42 in "cancel goal 42" through them, exiting with 1000 * kind + goal, so 4042. Its image is 9 pages; user
+// images may have up to 16, and a 17-page image is refused before anything is allocated.
 bool run_intent_domain() noexcept {
     namespace cap = aios::kernel::cap;
     namespace serial = aios::kernel::serial;
@@ -352,43 +399,81 @@ bool run_intent_domain() noexcept {
         return false;
     }
     serial::write("AIOS kernel: a 17-page user image was refused\n");
+    // Domain 16 serves intent reading on endpoint 6 (roadmap M5.51); domain 21
+    // (kernel/user/intent_client.cpp) reads "cancel goal 42" through it and exits 1000 * kind + goal.
+    constexpr cap::SpaceId kClient = 21;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 6};
     constexpr std::uint64_t kExpectedStatus = 4042;
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
-    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto domain = aios::kernel::create_domain(16, kSpace, aios_intent_image_start,
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_console = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Receive) : ep;
+    auto client_console = console ? t.delegate(cap::kBootRootSpace, *console, kClient, cap::KRights::Write) : console;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kClient, cap::KRights::Send) : ep;
+    auto server = aios::kernel::create_domain(16, kSpace, aios_intent_image_start,
                                               image_size(aios_intent_image_start, aios_intent_image_end));
-    auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
-        aios::kernel::run_until_idle() != 0) {
-        return false;
+    auto client = aios::kernel::create_domain(21, kClient, aios_intent_client_image_start,
+                                              image_size(aios_intent_client_image_start, aios_intent_client_image_end));
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops both if the server never answers.
+    const bool ok = server_console && server_ep && client_console && client_ep && server && client && server_sc &&
+                    client_sc && aios::kernel::spawn(*server, *server_console, *server_ep, *server_sc) &&
+                    aios::kernel::spawn(*client, *client_console, *client_ep, *client_sc) &&
+                    aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
+    if (console) {
+        (void)t.remove(cap::kBootRootSpace, *console);
     }
-    (void)t.remove(cap::kBootRootSpace, *console);
-    const auto exit = aios::kernel::exit_of(16);
-    return !exit.faulted && exit.status == kExpectedStatus;
+    if (ep) {
+        (void)t.remove(cap::kBootRootSpace, *ep);
+    }
+    const auto s = aios::kernel::exit_of(16);
+    const auto c = aios::kernel::exit_of(21);
+    return ok && !s.faulted && s.status == 0 && !c.faulted && c.status == kExpectedStatus;
 }
 
-// Domain 17 runs the native command completer (kernel/user/complete.cpp, roadmap M5.43): it completes
-// "hist" to "history" with the baked CommandCompleter and exits with 1700 + the characters it added.
+// Domain 17 serves the native command completer (kernel/user/complete.cpp, roadmap M5.43/M5.45) on
+// endpoint 5; domain 20 (kernel/user/complete_client.cpp) asks it to complete "hist", checks its
+// refusals, stops it, and exits with 1700 + the characters added (1703 for "ory").
 bool run_complete_domain() noexcept {
     namespace cap = aios::kernel::cap;
-    constexpr cap::SpaceId kSpace = 17;
+    constexpr cap::SpaceId kServer = 17;
+    constexpr cap::SpaceId kClient = 20;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 5};
     constexpr std::uint64_t kExpectedStatus = 1703;
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
-    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto domain = aios::kernel::create_domain(17, kSpace, aios_complete_image_start,
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_console = console ? t.delegate(cap::kBootRootSpace, *console, kServer, cap::KRights::Write) : console;
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kServer, cap::KRights::Receive) : ep;
+    auto client_console = console ? t.delegate(cap::kBootRootSpace, *console, kClient, cap::KRights::Write) : console;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kClient, cap::KRights::Send) : ep;
+    auto server = aios::kernel::create_domain(17, kServer, aios_complete_image_start,
                                               image_size(aios_complete_image_start, aios_complete_image_end));
-    auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
-        aios::kernel::run_until_idle() != 0) {
-        return false;
+    auto client =
+        aios::kernel::create_domain(20, kClient, aios_complete_client_image_start,
+                                    image_size(aios_complete_client_image_start, aios_complete_client_image_end));
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops both if the server never answers.
+    const bool ok = server_console && server_ep && client_console && client_ep && server && client && server_sc &&
+                    client_sc && aios::kernel::spawn(*server, *server_console, *server_ep, *server_sc) &&
+                    aios::kernel::spawn(*client, *client_console, *client_ep, *client_sc) &&
+                    aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
+    if (console) {
+        (void)t.remove(cap::kBootRootSpace, *console);
     }
-    (void)t.remove(cap::kBootRootSpace, *console);
-    const auto exit = aios::kernel::exit_of(17);
-    return !exit.faulted && exit.status == kExpectedStatus;
+    if (ep) {
+        (void)t.remove(cap::kBootRootSpace, *ep);
+    }
+    const auto s = aios::kernel::exit_of(17);
+    const auto c = aios::kernel::exit_of(20);
+    return ok && !s.faulted && s.status == 0 && !c.faulted && c.status == kExpectedStatus;
 }
 
 // Domain 11 runs the same C++ program on application processor 1: its creator picked that CPU in
@@ -949,9 +1034,9 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_classify_domain() ||
-        !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() || !run_ap_domain() ||
-        !run_cross_cpu_ipc()) {
+        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
+        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
+        !run_ap_domain() || !run_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

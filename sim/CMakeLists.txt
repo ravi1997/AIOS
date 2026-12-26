@@ -7,6 +7,9 @@ add_library(aios_sim
   src/object_finder.cpp
   src/budget_broker.cpp
   src/consolidation_sweep.cpp
+  src/close_tree_runner.cpp
+  src/plan_runner.cpp
+  src/unshare_all_runner.cpp
   src/forget_propagation.cpp
   src/retention_sweeper.cpp)
 add_library(aios::sim ALIAS aios_sim)

@@ -1,3 +1,4 @@
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,13 +17,13 @@ constexpr ObjectId kScope{7};
 constexpr ObjectId kOther{8};
 constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
 
-Claim fact(std::uint64_t id) {
+Claim fact(std::uint64_t id, Instant at = 10) {
     Claim c{};
     c.id = ClaimId{id};
     c.subject = ObjectId{100 + id};
     c.predicate = "works_at";
     c.object = "acme";
-    c.recorded_at = 10;
+    c.recorded_at = at;
     c.status = EpistemicStatus::UserAsserted;
     return c;
 }
@@ -111,4 +112,116 @@ TEST_CASE("retractions needs Read on the scope") {
           KnowledgeError::Code::MissingCapability);
     CHECK(h.knowledge.retractions(h.caps(kScope, Rights::Write), kScope, 0).error().code ==
           KnowledgeError::Code::MissingCapability);
+}
+
+TEST_CASE("retractions_page walks the same list in pages after a (time, id) cursor") {
+    Harness h;
+    for (const std::uint64_t id : {1U, 2U, 3U, 4U, 5U}) {
+        h.know(id);
+    }
+    h.retract(4, 20);
+    h.retract(2, 20);
+    h.retract(3, 30);
+    h.retract(1, 40);
+
+    const CapSet read = h.caps(kScope, Rights::Read);
+    const auto first = h.knowledge.retractions_page(read, kScope, 0, 2, std::nullopt);
+    REQUIRE(first.has_value());
+    REQUIRE(first->entries.size() == 2);
+    CHECK(first->entries[0].claim.id == ClaimId{2});
+    CHECK(first->entries[1].claim.id == ClaimId{4});
+    REQUIRE(first->next.has_value());
+    CHECK(*first->next == RetractionCursor{20, ClaimId{4}});
+
+    // A retraction recorded later lands after the cursor; the cursor names a position, so it
+    // stays valid.
+    h.retract(5, 50);
+    const auto second = h.knowledge.retractions_page(read, kScope, 0, 2, first->next);
+    REQUIRE(second.has_value());
+    REQUIRE(second->entries.size() == 2);
+    CHECK(second->entries[0].claim.id == ClaimId{3});
+    CHECK(second->entries[1].claim.id == ClaimId{1});
+    REQUIRE(second->next.has_value());
+
+    const auto last = h.knowledge.retractions_page(read, kScope, 0, 2, second->next);
+    REQUIRE(last.has_value());
+    REQUIRE(last->entries.size() == 1);
+    CHECK(last->entries[0].claim.id == ClaimId{5});
+    CHECK_FALSE(last->next.has_value());
+
+    // `since` filters before paging, as in retractions.
+    const auto recent = h.knowledge.retractions_page(read, kScope, 30, 10, std::nullopt);
+    REQUIRE(recent.has_value());
+    REQUIRE(recent->entries.size() == 3);
+    CHECK(recent->entries[0].claim.id == ClaimId{3});
+    CHECK_FALSE(recent->next.has_value());
+}
+
+TEST_CASE("retractions_page with limit 0 returns no entries and a cursor that does not move") {
+    Harness h;
+    h.know(1);
+    h.retract(1, 20);
+    const CapSet read = h.caps(kScope, Rights::Read);
+    const auto none = h.knowledge.retractions_page(read, kScope, 0, 0, std::nullopt);
+    REQUIRE(none.has_value());
+    CHECK(none->entries.empty());
+    CHECK(none->more);                    // entries remain...
+    CHECK_FALSE(none->next.has_value());  // ...from the very start: the cursor did not move
+    const auto page = h.knowledge.retractions_page(read, kScope, 0, 5, none->next);
+    REQUIRE(page.has_value());
+    REQUIRE(page->entries.size() == 1);
+    CHECK(page->entries[0].claim.id == ClaimId{1});
+
+    CHECK_FALSE(page->more);
+
+    const auto empty = h.knowledge.retractions_page(read, kScope, 100, 0, std::nullopt);
+    REQUIRE(empty.has_value());
+    CHECK_FALSE(empty->next.has_value());
+    CHECK_FALSE(empty->more);
+}
+
+TEST_CASE("a zero-limit first page does not skip a retraction keyed (0, ClaimId 0)") {
+    Harness h;
+    REQUIRE(h.knowledge
+                .assert_claim(h.authorize("knowledge.assert", Operation::Create, kScope, ClaimId{0}, Rights::Create),
+                              fact(0, 0))
+                .has_value());
+    REQUIRE(h.knowledge
+                .retract(h.authorize("knowledge.retract", Operation::Write, kScope, ClaimId{0}, Rights::Write),
+                         ClaimId{0}, ClaimId{900}, 0)
+                .has_value());
+    const CapSet read = h.caps(kScope, Rights::Read);
+    const auto none = h.knowledge.retractions_page(read, kScope, 0, 0, std::nullopt);
+    REQUIRE(none.has_value());
+    CHECK(none->more);
+    const auto page = h.knowledge.retractions_page(read, kScope, 0, 1, none->next);
+    REQUIRE(page.has_value());
+    REQUIRE(page->entries.size() == 1);
+    CHECK(page->entries[0].claim.id == ClaimId{0});
+    CHECK(page->entries[0].at == 0);
+}
+
+TEST_CASE("retractions_page needs Read on the scope") {
+    Harness h;
+    CHECK(h.knowledge.retractions_page(h.caps(kOther, Rights::Read), kScope, 0, 5, std::nullopt).error().code ==
+          KnowledgeError::Code::MissingCapability);
+}
+
+TEST_CASE("an exhausted positive-limit page clears the cursor, so a caller cannot loop on it") {
+    Harness h;
+    h.know(1);
+    h.retract(1, 20);
+    const CapSet read = h.caps(kScope, Rights::Read);
+    const auto page = h.knowledge.retractions_page(read, kScope, 0, 5, std::nullopt);
+    REQUIRE(page.has_value());
+    REQUIRE(page->entries.size() == 1);
+    const RetractionCursor end{page->entries[0].at, page->entries[0].claim.id};
+    const auto past = h.knowledge.retractions_page(read, kScope, 0, 5, end);
+    REQUIRE(past.has_value());
+    CHECK(past->entries.empty());
+    CHECK_FALSE(past->more);
+    CHECK_FALSE(past->next.has_value());  // the last page: nullopt, as the header promises
+    const auto zero = h.knowledge.retractions_page(read, kScope, 0, 0, end);
+    REQUIRE(zero.has_value());
+    CHECK(zero->next.has_value());  // a zero-limit page still leaves the cursor where it was
 }

@@ -9,3 +9,9 @@ Previous work in draft #236 (baseline) and #237 (principal-bound approval digest
 - Only M8.2b1 completed locally; M8.2b2 (capability-backed grants) and full M8.2b remain open. No main writes or merges.
 
 Next: recheck CI for #236, #237 and this PR; resolve review findings without duplicate work. Next independent priority M8.2b2 or M3.2 once the design is clear. M1.7c2 remains pending with trust/key registry, anti-replay and approval-producer migration. #234 still has two valid comments on Outbox capacity growth and retained-hold ownership; keep existing branch untouched while coordination is pending.
+
+## 2026-12-26 current-main reconciliation
+
+Reconciled draft #238 (`9898dbe4ba04f6b0b7300d9fb5f5d64108764310`) onto main `180e02b55aee8f4463a60b6e20a8179e4695f0a8` from GitHub's verified two-parent merge tree. The delta against that main changes the same five paths. The roadmap adds only M8.2b1/b2 and leaves M8.2b2 open. The broker header, implementation and test Git blobs matched the checked source used in the local targeted build. Clang-format 19.1.1 and strict GCC 14 with the repository warnings and `-Werror` passed (7 cases, 372 assertions).
+
+Recovery: re-fetch main and the draft head, verify fresh CI and check independent review before moving this draft forward. The focused build does not establish full CMake, Docker, or kernel integration. BLOCKED_FOR_INDEPENDENT_APPROVAL.
