@@ -15,9 +15,10 @@ class StaleArchiverJudge {
 public:
     using output_type = core::StepSpec;
 
-    /// Puts its one replacement content into `content`, so the Writes it proposes resolve there.
+    /// Holds its one replacement content in `content` while it lives, so the Writes it proposes
+    /// resolve there (M1.5c2b3b1: the hold goes with the judge). `content` must outlive it.
     StaleArchiverJudge(core::JudgeId id, core::StepId step_id, core::ContentStore& content)
-        : id_(id), step_id_(step_id), archived_(content.put("[archived]")) {}
+        : id_(id), step_id_(step_id), archived_(content.hold("[archived]")) {}
 
     std::expected<core::Proposal<core::StepSpec>, core::JudgeError> judge(const core::ContextView& view,
                                                                           core::Budget budget) {
@@ -30,7 +31,7 @@ public:
             if (claim.predicate == "status" && claim.object == "stale") {
                 // A Step holds at most EffectSet::kCapacity effects; the rest stay stale until the
                 // next proposal, so nothing is archived without its justification.
-                if (!p.value.effects.try_push_back(core::Effect{core::Operation::Write, claim.subject, archived_,
+                if (!p.value.effects.try_push_back(core::Effect{core::Operation::Write, claim.subject, archived_.ref(),
                                                                 core::Reversibility::Reversible, claim.label,
                                                                 "object.write"})) {
                     break;
@@ -47,7 +48,7 @@ public:
 private:
     core::JudgeId id_;
     core::StepId step_id_;
-    core::ContentRef archived_;
+    core::ContentHold archived_;
 };
 
 static_assert(core::Judge<StaleArchiverJudge>);
