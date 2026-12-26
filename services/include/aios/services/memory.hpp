@@ -15,6 +15,7 @@
 #include "aios/core/cap_table.hpp"
 #include "aios/core/capability.hpp"
 #include "aios/core/claim.hpp"
+#include "aios/core/content.hpp"
 #include "aios/core/governor.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/core/service_contract.hpp"
@@ -92,6 +93,41 @@ struct RecallCursor {
 struct RecallPage {
     std::vector<Claim> claims;
     std::optional<RecallCursor> next;
+};
+
+/// One entry of `MemoryService::share_history` (M2.75): a grant on a record of the space given
+/// or dropped.
+struct ShareEvent {
+    enum class Kind : std::uint8_t {
+        Granted,   ///< memory.share (also through import); sharing again records a new grant.
+        Unshared,  ///< memory.unshare of a grant that existed.
+        Expired,   ///< `expire` dropped a timed grant.
+        Erased,    ///< The record was erased (forgotten, past retention, or its space closed) (M2.76).
+    };
+    Kind kind{Kind::Granted};
+    ClaimId record;
+    PrincipalId with;
+    std::optional<Instant> until;  ///< Granted: when it ends; nullopt if it lasts until unshare.
+    /// Granted and Unshared: the Governor's decision that authorised it. Erased: the record's
+    /// tombstone. That audit record's time is when it happened.
+    std::optional<core::AuditId> audit;
+    std::optional<Instant> at;  ///< Expired: the grant's end time, when it really stopped.
+    /// Position in the space's history, from 1, never reused even after the window drops the
+    /// event (M2.77).
+    std::uint64_t seq{0};
+};
+
+/// Where a page of `MemoryService::share_history_page` ended: the last event's seq (M2.77).
+struct ShareCursor {
+    std::uint64_t seq{0};
+
+    constexpr bool operator==(const ShareCursor&) const = default;
+};
+
+/// One page of share history (M2.77); `next` is nullopt on the last page.
+struct ShareHistoryPage {
+    std::vector<ShareEvent> events;
+    std::optional<ShareCursor> next;
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
@@ -306,6 +342,27 @@ public:
                                                                            PrincipalId with, core::GoalId goal,
                                                                            core::StepId first) const;
 
+    /// memory.share_history (M2.75): the grants on the space's records given or dropped, in the
+    /// order it happened, so the owner can see who could read what and when. Grants into the
+    /// space from other principals are not listed (they are in the sharer's history). Needs Read
+    /// on the space; the space may be closed. Only the newest `keep_share_history` events of each
+    /// space are kept (M2.76); the audit log still holds every share, unshare and tombstone.
+    [[nodiscard]] std::expected<std::vector<ShareEvent>, MemoryError> share_history(const core::CapSet& caps,
+                                                                                    ObjectId space) const;
+
+    /// memory.share_history in pages (M2.77): the same events, oldest first, at most `limit` of
+    /// them, with seq after `after`. The cursor names a position, so it stays valid when the
+    /// window drops older events; events the window already dropped are skipped. With `limit` 0
+    /// a non-empty remainder gives back a cursor that does not move.
+    [[nodiscard]] std::expected<ShareHistoryPage, MemoryError> share_history_page(
+        const core::CapSet& caps, ObjectId space, std::size_t limit, std::optional<ShareCursor> after) const;
+
+    /// How many share_history events each space keeps (M2.76), dropping the oldest first,
+    /// including from histories already longer. Default kShareHistoryWindow. Throws
+    /// std::invalid_argument for 0.
+    void keep_share_history(std::size_t window);
+    static constexpr std::size_t kShareHistoryWindow = 1024;
+
     /// Erases every record past its kind's retention at `now` and drops every share whose end
     /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
@@ -322,12 +379,41 @@ public:
 
 private:
     struct Record {
-        Claim claim;
+        Claim claim;  ///< Its object is empty: the content lives in `content_` (M2.71).
         ObjectId space;
         std::string kind;
         std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
+        core::ContentRef content;  ///< The Claim's object, held once in `content_`.
     };
+
+    /// share_history per space (M2.75), oldest first.
+    struct ShareHistory {
+        std::vector<ShareEvent> events;
+        std::uint64_t last_seq{0};
+    };
+    std::map<ObjectId, ShareHistory> share_history_;
+    std::size_t share_window_{kShareHistoryWindow};
+    /// Appends to `space`'s history, dropping its oldest event first when the window is full.
+    /// Does not allocate when the history already has room (see `erase`).
+    void note_share(ObjectId space, const ShareEvent& event);
+    /// The space's history with room for one more event, so `note_share` after a grant
+    /// changes cannot throw (review of #644). May throw std::bad_alloc; then nothing has changed.
+    void make_room_for_share(ObjectId space);
+
+    /// The record's Claim with its content filled in from `content_`.
+    [[nodiscard]] Claim full(const Record& r) const;
+    /// The record's content, in place in `content_` (valid until the record's hold is released).
+    [[nodiscard]] std::string_view object_of(const Record& r) const;
+    [[nodiscard]] static core::Digest content_hash(const Claim& claim, std::string_view object,
+                                                   const core::Digest& salt);
+    [[nodiscard]] static std::uint64_t record_bytes(const Claim& claim, std::size_t object_size, std::string_view kind);
+
+    /// Record contents (M2.71): each live record holds its content once; forgetting, expiry and
+    /// closing the space release it, and the last release zeroes the bytes the store owns.
+    /// Private: a ContentRef is a hash, not read authority, so nothing outside Memory may look
+    /// bytes up or probe holds. Tests inspect it through `MemoryContentProbe`.
+    friend struct MemoryContentProbe;
 
     [[nodiscard]] core::Digest next_salt();
     /// When retention erases `r` (recorded time plus its kind's TTL, saturating), if ever.
@@ -358,6 +444,7 @@ private:
     std::map<ObjectId, std::uint64_t> used_;   ///< record_bytes held per space.
     std::set<ObjectId> closed_;                ///< Closed spaces (M2.41).
     std::map<ClaimId, Record> records_;
+    core::ContentStore content_;  ///< Record contents, one hold per record (M2.71).
     AppliedEffects applied_;
     std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
     std::map<std::string, Instant, std::less<>> retention_;

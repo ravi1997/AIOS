@@ -35,6 +35,8 @@ aios_add_test(unit_tests
   unit/consolidation_sweep_test.cpp
   unit/forget_propagation_test.cpp
   unit/close_tree_runner_test.cpp
+  unit/plan_runner_test.cpp
+  unit/unshare_all_runner_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
@@ -108,7 +110,9 @@ aios_add_test(nn_tests
   unit/freestanding_mlp_test.cpp
   unit/freestanding_intent_test.cpp
   unit/freestanding_slots_test.cpp
-  unit/freestanding_transformer_test.cpp)
+  unit/freestanding_transformer_test.cpp
+  unit/freestanding_intent_service_test.cpp
+  unit/freestanding_service_stats_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
@@ -170,7 +174,7 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
 # Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
 if(NOT AIOS_ENABLE_SANITIZERS)
-  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp)
+  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp)
 endif()
 
 aios_add_test(services_tests
@@ -205,7 +209,9 @@ aios_add_test(services_tests
   unit/memory_import_test.cpp
   unit/memory_import_shares_test.cpp
   unit/memory_unshare_all_test.cpp
+  unit/memory_content_test.cpp
   unit/memory_share_until_test.cpp
+  unit/memory_share_history_test.cpp
   unit/memory_page_test.cpp
   unit/memory_close_test.cpp
   unit/memory_semantic_test.cpp

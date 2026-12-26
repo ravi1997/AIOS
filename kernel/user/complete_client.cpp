@@ -1,9 +1,10 @@
 // A client of the completer service (roadmap M5.45). rdi is the console, rsi the completer's service
 // endpoint (Send). Asks for "hist" and prints the completion, checks that a prefix outside the
-// alphabet is refused and a malformed request is rejected, then stops the server. Exits 1700 + the
+// alphabet is refused and a malformed request is rejected, checks the server counted every request
+// (M5.56), then stops the server. Exits 1700 + the
 // characters added to "hist" (1703 for "ory"), or 10 + the step that failed. A 12-character prefix
-// checks that the server uses the full window; it first asks which model answers (M5.50); one-way sends first check
-// that they do not stop it.
+// checks that the server uses the full window, then asks for the top 3 (M5.52b); it first asks which model answers
+// (M5.50); one-way sends first check that they do not stop it.
 
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +38,13 @@ svc::Request request(const char* prefix, std::uint32_t length) noexcept {
         req.prefix[i] = prefix
             [i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-pro-bounds-pointer-arithmetic)
     }
+    return req;
+}
+
+svc::TopRequest top_request(std::uint32_t k, const char* prefix, std::uint32_t length) noexcept {
+    svc::TopRequest req;
+    req.k = k;
+    req.request = request(prefix, length);
     return req;
 }
 
@@ -81,6 +89,25 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 14;
     }
     (void)user::print(console, "AIOS user: completer answered a 12-character prefix\n");
+    // M5.52b: the 3 best completions of "hist"; the first is the one above.
+    user::Message top_answer;
+    if (user::call(service, user::Message::of(svc::kTopTag, top_request(svc::kTop, "hist", 4)), top_answer) !=
+        user::SysError::Ok) {
+        return 18;
+    }
+    const auto top = top_answer.as<svc::TopReply>(svc::kTopTag);
+    // Every length comes from the peer: check them all before printing (svc::valid).
+    if (!top || !svc::valid(*top) || top->count != svc::kTop || top->alternatives[0].length != added) {
+        return 19;
+    }
+    (void)user::print(console, "AIOS user: completer's top 3 for 'hist':");
+    for (std::uint32_t i = 0; i < top->count; ++i) {
+        const svc::Alternative& a = top->alternatives[i];
+        (void)user::print(console, " 'hist");
+        (void)user::debug_write(console, a.rest, a.length);
+        (void)user::print(console, "'");
+    }
+    (void)user::print(console, "\n");
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("DO", 2)), r) || r.status != svc::kRefused) {
         return 11;
     }
@@ -88,6 +115,48 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 12;
     }
     (void)user::print(console, "AIOS user: completer refused 'DO' and rejected a malformed request\n");
+    // M5.58: a request names k; k = 2 gets two alternatives, k = 0 is malformed.
+    if (user::call(service, user::Message::of(svc::kTopTag, top_request(2, "hist", 4)), top_answer) !=
+        user::SysError::Ok) {
+        return 22;
+    }
+    const auto two = top_answer.as<svc::TopReply>(svc::kTopTag);
+    if (!two || !svc::valid(*two) || two->count != 2 || two->alternatives[0].length != added) {
+        return 22;
+    }
+    if (user::call(service, user::Message::of(svc::kTopTag, top_request(0, "hist", 4)), top_answer) !=
+        user::SysError::Ok) {
+        return 23;
+    }
+    const auto none = top_answer.as<svc::TopReply>(svc::kTopTag);
+    if (!none || none->status != svc::kBadRequest) {
+        return 23;
+    }
+    (void)user::print(console, "AIOS user: completer gave the top 2 when asked for 2 and rejected k = 0\n");
+
+    // M5.62: a tag the server does not know is refused under that same tag and counted as malformed.
+    constexpr std::uint64_t kUnknownTag = 0xC0'3E'00FF;
+    user::Message unknown;
+    if (user::call(service, user::Message::of(kUnknownTag, std::uint64_t{0}), unknown) != user::SysError::Ok) {
+        return 24;
+    }
+    const auto unknown_reply = unknown.as<svc::Reply>(kUnknownTag);
+    if (!unknown_reply || unknown_reply->status != svc::kBadRequest) {
+        return 24;
+    }
+    (void)user::print(console, "AIOS user: completer refused an unknown tag as malformed\n");
+
+    // M5.56: the server counted exactly the requests above: both one-way sends (one answered, one
+    // malformed), the four answers, the refusal and the three malformed calls. Info is not counted.
+    user::Message counted;
+    if (user::call(service, user::Message::of(svc::kStatsTag, std::uint64_t{0}), counted) != user::SysError::Ok) {
+        return 20;
+    }
+    const auto stats = counted.as<aios::nn::fs::ServiceStats>(svc::kStatsTag);
+    if (!stats || stats->answered != 5 || stats->refused != 1 || stats->malformed != 4) {
+        return 21;
+    }
+    (void)user::print(console, "AIOS user: completer service counted 5 answered, 1 refused, 4 malformed\n");
 
     user::Message done;
     if (user::call(service, user::Message::of(svc::kStopTag, std::uint64_t{0}), done) != user::SysError::Ok) {

@@ -1,10 +1,10 @@
 // The native command completer as an unprivileged service (roadmap M5.43, M5.45): the baked
 // CommandCompleter (M5.42b) answers completion requests (aios/nn/freestanding/complete_service.hpp)
-// on its service endpoint, and names its model on kInfoTag (M5.50), until a client sends kStopTag. rdi is the console,
-// rsi the service endpoint (Receive). A one-way Send gets no answer and does not stop it. Exits 0 after a stop (the tag
-// alone; its payload is ignored), 1 if Recv failed, or 3 if the baked weights do not hash to the trained model's hash
-// (M5.48), before it answers anything. Built -mno-avx -ffp-contract=off like aios-user-intent, so every answer is
-// bit-identical to the hosted CommandCompleter.
+// on its service endpoint, the 3 best on kTopTag (M5.52b), and names its model on kInfoTag (M5.50), until a client
+// sends kStopTag. rdi is the console, rsi the service endpoint (Receive). A one-way Send gets no answer and does not
+// stop it. Exits 0 after a stop (the tag alone; its payload is ignored), 1 if Recv failed, or 3 if the baked weights do
+// not hash to the trained model's hash (M5.48), before it answers anything. Built -mno-avx -ffp-contract=off like
+// aios-user-intent, so every answer is bit-identical to the hosted CommandCompleter.
 
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +38,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     // could compile to a memset call, which a user image cannot link.
     float kv[fs::kv_floats(kModel)];
     float work[fs::complete_floats(kModel)];
+    fs::ServiceStats stats;  // M5.56
     user::Message m;
     for (;;) {
         if (user::recv(service, m) != user::SysError::Ok) {
@@ -51,10 +52,30 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             (void)user::reply(user::Message::of(svc::kInfoTag, svc::info(kModel)));
             continue;
         }
+        if (m.tag == svc::kStatsTag) {  // M5.56: what it answered, refused and could not parse
+            (void)user::reply(user::Message::of(svc::kStatsTag, stats));
+            continue;
+        }
+        if (!svc::known_tag(m.tag)) {  // M5.62: refused under its own tag, not parsed as work
+            const svc::Reply unknown{};
+            fs::count(stats, unknown.status);
+            (void)user::reply(user::Message::of(m.tag, unknown));
+            continue;
+        }
+        if (m.tag == svc::kTopTag) {                               // M5.52b: the k best completions in one reply
+            const auto top = m.as<svc::TopRequest>(svc::kTopTag);  // M5.58: the request names k
+            const svc::TopReply t = top ? svc::answer_top(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
+                                                          sizeof fs::kCompleterAlphabet - 1, *top, kv, work)
+                                        : svc::TopReply{};
+            fs::count(stats, t.status);
+            (void)user::reply(user::Message::of(svc::kTopTag, t));
+            continue;
+        }
         const auto req = m.as<svc::Request>(svc::kCompleteTag);
         const svc::Reply r = req ? svc::answer(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                sizeof fs::kCompleterAlphabet - 1, *req, kv, work)
                                  : svc::Reply{};
+        fs::count(stats, r.status);
         // A one-way Send owes no reply, so Reply fails: drop the answer and keep serving.
         (void)user::reply(user::Message::of(svc::kCompleteTag, r));
     }
