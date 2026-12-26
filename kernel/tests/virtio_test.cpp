@@ -4,6 +4,8 @@
 
 #include <doctest/doctest.h>
 
+#include "../user/include/aios/user/block.hpp"
+#include "aios/kernel/virtio/block_read.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 #include "aios/kernel/virtio/split_queue.hpp"
 
@@ -156,4 +158,81 @@ TEST_CASE("a capability list that loops or lacks a structure is refused") {
     CHECK(read_caps([&](std::size_t at) { return c.byte(at); }).error() == CapsError::Missing);
     Config none;
     CHECK(read_caps([&](std::size_t at) { return none.byte(at); }).error() == CapsError::Missing);
+}
+
+TEST_CASE("a malformed completion poisons the single-sector DMA queue before it can be reused") {
+    Ring r;
+    SingleSectorRead<kSize> read{r.q};
+    const std::array<Buffer, 1> buffer{};
+    REQUIRE(read.ready());
+    REQUIRE(read.submit(buffer));
+    CHECK_FALSE(read.ready());
+    r.used.ring[0] = UsedElem{.id = 99, .len = 0};
+    r.used.idx = 1;
+    CHECK(read.poll([] { return std::uint8_t{0}; }) == ReadResult::DeviceError);
+    CHECK_FALSE(read.ready());
+    CHECK_FALSE(read.submit(buffer));
+    CHECK(r.avail.idx == 1);
+}
+
+TEST_CASE("a valid but unexpected completion head cannot complete a different sector") {
+    Ring r;
+    const std::array<Buffer, 1> buffer{};
+    REQUIRE(r.q.submit(buffer).has_value());
+    SingleSectorRead<kSize> read{r.q};
+    REQUIRE(read.submit(buffer));
+    r.device_completes(513);
+    bool status_read = false;
+    CHECK(read.poll([&] {
+        status_read = true;
+        return std::uint8_t{0};
+    }) == ReadResult::DeviceError);
+    CHECK_FALSE(status_read);
+    CHECK_FALSE(read.ready());
+    CHECK_FALSE(read.submit(buffer));
+}
+
+TEST_CASE("a short successful-status completion cannot publish the previous sector") {
+    Ring r;
+    SingleSectorRead<kSize> read{r.q};
+    const std::array<Buffer, 1> buffer{};
+    REQUIRE(read.submit(buffer));
+    CHECK(read.poll([] { return std::uint8_t{0}; }) == ReadResult::Pending);
+    r.device_completes(513);
+    CHECK(read.poll([] { return std::uint8_t{0}; }) == ReadResult::Ok);
+    REQUIRE(read.ready());
+    REQUIRE(read.submit(buffer));
+    r.device_completes(1);
+    CHECK(read.poll([] { return std::uint8_t{0}; }) == ReadResult::DeviceError);
+    CHECK_FALSE(read.ready());
+    CHECK_FALSE(read.submit(buffer));
+}
+
+TEST_CASE("an abandoned in-flight read may not reuse its DMA buffers") {
+    Ring r;
+    SingleSectorRead<kSize> read{r.q};
+    const std::array<Buffer, 1> buffer{};
+    REQUIRE(read.submit(buffer));
+    read.abandon();
+    CHECK_FALSE(read.ready());
+    CHECK_FALSE(read.submit(buffer));
+    CHECK(r.avail.idx == 1);
+}
+
+TEST_CASE("a completed device-error request can be retried without publishing stale data") {
+    Ring r;
+    SingleSectorRead<kSize> read{r.q};
+    const std::array<Buffer, 1> buffer{};
+    REQUIRE(read.submit(buffer));
+    r.device_completes(1);
+    CHECK(read.poll([] { return std::uint8_t{1}; }) == ReadResult::DeviceError);
+    REQUIRE(read.ready());
+    REQUIRE(read.submit(buffer));
+    r.device_completes(513);
+    CHECK(read.poll([] { return std::uint8_t{0}; }) == ReadResult::Ok);
+}
+
+TEST_CASE("block protocol checksum uses the standard 64-bit FNV-1a offset basis") {
+    const std::array<char, 512> zero{};
+    CHECK(aios::user::block::checksum(zero.data(), zero.size()) == 0x7da144b97d054b25ULL);
 }
