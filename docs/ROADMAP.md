@@ -4,17 +4,23 @@ Each milestone maps to one or more layers of the architecture below. Each checkb
 **one small, test-first pull request** (aim for under ~400 changed lines). Work proceeds top to
 bottom; the daily automation takes the first unchecked item (see [CLAUDE.md](../CLAUDE.md)).
 
+Progress is mirrored on GitHub as [milestones](https://github.com/ravi1997/AIOS/milestones) and
+issues labelled `roadmap`, synced from this file on every push to main
+([scripts/roadmap_sync.py](../scripts/roadmap_sync.py)). Edit this file, not the issues.
+
 ```
-Human Interaction            -> M9
+Human Interaction            -> M9, M15 (applications and SDK)
 Intent System                -> M4
-Intelligence Services        -> M2 (Knowledge Engine, Cognitive Memory), M5 (Reasoning, Model
-                                Manager, Learning, Prediction), M8 (Agent Manager, AI Scheduler)
-Policy & Validation Layer    -> M1
+Intelligence Services        -> M2 (Knowledge Engine, Cognitive Memory), M5 and M17 (Reasoning,
+                                Model Manager, Prediction), M18 (Learning), M8 and M16 (Agent
+                                Manager, AI Scheduler)
+Policy & Validation Layer    -> M1, M12 (identity and keys), M19 (verification)
 System Services              -> M3 (Object Store, Transactions, Event System), M7 (Drivers,
-                                Runtime, Device Discovery), M10 (Network, Graphics)
+                                Runtime, Device Discovery), M13 (Storage), M10 (Network, Graphics)
 Deterministic Microkernel    -> M6
-Hardware Abstraction Layer   -> M6, M7
-CPU | GPU | NPU | RAM | ...  -> M6 (CPU, RAM), M10 (GPU, NPU)
+Hardware Abstraction Layer   -> M6, M7, M14
+CPU | GPU | NPU | RAM | ...  -> M6 (CPU, RAM), M10 (GPU, NPU), M14 (real hardware)
+Releases                     -> M11 (v0.1), M20 (v1.0)
 ```
 
 ## Workstreams
@@ -24,10 +30,10 @@ duplicates work. The scheduled run takes items only from the **core** workstream
 
 | Workstream | Milestones |
 | --- | --- |
-| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7 (except M7.2, M7.3), M8, M9, M10 |
+| core (roadmap file, shared core types, governance, goals, agents, shell) | M1, M3, M4, M7 (except M7.2, M7.3), M8, M9 (except M9.5a to M9.5c), M10 (except M10.1a, M10.2a, M10.3), M11, M12, M13 (except M13.2), M15, M16, M18 (except M18.4), M19, M20 |
 | knowledge, memory and context services | M2 |
-| native tensor and inference engine | M5 |
-| x86-64 microkernel | M6, M7.2, M7.3 |
+| native tensor and inference engine | M5, M9.5b, M9.5c, M10.3 (except M10.3c), M17, M18.4 |
+| x86-64 microkernel | M6, M7.2, M7.3, M9.5a, M10.1a, M10.2a, M10.3c, M13.2, M14 |
 
 A workstream that needs a change to a shared core type (`core/include/aios/core/`) opens a
 small PR for it alone, so other workstreams can rebase onto it quickly.
@@ -40,7 +46,34 @@ principle order is kernel integrity > audit integrity > user control (audit can 
 replay is bit-exact across backends.
 
 **v0.1 target** (from the vision): x86-64, serial console, one small native classifier, one
-system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU serial test, and M9.1.
+system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU serial test, M9.1,
+M8.3, and the M11 release milestone, whose acceptance test is the demo session in the vision.
+
+## Curriculum phases
+
+The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each phase maps to:
+
+| Phase | Milestones | Phase | Milestones |
+| --- | --- | --- | --- |
+| 0 Computational architecture | Phase Zero doc, M0 | 19 Intent understanding | M4.1, M5.5, M5.31 |
+| 1 Freestanding C++ | M6.4, M5.24 | 20 Goal and plan execution | M4 |
+| 2 Mathematical foundations | M5.1 to M5.3 | 21 Native agent runtime | M8.1, M16.1, M16.2 |
+| 3 Simulator | M0, M4.6 | 22 Multi-agent orchestration | M16.3, M16.4 |
+| 4 Capability architecture | M1, M6.7 | 23 Governance and transactions | M1, M3.2 |
+| 5 Event-driven architecture | M3.3, M10.4a | 24 Semantic filesystem | M2.9, M13 |
+| 6 Bootable microkernel | M6.1 to M6.3 | 25 Device management | M7, M14 |
+| 7 Physical and virtual memory | M6.5, M6.8 | 26 Networking | M10.1 |
+| 8 IPC and scheduling | M6.9, M6.10, M6.16 | 27 Self-observation and recovery | M10.5, M14.6 |
+| 9 Tensor engine | M5.1 to M5.13 | 28 Adaptive resource management | M8.2, M10.4, M16.5 |
+| 10 Traditional ML | M17.2, M17.3 | 29 Natural language shell | M9.1 |
+| 11 Neural networks | M5.4 | 30 Graphical environment | M9.4, M10.2 |
+| 12 Transformers | M5.16, M5.17 | 31 Multimodal intelligence | M9.5 |
+| 13 Model loading and quantization | M5.11, M5.14, M5.19, M5.30 | 32 Application SDK | M15 |
+| 14 Native inference runtime | M5.24, M17.4, M17.5 | 33 Continual learning | M5.8, M5.9, M18 |
+| 15 Model management and scheduling | M5.7, M5.28, M16.5, M17.6 | 34 GPU and NPU | M10.3 |
+| 16 Semantic representations | M2.7, M2.15 | 35 Distributed intelligence | M10.6 |
+| 17 Knowledge graphs | M2.17, M2.23 | 36 Verification and security | M19 |
+| 18 Cognitive memory | M2.3, M2.19, M2.20 | 37 Independent release | M11, M20 |
 
 ## M0. Scaffold
 
@@ -381,13 +414,136 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M9.2 `explain()` over Proposals: which Claims and judges led to a decision
 - [ ] M9.3 Tunables UI: list, explain, reset, freeze every adapted value
 - [ ] M9.4 Generated, task-specific interfaces (research)
+  - [ ] M9.4a Workspace object: a Goal's objects, agents, pending approvals and context as one Claim-described object the user can open, list and close
+  - [ ] M9.4b Workspace templates (development, reading, diagnostics) proposed by a judge and opened only when the user confirms
+  - [ ] M9.4c Generated interfaces: a judge proposes a declarative UI description; a deterministic renderer checks it against a schema before drawing, and the manual interface is always available
 - [ ] M9.5 Voice input (research)
+  - [ ] M9.5a Audio capture driver domain (virtio-sound or Intel HDA in QEMU) feeding a capture service under a microphone capability
+  - [ ] M9.5b Native keyword-spotting model (small CNN on the nn engine), bit-exact on the reference backend
+  - [ ] M9.5c Speech to intent for a fixed command vocabulary, then an imported open-weight speech model through GGUF
 
-## M10. Later research
+## M10. Network, graphics, acceleration and research
 
 - [ ] M10.1 Network stack as an unprivileged service with Send/Export contracts
+  - [ ] M10.1a virtio-net driver domain sends and receives raw Ethernet frames in QEMU
+  - [ ] M10.1b In-house IPv4, ARP and ICMP echo in an unprivileged network service, hosted-tested against recorded frames
+  - [ ] M10.1c UDP, a DHCP client and a DNS resolver
+  - [ ] M10.1d TCP (connect, listen, retransmit, close), hosted-tested over a deterministic simulated link with loss
+  - [ ] M10.1e `net.send` and `net.export` ServiceContracts (External, Irreversible, all-sink); E5 rerun over a real socket: tainted payloads never leave
+  - [ ] M10.1f Network agent: diagnoses link, DHCP, DNS and gateway problems from Observations and proposes fixes through the Governor
 - [ ] M10.2 Graphics and a framebuffer console
+  - [ ] M10.2a Framebuffer text console from Limine's framebuffer with an in-repo bitmap font, mirroring the serial log
+  - [ ] M10.2b Display service domain: a client gets a capability to its own surface; the service composites surfaces
+  - [ ] M10.2c Pointer input (PS/2 mouse, then USB HID) delivered to the focused surface
+  - [ ] M10.2d Minimal widget toolkit (text, list, button, approval dialog) drawn from a declarative description
 - [ ] M10.3 GPU and NPU backends that match the scalar reference
+  - [ ] M10.3a Backend interface with a conformance suite that runs every kernel against the scalar reference bit for bit
+  - [ ] M10.3b Multi-threaded CPU backend (fixed work split, same reduction order) that matches the reference
+  - [ ] M10.3c virtio-gpu 2D driver domain for the display path
+  - [ ] M10.3d Accelerator study: which GPU/NPU compute paths can meet bit-exact replay, written up in docs/ before any driver work
 - [ ] M10.4 Predictive computing and cognitive scheduling experiments
+  - [ ] M10.4a Resource observations: per-domain CPU time, memory and IPC rates sampled into Observations on the kernel
+  - [ ] M10.4b Baseline forecasters (moving average, linear trend) for memory pressure, scored on recorded traces
+  - [ ] M10.4c A learned forecaster adopted only when it beats the baseline on the declared metric (Tunable plus shadow mode)
+  - [ ] M10.4d Model preloading: load the model a Goal is likely to need, measured against no preloading
 - [ ] M10.5 Self-healing: diagnose and roll back failed Steps safely
+  - [ ] M10.5a Failure Observations: a domain fault, failed Step or driver crash becomes a typed failure event with evidence
+  - [ ] M10.5b Recovery agent: proposes restart, rollback to a snapshot or asking the user from a fixed recovery catalogue; the Governor authorises
+  - [ ] M10.5c `explain failure <id>` in the shell: the evidence Claims and every recovery proposal considered
+  - [ ] M10.5d Recovery tests: fault-injection scenarios in the simulator each end recovered or escalated to the user, never silently failed
 - [ ] M10.6 Distributed cognition: sharing authorised Claims across machines
+  - [ ] M10.6a Signed Claim bundles: export a scope signed by the machine key; import checks signature and provenance
+  - [ ] M10.6b Pairing: a user links two machines by approving each other's public keys
+  - [ ] M10.6c Shared scopes sync over the network service under per-peer capabilities
+
+## M11. v0.1 release: the intelligent bare-metal OS
+
+- [ ] M11.1 (v0.1) Acceptance test: a QEMU script boots the ISO, types the three demo lines from the vision over serial (system condition, remember a preference, explain the boot) and checks each answer
+- [ ] M11.2 (v0.1) `system.health.inspect`: the system agent reports free memory, CPU count, active agents and critical errors from kernel observations
+- [ ] M11.3 (v0.1) Boot events (each subsystem initialised) recorded as Observations, so "explain how the system started" answers from them
+- [ ] M11.4 (v0.1) Memory service on the kernel build: "remember that I prefer ..." records a preference with owner and scope
+- [ ] M11.5 (v0.1) Release engineering: version in the kernel banner and `aios-shell --version`, CHANGELOG.md, and a CI job that publishes a tagged GitHub release with the bootable ISO and its SHA-256
+- [ ] M11.6 (v0.1) docs/getting-started.md: build, boot in QEMU and try the demo
+
+## M12. Identity, accounts and keys (Policy & Validation layer)
+
+- [ ] M12.1 Identity records for users, agents and services with display names; first boot creates the first user and their signing key (with M1.7)
+- [ ] M12.2 Key service domain: user private keys never leave it; it signs an approval only after the user confirms on the console
+- [ ] M12.3 Console login: a passphrase unlocks the user's key through an in-house PBKDF2-HMAC-SHA-512 (RFC test vectors)
+- [ ] M12.4 A second user: separate Memory spaces and capabilities; tests that user B cannot recall, list or export user A's records
+- [ ] M12.5 Default policy from the vision's governance table (read docs automatically, delete personal data with approval, change own permissions and disable audit forbidden), one test per row
+
+## M13. Storage and semantic filesystem (System Services)
+
+- [ ] M13.1 Block device interface (read, write, flush sectors) with a RAM-disk implementation, hosted-tested
+- [ ] M13.2 virtio-blk writes and flush in the driver domain (after M7.3d)
+- [ ] M13.3 Log-structured on-disk object store: append-only segments of content-addressed objects, a crash-consistent superblock and a checker
+- [ ] M13.4 Crash tests: cut power at every write of a recorded run and check the store recovers to a committed prefix
+- [ ] M13.5 Snapshots: name a store root hash; restoring one is a Governor-authorised Step
+- [ ] M13.6 Semantic collections: a saved Knowledge query ("everything about X") listed beside physical names
+- [ ] M13.7 Host tool to import and export plain files, so users can bring documents in and take them out
+
+## M14. Drivers and real hardware (Hardware Abstraction Layer)
+
+- [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
+- [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
+- [ ] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
+- [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
+- [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
+- [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
+- [ ] M14.7 Boot on one physical x86-64 machine from USB (UEFI); record what breaks in docs/hardware.md and fix it
+
+## M15. Application model and SDK
+
+- [ ] M15.1 Service interface definitions and a generator for typed IPC stubs (schema-versioned with M3.6)
+- [ ] M15.2 `aios::sdk` headers for user programs: intent.submit, goal.create, knowledge.search, memory.recall and model.infer as typed service calls
+- [ ] M15.3 App manifest: an application declares the contracts it uses and the capabilities it asks for; it gets only what the user approves
+- [ ] M15.4 Installing software is an elevated, audited and reversible Step: a package is a signed manifest plus image hashes
+- [ ] M15.5 `Agent::create` from the SDK (name, memory limit, permissions) as in the vision, backed by M8.1
+- [ ] M15.6 Example app: notes stored as objects, found by meaning, deletion only after approval
+- [ ] M15.7 SDK guide and a template project
+
+## M16. Multi-agent orchestration and the intelligence scheduler (Agent Manager, AI Scheduler)
+
+- [ ] M16.1 Agent Control Block with the vision's states (Created, Ready, Reasoning, Waiting, Executing, Suspended, Completed, Failed), exhaustive transition tests
+- [ ] M16.2 Suspend, checkpoint and resume an agent with its Goal and context intact
+- [ ] M16.3 Agent-to-agent messages over capability-checked channels; a received message is untrusted input
+- [ ] M16.4 Orchestrator: splits a Goal into sub-Goals for several agents with attenuated capabilities; the merged result is a Proposal
+- [ ] M16.5 Intelligence scheduler: inference requests queued by Goal priority, deadline and token budget; background work yields under pressure; headroom (default 20%) is a Tunable
+- [ ] M16.6 L0 system agents: Knowledge, Memory, Security and Performance agents with deterministic first versions
+- [ ] M16.7 Resource tests: a runaway agent cannot exhaust CPU, memory, tokens or audit space
+
+## M17. Intelligence levels and models (Reasoning, Model Manager)
+
+- [ ] M17.1 The Judge router covers the vision's levels L0 to L9, with tests that the cheapest sufficient level is chosen
+- [ ] M17.2 Classic ML in aios::nn: logistic regression, decision tree and k-means, deterministic from a seed
+- [ ] M17.3 Anomaly detection over system Observations (abnormal CPU or memory use) as an L2/L3 judge
+- [ ] M17.4 Run a small open-weight language model (about 100M parameters, GGUF) bit-exactly on the reference backend; record tokens/s and memory
+- [ ] M17.5 Larger models: memory-mapped weights and a paged KV cache under a fixed budget
+- [ ] M17.6 `model.discover`: models found in the object store with hash, size, licence and the tasks they serve
+- [ ] M17.7 Unsupported answers: output that cites no Claim is marked unsupported and never stated as fact (hallucination tests)
+
+## M18. Continual learning (Learning Engine)
+
+- [ ] M18.1 Workflow memory: a completed Goal's plan is kept as a reusable template
+- [ ] M18.2 Retrieval ranking learned from user feedback as a Tunable, evaluated in shadow mode first
+- [ ] M18.3 Recurring task patterns offered as suggestions, never run without the user
+- [ ] M18.4 On-device fine-tuning of the command completer from accepted completions, gated by the M5.47 evaluation
+- [ ] M18.5 Learning never changes policy: tests that no learning path can propose a Policy or capability change
+
+## M19. Verification and security engineering
+
+- [ ] M19.1 docs/threat-model.md: assets, attackers (malicious agent, injected document, compromised driver) and the test covering each
+- [ ] M19.2 Fuzz targets for the GGUF reader, ACPI parser, IPC decoding and M3.6 encoding, run briefly in CI
+- [ ] M19.3 Privacy tests: one principal's private Memory never reaches another's context view, export or network payload
+- [ ] M19.4 Adversarial agent suite: every syscall and contract tried without capabilities is denied and audited
+- [ ] M19.5 Property-based tests of kernel invariants (capability derivation tree, frame accounting)
+- [ ] M19.6 Performance budget per release (boot time, IPC round trip, Governor decision latency, tokens/s); a regression fails CI
+- [ ] M19.7 AI-disabled run on the kernel: with every judge removed, the v0.1 demo completes or asks the user
+
+## M20. Independent AI-first OS release (v1.0)
+
+- [ ] M20.1 v1.0 scope document: which milestones a v1.0 needs, agreed before the release work starts
+- [ ] M20.2 Installer: write the system to a disk from the live ISO, with the user's first account
+- [ ] M20.3 Signed updates: a new system image is verified, staged and switched to atomically, with rollback to the previous image
+- [ ] M20.4 User and developer documentation site generated from docs/

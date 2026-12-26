@@ -1,7 +1,9 @@
 # Working on AIOS
 
 AIOS is a research AI-first operating system in C++23. Design source of truth: the Phase Zero doc
-(link in docs/phase-zero.md). Plan of record: docs/ROADMAP.md.
+(link in docs/phase-zero.md). Plan of record: docs/ROADMAP.md. It is mirrored on GitHub (one milestone per Mn section, one issue
+per top-level item, closed when ticked) by scripts/roadmap_sync.py in the Roadmap sync workflow:
+change the roadmap file, never those issues by hand.
 
 ## Non-negotiable rules
 

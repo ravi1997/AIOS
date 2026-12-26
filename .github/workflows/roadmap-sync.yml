@@ -1,0 +1,60 @@
+name: Roadmap sync
+
+# Mirrors docs/ROADMAP.md onto GitHub milestones and issues (scripts/roadmap_sync.py), so the
+# plan and its progress are visible on GitHub. The roadmap file stays the plan of record.
+#
+# Pull request code never gets a token that can write: `validate` runs it with read-only
+# permissions. Only `sync`, which runs main's own code on a push to main (or a dispatch from
+# main), holds issues: write.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths: [docs/ROADMAP.md, scripts/roadmap_sync.py, tests/tools/**, .github/workflows/roadmap-sync.yml]
+  workflow_dispatch:
+
+concurrency:
+  group: roadmap-sync-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  validate:
+    if: github.event_name == 'pull_request' || github.ref != 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the sync script
+        run: python3 -m unittest discover -s tests/tools -p '*_test.py'
+      - name: Dry run (read-only token)
+        run: python3 scripts/roadmap_sync.py --repo "$GITHUB_REPOSITORY" --dry-run --pace 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  sync:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      # Always main's current head, so a late queued run cannot sync an older roadmap.
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the sync script
+        run: python3 -m unittest discover -s tests/tools -p '*_test.py'
+      - name: Sync milestones and issues
+        run: python3 scripts/roadmap_sync.py --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}
