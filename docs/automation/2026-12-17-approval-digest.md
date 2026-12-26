@@ -24,3 +24,11 @@ Baseline main: bc87c0949b7f9bf44e5036f0e845c24634d2fbff. Prior checkpoint: PR #2
 - Recheck the baseline draft, this PR's CI and conflicting active branches before continuing. The original six workstream PRs report green CI at observed heads, but #234 has two unresolved CodeRabbit findings (Outbox capacity growth and release of retained content); do not duplicate or alter its branch without coordinating.
 - M1.7c2 is still open: trusted principal key registry, signed approval producers, strict Governor enforcement and anti-replay semantics. Review the living design and choose explicit trust/key-rotation/replay rules before integrating. Do not add an optional validation path that preserves unsigned approvals.
 - Continue independent core work only if it does not overlap active PRs. Keep main untouched and never auto-merge.
+
+## 2026-12-26 current-main reconciliation
+
+This draft reconciles `d0c5136799d4839f2dbc380c11cc2826086ff48c` with main `180e02b55aee8f4463a60b6e20a8179e4695f0a8` using GitHub's pinned two-parent test-merge tree. It preserves the Plan header and source and the approval-digest test blobs byte-for-byte. Relative to that main, the build change adds only the approval-digest test registration; the roadmap adds M1.7c1 and leaves signature enforcement in M1.7c2 open.
+
+Verified the focused compilation inputs against the integrated tree. Direct GCC 14 with the repository warning set and `-Werror` passed 4 cases and 31 assertions, including the legacy Plan identity vector and Step/Plan approval vectors. Clang-format 19.1.1 passed on the changed C++ files. A separate direct GCC UBSan invocation with `-Werror` stopped on a sign-conversion warning in the unchanged ed25519.cpp dependency; this invocation did not run tests. Full CI with the repository presets is required.
+
+Recovery: re-fetch the draft head and main, check all exact-head CI and review states, and retain the owner-required eligible independent approval. Coordinate guard framing with #242 only after #240 settles. BLOCKED_FOR_INDEPENDENT_APPROVAL.
