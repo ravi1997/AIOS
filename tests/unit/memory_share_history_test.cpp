@@ -1,0 +1,243 @@
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "../support/fixtures.hpp"
+#include "aios/core/governor.hpp"
+#include "aios/services/memory.hpp"
+
+using namespace aios::core;
+using namespace aios::services;
+
+namespace {
+
+constexpr PrincipalId kAlice{1};
+constexpr PrincipalId kBob{2};
+constexpr ObjectId kAliceSpace{100};
+constexpr ObjectId kBobSpace{200};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
+CapSet caps(ObjectId space, Rights r, PrincipalId by) {
+    CapSet set;
+    set.add(*table().mint_root(by, space, r));
+    return set;
+}
+
+Claim episode(std::uint64_t id, std::string object, Instant at = 10) {
+    Claim c{};
+    c.id = ClaimId{id};
+    c.subject = ObjectId{1};
+    c.predicate = "said";
+    c.object = std::move(object);
+    c.valid_from = at;
+    c.recorded_at = at;
+    c.status = EpistemicStatus::UserAsserted;
+    return c;
+}
+
+struct Harness {
+    ContractRegistry contracts = [] {
+        ContractRegistry r = ContractRegistry::builtin();
+        REQUIRE(MemoryService::register_contracts(r));
+        return r;
+    }();
+    AuditLog audit;
+    Governor gov{Policy{}, contracts, table(), audit};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
+
+    Harness() {
+        REQUIRE(memory.open_space(kAliceSpace, kAlice));
+        REQUIRE(memory.open_space(kBobSpace, kBob));
+    }
+
+    std::expected<Authorized<StepSpec>, Denial> authorize(const ContractId& contract, Operation op, ObjectId space,
+                                                          std::string payload, const CapSet& held) {
+        StepSpec spec{StepId{1}, StepName{contract.view()}, {}, Budget{1, 0, 0}};
+        spec.effects.push_back(
+            Effect{op, space, ContentRef::of(std::move(payload)), Reversibility::Reversible, kTrusted, contract});
+        return gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, held, kPlenty, std::nullopt);
+    }
+
+    void record(const Claim& c) {
+        auto auth = authorize("memory.record", Operation::Create, kAliceSpace, MemoryService::payload_for(c.id),
+                              caps(kAliceSpace, Rights::Create, kAlice));
+        REQUIRE(auth.has_value());
+        REQUIRE(memory.record(*auth, c, "episode").has_value());
+    }
+
+    std::expected<void, MemoryError> share(ClaimId id, std::optional<Instant> until, std::string payload) {
+        auto auth = authorize("memory.share", Operation::Write, kAliceSpace, std::move(payload),
+                              caps(kAliceSpace, Rights::Write | Rights::Delegate, kAlice));
+        REQUIRE(auth.has_value());
+        return memory.share(*auth, id, kBob, until);
+    }
+
+    std::expected<void, MemoryError> unshare(ClaimId id) {
+        auto auth = authorize("memory.unshare", Operation::Write, kAliceSpace, MemoryService::share_payload(id, kBob),
+                              caps(kAliceSpace, Rights::Write | Rights::Delegate, kAlice));
+        REQUIRE(auth.has_value());
+        return memory.unshare(*auth, id, kBob);
+    }
+
+    void forget(ClaimId id) {
+        StepSpec spec{StepId{7}, StepName{"memory.forget"}, {}, Budget{1, 0, 0}};
+        spec.effects.push_back(Effect{Operation::Delete, kAliceSpace, ContentRef::of(MemoryService::payload_for(id)),
+                                      Reversibility::Irreversible, kTrusted, "memory.forget"});
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
+                                  caps(kAliceSpace, Rights::Delete, kAlice), kPlenty, UserApproval{StepId{7}, kAlice});
+        REQUIRE(auth.has_value());
+        REQUIRE(memory.forget(*auth, id).has_value());
+    }
+
+    std::size_t bob_sees(Instant now) {
+        auto r = memory.recall(caps(kBobSpace, Rights::Read, kBob), kBobSpace, {}, now);
+        REQUIRE(r.has_value());
+        return r->size();
+    }
+};
+
+}  // namespace
+
+TEST_CASE("share_history lists grants given and dropped, in the order they happened") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    REQUIRE(h.share(ClaimId{1}, Instant{50}, MemoryService::share_payload(ClaimId{1}, kBob, Instant{50})));
+    const AuditId shared_1 = AuditId{h.audit.count()};
+    REQUIRE(h.share(ClaimId{2}, std::nullopt, MemoryService::share_payload(ClaimId{2}, kBob)));
+    REQUIRE(h.unshare(ClaimId{2}));
+    const AuditId unshared_2 = AuditId{h.audit.count()};
+    REQUIRE(h.unshare(ClaimId{2}));  // nothing left to drop: not listed again
+    CHECK(h.memory.expire(60) == 0);
+
+    const auto history = h.memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 4);
+    const ShareEvent& granted = (*history)[0];
+    CHECK(granted.kind == ShareEvent::Kind::Granted);
+    CHECK(granted.record == ClaimId{1});
+    CHECK(granted.with == kBob);
+    CHECK(granted.until == Instant{50});
+    CHECK(granted.audit == shared_1);  // the Governor's decision; its record says when
+    CHECK((*history)[1].kind == ShareEvent::Kind::Granted);
+    CHECK((*history)[1].until == std::nullopt);
+    CHECK((*history)[2].kind == ShareEvent::Kind::Unshared);
+    CHECK((*history)[2].record == ClaimId{2});
+    CHECK((*history)[2].audit == unshared_2);
+    const ShareEvent& expired = (*history)[3];
+    CHECK(expired.kind == ShareEvent::Kind::Expired);
+    CHECK(expired.record == ClaimId{1});
+    CHECK(expired.at == Instant{50});  // when the grant really ended, not when expire ran
+    CHECK_FALSE(expired.audit.has_value());
+}
+
+TEST_CASE("share_history needs Read on the space and a known space") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    CHECK(h.memory.share_history(caps(kBobSpace, Rights::Read, kBob), kAliceSpace).error().code ==
+          MemoryError::Code::MissingCapability);
+    CHECK(h.memory.share_history(caps(ObjectId{999}, Rights::Read, kAlice), ObjectId{999}).error().code ==
+          MemoryError::Code::UnknownSpace);
+    // Bob's own space lists only grants Bob gave, not the one shared into it.
+    const auto bobs = h.memory.share_history(caps(kBobSpace, Rights::Read, kBob), kBobSpace);
+    REQUIRE(bobs.has_value());
+    CHECK(bobs->empty());
+}
+
+TEST_CASE("sharing again records a new grant with its new end time") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    REQUIRE(h.share(ClaimId{1}, Instant{50}, MemoryService::share_payload(ClaimId{1}, kBob, Instant{50})));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    CHECK(h.memory.expire(60) == 0);  // the grant no longer ends at 50: nothing expires
+    const auto history = h.memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 2);
+    CHECK((*history)[1].kind == ShareEvent::Kind::Granted);
+    CHECK((*history)[1].until == std::nullopt);
+}
+
+TEST_CASE("share_history lists the grants dropped when their record is erased, with the tombstone") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    h.forget(ClaimId{1});
+    const AuditId tombstone = AuditId{h.audit.count()};
+    CHECK(h.audit.entries().back().contract.view() == "memory.forget");
+    CHECK(h.audit.entries().back().verdict == Verdict::Committed);
+
+    const auto history = h.memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 2);
+    const ShareEvent& erased = (*history)[1];
+    CHECK(erased.kind == ShareEvent::Kind::Erased);
+    CHECK(erased.record == ClaimId{1});
+    CHECK(erased.with == kBob);
+    CHECK(erased.audit == tombstone);
+}
+
+TEST_CASE("share_history keeps a bounded window per space, newest last") {
+    Harness h;
+    h.memory.keep_share_history(2);
+    for (const std::uint64_t id : {1U, 2U, 3U}) {
+        h.record(episode(id, "tea"));
+        REQUIRE(h.share(ClaimId{id}, std::nullopt, MemoryService::share_payload(ClaimId{id}, kBob)));
+    }
+    const auto history = h.memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 2);
+    CHECK((*history)[0].record == ClaimId{2});
+    CHECK((*history)[1].record == ClaimId{3});
+    CHECK_THROWS_AS(h.memory.keep_share_history(0), std::invalid_argument);
+}
+
+TEST_CASE("share_history_page walks the history after a cursor that survives the window") {
+    Harness h;
+    h.memory.keep_share_history(3);
+    for (const std::uint64_t id : {1U, 2U, 3U}) {
+        h.record(episode(id, "tea"));
+        REQUIRE(h.share(ClaimId{id}, std::nullopt, MemoryService::share_payload(ClaimId{id}, kBob)));
+    }
+    const CapSet read = caps(kAliceSpace, Rights::Read, kAlice);
+    const auto first = h.memory.share_history_page(read, kAliceSpace, 2, std::nullopt);
+    REQUIRE(first.has_value());
+    REQUIRE(first->events.size() == 2);
+    CHECK(first->events[0].record == ClaimId{1});
+    CHECK(first->events[0].seq == 1);
+    CHECK(first->events[1].seq == 2);
+    REQUIRE(first->next.has_value());
+    CHECK(*first->next == ShareCursor{2});
+
+    // Two more events push the first two out of the window; the cursor still names a position.
+    REQUIRE(h.unshare(ClaimId{3}));
+    REQUIRE(h.unshare(ClaimId{2}));
+    const auto second = h.memory.share_history_page(read, kAliceSpace, 2, first->next);
+    REQUIRE(second.has_value());
+    REQUIRE(second->events.size() == 2);
+    CHECK(second->events[0].seq == 3);
+    CHECK(second->events[1].kind == ShareEvent::Kind::Unshared);
+    CHECK(second->events[1].record == ClaimId{3});
+    const auto last = h.memory.share_history_page(read, kAliceSpace, 2, second->next);
+    REQUIRE(last.has_value());
+    REQUIRE(last->events.size() == 1);
+    CHECK(last->events[0].seq == 5);
+    CHECK_FALSE(last->next.has_value());
+
+    // limit 0: no events, a cursor that does not move.
+    const auto none = h.memory.share_history_page(read, kAliceSpace, 0, std::nullopt);
+    REQUIRE(none.has_value());
+    CHECK(none->events.empty());
+    CHECK(none->next == ShareCursor{0});
+
+    CHECK(h.memory.share_history_page(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, 2, std::nullopt).error().code ==
+          MemoryError::Code::MissingCapability);
+}

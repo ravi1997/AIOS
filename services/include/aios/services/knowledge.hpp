@@ -44,6 +44,7 @@ struct KnowledgeError {
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
         ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
         ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
+        NotRestorable,        ///< restore: not retracted by a user, already restored, or its evidence is gone (M2.69).
         PlanTooLarge,         ///< close_tree_plan: more than kMaxPlanSteps Steps, or a Step over EffectSet's capacity.
     };
     Code code{Code::NotAuthorized};
@@ -99,6 +100,25 @@ struct RetractedClaim {
     Claim claim;
     RetractionNote note;
     Instant at{0};  ///< When the retraction was recorded.
+};
+
+/// Where a page of `KnowledgeService::retractions_page` ended (M2.73): the last entry's
+/// retraction time and Claim id.
+struct RetractionCursor {
+    Instant at{0};
+    ClaimId id;
+
+    constexpr bool operator==(const RetractionCursor&) const = default;
+};
+
+/// One page of retractions (M2.73); `next` is nullopt on the last page.
+struct RetractionPage {
+    std::vector<RetractedClaim> entries;
+    /// Where to resume: the last entry of this page, or the `after` it was asked with when it
+    /// holds none (limit 0). Nullopt then means "from the start", so read `more`, not `next`, to
+    /// tell whether entries remain.
+    std::optional<RetractionCursor> next;
+    bool more{false};  ///< Entries remain after this page.
 };
 
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
@@ -174,8 +194,8 @@ public:
     KnowledgeService(core::Governor& governor, const core::CapTable& caps, const Embedder& embedder)
         : governor_(&governor), caps_(&caps), index_(std::in_place, embedder) {}
 
-    /// Adds knowledge.query, knowledge.assert, knowledge.retract, knowledge.promote and
-    /// knowledge.create_scope.
+    /// Adds knowledge.query, knowledge.assert, knowledge.retract, knowledge.promote,
+    /// knowledge.create_scope and the other knowledge.* contracts (knowledge.restore since M2.69).
     /// Returns false if any of them is already registered.
     static bool register_contracts(core::ContractRegistry& registry);
 
@@ -273,6 +293,16 @@ public:
                                                                                          ObjectId scope,
                                                                                          Instant since) const;
 
+    /// knowledge.retractions in pages (M2.73): the same entries as `retractions`, in (retraction
+    /// time, Claim id) order, at most `limit` of them, starting after `after`. The cursor names a
+    /// position, not an entry, so retractions recorded later land on a later page; one recorded
+    /// with the same time at or before the cursor's key is not seen by later pages. With `limit` 0
+    /// the page is empty and `next` repeats `after` (there is no synthetic "before first" key, which
+    /// could collide with a real (0, ClaimId 0) entry); `more` says whether entries remain.
+    [[nodiscard]] std::expected<RetractionPage, KnowledgeError> retractions_page(
+        const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
+        std::optional<RetractionCursor> after) const;
+
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> semantic_query(const core::CapSet& caps,
@@ -293,6 +323,22 @@ public:
     std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
                                                 ClaimId retraction_id, Instant now,
                                                 RetractionReason reason = RetractionReason::user());
+
+    /// The payload of a knowledge.restore effect: binds the retracted Claim and the new id.
+    [[nodiscard]] static std::string restore_payload(ClaimId target, ClaimId new_id);
+
+    /// knowledge.restore (M2.69): undoes a retraction whose reason is User by recording `new_id`,
+    /// a copy of `target` that cites the retraction, then the target's own evidence. The contract
+    /// is Compensable: under the default policy the user approves it, and only a policy threshold
+    /// or standing grant the user set waives that, as for every Compensable contract. Refused with NotRestorable when
+    /// the target was retracted for another reason (a closed scope or a forgotten source stays gone), was already
+    /// restored, or cites a Knowledge Claim no longer believed; Contradiction and QuotaExceeded apply as for assert.
+    /// LabelMismatch when the target is tainted (or model inferred) but the effect's argument label is not, so the
+    /// Governor saw the taint and asked. A restored promotion keeps its Memory source; Knowledge does not ask Memory
+    /// whether that source is still live, so if it was forgotten the next ForgetPropagation sweep proposes retracting
+    /// the restored Claim and the user approves or declines as usual. The retraction itself stays in the log.
+    std::expected<void, KnowledgeError> restore(const core::Authorized<core::StepSpec>& auth, ClaimId target,
+                                                ClaimId new_id, Instant now);
 
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
     /// keeping its status and label and citing it, then its own evidence, as evidence. The
@@ -407,6 +453,7 @@ private:
     std::map<ObjectId, std::size_t> claim_limit_;    ///< Scopes created with a Claim limit (M2.43).
     std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
     std::map<ClaimId, RetractionNote> retracted_;    ///< Retracted Claim -> its retraction (M2.65).
+    std::set<ClaimId> restored_;                     ///< Retracted Claims restored once (M2.69).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
     /// The ids of the believed Claims with a non-empty interval in `scope`.

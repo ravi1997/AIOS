@@ -101,6 +101,13 @@ enum class ContextError : std::uint8_t {
     UnknownView,       ///< refresh named a view that does not exist (released) (M2.61).
 };
 
+/// One view of `ContextService::refresh_goal` (M2.74): the view it was, and the view that
+/// replaces it (the same id when it was current) or why it could not be rebuilt.
+struct ViewRefresh {
+    ViewId from;
+    std::expected<ViewId, ContextError> to;
+};
+
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
 ///
 /// `assemble` pulls copies of Claims from Knowledge and Memory under the requester's own
@@ -159,6 +166,12 @@ public:
     /// like any assemble), then releases the old view and returns the new one. If assembling
     /// fails, the old view stays.
     std::expected<ViewId, ContextError> refresh(const core::CapSet& caps, ViewId id, const ContextQuery& query);
+
+    /// Refreshes every live view of `goal` (M2.74) with `query`, each for its own Step and
+    /// exactly as `refresh` does, in view id order. A view whose rebuild fails stays as it was and
+    /// its entry carries the error; the other views are still refreshed. Empty when the Goal has
+    /// no live view.
+    std::vector<ViewRefresh> refresh_goal(const core::CapSet& caps, GoalId goal, const ContextQuery& query);
 
     /// The Claims of a live view that are no longer current for `caps` (M2.59), by id: Memory
     /// records that were erased (forgotten, expired, or their space closed), and Knowledge Claims
