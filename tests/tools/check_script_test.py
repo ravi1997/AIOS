@@ -2,6 +2,7 @@
 """Test check.sh orchestration without replacing or skipping real CI checks."""
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -15,7 +16,8 @@ EXPECTED = [
     "cmake --workflow --preset ci-clang",
     "cmake --workflow --preset ci-asan",
     "cmake --workflow --preset ci-gcc-v3",
-    "run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet",
+    "run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet "
+    r"^(?!.*/(_deps|build)/).*/(src|app)/[^/]+\.cpp$",
     "cmake --preset kernel",
     "cmake --build --preset kernel",
     "kernel-tests.sh build/kernel/kernel/aios-kernel.elf build/kernel/tests 60",
@@ -39,12 +41,7 @@ if [[ $name == git ]]; then
   printf 'sample.cpp\\n'
   exit 0
 fi
-# Preserve the clang-tidy regex in the real script; normalize it only here.
-if [[ $name == run-clang-tidy-19 ]]; then
-  printf '%s %s\\n' "$name" "${*:1:5}" >> "$TRACE"
-else
-  printf '%s %s\\n' "$name" "$*" >> "$TRACE"
-fi
+printf '%s %s\\n' "$name" "$*" >> "$TRACE"
 if [[ "$name $*" == "${FAIL_COMMAND:-}" ]]; then exit 19; fi
 """)
             path.chmod(0o755)
@@ -70,6 +67,15 @@ if [[ "$name $*" == "${FAIL_COMMAND:-}" ]]; then exit 19; fi
             self.assertEqual(result.returncode, 0, result.stderr)
             whole.extend(trace)
         self.assertCountEqual(whole, EXPECTED)
+
+    def test_workflow_declares_all_docker_stages(self):
+        workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = re.search(r"(?m)^  docker-stage:[ \t]*\n((?:^ {4}[^\n]*\n|^[ \t]*\n)*)", workflow)
+        self.assertIsNotNone(job, "Docker stage job missing from ci.yml")
+        matrix = re.search(r"(?m)^      matrix:[ \t]*\n^        stage:[ \t]*\[([^\]\n]+)\][ \t]*$",
+                           job.group(1))
+        self.assertIsNotNone(matrix, "Expected a literal Docker stage matrix in ci.yml")
+        self.assertCountEqual([stage.strip() for stage in matrix.group(1).split(",")], STAGES)
 
     def test_failure_propagates_and_prevents_tidy(self):
         for args in ((), ("--stage", "ci-clang")):
