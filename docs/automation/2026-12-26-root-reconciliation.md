@@ -1,0 +1,21 @@
+# Root and dependent PR checkpoint — 2026-12-26 (IST)
+
+Continues the baseline in [PR #236](https://github.com/ravi1997/AIOS/pull/236). Pinned main: `180e02b55aee8f4463a60b6e20a8179e4695f0a8`.
+
+| PR | State at checkpoint | Recovery |
+| --- | --- | --- |
+| [#416](https://github.com/ravi1997/AIOS/pull/416) | FIXED — current-base reconciliation at [`69f312ba`](https://github.com/ravi1997/AIOS/commit/69f312bad547973a3e0fa3ce71904409cb389fb8). All five existing tooling blob IDs and modes preserved. | Re-fetch main and head. Check [CI 51968518616](https://github.com/ravi1997/AIOS/actions/runs/51968518616), all six Docker shards and the aggregate. |
+| [#234](https://github.com/ravi1997/AIOS/pull/234) | FIXED — current-base reconciliation at [`726a48e2`](https://github.com/ravi1997/AIOS/commit/726a48e24b7c4e50c206be46ad3afe8053b10575). GitHub's test merge had the exact two expected parents. It preserved the 13-path scope and all existing CMake test registrations. | Check [CI 51968655863](https://github.com/ravi1997/AIOS/actions/runs/51968655863) and exact-head independent review before advancing dependents. |
+| [#240](https://github.com/ravi1997/AIOS/pull/240) | STILL OPEN — draft at `b7f6af98af0b2ea871029a4afaaf756c8bfd405e`; follows #234. | See the [three-way merge checkpoint](https://github.com/ravi1997/AIOS/pull/240#issuecomment-8096687687). Re-fetch all three refs, merge four clean overlapping paths and keep the new parent's Governor::check definition at the sole conflict. Run full CI on the new head. |
+| [#242](https://github.com/ravi1997/AIOS/pull/242) | STILL OPEN — draft at `a94085575281ac0ace2a6dfa76bbde927b5c2209`; follows #240. [Prior CI](https://github.com/ravi1997/AIOS/actions/runs/50841171177) finished 5/7, with Clang and Docker failing. | Apply the [two prepared lint corrections](https://github.com/ravi1997/AIOS/pull/242#issuecomment-8096727413) after reconciling #240. Resolve the separate Plan framing finding with unambiguous versioned encoding and preserve unguarded compatibility. Coordinate the canonical Step encoder with [#237](https://github.com/ravi1997/AIOS/pull/237). |
+
+## Verification evidence
+
+- #416: `bash -n scripts/check.sh`, `python3 tests/tools/check_script_test.py` (6/6), and SHA checks for the preserved workflow, script and test all passed. Only previous [CI 50556199202](https://github.com/ravi1997/AIOS/actions/runs/50556199202) had completed all 13 jobs at document creation.
+- #240: 15 fetched blob IDs matched. `git merge-file -p --object-id` found one conflict in five overlapping files. Strict GCC 14 and focused ASan+UBSan passed 38 cases and 343 assertions each across precheck, Governor, executor, effect content and content holds. Clang-format 19.1.1 passed on the C++ merge candidate. This was a targeted local build, not a full integrated checkout.
+- #242: Clang-format 19.1.1, strict focused GCC 14, and focused ASan+UBSan passed for the local lint candidate (52 cases and 386 assertions for each test run). Both local sanitizer runs used `ASAN_OPTIONS=detect_leaks=0`; leak checking and full Clang/Docker checks were not run locally.
+- Historical CI timing: #416 parallel Docker validation [50556199202](https://github.com/ravi1997/AIOS/actions/runs/50556199202) spanned 739 seconds across six validated shards and aggregate, summing to 1,611 runner-seconds. #234 monolithic Docker [50886914109](https://github.com/ravi1997/AIOS/actions/runs/50886914109) used 1,414 seconds on a different revision. These are observational figures, not a same-commit benchmark. Latest #416 GCC and GCC v3 jobs each reported 1/224 cacheable calls and zero hits. Prior Clang and sanitizer lanes showed fully cacheable calls but zero hits. Warm-cache savings remain UNVERIFIED.
+
+## Approval gate
+
+BLOCKED_FOR_INDEPENDENT_APPROVAL. GitHub [ruleset 30012516](https://github.com/ravi1997/AIOS/rules/30012516) is active with seven strict status checks and thread resolution. The endpoint reported `required_approving_review_count=0` and `require_last_push_approval=false`. Keep applying the owner's separate requirement for an eligible independent approval of the latest push. The development work leaves settings and reviewer deployment unchanged. Compare fresh PR refs and review threads before branch writes; use the PR ownership checkpoints to coordinate.
