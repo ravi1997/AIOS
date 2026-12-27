@@ -175,9 +175,10 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     matvec(h, d, m.w_out, m.vocab, logits);
 }
 
-/// Floats of working memory complete() needs, besides kv: one step plus the logits and their softmax.
+/// Floats of working memory complete() and complete_k() need, besides kv: one step plus the logits,
+/// their softmax and the prompt's logits that complete_k() keeps across alternatives.
 [[nodiscard]] constexpr std::size_t complete_floats(const TransformerRef& m) noexcept {
-    return step_floats(m) + (2 * m.vocab);
+    return step_floats(m) + (3 * m.vocab);
 }
 
 /// The same model with a shorter context window (at most `max_seq` positions), for callers with
@@ -243,21 +244,39 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     return h;
 }
 
-/// Greedy completion of `prefix` (CommandCompleter::complete): token i is alphabet[i], token 0 ('\n')
-/// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
-/// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
-/// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
-/// too small. kv holds kv_floats(m) floats and work complete_floats(m).
-[[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                   const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
-                                   std::size_t out_cap, float* confidence) noexcept {
+namespace detail {
+
+/// What complete() checks before it runs the model: the shape fits, the prefix leaves room for one
+/// more token, and every prefix character is in the alphabet (and is not '\n').
+[[nodiscard]] inline bool prefix_ok(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                    const char* prefix, std::size_t prefix_len) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
-        return -1;
+        return false;
     }
-    float* logits = work + step_floats(m);
-    float* probs = logits + m.vocab;
+    for (std::size_t i = 0; i < prefix_len; ++i) {
+        bool found = false;
+        for (std::size_t c = 1; c < alphabet_len; ++c) {
+            found = found || alphabet[c] == prefix[i];
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
+/// The prompt pass: decodes '\n' and then the prefix into kv from position 0, leaving the logits for
+/// the next token in `logits`. Returns the next free position, or 0 for a character outside the
+/// alphabet. Counts each model step in *steps.
+[[nodiscard]] inline std::size_t read_prefix(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                             const char* prefix, std::size_t prefix_len, float* kv, float* work,
+                                             float* logits, std::size_t& steps) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     std::size_t pos = 0;
     step(m, kv, pos++, 0, work, logits);  // '\n': a command starts a line
+    ++steps;
     for (std::size_t i = 0; i < prefix_len; ++i) {
         std::size_t token = 0;
         for (std::size_t c = 1; c < alphabet_len; ++c) {
@@ -266,14 +285,45 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
             }
         }
         if (token == 0) {
-            return -1;
+            return 0;
         }
         step(m, kv, pos++, static_cast<std::uint32_t>(token), work, logits);
+        ++steps;
     }
+    return pos;
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
+/// The best token of logits[0..vocab) not in skip[0..skip_n) (lowest id on ties; with skip_n == 0
+/// that is argmax()), or vocab when every token is skipped.
+[[nodiscard]] inline std::size_t best_except(const float* logits, std::size_t vocab, const std::uint32_t* skip,
+                                             std::size_t skip_n) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    std::size_t next = vocab;
+    for (std::size_t j = 0; j < vocab; ++j) {
+        bool skipped = false;
+        for (std::size_t s = 0; s < skip_n; ++s) {
+            skipped = skipped || skip[s] == j;
+        }
+        if (!skipped && (next == vocab || logits[j] > logits[next])) {
+            next = j;
+        }
+    }
+    return next;
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
+/// Greedy continuation from position `pos`, whose logits are in `logits`, starting with token
+/// `next`. Writes only kv positions >= pos, so the prompt's entries below pos stay valid for
+/// another continuation. Returns the length written to out, or -1 when out is too small.
+[[nodiscard]] inline long continue_greedy(const TransformerRef& m, const char* alphabet, float* kv, float* work,
+                                          float* logits, std::size_t pos, std::size_t next, char* out,
+                                          std::size_t out_cap, float* confidence, std::size_t& steps) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    float* probs = logits + m.vocab;
     float conf = 1.0F;
     std::size_t len = 0;
     while (true) {
-        const std::size_t next = argmax(logits, m.vocab);
         softmax(logits, m.vocab, probs);
         conf *= probs[next];
         if (next == 0) {
@@ -287,9 +337,83 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
             break;
         }
         step(m, kv, pos++, static_cast<std::uint32_t>(next), work, logits);
+        ++steps;
+        next = argmax(logits, m.vocab);
     }
     *confidence = conf;
     return static_cast<long>(len);
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
+}  // namespace detail
+
+/// Greedy completion of `prefix` (CommandCompleter::complete): token i is alphabet[i], token 0 ('\n')
+/// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
+/// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
+/// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
+/// too small. kv holds kv_floats(m) floats and work complete_floats(m).
+[[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                   const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
+                                   std::size_t out_cap, float* confidence) noexcept {
+    if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
+        return -1;
+    }
+    float* logits = work + step_floats(m);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    std::size_t steps = 0;
+    const std::size_t pos = detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, steps);
+    if (pos == 0) {
+        return -1;
+    }
+    return detail::continue_greedy(m, alphabet, kv, work, logits, pos, argmax(logits, m.vocab), out, out_cap,
+                                   confidence, steps);
+}
+
+/// Most alternatives complete_k() gives (its pick storage is fixed).
+inline constexpr std::size_t kMaxTop = 8;
+
+/// CommandCompleter::complete_k: the k best first tokens (lowest id on ties), each continued
+/// greedily. Alternative i goes to out + i * out_stride (at most out_stride chars, no terminator),
+/// its length to lengths[i] and its confidence to confidences[i]. Returns k, or -1 when complete()
+/// would refuse the prefix, an alternative does not fit its slot, or k > min(kMaxTop, vocab).
+/// Reads the prefix once (M5.57): a continuation writes only kv positions after the prompt, so each
+/// alternative restarts from the prompt's saved logits. Counts the model steps in *steps if given.
+[[nodiscard]] inline long complete_k(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                     const char* prefix, std::size_t prefix_len, float* kv, float* work, std::size_t k,
+                                     char* out, std::size_t out_stride, long* lengths, float* confidences,
+                                     std::size_t* steps = nullptr) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+    if (k > kMaxTop || k > m.vocab || !detail::prefix_ok(m, alphabet, alphabet_len, prefix, prefix_len)) {
+        return -1;  // checked before any step, so k == 0 refuses what complete() refuses
+    }
+    std::size_t counted = 0;
+    if (k > 0) {
+        float* logits = work + step_floats(m);
+        float* prompt = logits + (2 * m.vocab);  // the prompt's logits, kept across alternatives
+        const std::size_t pos =
+            detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, counted);
+        for (std::size_t j = 0; j < m.vocab; ++j) {
+            prompt[j] = logits[j];
+        }
+        std::uint32_t picked[kMaxTop];  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+        for (std::size_t i = 0; i < k; ++i) {
+            const std::size_t next = detail::best_except(prompt, m.vocab, picked, i);
+            picked[i] = static_cast<std::uint32_t>(next);
+            for (std::size_t j = 0; j < m.vocab; ++j) {
+                logits[j] = prompt[j];
+            }
+            const long n = detail::continue_greedy(m, alphabet, kv, work, logits, pos, next, out + (i * out_stride),
+                                                   out_stride, confidences + i, counted);
+            if (n < 0) {
+                return -1;
+            }
+            lengths[i] = n;
+        }
+    }
+    if (steps != nullptr) {
+        *steps = counted;
+    }
+    return static_cast<long>(k);
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
 }
 
 }  // namespace aios::nn::fs
