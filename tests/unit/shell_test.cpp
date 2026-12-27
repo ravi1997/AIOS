@@ -2674,7 +2674,7 @@ TEST_CASE("records expiring before <tick> lists what retention will erase by the
     CHECK(has(all, ", expires at tick 50"));
     CHECK_FALSE(has(all, "claim#9007199254740995"));  // the kept record has no expiry
     CHECK(has(sh.handle("records expiring before 5"), "no memory records expire before tick 5"));
-    CHECK(has(sh.handle("records expiring before x"), "usage: records expiring before <tick>"));
+    CHECK(has(sh.handle("records expiring before x"), "usage: records expiring before <tick> [as <kind>]"));
 }
 
 TEST_CASE("records expiring before <tick> lists the soonest expiry first (M2.234)") {
@@ -2731,4 +2731,20 @@ TEST_CASE("kinds since <tick> by size combines the tick filter with size orderin
     REQUIRE(intent != std::string::npos);
     CHECK(note < intent);  // the notes take more bytes since tick 1
     CHECK(has(sh.handle("kinds since 1 by name"), "usage: kinds [by size | by use | since <tick> [by size]]"));
+}
+
+TEST_CASE("records expiring before <tick> as <kind> keeps only one kind (M2.239)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records expiring before <tick> as <kind>"));
+    REQUIRE(has(sh.handle("declare chore"), "declared"));
+    REQUIRE(has(sh.handle("declare note"), "declared"));
+    REQUIRE(has(sh.handle("remember pay rent until 5"), "remembered"));
+    REQUIRE(has(sh.handle("remember sweep floor as chore until 6"), "remembered"));
+    const auto chores = sh.handle("records expiring before 10 as chore");
+    CHECK(has(chores, " chore, "));
+    CHECK(has(chores, "expires at tick 6"));
+    CHECK_FALSE(has(chores, "expires at tick 5"));
+    CHECK(has(sh.handle("records expiring before 10 as plan"),
+              "no memory records of kind \"plan\" expire before tick 10"));
+    CHECK(has(sh.handle("records expiring before 10 as"), "usage: records expiring before <tick> [as <kind>]"));
 }
