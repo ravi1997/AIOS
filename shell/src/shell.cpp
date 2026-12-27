@@ -493,6 +493,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[2] == "in" && w[3] == "memory") {  // memory records only (M2.230)
             return find_word(std::string(w[1]), std::nullopt, false, true);
         }
+        if (w.size() == 6 && w[2] == "in" && w[3] == "memory" && w[4] == "as") {  // one kind (M2.237)
+            return find_word(std::string(w[1]), std::nullopt, false, true, std::string(w[5]));
+        }
         if (w.size() == 4 && (w[2] == "in" || w[2] == "under")) {  // one scope (M2.221) or subtree (M2.225)
             const auto scope = scope_ref(w[3]);
             return scope ? find_word(std::string(w[1]), *scope, w[2] == "under") : scope.error();
@@ -930,6 +933,7 @@ std::string Shell::help() {
            "counts as use\n"
            "  find <word> under <scope> the same, with the notes of a scope and every scope under it\n"
            "  find <word> in memory  your memory records only, not knowledge notes (a scope named memory needs its "
+           "  find <word> in memory as <kind> the same, one kind of memory record only\n"
            "id)\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
@@ -3408,14 +3412,17 @@ std::string Shell::export_memory(std::optional<core::Instant> since, std::option
     return out;
 }
 
-std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in, bool under,
-                             bool memory_only) const {
+std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in, bool under, bool memory_only,
+                             const std::optional<std::string>& kind) const {
     // The user's records whose content has the word (M2.155). Matching reads with list + read_own,
     // which note no recall; then only the matches are recalled, so only they count as used.
     const std::string want = lower(word);
     std::vector<core::ClaimId> matches;
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        if (kind && r.kind != *kind) {
+            continue;  // `in memory as <kind>` (M2.237)
+        }
         if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id);
             own && lower(own->object).find(want) != std::string::npos) {
             matches.push_back(r.id);
@@ -3433,7 +3440,8 @@ std::string Shell::find_word(const std::string& word, std::optional<core::Object
         out += "(recalled at tick " + std::to_string(now_) + ": these count as used)\n";
     }
     if (memory_only) {
-        return out.empty() ? "no memory record mentions \"" + word + "\"\n" : out;
+        return out.empty() ? "no " + (kind ? *kind + " " : std::string{}) + "memory record mentions \"" + word + "\"\n"
+                           : out;
     }
     // Then the believed knowledge notes that mention it (M2.192), scope by scope; a query is a
     // read of the scope, so it counts as using the scope, as `ask` does.
