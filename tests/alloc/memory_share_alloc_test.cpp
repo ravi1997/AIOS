@@ -1,0 +1,138 @@
+// An allocation failure inside share/unshare (M2.75) must never leave a grant changed without
+// its share_history event: the history is reserved before the live grant changes.
+
+#include <cstddef>
+#include <new>
+#include <optional>
+#include <string>
+
+#include <doctest/doctest.h>
+
+#include "../support/fixtures.hpp"
+#include "aios/core/governor.hpp"
+#include "aios/services/memory.hpp"
+#include "alloc_counter.hpp"
+
+using namespace aios::core;
+using namespace aios::services;
+
+namespace {
+
+constexpr PrincipalId kAlice{1};
+constexpr PrincipalId kBob{2};
+constexpr ObjectId kAliceSpace{100};
+constexpr ObjectId kBobSpace{200};
+constexpr Budget kPlenty{1'000'000, 1'000'000, 1'000'000};
+
+CapTable& table() {
+    static CapTable t;
+    return t;
+}
+
+CapSet caps(ObjectId space, Rights r, PrincipalId by) {
+    CapSet set;
+    set.add(*table().mint_root(by, space, r));
+    return set;
+}
+
+struct Harness {
+    ContractRegistry contracts = [] {
+        ContractRegistry r = ContractRegistry::builtin();
+        REQUIRE(MemoryService::register_contracts(r));
+        return r;
+    }();
+    AuditLog audit;
+    Governor gov{Policy{}, contracts, table(), audit};
+    MemoryService memory{audit, gov, table(), aios::test::kMemorySecret};
+
+    Harness() {
+        REQUIRE(memory.open_space(kAliceSpace, kAlice));
+        REQUIRE(memory.open_space(kBobSpace, kBob));
+        Claim c{};
+        c.id = ClaimId{1};
+        c.subject = ObjectId{1};
+        c.predicate = "said";
+        c.object = "tea";
+        c.valid_from = 10;
+        c.recorded_at = 10;
+        c.status = EpistemicStatus::UserAsserted;
+        auto auth = authorize("memory.record", Operation::Create, MemoryService::payload_for(c.id), Rights::Create);
+        REQUIRE(memory.record(auth, c, "episode").has_value());
+    }
+
+    Authorized<StepSpec> authorize(const ContractId& contract, Operation op, std::string payload, Rights r) {
+        StepSpec spec{StepId{1}, StepName{contract.view()}, {}, Budget{1, 0, 0}};
+        spec.effects.push_back(
+            Effect{op, kAliceSpace, ContentRef::of(std::move(payload)), Reversibility::Reversible, kTrusted, contract});
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
+                                  caps(kAliceSpace, r, kAlice), kPlenty, std::nullopt);
+        REQUIRE(auth.has_value());
+        return *std::move(auth);
+    }
+
+    bool bob_has_grant() {
+        auto seen = memory.recall(caps(kBobSpace, Rights::Read, kBob), kBobSpace, {}, 20);
+        REQUIRE(seen.has_value());
+        return !seen->empty();
+    }
+
+    std::size_t events() {
+        auto history = memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+        REQUIRE(history.has_value());
+        return history->size();
+    }
+};
+
+// Fails the n-th allocation of `call` for n = 0, 1, ... until it succeeds, with a fresh
+// authorization each time (made before the failure is armed); after each failure the grant and
+// the history must still agree. Returns how many allocations were failed.
+template <typename Authorize, typename Call>
+std::size_t fail_each_allocation(Harness& h, Authorize authorize, Call call) {
+    for (std::size_t n = 0;; ++n) {
+        const bool had_grant = h.bob_has_grant();
+        const std::size_t before = h.events();
+        bool threw = false;
+        const Authorized<StepSpec> auth = authorize();
+        {
+            FailAllocation fail{n};
+            try {
+                call(auth);
+            } catch (const std::bad_alloc&) {
+                threw = true;
+            }
+        }
+        if (!threw) {
+            return n;
+        }
+        CAPTURE(n);
+        CHECK(h.bob_has_grant() == had_grant);  // nothing changed...
+        CHECK(h.events() == before);            // ...and nothing was listed
+    }
+}
+
+}  // namespace
+
+TEST_CASE("a failed allocation in share or unshare never leaves a grant without its history event") {
+    Harness h;
+    const std::size_t share_points = fail_each_allocation(
+        h,
+        [&h] {
+            return h.authorize("memory.share", Operation::Write, MemoryService::share_payload(ClaimId{1}, kBob),
+                               Rights::Write | Rights::Delegate);
+        },
+        [&h](const Authorized<StepSpec>& auth) { (void)h.memory.share(auth, ClaimId{1}, kBob, std::nullopt); });
+    CHECK(share_points > 0);
+    CHECK(h.bob_has_grant());
+    CHECK(h.events() == 1);
+
+    const std::size_t unshare_points = fail_each_allocation(
+        h,
+        [&h] {
+            return h.authorize("memory.unshare", Operation::Write, MemoryService::share_payload(ClaimId{1}, kBob),
+                               Rights::Write | Rights::Delegate);
+        },
+        [&h](const Authorized<StepSpec>& auth) { (void)h.memory.unshare(auth, ClaimId{1}, kBob); });
+    CHECK(unshare_points > 0);
+    CHECK_FALSE(h.bob_has_grant());
+    CHECK(h.events() == 2);
+}

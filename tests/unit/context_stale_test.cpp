@@ -228,3 +228,78 @@ TEST_CASE("refresh rebuilds a view only when it went stale, for the same Goal an
 
     CHECK(h.context.refresh(caps, *first, q).error() == ContextError::UnknownView);
 }
+
+TEST_CASE("refresh_goal refreshes every live view of one Goal and maps old to new view ids") {
+    Harness h;
+    h.context.record_to(h.audit);
+    h.know(claim(1, "kitchen is red", 1));
+    h.know(claim(2, "hall is blue", 2));
+    h.remember(claim(11, "said tea", 3));
+    CapSet caps = held(kSpace, Rights::Read);
+    caps.add(held(kScope, Rights::Read).caps().front());
+    ContextQuery knowledge_only;
+    knowledge_only.knowledge_scopes = {kScope};
+    knowledge_only.now = 10;
+    knowledge_only.budget = kPlenty;
+    ContextQuery memory_only = knowledge_only;
+    memory_only.knowledge_scopes = {};
+    memory_only.memory_spaces = {kSpace};
+    ContextQuery both = knowledge_only;
+    both.memory_spaces = {kSpace};
+
+    const auto a = h.context.assemble(caps, GoalId{4}, StepId{9}, knowledge_only);
+    const auto b = h.context.assemble(caps, GoalId{4}, StepId{10}, memory_only);
+    const auto other = h.context.assemble(caps, GoalId{5}, StepId{9}, knowledge_only);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+    REQUIRE(other.has_value());
+
+    h.retract(2, 90);
+    const std::size_t before = h.audit.entries().size();
+    const auto refreshed = h.context.refresh_goal(caps, GoalId{4}, both);
+    REQUIRE(refreshed.size() == 2);  // in old view id order; the other Goal's view is not touched
+    CHECK(refreshed[0].from == *a);
+    REQUIRE(refreshed[0].to.has_value());
+    CHECK(*refreshed[0].to != *a);  // stale: rebuilt for its own Step and released
+    CHECK(h.context.view(*a) == nullptr);
+    CHECK(h.context.view(*refreshed[0].to)->claims().size() == 2);
+    CHECK(h.audit.entries().back().step == StepId{9});
+    CHECK(refreshed[1].from == *b);
+    REQUIRE(refreshed[1].to.has_value());
+    CHECK(*refreshed[1].to == *b);  // not stale: kept as it is
+    CHECK(h.audit.entries().size() == before + 1);
+    CHECK(h.context.view(*other) != nullptr);
+    CHECK(h.context.stale(caps, *other)->size() == 1);
+
+    CHECK(h.context.refresh_goal(caps, GoalId{99}, both).empty());
+}
+
+TEST_CASE("refresh_goal keeps a view whose rebuild fails and reports the error for that view only") {
+    Harness h;
+    h.know(claim(1, "kitchen is red", 1));
+    h.remember(claim(11, "said tea", 3));
+    CapSet caps = held(kSpace, Rights::Read);
+    caps.add(held(kScope, Rights::Read).caps().front());
+    ContextQuery knowledge_only;
+    knowledge_only.knowledge_scopes = {kScope};
+    knowledge_only.now = 10;
+    knowledge_only.budget = kPlenty;
+    ContextQuery memory_only = knowledge_only;
+    memory_only.knowledge_scopes = {};
+    memory_only.memory_spaces = {kSpace};
+    const auto a = h.context.assemble(caps, GoalId{4}, StepId{9}, knowledge_only);
+    const auto b = h.context.assemble(caps, GoalId{4}, StepId{10}, memory_only);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+
+    // Without Read on the scope the Knowledge view is stale and cannot be rebuilt from a query
+    // that names the scope; the Memory view is still current.
+    const CapSet memory_caps = held(kSpace, Rights::Read);
+    const auto refreshed = h.context.refresh_goal(memory_caps, GoalId{4}, knowledge_only);
+    REQUIRE(refreshed.size() == 2);
+    REQUIRE_FALSE(refreshed[0].to.has_value());
+    CHECK(refreshed[0].to.error() == ContextError::MissingCapability);
+    CHECK(h.context.view(*a) != nullptr);  // the old view stays
+    REQUIRE(refreshed[1].to.has_value());
+    CHECK(*refreshed[1].to == *b);
+}

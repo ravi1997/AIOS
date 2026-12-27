@@ -14,6 +14,11 @@
 /// deterministic, so the scores are exact; raise a floor when a change improves its score.
 namespace aios::nn {
 
+/// The held-out floors of the intent classifier (per sentence) and the slot tagger (per token), pinned from
+/// the deterministic scores (M5.39): raise them when a training change improves them.
+inline constexpr std::size_t kIntentEvalFloor = 32;
+inline constexpr std::size_t kSlotEvalFloor = 62;
+
 struct EvalScore {
     std::string
         model;  ///< "intent_classifier" (per sentence), "slot_tagger" (per token) or "command_completer" (per line)
@@ -34,6 +39,12 @@ struct EvalScore {
 
 /// FNV-1a 64 over the held-out lines and the floor, so an activation can record which set it passed.
 [[nodiscard]] std::uint64_t completer_eval_set_hash() noexcept;
+
+/// FNV-1a 64 over the intent classifier's held-out sentences, their kinds and the floor (M5.55).
+[[nodiscard]] std::uint64_t intent_eval_set_hash() noexcept;
+
+/// FNV-1a 64 over the slot tagger's held-out sentences, their tag letters and the floor (M5.55).
+[[nodiscard]] std::uint64_t slot_eval_set_hash() noexcept;
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.
 [[nodiscard]] std::string to_json(const std::vector<EvalScore>& scores);

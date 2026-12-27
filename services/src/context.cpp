@@ -296,6 +296,23 @@ std::expected<ViewId, ContextError> ContextService::refresh(const core::CapSet& 
     return fresh;
 }
 
+std::vector<ViewRefresh> ContextService::refresh_goal(const core::CapSet& caps, GoalId goal,
+                                                      const ContextQuery& query) {
+    // Collect first: refresh adds and releases views while this walks them.
+    std::vector<ViewId> ids;
+    for (const auto& [id, entry] : views_) {
+        if (entry.goal == goal) {
+            ids.push_back(id);
+        }
+    }
+    std::vector<ViewRefresh> out;
+    out.reserve(ids.size());
+    for (const ViewId id : ids) {
+        out.push_back(ViewRefresh{id, refresh(caps, id, query)});
+    }
+    return out;
+}
+
 const std::vector<ContextReason>* ContextService::explain(ViewId id) const {
     const auto it = views_.find(id);
     return it == views_.end() ? nullptr : &it->second.reasons;
