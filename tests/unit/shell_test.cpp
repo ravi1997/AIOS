@@ -996,6 +996,21 @@ TEST_CASE("kinds lists the kinds of record the user holds, with their rules (M2.
     CHECK(has(sh.handle("kinds x"), "usage"));
 }
 
+TEST_CASE("kinds empty lists the declared memory kinds that hold no live record (M2.245)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds empty"));
+    CHECK(has(sh.handle("kinds empty"), "every declared memory kind holds a record"));
+    REQUIRE(has(sh.handle("declare task max 90"), "declared memory kind \"task\""));
+    REQUIRE(has(sh.handle("declare note max 80"), "declared memory kind \"note\""));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));
+    const auto out = sh.handle("kinds empty");
+    CHECK(has(out, "  task\n"));
+    CHECK_FALSE(has(out, "note"));  // holds a record
+    CHECK(has(out, "  intent\n"));  // declared with the first declare, so `do` still works; no intent yet
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK_FALSE(has(sh.handle("kinds empty"), "intent"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -2156,7 +2171,7 @@ TEST_CASE("kinds by size lists kinds by the bytes their records take, largest fi
     CHECK(zulu < alpha);
     const auto plain = sh.handle("kinds");
     CHECK(plain.find("  alpha:") < plain.find("  zulu:"));  // by name, as before
-    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size | by use | since <tick> [by size]]"));
+    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size | by use | empty | since <tick> [by size]]"));
 }
 
 TEST_CASE("history <command> since <tick> combines the command and tick filters (M2.201)") {
@@ -2600,7 +2615,7 @@ TEST_CASE("kinds since <tick> counts only records recorded at or after it (M2.22
     CHECK(has(later, "intent: 1 record"));
     CHECK(has(sh.handle("kinds since 0"), "note: 2 records"));
     CHECK(has(sh.handle("kinds since 100000"), "no memory records recorded since tick 100000\n"));
-    CHECK(has(sh.handle("kinds since x"), "usage: kinds [by size | by use | since <tick> [by size]]"));
+    CHECK(has(sh.handle("kinds since x"), "usage: kinds [by size | by use | empty | since <tick> [by size]]"));
 }
 
 TEST_CASE("notes <scope> tree since <tick> combines the subtree and tick filters (M2.229)") {
@@ -2814,7 +2829,7 @@ TEST_CASE("kinds since <tick> by size combines the tick filter with size orderin
     REQUIRE(note != std::string::npos);
     REQUIRE(intent != std::string::npos);
     CHECK(note < intent);  // the notes take more bytes since tick 1
-    CHECK(has(sh.handle("kinds since 1 by name"), "usage: kinds [by size | by use | since <tick> [by size]]"));
+    CHECK(has(sh.handle("kinds since 1 by name"), "usage: kinds [by size | by use | empty | since <tick> [by size]]"));
 }
 
 TEST_CASE("records expiring before <tick> as <kind> keeps only one kind (M2.239)") {

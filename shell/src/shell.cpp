@@ -481,7 +481,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return kinds(false, true);  // M2.220
         }
-        constexpr const char* kUsage = "usage: kinds [by size | by use | since <tick> [by size]]\n";
+        if (w.size() == 2 && w[1] == "empty") {
+            return kinds_empty();  // M2.245
+        }
+        constexpr const char* kUsage = "usage: kinds [by size | by use | empty | since <tick> [by size]]\n";
         const bool sized = w.size() == 5 && w[3] == "by" && w[4] == "size";  // M2.238
         if ((w.size() == 3 || sized) && w[1] == "since") {                   // M2.228
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
@@ -971,6 +974,7 @@ std::string Shell::help() {
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
            "  kinds since <tick>     the kinds of the memory records recorded at or after a tick\n"
            "  kinds since <tick> by size  the same, the largest in bytes first\n"
+           "  kinds empty            the declared memory kinds that hold no live record\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"
@@ -3356,6 +3360,23 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
         return out + "declaring memory kind \"" + kind + "\" was refused\n";
     }
     return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
+}
+
+std::string Shell::kinds_empty() const {
+    // The declared kinds no live record has (M2.245), by name: rules nothing uses yet, or any more.
+    // memory.list notes no recall, so this is not use.
+    std::set<std::string> used;
+    for (const services::RecordEntry& r :
+         memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        used.insert(r.kind);
+    }
+    std::string out;
+    for (const std::string& declared : declared_kinds_) {
+        if (!used.contains(declared)) {
+            out += "  " + declared + "\n";
+        }
+    }
+    return out.empty() ? "every declared memory kind holds a record\n" : out;
 }
 
 std::string Shell::kinds(bool by_size, bool by_use, std::optional<core::Instant> since) const {
