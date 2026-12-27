@@ -74,6 +74,10 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         info->intent_eval_floor != svc::kIntentEvalFloor || info->slot_eval_floor != svc::kSlotEvalFloor) {
         return 17;
     }
+    // M5.66: and which rule its slot confidences follow.
+    if (info->slot_confidence_rule != svc::kSlotConfidenceRule || info->reserved != 0) {
+        return 23;
+    }
     (void)user::print(console,
                       "AIOS user: intent service runs the trained classifier and slot tagger (eval floors 32, 62)\n");
     svc::Reply r;
