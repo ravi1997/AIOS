@@ -2659,3 +2659,20 @@ TEST_CASE("audit refused lists only the Denied decisions (M2.232)") {
     CHECK_FALSE(has(out, " Allowed "));
     CHECK_FALSE(has(out, " Committed "));
 }
+
+TEST_CASE("records expiring before <tick> lists what retention will erase by then (M2.233)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records expiring before <tick>"));
+    REQUIRE(has(sh.handle("remember pay rent until 5"), "remembered"));
+    REQUIRE(has(sh.handle("remember renew passport until 50"), "remembered"));
+    REQUIRE(has(sh.handle("remember keep forever"), "remembered"));
+    const auto soon = sh.handle("records expiring before 10");
+    CHECK(has(soon, ", expires at tick 5"));
+    CHECK_FALSE(has(soon, "tick 50"));
+    const auto all = sh.handle("records expiring before 100");
+    CHECK(has(all, ", expires at tick 5"));
+    CHECK(has(all, ", expires at tick 50"));
+    CHECK_FALSE(has(all, "claim#9007199254740995"));  // the kept record has no expiry
+    CHECK(has(sh.handle("records expiring before 5"), "no memory records expire before tick 5"));
+    CHECK(has(sh.handle("records expiring before x"), "usage: records expiring before <tick>"));
+}
