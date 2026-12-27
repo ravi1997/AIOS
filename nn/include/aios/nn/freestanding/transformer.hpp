@@ -351,21 +351,26 @@ namespace detail {
 /// ends a line. Writes the rest of the line to out (at most out_cap chars, no terminator) and the
 /// product of the chosen tokens' probabilities to *confidence. Returns the length written, or -1 when
 /// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
-/// too small. kv holds kv_floats(m) floats and work complete_floats(m).
+/// too small. kv holds kv_floats(m) floats and work complete_floats(m). Writes the model steps it ran
+/// to *steps if given (M5.59), on every return: a refusal reports the steps taken before it.
 [[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
                                    const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
-                                   std::size_t out_cap, float* confidence) noexcept {
-    if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
-        return -1;
+                                   std::size_t out_cap, float* confidence, std::size_t* steps = nullptr) noexcept {
+    std::size_t counted = 0;
+    long n = -1;
+    if (m.max_seq >= 3 && prefix_len <= m.max_seq - 2 && alphabet_len == m.vocab) {
+        float* logits = work + step_floats(m);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+        const std::size_t pos =
+            detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, counted);
+        if (pos != 0) {
+            n = detail::continue_greedy(m, alphabet, kv, work, logits, pos, argmax(logits, m.vocab), out, out_cap,
+                                        confidence, counted);
+        }
     }
-    float* logits = work + step_floats(m);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    std::size_t steps = 0;
-    const std::size_t pos = detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, steps);
-    if (pos == 0) {
-        return -1;
+    if (steps != nullptr) {
+        *steps = counted;
     }
-    return detail::continue_greedy(m, alphabet, kv, work, logits, pos, argmax(logits, m.vocab), out, out_cap,
-                                   confidence, steps);
+    return n;
 }
 
 /// Most alternatives complete_k() gives (its pick storage is fixed).
@@ -382,6 +387,9 @@ inline constexpr std::size_t kMaxTop = 8;
                                      char* out, std::size_t out_stride, long* lengths, float* confidences,
                                      std::size_t* steps = nullptr) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+    if (steps != nullptr) {
+        *steps = 0;  // every return reports what ran (M5.59 review)
+    }
     if (k > kMaxTop || k > m.vocab || !detail::prefix_ok(m, alphabet, alphabet_len, prefix, prefix_len)) {
         return -1;  // checked before any step, so k == 0 refuses what complete() refuses
     }
@@ -404,6 +412,9 @@ inline constexpr std::size_t kMaxTop = 8;
             const long n = detail::continue_greedy(m, alphabet, kv, work, logits, pos, next, out + (i * out_stride),
                                                    out_stride, confidences + i, counted);
             if (n < 0) {
+                if (steps != nullptr) {
+                    *steps = counted;
+                }
                 return -1;
             }
             lengths[i] = n;
