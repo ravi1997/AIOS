@@ -238,7 +238,9 @@ std::expected<core::Proposal<std::string>, core::JudgeError> Q8CommandCompleter:
 namespace {
 
 bool fits_alphabet(const TransformerConfig& c) noexcept {
-    return c.vocab == kCommandAlphabet.size() && c.max_seq >= 3 && c.max_seq <= CommandCompleter::kMaxContext;
+    return c.vocab == kCommandAlphabet.size() && c.max_seq >= 3 && c.max_seq <= CommandCompleter::kMaxContext &&
+           completer_working_set_bytes(c) <= CommandCompleter::kCost.memory_bytes &&
+           completer_macs(c) <= kMaxCompleterMacs;
 }
 
 template <typename Completer>
@@ -275,6 +277,22 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
 }
 
 }  // namespace
+
+std::uint64_t completer_working_set_bytes(const TransformerConfig& c) noexcept {
+    // Shapes come from untrusted files: compute in 64 bits from 32-bit-clamped sizes so nothing wraps.
+    const auto n = [](std::size_t v) { return static_cast<std::uint64_t>(std::min<std::size_t>(v, 0xffff'ffffU)); };
+    const std::uint64_t kv = 2 * n(c.n_layers) * n(c.max_seq) * n(c.d_model) * sizeof(float);
+    const std::uint64_t step =
+        (4 * n(c.d_model) + n(c.d_ff) + n(c.vocab) + n(c.n_heads) * n(c.max_seq)) * sizeof(float);
+    return (2 * kv) + step;
+}
+
+std::uint64_t completer_macs(const TransformerConfig& c) noexcept {
+    const auto n = [](std::size_t v) { return static_cast<std::uint64_t>(std::min<std::size_t>(v, 0xffff'ffffU)); };
+    const std::uint64_t d = n(c.d_model);
+    const std::uint64_t per_layer = (4 * d * d) + (2 * d * n(c.d_ff)) + (n(c.max_seq) * d);
+    return n(c.max_seq) * ((n(c.n_layers) * per_layer) + (n(c.vocab) * d));
+}
 
 std::expected<CompleterFile, ModelFileRegistration> load_completer_file(std::span<const std::uint8_t> file) {
     if (file.size() >= 4 && file[0] == 'G' && file[1] == 'G' && file[2] == 'U' && file[3] == 'F') {
