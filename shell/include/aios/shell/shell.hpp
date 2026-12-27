@@ -288,7 +288,8 @@ private:
     /// `recall <claim>` (M2.149): one of the user's records, read as a use (memory.recall).
     std::string recall(core::ClaimId record) const;
     /// `find <word>` (M2.155): the user's records whose content mentions `word`, as a recall.
-    std::string find_word(const std::string& word) const;
+    /// `find <word> in <scope>` (M2.221): the same, but only that scope's notes.
+    std::string find_word(const std::string& word, std::optional<core::ObjectId> in = std::nullopt) const;
     /// `export` (M2.156): memory.export as a typed Step, printed record by record.
     std::string export_memory(std::optional<core::Instant> since = std::nullopt);
     /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
