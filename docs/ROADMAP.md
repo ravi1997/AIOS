@@ -319,7 +319,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.226 Shell `notes <scope> tree` lists the believed notes of a scope and of every scope under it
 - [x] M2.227 Shell `history refused <command>` combines the refused and command filters
 - [x] M2.228 Shell `kinds since <tick>` counts only the records recorded at or after a tick
-- [ ] M2.229 Shell `notes <scope> tree since <tick>` combines the subtree and tick filters
+- [x] M2.229 Shell `notes <scope> tree since <tick>` combines the subtree and tick filters
 - [ ] M2.230 Shell `find <word> in memory` searches only the user's memory records, not knowledge notes
 - [ ] M2.231 Shell `scopes empty` lists the open scopes that hold no believed Claim
 - [ ] M2.232 Shell `audit refused` lists only the Denied decisions in the audit log

@@ -681,7 +681,7 @@ std::string Shell::handle(std::string_view line) {
         return scope ? retractions(*scope, all, tree, since) : scope.error();
     }
     if (cmd == "notes") {  // M2.210; `since <tick>` M2.214
-        constexpr const char* kUsage = "usage: notes <scope> [tree | since <tick>]\n";
+        constexpr const char* kUsage = "usage: notes <scope> [tree] [since <tick>]\n";
         std::optional<core::Instant> since;
         if (w.size() == 4 && w[2] == "since") {
             const auto tick = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
@@ -692,6 +692,13 @@ std::string Shell::handle(std::string_view line) {
         } else if (w.size() == 3 && w[2] == "tree") {  // the scope and its subtree (M2.226)
             const auto scope = scope_ref(w[1]);
             return scope ? notes_tree(*scope) : scope.error();
+        } else if (w.size() == 5 && w[2] == "tree" && w[3] == "since") {  // M2.229
+            const auto tick = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            if (!tick) {
+                return kUsage;
+            }
+            const auto scope = scope_ref(w[1]);
+            return scope ? notes_tree(*scope, core::Instant{*tick}) : scope.error();
         } else if (w.size() != 2) {
             return kUsage;
         }
@@ -930,6 +937,7 @@ std::string Shell::help() {
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  notes <scope> [since <tick>]  the notes believed in a scope (from a tick on), oldest first\n"
            "  notes <scope> tree     the notes of a scope and of every scope under it\n"
+           "  notes <scope> tree since <tick> the same, only the notes written at or after a tick\n"
            "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
            "tick)\n"
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
@@ -2868,11 +2876,11 @@ std::vector<core::ObjectId> Shell::subtree(core::ObjectId root) const {
     return out;
 }
 
-std::string Shell::notes_tree(core::ObjectId root) const {
+std::string Shell::notes_tree(core::ObjectId root, std::optional<core::Instant> since) const {
     // `notes <scope> tree` (M2.226): each scope of the subtree under its own heading.
     std::string out;
     for (const core::ObjectId scope : subtree(root)) {
-        out += scope_label(scope) + ":\n" + notes(scope);
+        out += scope_label(scope) + ":\n" + notes(scope, since);
     }
     return out;
 }

@@ -158,7 +158,8 @@ private:
     /// `notes <scope>`: the believed notes, oldest first (M2.210).
     [[nodiscard]] std::string notes(core::ObjectId scope, std::optional<core::Instant> since = std::nullopt) const;
     /// `notes <scope> tree` (M2.226): the notes of the scope and of every open scope under it.
-    [[nodiscard]] std::string notes_tree(core::ObjectId root) const;
+    /// With `since` (M2.229), only the notes written at or after it.
+    [[nodiscard]] std::string notes_tree(core::ObjectId root, std::optional<core::Instant> since = std::nullopt) const;
     /// The open scopes at or below `root`, root first.
     [[nodiscard]] std::vector<core::ObjectId> subtree(core::ObjectId root) const;
     /// The tick the shell created `scope` at, from its create_scope audit record (M2.195).
