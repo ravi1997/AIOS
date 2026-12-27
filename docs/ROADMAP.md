@@ -167,8 +167,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.75 `memory.share_history(caps, space)`: grants given and dropped (unshare, unshare_all, expiry) with times, so the owner can see who could read what and when
 - [x] M2.76 `share_history` also lists grants dropped because their record was erased (forget, retention, close_space), with the tombstone's audit id; and keeps a bounded window per space
 - [x] M2.77 Paged `memory.share_history` (cursor = position in the space's history), like recall_page
-- [ ] M2.78 `memory.shared_with(caps, space, with)`: the records of a space currently shared with one principal and their end times, what unshare_all_plan would drop
-- [ ] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
+- [x] M2.78 `memory.shared_with(caps, space, with)`: the records of a space currently shared with one principal and their end times, what unshare_all_plan would drop
+- [x] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
 - [ ] M2.80 sim::ShareExpirySweep: runs `MemoryService::expire` at `next_expiry()` on the simulator clock and reports the grants it dropped from share_history
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
@@ -295,10 +295,14 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.56 Each NN service counts answered, refused and malformed requests and reports them on a kStatsTag; the boot test checks the counts its client caused
 - [x] M5.57 `fs::complete_k` reads the prefix once: a continuation writes only KV positions after the prompt, so each alternative restarts from the prompt's saved logits (no KV copy), still bit-identical to the hosted `complete_k`; top-3 costs one prompt pass
 - [x] M5.58 A kTopTag request names k (1..kTop) and the reply carries that many alternatives; k outside the range is malformed
-- [ ] M5.59 `aios-nn-bench` reports model steps and time per completion for complete and complete_k (k = 1..3), so the one-pass saving of M5.57 shows in the bench output
-- [ ] M5.60 Freestanding Q8_0 matvec, bit-identical to the hosted Q8_0 path on the same blocks (first part of M5.46, testable before a 32-wide completer exists)
+- [x] M5.59 `aios-nn-bench` reports model steps and time per completion for complete and complete_k (k = 1..3), so the one-pass saving of M5.57 shows in the bench output
+- [x] M5.60 Freestanding Q8_0 matvec, bit-identical to the hosted Q8_0 path on the same blocks (first part of M5.46, testable before a 32-wide completer exists)
 - [x] M5.61 The intent reply carries the slot tagger's confidence for each found slot, equal to the hosted SlotTagger probabilities bit for bit
 - [x] M5.62 Both NN servers refuse a request whose tag they do not know with kBadRequest under the request's own tag, counted as malformed, instead of parsing it as a work request
+- [ ] M5.63 The completer service reports its own step count per reply (TopReply and Reply carry `steps`), so a client sees what a top-k request cost; the kernel client checks top-3 for "hist" costs fewer steps than three single completions
+- [ ] M5.64 Intent service refuses a reply whose slot confidence is not a probability in (0, 1]: `valid()` also checks the three confidence fields of M5.61
+- [ ] M5.65 `aios-nn-bench --completer` takes the prefix from the command line (default "hist") and exits 1 when complete_k(k) ever takes more steps than k separate completions
+- [ ] M5.66 Intent service kInfoTag also names the slot tagger's confidence rule (min over span tokens) as a version number, so a client can tell replies with and without slot confidences apart
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)

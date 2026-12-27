@@ -15,3 +15,7 @@ Next: recheck CI for #236, #237 and this PR; resolve review findings without dup
 Reconciled draft #238 (`9898dbe4ba04f6b0b7300d9fb5f5d64108764310`) onto main `180e02b55aee8f4463a60b6e20a8179e4695f0a8` from GitHub's verified two-parent merge tree. The delta against that main changes the same five paths. The roadmap adds only M8.2b1/b2 and leaves M8.2b2 open. The broker header, implementation and test Git blobs matched the checked source used in the local targeted build. Clang-format 19.1.1 and strict GCC 14 with the repository warnings and `-Werror` passed (7 cases, 372 assertions).
 
 Recovery: re-fetch main and the draft head, verify fresh CI and check independent review before moving this draft forward. The focused build does not establish full CMake, Docker, or kernel integration. BLOCKED_FOR_INDEPENDENT_APPROVAL.
+
+## 2026-12-27 current-main reconciliation
+
+Fast-forward candidate from b25599e047662cddf0ddb013af315f88c464973c to include main c804560d6e366af776d0f1eb70a78273e7e273ac. Verified exact inputs for the ROADMAP three-way merge, reviewed the current-main delta, and kept all existing C++ and regression-test blobs. Re-executed the prior strict-GCC broker binaries, including UBSan (7 cases, 372 assertions each); this is focused verification, with fresh integrated CI required. Prior exact head passed all seven jobs. Keep this draft subject to eligible independent approval and re-fetch its head and base before any follow-up.
