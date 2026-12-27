@@ -316,9 +316,14 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.70 `aios-nn-bench --judges` also times the kernel's freestanding intent service (`fs::intent_service::answer`) on requests filling its whole text with words of 1..12 characters, and exits 1 above IntentParser's declared cost, since it does the parser's work
 - [x] M5.71 `aios-nn-bench --completer` measures the Q8_0 completer next to the F32 one (a `weights` field in each row), so the kernel's switch to Q8_0 shows its time and step cost
 - [x] M5.72 Freestanding Q4_0: `fs::q4_matvec` and a Q4_0 step bit-identical to the hosted Q4Transformer; score the Q4_0 completer on the held-out lines and record it (serve it only if it holds 20/21) (Q4_0 scores 19/21, below the floor: the kernel keeps Q8_0)
-- [ ] M5.73 Shell `model use completer <v>` accepts a GGUF Q8_0 file (load_gguf_q8_transformer), scores it with evaluate_completer and activates it only above the floor, like native files (M5.47b)
+- [x] M5.73 Shell `model use completer <v>` accepts a GGUF Q8_0 file (load_gguf_q8_transformer), scores it with evaluate_completer and activates it only above the floor, like native files (M5.47b)
 - [x] M5.74 `fs::dot_strided` with SSE2 (the kernel's user programs have no AVX), bit-identical to the scalar canonical 16-lane order, and the completer bench reports the speedup
 - [x] M5.75 Completer kStatsTag also counts model steps (a running total of Reply/TopReply steps, saturating at UINT32_MAX), so a client sees the service's total work; the kernel client checks it equals the sum of the steps its replies reported
+- [ ] M5.76 Completer Info names the weight format (F32 or Q8_0) in a field of its own, and the kernel client checks it says Q8_0
+- [ ] M5.77 `aios-nn-bench --eval <file>` scores a candidate completer file (native or GGUF) on the held-out lines and exits 1 below the floor, the same gate `model use` applies
+- [ ] M5.78 `aios-nn-export-intent completer-q8 <file.gguf>` bakes any GGUF Q8_0 completer that passes the floor, so a better candidate can replace the built-in blob without retraining
+- [ ] M5.79 `fs::matvec` (F32, [in, out] column walk) computes four output columns at a time with F4 accumulators, each column in the canonical 16-lane order, bit-identical to the scalar path
+- [ ] M5.80 Q8_0 for the freestanding intent classifier and slot tagger where their widths are whole blocks; record each eval score and keep F32 where Q8_0 drops below its floor
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)

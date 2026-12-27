@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "aios/nn/attention.hpp"
+#include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/model_file.hpp"
 #include "aios/nn/tensor.hpp"
 #include "aios/nn/trainer.hpp"
@@ -97,9 +98,14 @@ std::optional<CommandCompleter::Completion> CommandCompleter::complete(std::stri
     return std::move(one->front());
 }
 
-std::optional<std::vector<CommandCompleter::Completion>> CommandCompleter::complete_k(std::string_view prefix,
-                                                                                      std::size_t k) const {
-    if (prefix.size() > max_prefix()) {
+namespace {
+
+/// CommandCompleter::complete_k over any model with make_cache() and step() (TinyTransformer, or
+/// Q8Transformer for Q8CommandCompleter, M5.73), so both decode the same way.
+template <typename Model>
+std::optional<std::vector<CommandCompleter::Completion>> complete_k_with(const Model& model, std::size_t max_prefix,
+                                                                         std::string_view prefix, std::size_t k) {
+    if (prefix.size() > max_prefix) {
         return std::nullopt;
     }
     std::vector<std::uint32_t> prompt{0};  // '\n': a command starts a line
@@ -110,10 +116,10 @@ std::optional<std::vector<CommandCompleter::Completion>> CommandCompleter::compl
         }
         prompt.push_back(*t);
     }
-    KvCache start = model_.make_cache();
+    KvCache start = model.make_cache();
     Tensor first{Shape{}};
     for (const std::uint32_t t : prompt) {
-        first = model_.step(start, t);
+        first = model.step(start, t);
     }
     // Pick the k best first tokens by repeated arg-max over those not yet picked (lowest id on ties),
     // so the first pick is argmax() itself.
@@ -131,11 +137,11 @@ std::optional<std::vector<CommandCompleter::Completion>> CommandCompleter::compl
         }
         picked.push_back(*best);  // NOLINT(bugprone-unchecked-optional-access): vocab > picked.size()
     }
-    std::vector<Completion> out;
+    std::vector<CommandCompleter::Completion> out;
     for (const std::uint32_t lead : picked) {
         KvCache cache = start;
         Tensor logits = first;
-        Completion c{.text = {}, .confidence = 1.0F};
+        CommandCompleter::Completion c{.text = {}, .confidence = 1.0F};
         std::uint32_t next = lead;
         while (true) {
             c.confidence *= ref::softmax_rows(logits).at(0, next);
@@ -146,7 +152,7 @@ std::optional<std::vector<CommandCompleter::Completion>> CommandCompleter::compl
             if (cache.size() == cache.capacity()) {
                 break;
             }
-            logits = model_.step(cache, next);
+            logits = model.step(cache, next);
             next = argmax(logits);
         }
         out.push_back(std::move(c));
@@ -154,9 +160,21 @@ std::optional<std::vector<CommandCompleter::Completion>> CommandCompleter::compl
     return out;
 }
 
-std::expected<core::Proposal<std::string>, core::JudgeError> CommandCompleter::judge(const core::ContextView& view,
-                                                                                     core::Budget budget) const {
-    if (!budget.covers(kCost)) {
+}  // namespace
+
+std::optional<std::vector<CommandCompleter::Completion>> CommandCompleter::complete_k(std::string_view prefix,
+                                                                                      std::size_t k) const {
+    return complete_k_with(model_, max_prefix(), prefix, k);
+}
+
+namespace {
+
+/// CommandCompleter::judge for any completer with complete(), max_prefix() and model_hash().
+template <typename Completer>
+std::expected<core::Proposal<std::string>, core::JudgeError> judge_with(const Completer& completer,
+                                                                        const core::ContextView& view,
+                                                                        core::Budget budget) {
+    if (!budget.covers(CommandCompleter::kCost)) {
         return std::unexpected(
             core::JudgeError{.code = core::JudgeErrorCode::OverBudget, .detail = "command completer"});
     }
@@ -164,11 +182,11 @@ std::expected<core::Proposal<std::string>, core::JudgeError> CommandCompleter::j
         if (claim.predicate != "command_prefix" || claim.status != core::EpistemicStatus::UserAsserted) {
             continue;
         }
-        if (claim.object.size() > max_prefix()) {
+        if (claim.object.size() > completer.max_prefix()) {
             return std::unexpected(
                 core::JudgeError{.code = core::JudgeErrorCode::OverBudget, .detail = "command prefix too long"});
         }
-        auto c = complete(claim.object);
+        auto c = completer.complete(claim.object);
         if (!c) {
             return std::unexpected(core::JudgeError{.code = core::JudgeErrorCode::NoAnswer,
                                                     .detail = "command prefix outside the alphabet"});
@@ -177,14 +195,91 @@ std::expected<core::Proposal<std::string>, core::JudgeError> CommandCompleter::j
                                            .confidence = c->confidence,
                                            .justification = {claim.id},
                                            .label = claim.label,
-                                           .cost = kCost,
-                                           .judge = core::JudgeId{hash_}};
+                                           .cost = CommandCompleter::kCost,
+                                           .judge = core::JudgeId{completer.model_hash()}};
     }
     return std::unexpected(
         core::JudgeError{.code = core::JudgeErrorCode::NoAnswer, .detail = "no command prefix claim"});
 }
 
+}  // namespace
+
+std::expected<core::Proposal<std::string>, core::JudgeError> CommandCompleter::judge(const core::ContextView& view,
+                                                                                     core::Budget budget) const {
+    return judge_with(*this, view, budget);
+}
+
+Q8CommandCompleter::Q8CommandCompleter(Q8Transformer model, std::uint64_t file_hash)
+    : model_(std::move(model)), hash_(file_hash) {
+    const TransformerConfig& c = model_.config();
+    if (c.vocab != kCommandAlphabet.size() || c.max_seq < 3 || c.max_seq > CommandCompleter::kMaxContext) {
+        throw std::invalid_argument("command completer: model does not fit the command alphabet");
+    }
+}
+
+std::optional<CommandCompleter::Completion> Q8CommandCompleter::complete(std::string_view prefix) const {
+    auto one = complete_k(prefix, 1);
+    if (!one) {
+        return std::nullopt;
+    }
+    return std::move(one->front());
+}
+
+std::optional<std::vector<CommandCompleter::Completion>> Q8CommandCompleter::complete_k(std::string_view prefix,
+                                                                                        std::size_t k) const {
+    return complete_k_with(model_, max_prefix(), prefix, k);
+}
+
+std::expected<core::Proposal<std::string>, core::JudgeError> Q8CommandCompleter::judge(const core::ContextView& view,
+                                                                                       core::Budget budget) const {
+    return judge_with(*this, view, budget);
+}
+
+namespace {
+
+bool fits_alphabet(const TransformerConfig& c) noexcept {
+    return c.vocab == kCommandAlphabet.size() && c.max_seq >= 3 && c.max_seq <= CommandCompleter::kMaxContext;
+}
+
+template <typename Completer>
+CompleterFile shared_judge(std::uint64_t id, Completer completer) {
+    // std::function needs a copyable callable; the completer is shared, never copied per call.
+    auto shared = std::make_shared<const Completer>(std::move(completer));
+    return CompleterFile{
+        .id = core::JudgeId{id},
+        .judge = [shared](const core::ContextView& view, core::Budget budget) { return shared->judge(view, budget); }};
+}
+
+/// M5.73: a GGUF file (gguf_transformer.hpp) with Q8_0 matrices runs as a Q8CommandCompleter, one
+/// with F32 matrices as a CommandCompleter; either is identified by fnv1a64 of the whole file.
+std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::span<const std::uint8_t> file) {
+    const std::uint64_t id = fnv1a64(file);
+    auto q8 = load_gguf_q8_transformer(file);
+    if (q8) {
+        if (!fits_alphabet(q8->config())) {
+            return std::unexpected(ModelFileRegistration::NotACompleter);
+        }
+        return shared_judge(id, Q8CommandCompleter(std::move(*q8), id));
+    }
+    if (q8.error() != GgufModelError::WrongTensorType) {
+        return std::unexpected(ModelFileRegistration::Malformed);
+    }
+    auto f32 = load_gguf_transformer(file);
+    if (!f32) {
+        return std::unexpected(ModelFileRegistration::Malformed);
+    }
+    if (!fits_alphabet(f32->config())) {
+        return std::unexpected(ModelFileRegistration::NotACompleter);
+    }
+    return shared_judge(id, CommandCompleter(std::move(*f32)));
+}
+
+}  // namespace
+
 std::expected<CompleterFile, ModelFileRegistration> load_completer_file(std::span<const std::uint8_t> file) {
+    if (file.size() >= 4 && file[0] == 'G' && file[1] == 'G' && file[2] == 'U' && file[3] == 'F') {
+        return load_gguf_completer(file);
+    }
     auto model = load_model(file);
     if (!model) {
         return std::unexpected(ModelFileRegistration::Malformed);

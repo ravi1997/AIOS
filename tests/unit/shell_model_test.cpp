@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/model_file.hpp"
 #include "aios/shell/shell.hpp"
 
@@ -110,4 +111,37 @@ TEST_CASE("a passing activation records its score and the eval set in the Claim"
     CHECK(has(out, "scored 20/21"));
     CHECK(has(sh.handle("models"), "completer v2 activated by step "));
     CHECK(has(sh.handle("models"), "eval 20/21 floor 20 set "));
+}
+
+TEST_CASE("model use accepts a GGUF Q8_0 completer, scores it and activates it above the floor (M5.73)") {
+    Shell sh;
+    const auto gguf =
+        aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::Q8_0);
+    const auto added = sh.add_completer_file(2, gguf);
+    REQUIRE(added.has_value());
+    CHECK(added->v == aios::nn::fnv1a64(gguf));  // identified by the whole GGUF file
+    const auto out = sh.handle("model use completer 2");
+    CHECK(has(out, "completer v2 is active"));
+    CHECK(has(out, "scored 20/21"));
+    CHECK(has(sh.handle("complete hist"), "suggestion: history"));
+    // An F32 GGUF file of the same model loads too, under its own id.
+    const auto f32 =
+        aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::F32);
+    CHECK(sh.add_completer_file(3, f32).has_value());
+    // Untrained weights as GGUF are refused by the eval gate, like native files.
+    const auto weak =
+        aios::nn::save_gguf(aios::nn::TinyTransformer(aios::nn::CommandCompleter::train_default().model().config(), 99),
+                            aios::nn::GgufWeights::Q8_0);
+    REQUIRE(sh.add_completer_file(4, weak).has_value());
+    CHECK(has(sh.handle("model use completer 4"), "not activated"));
+    // A GGUF file that is not a completer, or is cut short, is refused at load.
+    const auto other =
+        aios::nn::save_gguf(aios::nn::TinyTransformer(
+                                aios::nn::TransformerConfig{
+                                    .vocab = 7, .d_model = 32, .n_heads = 2, .d_ff = 32, .n_layers = 1, .max_seq = 8},
+                                5),
+                            aios::nn::GgufWeights::Q8_0);
+    CHECK(sh.add_completer_file(5, other).error() == aios::nn::ModelFileRegistration::NotACompleter);
+    const std::vector<std::uint8_t> cut(gguf.begin(), gguf.begin() + 100);
+    CHECK(sh.add_completer_file(6, cut).error() == aios::nn::ModelFileRegistration::Malformed);
 }

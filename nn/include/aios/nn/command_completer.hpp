@@ -11,6 +11,7 @@
 
 #include "aios/core/judge.hpp"
 #include "aios/nn/model_registry.hpp"
+#include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/transformer.hpp"
 
 namespace aios::nn {
@@ -71,9 +72,30 @@ private:
     std::uint64_t hash_{0};
 };
 
+/// A completer over Q8_0 weights read from a GGUF file (roadmap M5.73): the same decoding, judging,
+/// cost and contracts as CommandCompleter, identified by the hash of the file it came from.
+class Q8CommandCompleter {
+public:
+    /// Throws std::invalid_argument unless the model fits kCommandAlphabet and kMaxContext, as
+    /// CommandCompleter's constructor does.
+    Q8CommandCompleter(Q8Transformer model, std::uint64_t file_hash);
+
+    [[nodiscard]] std::optional<CommandCompleter::Completion> complete(std::string_view prefix) const;
+    [[nodiscard]] std::optional<std::vector<CommandCompleter::Completion>> complete_k(std::string_view prefix,
+                                                                                      std::size_t k) const;
+    [[nodiscard]] std::expected<core::Proposal<std::string>, core::JudgeError> judge(const core::ContextView& view,
+                                                                                     core::Budget budget) const;
+    [[nodiscard]] std::uint64_t model_hash() const noexcept { return hash_; }
+    [[nodiscard]] std::size_t max_prefix() const noexcept { return model_.config().max_seq - 2; }
+
+private:
+    Q8Transformer model_;
+    std::uint64_t hash_{0};
+};
+
 /// Why register_completer_file refused a file.
 enum class ModelFileRegistration : std::uint8_t {
-    Malformed,         ///< not a native model file (load_model failed)
+    Malformed,         ///< neither a native model file (load_model) nor a GGUF transformer (M5.73)
     NotACompleter,     ///< a valid model whose vocabulary or context does not fit CommandCompleter
     DuplicateId,       ///< the registry already holds this exact file
     DuplicateVersion,  ///< the name already has this version
@@ -86,7 +108,9 @@ struct CompleterFile {
 };
 
 /// Loads a native model file as a CommandCompleter without registering it (Malformed or NotACompleter
-/// on error). Used by register_completer_file and by callers that own another kind of registry.
+/// on error). Since M5.73 a GGUF file (magic "GGUF") loads too: Q8_0 matrices as a Q8CommandCompleter,
+/// F32 ones as a CommandCompleter, identified by fnv1a64 of the whole file. Used by register_completer_file and by
+/// callers that own another kind of registry.
 [[nodiscard]] std::expected<CompleterFile, ModelFileRegistration> load_completer_file(
     std::span<const std::uint8_t> file);
 
