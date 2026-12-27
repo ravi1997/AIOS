@@ -130,6 +130,12 @@ struct ShareHistoryPage {
     std::optional<ShareCursor> next;
 };
 
+/// One grant of `MemoryService::shared_with` (M2.78): the record and when the grant ends.
+struct GrantEntry {
+    ClaimId record;
+    std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
+};
+
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
 struct ExportedGrant {
     PrincipalId with;
@@ -332,6 +338,13 @@ public:
                                            std::optional<Instant> until = std::nullopt);
     std::expected<void, MemoryError> unshare(const core::Authorized<core::StepSpec>& auth, ClaimId id,
                                              PrincipalId with);
+
+    /// The records of `space` shared with `with` (M2.78), by record id, with each grant's end
+    /// time: exactly what `unshare_all_plan` would drop, ended grants that `expire` has not yet
+    /// dropped included. Needs Read on the space.
+    [[nodiscard]] std::expected<std::vector<GrantEntry>, MemoryError> shared_with(const core::CapSet& caps,
+                                                                                  ObjectId space,
+                                                                                  PrincipalId with) const;
 
     /// memory.unshare for a whole principal (M2.70): a Plan for `goal` whose Steps (ids from
     /// `first`, no edges: they are independent) carry one memory.unshare effect per record of
