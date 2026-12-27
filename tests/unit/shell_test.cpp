@@ -2713,14 +2713,29 @@ TEST_CASE("records expiring before <tick> lists the soonest expiry first (M2.234
 
 TEST_CASE("audit refused since <tick> combines the refused and tick filters (M2.236)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "audit refused [since <tick>]"));
+    CHECK(has(sh.handle("help"), "audit refused [since <tick> | <contract>]"));
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("close chores"), "approve"));
     REQUIRE(has(sh.handle("approve"), "closed"));
     CHECK(has(sh.handle("note chores sweep"), "refused"));
     CHECK(has(sh.handle("audit refused since 0"), " Denied ("));
     CHECK(has(sh.handle("audit refused since 100000"), "no decision recorded since tick 100000 was Denied"));
-    CHECK(has(sh.handle("audit refused since x"), "usage: audit refused [since <tick>]"));
+    CHECK(has(sh.handle("audit refused since x"), "usage: audit refused [since <tick> | <contract>]"));
+}
+
+TEST_CASE("audit refused <contract> lists only one contract's Denied decisions (M2.241)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit refused [since <tick> | <contract>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    const auto out = sh.handle("audit refused knowledge.assert");
+    CHECK(has(out, " Denied (MissingCapability) knowledge.assert"));
+    CHECK_FALSE(has(out, "knowledge.close_scope"));
+    CHECK(has(sh.handle("audit refused memory.forget"), "no memory.forget decision was Denied"));
+    CHECK(has(sh.handle("audit refused no.such"), "no contract named no.such"));
+    CHECK(has(sh.handle("audit refused x y"), "usage: audit refused [since <tick> | <contract>]"));
 }
 
 TEST_CASE("find <word> in memory as <kind> searches one kind of memory record (M2.237)") {
