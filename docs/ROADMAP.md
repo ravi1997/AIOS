@@ -334,7 +334,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.241 Shell `audit refused <contract>` lists only one contract's Denied decisions
 - [x] M2.242 Shell `notes <scope> tree` marks each scope's depth by indenting, as `scopes` does
 - [x] M2.243 Shell `audit refused <contract> since <tick>` combines the contract and tick filters
-- [ ] M2.244 Shell `scopes empty under <scope>` lists only the empty scopes in one subtree
+- [x] M2.244 Shell `scopes empty under <scope>` lists only the empty scopes in one subtree
 - [ ] M2.245 Shell `kinds empty` lists the declared memory kinds that hold no live record
 - [ ] M2.246 Shell `shares expiring before <tick>` lists grants that end before a tick, soonest first
 - [ ] M2.247 Shell `history refused <n>` shows only the last n refused entries
