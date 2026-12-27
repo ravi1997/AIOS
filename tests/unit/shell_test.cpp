@@ -2704,3 +2704,15 @@ TEST_CASE("audit refused since <tick> combines the refused and tick filters (M2.
     CHECK(has(sh.handle("audit refused since 100000"), "no decision recorded since tick 100000 was Denied"));
     CHECK(has(sh.handle("audit refused since x"), "usage: audit refused [since <tick>]"));
 }
+
+TEST_CASE("find <word> in memory as <kind> searches one kind of memory record (M2.237)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "find <word> in memory as <kind>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // an intent record "read 1"
+    REQUIRE(has(sh.handle("remember read the lease"), "remembered"));
+    const auto notes = sh.handle("find read in memory as note");
+    CHECK(has(notes, "read the lease"));
+    CHECK_FALSE(has(notes, "intent"));
+    CHECK_FALSE(has(sh.handle("find read in memory as intent"), "read the lease"));
+    CHECK(has(sh.handle("find lease in memory as intent"), "no intent memory record mentions \"lease\""));
+}
