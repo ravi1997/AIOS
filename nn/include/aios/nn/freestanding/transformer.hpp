@@ -368,7 +368,7 @@ namespace detail {
         }
     }
     if (steps != nullptr) {
-        *steps = counted;
+        *steps = counted;  // refusals included: what this call cost (M5.63)
     }
     return n;
 }

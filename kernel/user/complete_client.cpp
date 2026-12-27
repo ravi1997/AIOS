@@ -83,6 +83,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     line[at++] = '\n';
     (void)user::debug_write(console, line, at);
     const std::uint32_t added = r.length;
+    const std::uint32_t one_steps = r.steps;  // M5.63: what one completion of "hist" cost
 
     // A 12-character prefix needs the full 24-position window: a 9-position one (M5.43) refuses it.
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("say cancel g", 12)), r) || r.status != svc::kOk) {
@@ -108,6 +109,11 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         (void)user::print(console, "'");
     }
     (void)user::print(console, "\n");
+    // M5.63: the top 3 read the prompt once, so they cost fewer steps than three completions.
+    if (one_steps == 0 || top->steps == 0 || top->steps >= svc::kTop * one_steps) {
+        return 25;
+    }
+    (void)user::print(console, "AIOS user: completer's top 3 for 'hist' took fewer model steps than 3 completions\n");
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("DO", 2)), r) || r.status != svc::kRefused) {
         return 11;
     }
