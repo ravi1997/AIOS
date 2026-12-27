@@ -301,7 +301,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.62 Both NN servers refuse a request whose tag they do not know with kBadRequest under the request's own tag, counted as malformed, instead of parsing it as a work request
 - [x] M5.63 The completer service reports its own step count per reply (TopReply and Reply carry `steps`), so a client sees what a top-k request cost; the kernel client checks top-3 for "hist" costs fewer steps than three single completions
 - [x] M5.64 Intent service refuses a reply whose slot confidence is not a probability in (0, 1]: `valid()` also checks the three confidence fields of M5.61
-- [ ] M5.65 `aios-nn-bench --completer` takes the prefix from the command line (default "hist") and exits 1 when complete_k(k) ever takes more steps than k separate completions
+- [x] M5.65 `aios-nn-bench --completer` takes the prefix from the command line (default "hist") and exits 1 when complete_k(k) ever takes more steps than k separate completions
 - [ ] M5.66 Intent service kInfoTag also names the slot tagger's confidence rule (min over span tokens) as a version number, so a client can tell replies with and without slot confidences apart
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set

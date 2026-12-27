@@ -116,6 +116,7 @@ aios_add_test(nn_tests
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
 add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
+add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # The baked freestanding slot tagger weights (M5.34) too.
