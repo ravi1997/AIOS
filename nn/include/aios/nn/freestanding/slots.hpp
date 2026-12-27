@@ -219,12 +219,17 @@ struct SlotModel {
         const std::size_t best = ran ? argmax(logits, kSlotTags) : 0;  // the baked shapes always run
         tags[i] = static_cast<std::uint8_t>(best);
         if (confidences != nullptr) {
-            // As SlotTagger::confidences: 1 / sum_j exp(z_j - z_best), summed in tag order.
-            float sum = 0.0F;
-            for (std::size_t j = 0; j < kSlotTags; ++j) {
-                sum = sum + math::exp(logits[j] - logits[best]);
+            // As SlotTagger::confidences: 1 / sum_j exp(z_j - z_best), summed in tag order. Logits are
+            // read only when the forward pass wrote them.
+            float confidence = 0.0F;
+            if (ran) {
+                float sum = 0.0F;
+                for (std::size_t j = 0; j < kSlotTags; ++j) {
+                    sum = sum + math::exp(logits[j] - logits[best]);
+                }
+                confidence = 1.0F / sum;
             }
-            confidences[i] = ran ? 1.0F / sum : 0.0F;
+            confidences[i] = confidence;
         }
     }
     return count;

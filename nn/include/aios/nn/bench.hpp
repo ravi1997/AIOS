@@ -51,7 +51,7 @@ struct BenchReport {
 /// scheduler charges kCost before running a judge, so kCost must bound what is measured. Each input's
 /// time is the fastest of the repeats (noise from preemption removed); worst_ns is the slowest input.
 struct JudgeCost {
-    std::string judge;         ///< "intent_classifier" or "command_completer"
+    std::string judge;         ///< "intent_classifier", "command_completer", "intent_parser" or "intent_service"
     std::size_t judgments{0};  ///< distinct inputs timed
     std::uint64_t worst_ns{0};
     std::uint64_t budget_ns{0};

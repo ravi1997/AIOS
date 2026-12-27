@@ -309,7 +309,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.67 Q8 matvec edge tests: a width above 4096 (several fold blocks), non-finite and signed-zero scales, and the output left untouched on an invalid width
 - [x] M5.68 Intent `valid()` refuses a reply whose has_goal is neither 0 nor 1, and whose goal is nonzero without has_goal
 - [x] M5.69 The completer client bounds a reply's `steps` by what the request could cost (at most k times max_seq) in 64-bit arithmetic before comparing, so a fabricated count cannot wrap
-- [ ] M5.70 `aios-nn-bench --intent` reports time per classify and per slot extraction on the held-out lines, and exits 1 above the judges' declared cost
+- [x] M5.70 `aios-nn-bench --judges` also times the kernel's freestanding intent service (`fs::intent_service::answer`) on requests filling its whole text with words of 1..12 characters, and exits 1 above IntentParser's declared cost, since it does the parser's work
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)

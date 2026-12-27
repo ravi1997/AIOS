@@ -14,6 +14,7 @@
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
@@ -195,6 +196,25 @@ std::vector<JudgeCost> measure_judge_costs(std::size_t repeats) {
     out.push_back({.judge = "intent_parser",
                    .judgments = 1,
                    .worst_ns = input_ns(repeats, [&] { (void)parser.parse(request); }),
+                   .budget_ns = IntentParser::kCost.cpu_ns});
+
+    // M5.70: the freestanding intent service (the kernel's) on requests filling its whole text with
+    // words of 1..12 characters, held to the parser's budget: it does the parser's work.
+    namespace svc = aios::nn::fs::intent_service;
+    constexpr std::size_t kWordLengths = 12;
+    std::uint64_t service_worst = 0;
+    for (std::size_t w = 1; w <= kWordLengths; ++w) {
+        svc::Request req;
+        for (std::size_t i = 0; i < svc::kMaxText; ++i) {
+            const char letter = (i / (w + 1)) % 2 == 0 ? 'f' : '/';
+            req.text[i] = i % (w + 1) == w ? ' ' : letter;  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = svc::kMaxText;
+        service_worst = std::max(service_worst, input_ns(repeats, [&] { (void)svc::answer(req); }));
+    }
+    out.push_back({.judge = "intent_service",
+                   .judgments = kWordLengths,
+                   .worst_ns = service_worst,
                    .budget_ns = IntentParser::kCost.cpu_ns});
     return out;
 }
