@@ -2617,3 +2617,16 @@ TEST_CASE("notes <scope> tree since <tick> combines the subtree and tick filters
     CHECK(has(none, "written since tick 100000"));
     CHECK(has(sh.handle("notes home tree since x"), "usage: notes <scope> [tree] [since <tick>]"));
 }
+
+TEST_CASE("find <word> in memory searches only the user's memory records (M2.230)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "find <word> in memory"));
+    REQUIRE(has(sh.handle("remember call the bank"), "remembered"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans bank opens at nine"), "noted"));
+    const auto out = sh.handle("find bank in memory");
+    CHECK(has(out, "note: call the bank"));
+    CHECK_FALSE(has(out, "knowledge notes"));
+    CHECK_FALSE(has(out, "opens at nine"));
+    CHECK(has(sh.handle("find opens in memory"), "no memory record mentions \"opens\""));
+}

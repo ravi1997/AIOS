@@ -295,8 +295,9 @@ private:
     /// `find <word>` (M2.155): the user's records whose content mentions `word`, as a recall.
     /// `find <word> in <scope>` (M2.221): the same, but only that scope's notes.
     /// `find <word> under <scope>` (M2.225): that scope's notes and those of every scope below it.
-    std::string find_word(const std::string& word, std::optional<core::ObjectId> in = std::nullopt,
-                          bool under = false) const;
+    /// `find <word> in memory` (M2.230): the memory records only.
+    std::string find_word(const std::string& word, std::optional<core::ObjectId> in = std::nullopt, bool under = false,
+                          bool memory_only = false) const;
     /// `export` (M2.156): memory.export as a typed Step, printed record by record.
     /// `export <kind>` (M2.223) prints only the records of that kind.
     std::string export_memory(std::optional<core::Instant> since = std::nullopt,
