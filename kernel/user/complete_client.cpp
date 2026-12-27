@@ -10,7 +10,7 @@
 #include <cstdint>
 
 #include "aios/nn/freestanding/complete_service.hpp"
-#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/user/sys.hpp"
 
 namespace user = aios::user;
@@ -63,12 +63,12 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 16;
     }
     const auto info = named.as<svc::Info>(svc::kInfoTag);
-    if (!info || info->model_hash != aios::nn::fs::kCompleterModelHash ||
+    if (!info || info->model_hash != aios::nn::fs::kCompleterQ8FileHash ||
         info->eval_set_hash != svc::kCompleterEvalSetHash || info->eval_floor != svc::kCompleterEvalFloor ||
         info->max_prefix != 22) {
         return 17;
     }
-    (void)user::print(console, "AIOS user: completer service runs the trained model (eval floor 20)\n");
+    (void)user::print(console, "AIOS user: completer service runs the trained Q8_0 model (eval floor 20)\n");
     svc::Reply r;
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("hist", 4)), r) || r.status != svc::kOk ||
         r.length != 3 || r.rest[0] != 'o' || r.rest[1] != 'r' || r.rest[2] != 'y') {

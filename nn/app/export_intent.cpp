@@ -12,8 +12,10 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/model_file.hpp"
@@ -160,22 +162,56 @@ int emit_completer_q8() {
                        aios::nn::fnv1a64(aios::nn::save_gguf(model, aios::nn::GgufWeights::Q8_0)));
     constexpr std::array<std::size_t, 6> matrices{1, 2, 3, 4, 6, 7};  // Wq Wk Wv Wo W1 W2 in a layer's 8
     constexpr std::array<std::string_view, 8> names{"AttnGain", "Wq", "Wk", "Wv", "Wo", "MlpGain", "W1", "W2"};
+    // The same model as fs refs, to bake its q8_param_hash.
+    std::vector<aios::nn::Q8Matrix> kept;
+    kept.reserve((matrices.size() * c.n_layers) + 1);
+    const auto fs_ref = [](const aios::nn::Q8Matrix& q) {
+        return aios::nn::fs::Q8Ref{
+            .scales = q.scales.data(), .values = q.values.data(), .rows = q.rows, .cols = q.cols};
+    };
+    std::vector<aios::nn::fs::Q8LayerRef> fs_layers;
     std::string layers;
     for (std::size_t l = 0; l < c.n_layers; ++l) {
         layers += std::format("    {{kCompleterL{}AttnGain", l);
+        std::array<aios::nn::fs::Q8Ref, 6> refs{};
+        std::size_t r = 0;
         for (const std::size_t i : matrices) {
             const std::string name = std::format("kCompleterQ8L{}{}", l, names.at(i));
-            const aios::nn::Q8Matrix q = quantize(*params[2 + (8 * l) + i]);
-            q8_arrays(std::cout, name, q);
-            layers += ", " + ref(name, q);
+            kept.push_back(quantize(*params[2 + (8 * l) + i]));
+            q8_arrays(std::cout, name, kept.back());
+            refs.at(r++) = fs_ref(kept.back());
+            layers += ", " + ref(name, kept.back());
             if (i == 4) {
                 layers += std::format(", kCompleterL{}MlpGain", l);
             }
         }
         layers += "},\n";
+        fs_layers.push_back({.attn_gain = params[2 + (8 * l)]->data().data(),
+                             .wq = refs[0],
+                             .wk = refs[1],
+                             .wv = refs[2],
+                             .wo = refs[3],
+                             .mlp_gain = params[2 + (8 * l) + 5]->data().data(),
+                             .w1 = refs[4],
+                             .w2 = refs[5]});
     }
-    const aios::nn::Q8Matrix w_out = quantize(*params[2 + (8 * c.n_layers) + 1]);
+    kept.push_back(quantize(*params[2 + (8 * c.n_layers) + 1]));
+    const aios::nn::Q8Matrix& w_out = kept.back();
     q8_arrays(std::cout, "kCompleterQ8WOut", w_out);
+    const aios::nn::fs::Q8TransformerRef hashed{.vocab = c.vocab,
+                                                .d_model = c.d_model,
+                                                .n_heads = c.n_heads,
+                                                .d_ff = c.d_ff,
+                                                .n_layers = c.n_layers,
+                                                .max_seq = c.max_seq,
+                                                .tok_emb = params[0]->data().data(),
+                                                .pos_emb = params[1]->data().data(),
+                                                .layers = fs_layers.data(),
+                                                .final_gain = params[2 + (8 * c.n_layers)]->data().data(),
+                                                .w_out = fs_ref(w_out)};
+    std::cout << "\n/// fs::q8_param_hash of completer_q8_model(), from the hosted quantisation (M5.46c3).\n"
+              << std::format("inline constexpr std::uint64_t kCompleterQ8ParamHash = 0x{:016x}ULL;\n",
+                             aios::nn::fs::q8_param_hash(hashed));
     std::cout << "\ninline constexpr Q8LayerRef kCompleterQ8Layers[" << c.n_layers << "] = {\n"
               << layers << "};\n\n"
               << "/// The baked default completer with Q8_0 matrices (M5.46c1).\n"

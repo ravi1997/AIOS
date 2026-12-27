@@ -68,6 +68,63 @@ struct Q8TransformerRef {
     return true;
 }
 
+/// FNV-1a 64 over a Q8_0 model's configuration (six u64, little-endian), its F32 embeddings and gains
+/// (bit patterns) and each matrix's F16 scales then int8 values, in TinyTransformer::parameters()
+/// order. The exporter bakes it as kCompleterQ8ParamHash, so a server can check its weights were not
+/// altered before it answers (M5.46c3, as model_file_hash does for F32). 0 when q8_shapes_ok fails.
+[[nodiscard]] inline std::uint64_t q8_param_hash(const Q8TransformerRef& m) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    if (!q8_shapes_ok(m)) {
+        return 0;
+    }
+    std::uint64_t h = 0xcbf29ce484222325ULL;
+    const auto byte = [&h](std::uint64_t b) {
+        h ^= b & 0xFFU;
+        h *= 0x100000001b3ULL;
+    };
+    const auto put = [&byte](std::uint64_t v, int bytes) {
+        for (int i = 0; i < bytes; ++i) {
+            byte(v >> (8 * i));
+        }
+    };
+    const auto floats = [&put](const float* x, std::size_t n) {
+        for (std::size_t i = 0; i < n; ++i) {
+            put(__builtin_bit_cast(std::uint32_t, x[i]), 4);
+        }
+    };
+    const auto matrix = [&put](const Q8Ref& w) {
+        for (std::size_t i = 0; i < w.rows * (w.cols / kQ8Block); ++i) {
+            put(w.scales[i], 2);
+        }
+        for (std::size_t i = 0; i < w.rows * w.cols; ++i) {
+            put(static_cast<std::uint8_t>(w.values[i]), 1);
+        }
+    };
+    put(m.vocab, 8);  // one by one: a braced list would need std::initializer_list
+    put(m.d_model, 8);
+    put(m.n_heads, 8);
+    put(m.d_ff, 8);
+    put(m.n_layers, 8);
+    put(m.max_seq, 8);
+    floats(m.tok_emb, m.vocab * m.d_model);
+    floats(m.pos_emb, m.max_seq * m.d_model);
+    for (std::size_t l = 0; l < m.n_layers; ++l) {
+        const Q8LayerRef& layer = m.layers[l];
+        floats(layer.attn_gain, m.d_model);
+        matrix(layer.wq);
+        matrix(layer.wk);
+        matrix(layer.wv);
+        matrix(layer.wo);
+        floats(layer.mlp_gain, m.d_model);
+        matrix(layer.w1);
+        matrix(layer.w2);
+    }
+    floats(m.final_gain, m.d_model);
+    matrix(m.w_out);
+    return h;
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+}
+
 /// Overloads that let fs::complete and fs::complete_k run a Q8_0 model (M5.46c2): they check
 /// weights_ok() before any step, so step() itself does not repeat the shape checks.
 [[nodiscard]] constexpr bool weights_ok(const Q8TransformerRef& m) noexcept {

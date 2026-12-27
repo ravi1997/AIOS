@@ -285,10 +285,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
   - [x] M5.46a Train a 32-wide completer (d_model = d_ff = 32) with the same corpus and schedule; keep it only if it holds the 20/21 eval floor, else record its score and stop
   - [x] M5.46b `fs::step_q8`: one transformer step over Q8Ref weights via fs::q8_matvec, bit-identical to the hosted Q8_0 forward on the 32-wide model
-  - [ ] M5.46c Serve the Q8_0 completer
+  - [x] M5.46c Serve the Q8_0 completer
     - [x] M5.46c1 Bake the Q8_0 completer blob (`aios-nn-export-intent completer-q8`, ctest nn_completer_q8_blob_current; matrices only, sharing the F32 blob's embeddings and gains) named by the fnv1a64 of its GGUF Q8_0 file
     - [x] M5.46c2 `fs::complete`/`complete_k` over a Q8TransformerRef (one template over the step), and the Q8_0 completer scored on the held-out lines: keep serving F32 unless it holds the 20/21 floor (it scores 20/21)
-    - [ ] M5.46c3 The kernel completer service answers with the Q8_0 blob and Info names its file hash; the image shrinks by the F32 matrices
+    - [x] M5.46c3 The kernel completer service answers with the Q8_0 blob and Info names its file hash; the image shrinks by the F32 matrices (53,992 to 30,008 bytes); it checks fs::q8_param_hash before answering
+  - [ ] M5.46d A freestanding GGUF Q8_0 file hash: recompute kCompleterQ8FileHash from the baked arrays (the bytes save_gguf writes, streamed through FNV-1a), so Info's model_hash is checked like model_file_hash, not only declared
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
 - [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
 - [x] M5.51 The intent classifier and slot tagger served over IPC like the completer (`fs::intent_service`: one line per request; reply: kind and slot offsets), replacing the fixed line in `aios-user-intent`; client domain 21 exits 4042
