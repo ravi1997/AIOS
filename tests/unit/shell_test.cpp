@@ -2723,6 +2723,23 @@ TEST_CASE("audit refused since <tick> combines the refused and tick filters (M2.
     CHECK(has(sh.handle("audit refused since x"), "usage: audit refused [since <tick> | <contract>]"));
 }
 
+TEST_CASE("notes <scope> tree indents each scope by its depth, children right under their parent (M2.242)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("scope garden under home"), "created"));
+    REQUIRE(has(sh.handle("scope shelf under kitchen"), "created"));
+    REQUIRE(has(sh.handle("note shelf jam"), "noted"));
+    REQUIRE(has(sh.handle("note garden roses"), "noted"));
+    const auto out = sh.handle("notes home tree");
+    CHECK(out.starts_with("scope#2001 \"home\":\n"));
+    CHECK(has(out, "\n  scope#2002 \"kitchen\":\n"));
+    CHECK(has(out, "\n    scope#2004 \"shelf\":\n      tick "));
+    CHECK(has(out, "\n  scope#2003 \"garden\":\n    tick "));
+    CHECK(out.find("\"shelf\"") < out.find("\"garden\""));  // pre-order, as `scopes` lists them
+    CHECK(sh.handle("notes kitchen tree").starts_with("scope#2002 \"kitchen\":\n"));
+}
+
 TEST_CASE("audit refused <contract> lists only one contract's Denied decisions (M2.241)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit refused [since <tick> | <contract>]"));
