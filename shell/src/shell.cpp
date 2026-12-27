@@ -581,12 +581,15 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
             return scopes_by_use(true);  // M2.209
         }
+        if (w.size() == 2 && w[1] == "empty") {
+            return scopes_empty();  // M2.231
+        }
         if (w.size() == 3 && w[1] == "since") {  // M2.203
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? scopes(std::nullopt, core::Instant{*since}) : "usage: scopes since <tick>\n";
         }
         if (w.size() != 2) {
-            return "usage: scopes [<scope> | by use | by size | since <tick>]\n";
+            return "usage: scopes [<scope> | by use | by size | since <tick> | empty]\n";
         }
         const auto scope = scope_ref(w[1]);
         return scope ? scopes(*scope) : scope.error();
@@ -937,6 +940,7 @@ std::string Shell::help() {
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
            "  scopes by size         list your open knowledge scopes, most believed claims first\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
+           "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -2210,6 +2214,19 @@ std::string Shell::scopes_by_use(bool by_size) const {
                (last ? ", last used at tick " + std::to_string(*last) : ", never used") + "\n";
     }
     return out.empty() ? "no knowledge scopes\n" : out;
+}
+
+std::string Shell::scopes_empty() const {
+    // Open scopes holding no believed Claim besides their name (M2.231), by id: candidates to
+    // close. The shell names every scope it creates, and the name is a believed Claim.
+    std::string out;
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        const std::size_t name = scope_names_.contains(e.scope) ? 1 : 0;
+        if (e.claims <= name) {
+            out += "  " + scope_label(e.scope) + "\n";
+        }
+    }
+    return out.empty() ? "every open knowledge scope holds a claim besides its name\n" : out;
 }
 
 std::string Shell::scopes(std::optional<core::ObjectId> under, std::optional<core::Instant> since) const {
