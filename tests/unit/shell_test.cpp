@@ -2324,7 +2324,7 @@ TEST_CASE("export since <tick> prints only records recorded at or after that tic
     CHECK(has(out, "exported 2 records recorded since tick 1 (of 3)\n"));
     CHECK(has(out, "\"new note\""));
     CHECK_FALSE(has(out, "\"old note\""));
-    CHECK(has(sh.handle("export since x"), "usage: export [<kind> | since <tick>]"));
+    CHECK(has(sh.handle("export since x"), "usage: export [<kind>] [since <tick>]"));
     CHECK(has(sh.handle("history export"), "export: your memory: Allowed memory.export"));
 }
 
@@ -2513,5 +2513,18 @@ TEST_CASE("export <kind> prints only the records of one kind (M2.223)") {
     CHECK_FALSE(has(notes, " intent "));
     CHECK(has(sh.handle("export intent"), " intent "));
     CHECK(has(sh.handle("export plans"), "exported 0 records of kind plans (of 2)\n"));
-    CHECK(has(sh.handle("export note extra"), "usage: export [<kind> | since <tick>]"));
+    CHECK(has(sh.handle("export note extra"), "usage: export [<kind>] [since <tick>]"));
+}
+
+TEST_CASE("export <kind> since <tick> combines both filters (M2.224)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "export <kind> since <tick>"));
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("remember call mum"), "remembered"));
+    const auto all = sh.handle("export note since 0");
+    CHECK(has(all, "exported 2 records recorded since tick 0 of kind note (of 3)\n"));
+    const auto late = sh.handle("export note since 100000");
+    CHECK(has(late, "exported 0 records recorded since tick 100000 of kind note (of 3)\n"));
+    CHECK(has(sh.handle("export note since x"), "usage: export [<kind>] [since <tick>]"));
 }

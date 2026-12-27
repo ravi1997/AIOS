@@ -457,12 +457,17 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "export") {
         if (w.size() == 3 && w[1] == "since") {  // M2.211
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
-            return since ? export_memory(core::Instant{*since}) : "usage: export [<kind> | since <tick>]\n";
+            return since ? export_memory(core::Instant{*since}) : "usage: export [<kind>] [since <tick>]\n";
         }
         if (w.size() == 2 && w[1] != "since") {
             return export_memory(std::nullopt, std::string(w[1]));  // one kind (M2.223)
         }
-        return w.size() == 1 ? export_memory() : "usage: export [<kind> | since <tick>]\n";
+        if (w.size() == 4 && w[1] != "since" && w[2] == "since") {  // one kind, from a tick (M2.224)
+            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            return since ? export_memory(core::Instant{*since}, std::string(w[1]))
+                         : "usage: export [<kind>] [since <tick>]\n";
+        }
+        return w.size() == 1 ? export_memory() : "usage: export [<kind>] [since <tick>]\n";
     }
     if (cmd == "find") {
         constexpr const char* kUsage = "usage: find <word> [in <scope>]\n";
@@ -885,6 +890,7 @@ std::string Shell::help() {
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
            "  export <kind>          print only the memory records of one kind\n"
+           "  export <kind> since <tick> print only one kind's records recorded at or after a tick\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
