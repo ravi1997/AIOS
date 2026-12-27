@@ -390,6 +390,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [ ] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
+  - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
+  - [ ] M6.18b SchedContext slots: free one when the last capability naming it is removed
 
 ## M7. System services on the kernel (System Services, HAL)
 
