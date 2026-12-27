@@ -26,6 +26,7 @@ aios_add_test(unit_tests
   unit/label_test.cpp
   unit/audit_test.cpp
   unit/audit_window_test.cpp
+  unit/content_hold_test.cpp
   unit/content_store_test.cpp
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
@@ -109,9 +110,13 @@ aios_add_test(nn_tests
   unit/freestanding_mlp_test.cpp
   unit/freestanding_intent_test.cpp
   unit/freestanding_slots_test.cpp
-  unit/freestanding_transformer_test.cpp)
+  unit/freestanding_transformer_test.cpp
+  unit/freestanding_intent_service_test.cpp
+  unit/freestanding_q8_test.cpp
+  unit/freestanding_service_stats_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
+add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # The baked freestanding slot tagger weights (M5.34) too.
@@ -171,7 +176,8 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
 # Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
 if(NOT AIOS_ENABLE_SANITIZERS)
-  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp)
+  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp
+  alloc/retention_sweeper_alloc_test.cpp)
 endif()
 
 aios_add_test(services_tests
