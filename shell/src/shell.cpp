@@ -916,7 +916,7 @@ std::string Shell::help() {
            "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
-           "  records expiring before <tick>  list the memory records retention erases before a tick\n"
+           "  records expiring before <tick>  list the memory records retention erases before a tick, soonest first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word> [in <scope>] your memory records, then knowledge notes (of one scope), that mention a word; "
@@ -3517,6 +3517,7 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
         core::ClaimId id;
         std::uint64_t bytes;
         std::string text;
+        std::optional<core::Instant> expires;
     };
     std::vector<Line> lines;
     for (const services::RecordEntry& r : *listed) {
@@ -3551,12 +3552,15 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
             out += at ? ", last recalled at tick " + std::to_string(*at) : std::string(", never recalled");
         }
         const auto it = last.find(r.id);
-        lines.push_back(Line{it == last.end() ? std::nullopt : it->second, r.id, r.bytes, out + "\n"});
+        lines.push_back(Line{it == last.end() ? std::nullopt : it->second, r.id, r.bytes, out + "\n", r.expires_at});
     }
     if (by_use) {
         std::ranges::stable_sort(lines, {}, [](const Line& l) { return std::pair{l.last, l.id}; });
     } else if (by_size) {
         std::ranges::stable_sort(lines, std::greater<>{}, &Line::bytes);
+    } else if (expiring_before) {
+        // Soonest expiry first; ties by id (M2.234). Every listed record has an expiry.
+        std::ranges::stable_sort(lines, {}, [](const Line& l) { return std::pair{l.expires, l.id}; });
     }
     std::string out;
     for (const Line& line : lines) {

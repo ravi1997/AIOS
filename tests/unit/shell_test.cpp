@@ -2676,3 +2676,19 @@ TEST_CASE("records expiring before <tick> lists what retention will erase by the
     CHECK(has(sh.handle("records expiring before 5"), "no memory records expire before tick 5"));
     CHECK(has(sh.handle("records expiring before x"), "usage: records expiring before <tick>"));
 }
+
+TEST_CASE("records expiring before <tick> lists the soonest expiry first (M2.234)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember renew passport until 50"), "remembered"));
+    REQUIRE(has(sh.handle("remember pay rent until 5"), "remembered"));
+    REQUIRE(has(sh.handle("remember water plants until 20"), "remembered"));
+    const auto out = sh.handle("records expiring before 100");
+    const auto five = out.find("expires at tick 5,");
+    const auto twenty = out.find("expires at tick 20,");
+    const auto fifty = out.find("expires at tick 50,");
+    REQUIRE(five != std::string::npos);
+    REQUIRE(twenty != std::string::npos);
+    REQUIRE(fifty != std::string::npos);
+    CHECK(five < twenty);
+    CHECK(twenty < fifty);
+}
