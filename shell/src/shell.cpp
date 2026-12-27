@@ -466,10 +466,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return kinds(false, true);  // M2.220
         }
-        constexpr const char* kUsage = "usage: kinds [by size | by use | since <tick>]\n";
-        if (w.size() == 3 && w[1] == "since") {  // M2.228
+        constexpr const char* kUsage = "usage: kinds [by size | by use | since <tick> [by size]]\n";
+        const bool sized = w.size() == 5 && w[3] == "by" && w[4] == "size";  // M2.238
+        if ((w.size() == 3 || sized) && w[1] == "since") {                   // M2.228
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
-            return since ? kinds(false, false, core::Instant{*since}) : kUsage;
+            return since ? kinds(sized, false, core::Instant{*since}) : kUsage;
         }
         return w.size() == 1 ? kinds() : kUsage;
     }
@@ -943,6 +944,7 @@ std::string Shell::help() {
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
            "  kinds since <tick>     the kinds of the memory records recorded at or after a tick\n"
+           "  kinds since <tick> by size  the same, the largest in bytes first\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"

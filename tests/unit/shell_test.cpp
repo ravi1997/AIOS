@@ -2155,7 +2155,7 @@ TEST_CASE("kinds by size lists kinds by the bytes their records take, largest fi
     CHECK(zulu < alpha);
     const auto plain = sh.handle("kinds");
     CHECK(plain.find("  alpha:") < plain.find("  zulu:"));  // by name, as before
-    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size | by use | since <tick>]"));
+    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size | by use | since <tick> [by size]]"));
 }
 
 TEST_CASE("history <command> since <tick> combines the command and tick filters (M2.201)") {
@@ -2599,7 +2599,7 @@ TEST_CASE("kinds since <tick> counts only records recorded at or after it (M2.22
     CHECK(has(later, "intent: 1 record"));
     CHECK(has(sh.handle("kinds since 0"), "note: 2 records"));
     CHECK(has(sh.handle("kinds since 100000"), "no memory records recorded since tick 100000\n"));
-    CHECK(has(sh.handle("kinds since x"), "usage: kinds [by size | by use | since <tick>]"));
+    CHECK(has(sh.handle("kinds since x"), "usage: kinds [by size | by use | since <tick> [by size]]"));
 }
 
 TEST_CASE("notes <scope> tree since <tick> combines the subtree and tick filters (M2.229)") {
@@ -2715,4 +2715,20 @@ TEST_CASE("find <word> in memory as <kind> searches one kind of memory record (M
     CHECK_FALSE(has(notes, "intent"));
     CHECK_FALSE(has(sh.handle("find read in memory as intent"), "read the lease"));
     CHECK(has(sh.handle("find lease in memory as intent"), "no intent memory record mentions \"lease\""));
+}
+
+TEST_CASE("kinds since <tick> by size combines the tick filter with size ordering (M2.238)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds since <tick> by size"));
+    REQUIRE(has(sh.handle("remember a"), "remembered"));                           // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                             // intent at tick 1
+    REQUIRE(has(sh.handle("remember a much longer note to keep"), "remembered"));  // tick 1
+    REQUIRE(has(sh.handle("remember and another long note here"), "remembered"));  // tick 1
+    const auto out = sh.handle("kinds since 1 by size");
+    const auto note = out.find("note: 2 records");
+    const auto intent = out.find("intent: 1 record");
+    REQUIRE(note != std::string::npos);
+    REQUIRE(intent != std::string::npos);
+    CHECK(note < intent);  // the notes take more bytes since tick 1
+    CHECK(has(sh.handle("kinds since 1 by name"), "usage: kinds [by size | by use | since <tick> [by size]]"));
 }
