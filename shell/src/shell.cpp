@@ -522,10 +522,12 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "shared") {  // only those shared with someone now (M2.198)
             return records(std::nullopt, false, std::nullopt, true);
         }
-        if (w.size() >= 2 && w[1] == "expiring") {  // M2.233
-            const auto before = w.size() == 4 && w[2] == "before" ? number(w[3]) : std::nullopt;
-            return before ? records(std::nullopt, false, std::nullopt, false, false, core::Instant{*before})
-                          : "usage: records expiring before <tick>\n";
+        if (w.size() >= 2 && w[1] == "expiring") {  // M2.233; `as <kind>` M2.239
+            const bool as = w.size() == 6 && w[4] == "as";
+            const auto before = (w.size() == 4 || as) && w[2] == "before" ? number(w[3]) : std::nullopt;
+            return before ? records(as ? std::optional<std::string>(w[5]) : std::nullopt, false, std::nullopt, false,
+                                    false, core::Instant{*before})
+                          : "usage: records expiring before <tick> [as <kind>]\n";
         }
         if (w.size() == 3 && w[1] == "since") {  // M2.189
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
@@ -928,6 +930,7 @@ std::string Shell::help() {
            "  records shared         list only your memory records shared with someone now\n"
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
            "  records expiring before <tick>  list the memory records retention erases before a tick, soonest first\n"
+           "  records expiring before <tick> as <kind>  the same, one kind only\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word> [in <scope>] your memory records, then knowledge notes (of one scope), that mention a word; "
@@ -3591,7 +3594,8 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
             return "none of your memory records is shared now\n";
         }
         if (expiring_before) {
-            return "no memory records expire before tick " + std::to_string(*expiring_before) + "\n";
+            return "no memory records" + (kind ? " of kind \"" + *kind + "\"" : std::string{}) +
+                   " expire before tick " + std::to_string(*expiring_before) + "\n";
         }
         if (since) {
             return "no memory records" + (kind ? " of kind \"" + *kind + "\"" : std::string{}) + " since tick " +

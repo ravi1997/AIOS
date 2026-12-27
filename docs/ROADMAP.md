@@ -329,7 +329,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.236 Shell `audit refused since <tick>` combines the refused and tick filters
 - [x] M2.237 Shell `find <word> in memory as <kind>` searches only one kind of the user's memory records
 - [x] M2.238 Shell `kinds since <tick> by size` combines the tick filter with size ordering
-- [ ] M2.239 Shell `records expiring before <tick> as <kind>` keeps only one kind
+- [x] M2.239 Shell `records expiring before <tick> as <kind>` keeps only one kind
 - [ ] M2.240 Shell `scopes empty since <tick>` lists only empty scopes created at or after a tick
 - [ ] M2.241 Shell `audit refused <contract>` lists only one contract's Denied decisions
 - [ ] M2.242 Shell `notes <scope> tree` marks each scope's depth by indenting, as `scopes` does
