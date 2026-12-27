@@ -392,3 +392,18 @@ TEST_CASE("a Q8_0 completer's Info names the file its weights hash to, so altere
     CHECK(svc::info(altered).model_hash != fs::kCompleterQ8FileHash);
     CHECK(svc::info(altered).model_hash != 0);
 }
+
+TEST_CASE("completer Info names the weight format by its GGUF type id (M5.76)") {
+    namespace svc = fs::completion;
+    static_assert(sizeof(svc::Info) <= 112, "fits one IPC message");
+    static_assert(svc::kWeightsF32 == 0 && svc::kWeightsQ8_0 == 8, "GGUF tensor type ids");
+    const svc::Info f32 = svc::info(fs::completer_model());
+    CHECK(f32.weights == svc::kWeightsF32);
+    CHECK(f32.reserved == 0);
+    const svc::Info q8 = svc::info(fs::completer_q8_model());
+    CHECK(q8.weights == svc::kWeightsQ8_0);
+    CHECK(q8.reserved == 0);
+    // Two servers with the same file hash but a different format would be a lie; the format is part
+    // of what a client checks, so a zeroed Info (format F32) is not the Q8_0 server.
+    CHECK(svc::Info{}.weights != svc::kWeightsQ8_0);
+}
