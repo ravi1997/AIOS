@@ -112,6 +112,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M1.7a In-house SHA-512 (FIPS 180-4 vectors), the hash Ed25519 needs
   - [x] M1.7b In-house Ed25519 sign and verify (RFC 8032 vectors), constant-time, no heap; the Governor holds only user public keys, so it cannot mint an approval itself
   - [ ] M1.7c `UserApproval` carries an Ed25519 signature over the Step (or Plan) digest by a registered user principal key; the Governor denies and audits an approval with a bad or unknown signature
+    - When the caller supplies an approval whose signature verifies, `Governor::decide` records `approved_by` even if a standing grant already covers the effect (where no other rule, such as tainted arguments, requires approval, the verdict stays Allowed; today that case records `approved_by = nullopt`. A Step that needs approval for another reason keeps today's Approved verdict and approver). An approval that fails verification is denied and audited even when a grant covers the Step, never ignored. Tests: a grant-covered Step with a valid approval audits the approver; a bad signature is denied although a grant covers the Step. (From M2 PR #232, CloseTreeRunner.)
   - [ ] M1.7d Policy changes take effect only with a user signature over the new Policy's digest; agents may only draft a Policy as a `Proposal<Policy>`
 - [x] M1.8 CapTable slot reclamation: reuse revoked slots with a generation counter so stale handles stay dead
 - [x] M1.9 `Governor::check(Proposal<Plan>, CapSet, Budget)`: whole-Plan preflight through the same path as `authorize` (well-formedness, rules 5, 1, 6; no approval rules), returns nothing executable, a pass audited as `Verdict::Prechecked` and denials as usual, allocation-free (for the M2 `PlanRunner`, M2.72c)
@@ -205,7 +206,12 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.77 Paged `memory.share_history` (cursor = position in the space's history), like recall_page
 - [x] M2.78 `memory.shared_with(caps, space, with)`: the records of a space currently shared with one principal and their end times, what unshare_all_plan would drop
 - [x] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
-- [ ] M2.80 sim::ShareExpirySweep: runs `MemoryService::expire` at `next_expiry()` on the simulator clock and reports the grants it dropped from share_history
+- [x] M2.80 Grant expiry on the simulator clock: RetentionSweeper already runs `expire` at `next_expiry()` (share end times included, M2.38); it now counts the grants it dropped (`dropped_grants`, from `MemoryService::expired_grants`), each an Expired event in share_history
+- [x] M2.81 `context.stale_sources` names the audit record that made each source stale: the tombstone (MemoryService::tombstone_of) or the retracting Step's decision (RetractionNote::audit), so a Goal can show why its context changed
+- [ ] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
+- [ ] M2.83 Memory share notices: `shared_into` gains the share's audit id and start, so a grantee sees when a record became visible to them
+- [ ] M2.84 sim::ShareReviewJudge: proposes `unshare_all_plan` for principals whose grants were all unused for a configured time (proposal only; the user approves each Step)
+- [ ] M2.85 `memory.share_history` across all spaces a principal owns, merged by audit order, for one "who can see my memory" view
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -335,8 +341,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.60 Freestanding Q8_0 matvec, bit-identical to the hosted Q8_0 path on the same blocks (first part of M5.46, testable before a 32-wide completer exists)
 - [x] M5.61 The intent reply carries the slot tagger's confidence for each found slot, equal to the hosted SlotTagger probabilities bit for bit
 - [x] M5.62 Both NN servers refuse a request whose tag they do not know with kBadRequest under the request's own tag, counted as malformed, instead of parsing it as a work request
-- [ ] M5.63 The completer service reports its own step count per reply (TopReply and Reply carry `steps`), so a client sees what a top-k request cost; the kernel client checks top-3 for "hist" costs fewer steps than three single completions
-- [ ] M5.64 Intent service refuses a reply whose slot confidence is not a probability in (0, 1]: `valid()` also checks the three confidence fields of M5.61
+- [x] M5.63 The completer service reports its own step count per reply (TopReply and Reply carry `steps`), so a client sees what a top-k request cost; the kernel client checks top-3 for "hist" costs fewer steps than three single completions
+- [x] M5.64 Intent service refuses a reply whose slot confidence is not a probability in (0, 1]: `valid()` also checks the three confidence fields of M5.61
 - [ ] M5.65 `aios-nn-bench --completer` takes the prefix from the command line (default "hist") and exits 1 when complete_k(k) ever takes more steps than k separate completions
 - [ ] M5.66 Intent service kInfoTag also names the slot tagger's confidence rule (min over span tokens) as a version number, so a client can tell replies with and without slot confidences apart
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
@@ -387,6 +393,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [ ] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
+  - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
+  - [ ] M6.18b SchedContext slots: free one when the last capability naming it is removed
 
 ## M7. System services on the kernel (System Services, HAL)
 
@@ -395,11 +403,11 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M7.2a ACPI table parser: RSDP, XSDT/RSDT, checksums, MADT (CPUs, I/O APICs, overrides), hosted-tested
   - [x] M7.2b The kernel reads ACPI through Limine's RSDP and reports CPUs and I/O APICs in QEMU
   - [x] M7.2c PCI configuration space enumeration (ECAM from MCFG), hosted-tested, devices listed in QEMU
-- [ ] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
+- [x] M7.3 virtio-blk driver as an unprivileged domain holding only its device capabilities
   - [x] M7.3a virtio building blocks: split virtqueue (driver side) and virtio PCI capability parsing, hosted-tested
   - [x] M7.3b Device capabilities: map a PCI BAR page and allocate DMA pages into a domain through capabilities
   - [x] M7.3c virtio-blk driver domain reads a sector from a QEMU disk and prints it
-  - [ ] M7.3d The virtio-blk driver serves sector reads to a client domain over IPC
+  - [x] M7.3d The virtio-blk driver serves sector reads to a client domain over IPC
 - [ ] M7.4 Persistent audit log and object store on disk
 
 ## M8. Agents and scheduling (Intelligence Services: Agent Manager, AI Scheduler)

@@ -254,10 +254,10 @@ std::optional<std::vector<StaleSource>> ContextService::stale_sources(const core
     for (const Claim& c : live->claims()) {
         // A Memory record is stale once erased; any other source is a Knowledge Claim.
         if (memory_->erased(c.id)) {
-            out.push_back(StaleSource{c.id, StaleSource::Why::Forgotten});
+            out.push_back(StaleSource{c.id, StaleSource::Why::Forgotten, std::nullopt, memory_->tombstone_of(c.id)});
         } else if (!memory_->owner_of(c.id) && !knowledge_->believed(caps, c.id)) {
             const auto note = knowledge_->retraction(caps, c.id);
-            out.push_back(note ? StaleSource{c.id, StaleSource::Why::Retracted, note->reason}
+            out.push_back(note ? StaleSource{c.id, StaleSource::Why::Retracted, note->reason, note->audit}
                                : StaleSource{c.id, StaleSource::Why::Unavailable});
         }
     }

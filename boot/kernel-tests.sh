@@ -8,10 +8,11 @@ kernel="$1"
 out="$2"
 limit="${3:-60}"
 mkdir -p "${out}"
-# A 1 MiB disk whose sector 0 the virtio-blk driver domain prints.
+# A 1 MiB disk: the virtio-blk driver domain prints sector 0 and serves sector 1 to a client.
 export AIOS_DISK="${out}/disk.img"
 printf 'AIOS disk: sector 0 read by an unprivileged driver\n' >"${AIOS_DISK}"
 truncate -s 1M "${AIOS_DISK}"
+printf 'AIOS disk: sector 1 served over IPC\n' | dd of="${AIOS_DISK}" bs=512 seek=1 conv=notrunc status=none
 
 run() {
   run_image "${kernel}" "$@"
@@ -49,7 +50,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
   "AIOS user: 'cancel the running job' is a cancel request" "AIOS kernel: domain 14 exited with code 44" \
-  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
+  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: 40 domains ran one after another in reused thread slots" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
   "AIOS user: intent service: move '~/downloads/a.pdf' to '~/docs'" \
   "AIOS user: intent service runs the trained classifier and slot tagger (eval floors 32, 62)" \
   "AIOS user: intent service refused a line with too many words" \
@@ -59,6 +60,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: completer over IPC: 'hist' completes to 'history'" \
   "AIOS user: completer answered a 12-character prefix" \
   "AIOS user: completer's top 3 for 'hist': 'history' 'histbln' 'hist9yy o'" \
+  "AIOS user: completer's top 3 for 'hist' took fewer model steps than 3 completions" \
   "AIOS user: completer refused 'DO' and rejected a malformed request" \
   "AIOS user: completer gave the top 2 when asked for 2 and rejected k = 0" \
   "AIOS user: completer refused an unknown tag as malformed" \
@@ -68,7 +70,10 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
   "AIOS user: virtio-blk request completed by its interrupt" \
   "AIOS user: virtio-blk sector 0: AIOS disk: sector 0 read by an unprivileged driver" \
-  "AIOS kernel: domain 10 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
+  "AIOS kernel: domain 10 exited with code 0" \
+  "AIOS user: block client got sector 1: AIOS disk: sector 1 served over IPC" \
+  "AIOS user: block client checksum: 7fe485168f3879d4" \
+  "AIOS user: block client: a sector past the end was refused" "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
   "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" \
   "AIOS kernel: domain 12 exited with code 0" "AIOS kernel: domain 13 exited with code 0" \
   "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
