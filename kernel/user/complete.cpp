@@ -13,6 +13,7 @@
 
 #include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_q8_model.hpp"
+#include "aios/nn/freestanding/gguf_hash.hpp"
 #include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/user/sys.hpp"
 
@@ -33,7 +34,8 @@ static_assert(kStackBytes <= 12 * 1024, "the completer's buffers must leave room
 extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     namespace user = aios::user;
-    if (fs::q8_param_hash(kModel) != fs::kCompleterQ8ParamHash) {  // M5.46c3, as M5.48 did for F32
+    // M5.46d: the weights must be the GGUF Q8_0 file Info names, as M5.48 checked the F32 file.
+    if (fs::gguf_q8_file_hash(kModel) != fs::kCompleterQ8FileHash) {
         (void)user::print(console, "AIOS user: completer weights do not match their hash\n");
         return 3;
     }
@@ -52,7 +54,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             return 0;
         }
         if (m.tag == svc::kInfoTag) {  // M5.50: which model answers, and what it was scored on
-            (void)user::reply(user::Message::of(svc::kInfoTag, svc::info(kModel, fs::kCompleterQ8FileHash)));
+            (void)user::reply(user::Message::of(svc::kInfoTag, svc::info(kModel)));
             continue;
         }
         if (m.tag == svc::kStatsTag) {  // M5.56: what it answered, refused and could not parse

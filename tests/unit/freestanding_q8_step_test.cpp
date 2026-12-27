@@ -15,6 +15,7 @@
 #include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/completer_q8_model.hpp"
+#include "aios/nn/freestanding/gguf_hash.hpp"
 #include "aios/nn/freestanding/q8.hpp"
 #include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
@@ -24,6 +25,7 @@
 #include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/reference_ops.hpp"
 #include "aios/nn/tensor.hpp"
+#include "aios/nn/transformer.hpp"
 
 namespace nn = aios::nn;
 namespace fs = aios::nn::fs;
@@ -270,7 +272,7 @@ TEST_CASE("fs::complete refuses a Q8_0 model with a mismatched matrix before any
 TEST_CASE("the completer service answers with the Q8_0 completer and names its file (M5.46c3)") {
     namespace svc = fs::completion;
     constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
-    const svc::Info info = svc::info(q8, fs::kCompleterQ8FileHash);
+    const svc::Info info = svc::info(q8);
     CHECK(info.model_hash == fs::kCompleterQ8FileHash);
     CHECK(info.eval_set_hash == svc::kCompleterEvalSetHash);
     CHECK(info.eval_floor == svc::kCompleterEvalFloor);
@@ -324,4 +326,69 @@ TEST_CASE("the Q8_0 completer's baked weights hash to what the exporter computed
     CHECK(fs::q8_param_hash(altered) != fs::kCompleterQ8ParamHash);
     altered.d_ff = 31;  // shapes no longer fit
     CHECK(fs::q8_param_hash(altered) == 0);
+}
+
+TEST_CASE("fs::gguf_q8_file_hash recomputes the GGUF Q8_0 file's hash from the baked arrays (M5.46d)") {
+    constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
+    CHECK(fs::gguf_q8_file_hash(q8) == fs::kCompleterQ8FileHash);
+    CHECK(fs::gguf_q8_file_hash(q8) ==
+          nn::fnv1a64(nn::save_gguf(nn::CommandCompleter::train_default().model(), nn::GgufWeights::Q8_0)));
+    // Other shapes too, including more than one layer (names "blk.0." and "blk.1."), and more than
+    // ten layers (two-digit names).
+    for (const std::size_t layers : {std::size_t{2}, std::size_t{11}}) {
+        CAPTURE(layers);
+        const nn::TinyTransformer t(
+            nn::TransformerConfig{
+                .vocab = 40, .d_model = 32, .n_heads = 2, .d_ff = 64, .n_layers = layers, .max_seq = 9},
+            layers);
+        const auto params = t.parameters();
+        std::vector<nn::Q8Matrix> kept;
+        kept.reserve((6 * layers) + 1);
+        const auto quantize = [&kept](const nn::Tensor& w) {
+            kept.push_back(nn::quantize_q8_0(nn::ref::transpose(w).value()));
+            const nn::Q8Matrix& q = kept.back();
+            return fs::Q8Ref{.scales = q.scales.data(), .values = q.values.data(), .rows = q.rows, .cols = q.cols};
+        };
+        std::vector<fs::Q8LayerRef> refs;
+        for (std::size_t l = 0; l < layers; ++l) {
+            const std::size_t b = 2 + (8 * l);
+            refs.push_back({.attn_gain = params[b]->data().data(),
+                            .wq = quantize(*params[b + 1]),
+                            .wk = quantize(*params[b + 2]),
+                            .wv = quantize(*params[b + 3]),
+                            .wo = quantize(*params[b + 4]),
+                            .mlp_gain = params[b + 5]->data().data(),
+                            .w1 = quantize(*params[b + 6]),
+                            .w2 = quantize(*params[b + 7])});
+        }
+        const std::size_t tail = 2 + (8 * layers);
+        const fs::Q8TransformerRef m{.vocab = 40,
+                                     .d_model = 32,
+                                     .n_heads = 2,
+                                     .d_ff = 64,
+                                     .n_layers = layers,
+                                     .max_seq = 9,
+                                     .tok_emb = params[0]->data().data(),
+                                     .pos_emb = params[1]->data().data(),
+                                     .layers = refs.data(),
+                                     .final_gain = params[tail]->data().data(),
+                                     .w_out = quantize(*params[tail + 1])};
+        CHECK(fs::gguf_q8_file_hash(m) == nn::fnv1a64(nn::save_gguf(t, nn::GgufWeights::Q8_0)));
+    }
+    fs::Q8TransformerRef bad = q8;
+    bad.d_ff = 31;
+    CHECK(fs::gguf_q8_file_hash(bad) == 0);
+}
+
+TEST_CASE("a Q8_0 completer's Info names the file its weights hash to, so altered weights name another (M5.46d)") {
+    namespace svc = fs::completion;
+    constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
+    std::vector<std::uint16_t> scales(q8.w_out.scales,
+                                      q8.w_out.scales + (q8.w_out.rows * q8.w_out.cols / fs::kQ8Block));  // NOLINT
+    scales[0] = static_cast<std::uint16_t>(scales[0] ^ 1U);
+    fs::Q8TransformerRef altered = q8;
+    altered.w_out.scales = scales.data();
+    CHECK(svc::info(q8).model_hash == fs::kCompleterQ8FileHash);
+    CHECK(svc::info(altered).model_hash != fs::kCompleterQ8FileHash);
+    CHECK(svc::info(altered).model_hash != 0);
 }
