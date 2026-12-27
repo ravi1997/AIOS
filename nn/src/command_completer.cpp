@@ -1,8 +1,8 @@
 #include "aios/nn/command_completer.hpp"
 
-#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <span>
@@ -278,9 +278,24 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
 
 }  // namespace
 
+namespace {
+
+/// Any completer dimension past this is over both budgets anyway; capping there first keeps every
+/// product below 2^52, so the 64-bit arithmetic cannot wrap whatever shape a file declares.
+constexpr std::size_t kMaxCompleterDim = 4096;
+
+bool oversized(const TransformerConfig& c) noexcept {
+    return c.d_model > kMaxCompleterDim || c.d_ff > kMaxCompleterDim || c.vocab > kMaxCompleterDim ||
+           c.n_heads > kMaxCompleterDim || c.n_layers > kMaxCompleterDim || c.max_seq > kMaxCompleterDim;
+}
+
+}  // namespace
+
 std::uint64_t completer_working_set_bytes(const TransformerConfig& c) noexcept {
-    // Shapes come from untrusted files: compute in 64 bits from 32-bit-clamped sizes so nothing wraps.
-    const auto n = [](std::size_t v) { return static_cast<std::uint64_t>(std::min<std::size_t>(v, 0xffff'ffffU)); };
+    if (oversized(c)) {
+        return std::numeric_limits<std::uint64_t>::max();
+    }
+    const auto n = [](std::size_t v) { return static_cast<std::uint64_t>(v); };
     const std::uint64_t kv = 2 * n(c.n_layers) * n(c.max_seq) * n(c.d_model) * sizeof(float);
     const std::uint64_t step =
         (4 * n(c.d_model) + n(c.d_ff) + n(c.vocab) + n(c.n_heads) * n(c.max_seq)) * sizeof(float);
@@ -288,7 +303,10 @@ std::uint64_t completer_working_set_bytes(const TransformerConfig& c) noexcept {
 }
 
 std::uint64_t completer_macs(const TransformerConfig& c) noexcept {
-    const auto n = [](std::size_t v) { return static_cast<std::uint64_t>(std::min<std::size_t>(v, 0xffff'ffffU)); };
+    if (oversized(c)) {
+        return std::numeric_limits<std::uint64_t>::max();
+    }
+    const auto n = [](std::size_t v) { return static_cast<std::uint64_t>(v); };
     const std::uint64_t d = n(c.d_model);
     const std::uint64_t per_layer = (4 * d * d) + (2 * d * n(c.d_ff)) + (n(c.max_seq) * d);
     return n(c.max_seq) * ((n(c.n_layers) * per_layer) + (n(c.vocab) * d));
