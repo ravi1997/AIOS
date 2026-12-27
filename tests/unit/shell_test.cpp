@@ -2155,7 +2155,7 @@ TEST_CASE("kinds by size lists kinds by the bytes their records take, largest fi
     CHECK(zulu < alpha);
     const auto plain = sh.handle("kinds");
     CHECK(plain.find("  alpha:") < plain.find("  zulu:"));  // by name, as before
-    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size | by use]"));
+    CHECK(has(sh.handle("kinds by"), "usage: kinds [by size | by use | since <tick>]"));
 }
 
 TEST_CASE("history <command> since <tick> combines the command and tick filters (M2.201)") {
@@ -2585,4 +2585,19 @@ TEST_CASE("history refused <command> combines the refused and command filters (M
     CHECK_FALSE(has(notes, "scope: create"));
     CHECK(has(sh.handle("history refused scope"), "the Governor refused none of your scope commands"));
     CHECK(has(sh.handle("history refused note since 0"), "note: in knowledge scope#2001: Denied ("));
+}
+
+TEST_CASE("kinds since <tick> counts only records recorded at or after it (M2.228)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds since <tick>"));
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // the intent at tick 1
+    REQUIRE(has(sh.handle("remember call mum"), "remembered"));  // tick 1
+    CHECK(has(sh.handle("kinds"), "note: 2 records"));
+    const auto later = sh.handle("kinds since 1");
+    CHECK(has(later, "note: 1 record, 80 bytes"));
+    CHECK(has(later, "intent: 1 record"));
+    CHECK(has(sh.handle("kinds since 0"), "note: 2 records"));
+    CHECK(has(sh.handle("kinds since 100000"), "no memory records recorded since tick 100000\n"));
+    CHECK(has(sh.handle("kinds since x"), "usage: kinds [by size | by use | since <tick>]"));
 }

@@ -456,7 +456,12 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return kinds(false, true);  // M2.220
         }
-        return w.size() == 1 ? kinds() : "usage: kinds [by size | by use]\n";
+        constexpr const char* kUsage = "usage: kinds [by size | by use | since <tick>]\n";
+        if (w.size() == 3 && w[1] == "since") {  // M2.228
+            const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+            return since ? kinds(false, false, core::Instant{*since}) : kUsage;
+        }
+        return w.size() == 1 ? kinds() : kUsage;
     }
     if (cmd == "export") {
         if (w.size() == 3 && w[1] == "since") {  // M2.211
@@ -902,6 +907,7 @@ std::string Shell::help() {
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
+           "  kinds since <tick>     the kinds of the memory records recorded at or after a tick\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"
@@ -3209,7 +3215,7 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
     return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
 }
 
-std::string Shell::kinds(bool by_size, bool by_use) const {
+std::string Shell::kinds(bool by_size, bool by_use, std::optional<core::Instant> since) const {
     // The kinds the user's records use (M2.157), with how many of each and the rules the space
     // declares for it (MemoryService::kind). memory.list notes no recall, so this is not use.
     std::map<std::string, std::size_t> counts;
@@ -3218,10 +3224,15 @@ std::string Shell::kinds(bool by_size, bool by_use) const {
     std::map<std::string, core::Instant> last_recalled;
     const auto last = last_recalls();
     for (const std::string& declared : declared_kinds_) {
-        counts.emplace(declared, 0);  // a declared kind shows its rules before any record has it (review of #723)
+        if (!since) {
+            counts.emplace(declared, 0);  // a declared kind shows its rules before any record has it (review of #723)
+        }
     }
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        if (since && r.recorded_at < *since) {
+            continue;  // `kinds since <tick>` (M2.228): only records recorded from that tick on
+        }
         ++counts[r.kind];
         bytes[r.kind] += r.bytes;
         if (const auto it = last.find(r.id); it != last.end()) {
@@ -3230,6 +3241,9 @@ std::string Shell::kinds(bool by_size, bool by_use) const {
                 latest = std::max(latest, *at);
             }
         }
+    }
+    if (counts.empty() && since) {
+        return "no memory records recorded since tick " + std::to_string(*since) + "\n";
     }
     if (counts.empty()) {
         return "no memory records, so no kinds in use\n";
