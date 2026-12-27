@@ -320,6 +320,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "refused") {
             return history(std::nullopt, std::nullopt, std::nullopt, true);  // M2.196
         }
+        if (w.size() == 4 && w[1] == "refused" && w[2] == "since") {  // M2.222
+            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            return since ? history(std::nullopt, std::nullopt, core::Instant{*since}, true)
+                         : "usage: history refused [since <tick>]\n";
+        }
         // `history <command>` (M2.177): one typed command's entries, e.g. `history forget all`;
         // a trailing `since <tick>` keeps only those from that tick on (M2.201).
         std::size_t end = w.size();
@@ -921,7 +926,7 @@ std::string Shell::help() {
            "  history [<n>]          list your intents and typed commands (or the last n commands)\n"
            "  history <command> [since <tick>]  only one typed command's entries (from a tick on)\n"
            "  history since <tick>   list only the typed commands from that tick on\n"
-           "  history refused        list only the typed commands the Governor refused, in whole or part\n"
+           "  history refused [since <tick>] list only the typed commands the Governor refused, in whole or part\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "session:\n"
@@ -1453,7 +1458,8 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
         return "no " + *only + " commands in history\n";
     }
     if (refused && lines.empty()) {
-        return "the Governor refused none of your typed commands\n";
+        return "the Governor refused none of your typed commands" +
+               (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n";
     }
     if (since && lines.empty()) {
         return "no typed commands since tick " + std::to_string(*since) + "\n";

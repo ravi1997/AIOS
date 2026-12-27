@@ -2486,3 +2486,18 @@ TEST_CASE("find <word> in <scope> searches memory and only that scope's notes (M
     CHECK(has(sh.handle("find bank in"), "usage: find <word> [in <scope>]"));
     CHECK(has(sh.handle("find bank at plans"), "usage: find <word> [in <scope>]"));
 }
+
+TEST_CASE("history refused since <tick> combines both filters (M2.222)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history refused [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    const auto all = sh.handle("history refused since 0");
+    CHECK(has(all, "note: in knowledge scope#2001: Denied ("));
+    CHECK_FALSE(has(all, "scope: create"));
+    CHECK(has(sh.handle("history refused since 100000"),
+              "the Governor refused none of your typed commands since tick 100000"));
+    CHECK(has(sh.handle("history refused since x"), "usage: history refused [since <tick>]"));
+}
