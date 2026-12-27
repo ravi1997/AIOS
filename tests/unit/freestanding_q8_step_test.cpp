@@ -1,12 +1,17 @@
 // M5.46b: a freestanding transformer step over Q8_0 weights is the hosted Q8Transformer's, bit for bit.
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/eval.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/freestanding/q8.hpp"
@@ -178,4 +183,85 @@ TEST_CASE("the baked Q8_0 completer is save_gguf's Q8_0 quantisation of the bake
     CHECK(fs::kCompleterQ8FileHash ==
           nn::fnv1a64(nn::save_gguf(nn::CommandCompleter::train_default().model(), nn::GgufWeights::Q8_0)));
     CHECK(fs::kCompleterQ8FileHash != fs::kCompleterModelHash);
+}
+
+namespace {
+
+/// Hosted greedy completion over the Q8_0 GGUF model: '\n' + prefix, then argmax tokens (lowest id on
+/// ties) until '\n' or the window is full; nullopt for a character outside the alphabet.
+std::optional<std::string> hosted_q8_complete(const nn::Q8Transformer& model, std::string_view prefix) {
+    std::vector<std::uint32_t> prompt{0};
+    for (const char c : prefix) {
+        const auto at = nn::kCommandAlphabet.find(c);
+        if (at == std::string_view::npos || at == 0) {
+            return std::nullopt;
+        }
+        prompt.push_back(static_cast<std::uint32_t>(at));
+    }
+    const std::vector<std::uint32_t> seq = model.generate_cached(prompt, model.config().max_seq - prompt.size());
+    std::string out;
+    for (std::size_t i = prompt.size(); i < seq.size() && seq[i] != 0; ++i) {
+        out += nn::kCommandAlphabet[seq[i]];
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE(
+    "fs::complete over the Q8_0 completer is hosted Q8_0 greedy decoding, and scores on the held-out lines "
+    "(M5.46c2)") {
+    constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
+    const auto hosted = nn::load_gguf_q8_transformer(
+        nn::save_gguf(nn::CommandCompleter::train_default().model(), nn::GgufWeights::Q8_0));
+    REQUIRE(hosted.has_value());
+    std::vector<float> kv(fs::kv_floats(q8));
+    std::vector<float> work(fs::complete_floats(q8));
+    const char* alphabet = static_cast<const char*>(fs::kCompleterAlphabet);
+    const std::size_t alen = sizeof fs::kCompleterAlphabet - 1;
+    const auto complete = [&](std::string_view prefix) -> std::optional<std::string> {
+        std::string out(64, '\0');
+        float confidence = 0.0F;
+        const long n = fs::complete(q8, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(),
+                                    out.data(), out.size(), &confidence);
+        if (n < 0) {
+            return std::nullopt;
+        }
+        out.resize(static_cast<std::size_t>(n));
+        return out;
+    };
+    for (const std::string_view prefix : {"", "h", "hist", "do re", "say cancel g", "ap", "DO"}) {
+        CAPTURE(prefix);
+        CHECK(complete(prefix) == hosted_q8_complete(*hosted, prefix));
+    }
+    // top-k over Q8 runs too, and its best alternative is complete()'s answer.
+    std::array<char, 3 * 24> text{};
+    std::array<long, 3> lengths{};
+    std::array<float, 3> confidences{};
+    REQUIRE(fs::complete_k(q8, alphabet, alen, "hist", 4, kv.data(), work.data(), 3, text.data(), 24, lengths.data(),
+                           confidences.data()) == 3);
+    CHECK(std::string(text.data(), static_cast<std::size_t>(lengths[0])) == complete("hist"));
+    // The Q8_0 completer on the held-out lines: what M5.46c3 needs before serving it.
+    const nn::EvalScore score = nn::evaluate_completer(complete);
+    MESSAGE("Q8_0 completer held-out score: " << score.correct << "/" << score.total);
+    CHECK(score.total == 21);
+    CHECK(score.correct >= score.floor);  // holds the F32 completer's floor
+    CHECK(score.correct == 20);           // pinned: a change shows up here
+}
+
+TEST_CASE("fs::complete refuses a Q8_0 model with a mismatched matrix before any step (M5.46c2)") {
+    constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
+    std::vector<fs::Q8LayerRef> layers(q8.layers, q8.layers + q8.n_layers);  // NOLINT
+    layers[0].w2.cols = 64;
+    fs::Q8TransformerRef bad = q8;
+    bad.layers = layers.data();
+    std::vector<float> kv(fs::kv_floats(q8), -3.0F);
+    std::vector<float> work(fs::complete_floats(q8));
+    std::array<char, 32> out{};
+    float confidence = 0.0F;
+    std::size_t steps = 99;
+    CHECK(fs::complete(bad, static_cast<const char*>(fs::kCompleterAlphabet), sizeof fs::kCompleterAlphabet - 1, "hi",
+                       2, kv.data(), work.data(), out.data(), out.size(), &confidence, &steps) == -1);
+    CHECK(steps == 0);
+    CHECK(kv == std::vector<float>(kv.size(), -3.0F));
 }
