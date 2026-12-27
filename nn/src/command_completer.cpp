@@ -32,7 +32,7 @@ constexpr std::string_view kCorpus =
     "say cancel goal 3\ndo read 1\ndo archive 5\ndo mail 2\ndo delete 9\ndo read 11\nsay cancel goal 8\n";
 
 constexpr TransformerConfig kConfig{
-    .vocab = kCommandAlphabet.size(), .d_model = 24, .n_heads = 2, .d_ff = 48, .n_layers = 1, .max_seq = 24};
+    .vocab = kCommandAlphabet.size(), .d_model = 32, .n_heads = 4, .d_ff = 32, .n_layers = 1, .max_seq = 24};
 constexpr std::uint64_t kSeed = 21;
 constexpr std::size_t kSteps = 600;
 
