@@ -2572,3 +2572,17 @@ TEST_CASE("notes <scope> tree lists the notes of a scope and every scope under i
     CHECK_FALSE(has(sh.handle("notes kitchen tree"), "keys by the door"));
     CHECK(has(sh.handle("notes home branch"), "usage: notes <scope> [tree | since <tick>]"));
 }
+
+TEST_CASE("history refused <command> combines the refused and command filters (M2.227)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history refused <command>"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    const auto notes = sh.handle("history refused note");
+    CHECK(has(notes, "note: in knowledge scope#2001: Denied ("));
+    CHECK_FALSE(has(notes, "scope: create"));
+    CHECK(has(sh.handle("history refused scope"), "the Governor refused none of your scope commands"));
+    CHECK(has(sh.handle("history refused note since 0"), "note: in knowledge scope#2001: Denied ("));
+}

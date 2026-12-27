@@ -338,11 +338,14 @@ std::string Shell::handle(std::string_view line) {
             since = core::Instant{*tick};
             end -= 2;
         }
+        // `history refused <command>` (M2.227): that command's refused entries only.
+        const bool refused = w[1] == "refused";
+        const std::size_t from = refused ? 2 : 1;
         std::string only;
-        for (std::size_t i = 1; i < end; ++i) {
-            only += (i > 1 ? " " : "") + std::string(w[i]);
+        for (std::size_t i = from; i < end; ++i) {
+            only += (i > from ? " " : "") + std::string(w[i]);
         }
-        return history(std::nullopt, only, since);
+        return history(std::nullopt, only, since, refused);
     }
     if (cmd == "approve" || cmd == "cancel") {
         if (w.size() != 1) {
@@ -943,6 +946,7 @@ std::string Shell::help() {
            "  history <command> [since <tick>]  only one typed command's entries (from a tick on)\n"
            "  history since <tick>   list only the typed commands from that tick on\n"
            "  history refused [since <tick>] list only the typed commands the Governor refused, in whole or part\n"
+           "  history refused <command> list only the refused entries of one typed command\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "session:\n"
@@ -1466,6 +1470,10 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     }
     for (std::size_t i = skipped; i < lines.size(); ++i) {
         typed += lines[i];
+    }
+    if (only && refused && lines.empty()) {
+        return "the Governor refused none of your " + *only + " commands" +
+               (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n";
     }
     if (only && lines.empty()) {
         if (since) {
