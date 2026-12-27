@@ -2468,3 +2468,21 @@ TEST_CASE("kinds by use lists kinds least recently recalled first, never-recalle
     CHECK(note < errand);  // never recalled first
     CHECK(errand < intent);
 }
+
+TEST_CASE("find <word> in <scope> searches memory and only that scope's notes (M2.221)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "find <word> [in <scope>]"));
+    REQUIRE(has(sh.handle("remember call the bank"), "remembered"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope errands"), "created"));
+    REQUIRE(has(sh.handle("note plans bank opens at nine"), "noted"));
+    REQUIRE(has(sh.handle("note errands bank closes at five"), "noted"));
+    const auto out = sh.handle("find bank in plans");
+    CHECK(has(out, "note: call the bank"));
+    CHECK(has(out, "\"plans\": bank opens at nine\n"));
+    CHECK_FALSE(has(out, "closes at five"));
+    CHECK(has(sh.handle("find bank"), "closes at five"));
+    CHECK(has(sh.handle("find bank in nowhere"), "no knowledge scope"));
+    CHECK(has(sh.handle("find bank in"), "usage: find <word> [in <scope>]"));
+    CHECK(has(sh.handle("find bank at plans"), "usage: find <word> [in <scope>]"));
+}

@@ -457,7 +457,12 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? export_memory() : "usage: export [since <tick>]\n";
     }
     if (cmd == "find") {
-        return w.size() == 2 ? find_word(std::string(w[1])) : "usage: find <word>\n";
+        constexpr const char* kUsage = "usage: find <word> [in <scope>]\n";
+        if (w.size() == 4 && w[2] == "in") {  // one scope's notes only (M2.221)
+            const auto scope = scope_ref(w[3]);
+            return scope ? find_word(std::string(w[1]), *scope) : scope.error();
+        }
+        return w.size() == 2 ? find_word(std::string(w[1])) : kUsage;
     }
     if (cmd == "usage") {
         return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
@@ -867,7 +872,8 @@ std::string Shell::help() {
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
-           "  find <word>            your memory records, then knowledge notes, that mention a word; counts as use\n"
+           "  find <word> [in <scope>] your memory records, then knowledge notes (of one scope), that mention a word; "
+           "counts as use\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
@@ -3261,7 +3267,7 @@ std::string Shell::export_memory(std::optional<core::Instant> since) {
     return out;
 }
 
-std::string Shell::find_word(const std::string& word) const {
+std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in) const {
     // The user's records whose content has the word (M2.155). Matching reads with list + read_own,
     // which note no recall; then only the matches are recalled, so only they count as used.
     const std::string want = lower(word);
@@ -3286,8 +3292,16 @@ std::string Shell::find_word(const std::string& word) const {
     }
     // Then the believed knowledge notes that mention it (M2.192), scope by scope; a query is a
     // read of the scope, so it counts as using the scope, as `ask` does.
+    // `in <scope>` (M2.221) keeps only that scope's notes; memory is still searched.
     std::string notes;
-    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+    const std::vector<services::ScopeEntry> listed = knowledge_.list_scopes(caps_);
+    if (in && !std::ranges::contains(listed, *in, &services::ScopeEntry::scope)) {
+        return scope_label(*in) + " is not an open knowledge scope\n";
+    }
+    for (const services::ScopeEntry& e : listed) {
+        if (in && e.scope != *in) {
+            continue;
+        }
         const auto claims =
             knowledge_.query(caps_, e.scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_});
         for (const core::Claim& c : claims.value_or(std::vector<core::Claim>{})) {
