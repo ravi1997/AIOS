@@ -587,14 +587,20 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "since") {  // M2.204
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? shares(std::nullopt, false, core::Instant{*since})
-                         : "usage: shares [<principal> | by use | since <tick>]\n";
+                         : "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]\n";
+        }
+        if (w.size() == 4 && w[1] == "expiring" && w[2] == "before") {  // M2.246
+            const auto before = number(w[3]);
+            return before ? shares(std::nullopt, false, std::nullopt, core::Instant{*before})
+                          : "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]\n";
         }
         if (w.size() == 4 && w[2] == "by" && w[3] == "use") {  // one principal, by use (M2.217)
             const auto with = number(w[1]);
             return with ? shares(core::PrincipalId{*with}, true) : "usage: shares <principal> by use\n";
         }
         const auto with = w.size() == 2 ? number(w[1]) : std::nullopt;
-        return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal> | by use | since <tick>]\n";
+        return with ? shares(core::PrincipalId{*with})
+                    : "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]\n";
     }
     if (cmd == "rename") {
         if (w.size() < 3) {
@@ -984,6 +990,7 @@ std::string Shell::help() {
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares [<principal>] by use  list what you share (or with one principal), least recently recalled first\n"
            "  shares since <tick>    list only the grants you made at or after a tick\n"
+           "  shares expiring before <tick>  list only the grants that end before a tick, soonest first\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  forget all <kind>      show, then on approve forget every record of that kind\n"
            "  forget since <tick>    show, then on approve forget every record recorded from that tick on\n"
@@ -2098,8 +2105,8 @@ bool Shell::live_grant(const std::optional<core::Instant>& until) const {
     return !until || now_ < *until;
 }
 
-std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use,
-                          std::optional<core::Instant> since) const {
+std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use, std::optional<core::Instant> since,
+                          std::optional<core::Instant> expiring_before) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     // With `by_use` (M2.179): least recently recalled first, never-recalled before all.
     std::vector<std::pair<std::optional<core::Instant>, std::string>> lines;
@@ -2116,8 +2123,11 @@ std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use,
             if (since && (!g.granted_at || *g.granted_at < *since)) {
                 continue;  // granted before the tick asked for (M2.204)
             }
+            if (expiring_before && (!g.until || *g.until >= *expiring_before)) {
+                continue;  // never ends, or ends at or after the tick asked for (M2.246)
+            }
             lines.emplace_back(
-                g.last_recall,
+                expiring_before ? g.until : g.last_recall,
                 "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
                     ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
                     (g.until ? ", until tick " + std::to_string(*g.until) : std::string{}) +
@@ -2125,14 +2135,16 @@ std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use,
                     "\n");
         }
     }
-    if (by_use) {
+    if (by_use || expiring_before) {  // by last recall (M2.179), or soonest end first (M2.246)
         std::ranges::stable_sort(lines, {}, [](const auto& l) { return l.first; });
     }
     std::string out;
     for (const auto& line : lines) {
         out += line.second;
     }
-    if (out.empty() && since) {
+    if (out.empty() && expiring_before) {
+        out = "no grant ends before tick " + std::to_string(*expiring_before) + "\n";
+    } else if (out.empty() && since) {
         out = "nothing shared since tick " + std::to_string(*since) + "\n";
     } else if (out.empty()) {
         out = only ? "nothing shared with principal#" + std::to_string(only->v) + "\n" : "nothing shared\n";
