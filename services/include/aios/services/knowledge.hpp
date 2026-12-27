@@ -125,25 +125,6 @@ struct RetractionPage {
     bool more{false};  ///< Entries remain after this page.
 };
 
-/// Where a page of `KnowledgeService::retractions_page` ended (M2.73): the last entry's
-/// retraction time and Claim id.
-struct RetractionCursor {
-    Instant at{0};
-    ClaimId id;
-
-    constexpr bool operator==(const RetractionCursor&) const = default;
-};
-
-/// One page of retractions (M2.73); `next` is nullopt on the last page.
-struct RetractionPage {
-    std::vector<RetractedClaim> entries;
-    /// Where to resume: the last entry of this page, or the `after` it was asked with when it
-    /// holds none (limit 0). Nullopt then means "from the start", so read `more`, not `next`, to
-    /// tell whether entries remain.
-    std::optional<RetractionCursor> next;
-    bool more{false};  ///< Entries remain after this page.
-};
-
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
 struct WhyStep {
     ClaimId id;
