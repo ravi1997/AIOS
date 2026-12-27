@@ -72,8 +72,9 @@ struct SharedEntry {
     std::string kind;
     Instant recorded_at{0};
     std::optional<Instant> until;  ///< When the share ends; nullopt if it lasts until unshare.
-    /// The Governor's decision for the memory.share that made it visible (M2.83); its audit
-    /// record's time is when. Sharing again replaces it.
+    /// The Governor's decision for the memory.share that made it visible (M2.83). Its audit
+    /// record's time is when the share was authorized, which can be before it was applied.
+    /// Sharing again replaces it.
     std::optional<core::AuditId> granted = std::nullopt;
 };
 
