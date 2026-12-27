@@ -2644,3 +2644,18 @@ TEST_CASE("scopes empty lists the open scopes holding nothing but their name (M2
     REQUIRE(has(sh.handle("note plans buy milk"), "noted"));
     CHECK(has(sh.handle("scopes empty"), "every open knowledge scope holds a claim besides its name"));
 }
+
+TEST_CASE("audit refused lists only the Denied decisions (M2.232)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit refused"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("audit refused"), "no decision in the audit log was Denied"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));  // its root is revoked
+    const auto out = sh.handle("audit refused");
+    CHECK(has(out, " Denied ("));
+    CHECK(has(out, "knowledge."));
+    CHECK_FALSE(has(out, " Allowed "));
+    CHECK_FALSE(has(out, " Committed "));
+}
