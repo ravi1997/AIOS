@@ -379,6 +379,8 @@ public:
     /// Erases every record past its kind's retention at `now` and drops every share whose end
     /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
+    /// How many timed grants `expire` has dropped so far (M2.80).
+    [[nodiscard]] std::uint64_t expired_grants() const noexcept { return expired_grants_; }
 
     /// The earliest instant at which `expire` would erase a live record (recorded time plus its
     /// kind's retention, saturating) or drop a timed share, or nullopt when there is neither.
@@ -407,6 +409,7 @@ private:
     };
     std::map<ObjectId, ShareHistory> share_history_;
     std::size_t share_window_{kShareHistoryWindow};
+    std::uint64_t expired_grants_{0};
     /// Appends to `space`'s history, dropping its oldest event first when the window is full.
     /// Does not allocate when the history already has room (see `erase`).
     void note_share(ObjectId space, const ShareEvent& event);
