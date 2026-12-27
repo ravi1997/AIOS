@@ -296,6 +296,18 @@ class SyncTest(unittest.TestCase):
         self.assertEqual(gh.writes, [])
 
 
+class PagingTest(unittest.TestCase):
+    def test_an_item_that_moves_pages_during_listing_is_kept_once(self):
+        # A concurrent sync updates #2 between page reads, so the listing returns it twice.
+        pages = {1: [{"number": 1}, {"number": 2}], 2: [{"number": 2}, {"number": 3}], 3: []}
+        gh = rs.GitHub("o/r", dry_run=True, pace=0)
+        seen = []
+        gh.api = lambda method, path, payload=None: seen.append(path) or pages[int(path.rsplit("=", 1)[1])]
+        self.assertEqual([i["number"] for i in gh.all_pages("issues?state=all")], [1, 2, 3])
+        self.assertIn("sort=created", seen[0])
+        self.assertIn("direction=asc", seen[0])
+
+
 class WorkflowTest(unittest.TestCase):
     """Only the main-only sync job may hold a token that writes issues."""
 
