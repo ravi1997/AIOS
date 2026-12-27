@@ -511,6 +511,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "shared") {  // only those shared with someone now (M2.198)
             return records(std::nullopt, false, std::nullopt, true);
         }
+        if (w.size() >= 2 && w[1] == "expiring") {  // M2.233
+            const auto before = w.size() == 4 && w[2] == "before" ? number(w[3]) : std::nullopt;
+            return before ? records(std::nullopt, false, std::nullopt, false, false, core::Instant{*before})
+                          : "usage: records expiring before <tick>\n";
+        }
         if (w.size() == 3 && w[1] == "since") {  // M2.189
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? records(std::nullopt, false, core::Instant{*since}) : "usage: records since <tick>\n";
@@ -911,6 +916,7 @@ std::string Shell::help() {
            "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
+           "  records expiring before <tick>  list the memory records retention erases before a tick\n"
            "  usage                  what your memory and scopes hold against their limits\n"
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word> [in <scope>] your memory records, then knowledge notes (of one scope), that mention a word; "
@@ -3496,7 +3502,7 @@ std::map<core::ClaimId, std::optional<core::Instant>> Shell::last_recalls() cons
 }
 
 std::string Shell::records(const std::optional<std::string>& kind, bool by_use, std::optional<core::Instant> since,
-                           bool only_shared, bool by_size) const {
+                           bool only_shared, bool by_size, std::optional<core::Instant> expiring_before) const {
     // memory.list (M2.148): the user's own records without content; listing is not recall, so it
     // never keeps a record out of the Retention review.
     const auto listed = memory_.list(caps_, kMemorySpace);
@@ -3519,6 +3525,9 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
         }
         if (since && r.recorded_at < *since) {
             continue;  // recorded at or after `since` only (M2.189)
+        }
+        if (expiring_before && (!r.expires_at || *r.expires_at >= *expiring_before)) {
+            continue;  // what retention erases before that tick (M2.233)
         }
         std::string out =
             "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " + std::to_string(r.recorded_at);
@@ -3556,6 +3565,9 @@ std::string Shell::records(const std::optional<std::string>& kind, bool by_use, 
     if (out.empty()) {
         if (only_shared) {
             return "none of your memory records is shared now\n";
+        }
+        if (expiring_before) {
+            return "no memory records expire before tick " + std::to_string(*expiring_before) + "\n";
         }
         if (since) {
             return "no memory records" + (kind ? " of kind \"" + *kind + "\"" : std::string{}) + " since tick " +
