@@ -301,7 +301,9 @@ private:
     std::string export_memory(std::optional<core::Instant> since = std::nullopt,
                               std::optional<std::string> kind = std::nullopt);
     /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
-    std::string kinds(bool by_size = false, bool by_use = false) const;
+    /// `kinds since <tick>` (M2.228) counts only the records recorded at or after it.
+    std::string kinds(bool by_size = false, bool by_use = false,
+                      std::optional<core::Instant> since = std::nullopt) const;
     /// `declare <kind> ...` (M2.158): memory.declare_kind as a typed Step ("intent" too, the first time).
     std::string declare(const std::string& kind, const services::MemoryKind& rules);
     std::uint64_t next_declare_{0};
