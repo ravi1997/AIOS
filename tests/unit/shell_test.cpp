@@ -1753,7 +1753,7 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     CHECK(plans < trips);
     CHECK(has(listed, "\"plans\": 2 claims, last used at tick 1\n"));
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
-    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use | by size | since <tick>]"));
+    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use | by size | since <tick> | empty]"));
 }
 
 TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
@@ -2629,4 +2629,18 @@ TEST_CASE("find <word> in memory searches only the user's memory records (M2.230
     CHECK_FALSE(has(out, "knowledge notes"));
     CHECK_FALSE(has(out, "opens at nine"));
     CHECK(has(sh.handle("find opens in memory"), "no memory record mentions \"opens\""));
+}
+
+TEST_CASE("scopes empty lists the open scopes holding nothing but their name (M2.231)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes empty"));
+    CHECK(has(sh.handle("scopes empty"), "every open knowledge scope holds a claim besides its name"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    REQUIRE(has(sh.handle("note work standup at ten"), "noted"));
+    const auto out = sh.handle("scopes empty");
+    CHECK(has(out, "\"plans\""));
+    CHECK_FALSE(has(out, "\"work\""));
+    REQUIRE(has(sh.handle("note plans buy milk"), "noted"));
+    CHECK(has(sh.handle("scopes empty"), "every open knowledge scope holds a claim besides its name"));
 }

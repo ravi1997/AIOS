@@ -321,7 +321,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.228 Shell `kinds since <tick>` counts only the records recorded at or after a tick
 - [x] M2.229 Shell `notes <scope> tree since <tick>` combines the subtree and tick filters
 - [x] M2.230 Shell `find <word> in memory` searches only the user's memory records, not knowledge notes
-- [ ] M2.231 Shell `scopes empty` lists the open scopes that hold no believed Claim
+- [x] M2.231 Shell `scopes empty` lists the open scopes that hold no believed Claim besides their name
 - [ ] M2.232 Shell `audit refused` lists only the Denied decisions in the audit log
 - [ ] M2.233 Shell `records expiring before <tick>` lists the records retention will erase by then
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
