@@ -1,8 +1,10 @@
 #include "aios/nn/command_completer.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -88,6 +90,15 @@ CommandCompleter::CommandCompleter(TinyTransformer model) : model_(std::move(mod
 }
 
 std::optional<CommandCompleter::Completion> CommandCompleter::complete(std::string_view prefix) const {
+    auto one = complete_k(prefix, 1);
+    if (!one) {
+        return std::nullopt;
+    }
+    return std::move(one->front());
+}
+
+std::optional<std::vector<CommandCompleter::Completion>> CommandCompleter::complete_k(std::string_view prefix,
+                                                                                      std::size_t k) const {
     if (prefix.size() > max_prefix()) {
         return std::nullopt;
     }
@@ -99,23 +110,46 @@ std::optional<CommandCompleter::Completion> CommandCompleter::complete(std::stri
         }
         prompt.push_back(*t);
     }
-    KvCache cache = model_.make_cache();
-    Tensor logits{Shape{}};
+    KvCache start = model_.make_cache();
+    Tensor first{Shape{}};
     for (const std::uint32_t t : prompt) {
-        logits = model_.step(cache, t);
+        first = model_.step(start, t);
     }
-    Completion out{.text = {}, .confidence = 1.0F};
-    while (true) {
-        const std::uint32_t next = argmax(logits);
-        out.confidence *= ref::softmax_rows(logits).at(0, next);
-        if (next == 0) {
-            break;
+    // Pick the k best first tokens by repeated arg-max over those not yet picked (lowest id on ties),
+    // so the first pick is argmax() itself.
+    std::vector<std::uint32_t> picked;
+    const std::size_t vocab = first.shape()[1];
+    while (picked.size() < k && picked.size() < vocab) {
+        std::optional<std::uint32_t> best;
+        for (std::uint32_t j = 0; j < vocab; ++j) {
+            if (std::ranges::find(picked, j) != picked.end()) {
+                continue;
+            }
+            if (!best || first.at(0, j) > first.at(0, *best)) {
+                best = j;
+            }
         }
-        out.text.push_back(kCommandAlphabet[next]);
-        if (cache.size() == cache.capacity()) {
-            break;
+        picked.push_back(*best);  // NOLINT(bugprone-unchecked-optional-access): vocab > picked.size()
+    }
+    std::vector<Completion> out;
+    for (const std::uint32_t lead : picked) {
+        KvCache cache = start;
+        Tensor logits = first;
+        Completion c{.text = {}, .confidence = 1.0F};
+        std::uint32_t next = lead;
+        while (true) {
+            c.confidence *= ref::softmax_rows(logits).at(0, next);
+            if (next == 0) {
+                break;
+            }
+            c.text.push_back(kCommandAlphabet[next]);
+            if (cache.size() == cache.capacity()) {
+                break;
+            }
+            logits = model_.step(cache, next);
+            next = argmax(logits);
         }
-        logits = model_.step(cache, next);
+        out.push_back(std::move(c));
     }
     return out;
 }

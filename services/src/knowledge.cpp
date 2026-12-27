@@ -646,8 +646,8 @@ std::expected<RetractionPage, KnowledgeError> KnowledgeService::retractions_page
     page.entries.assign(std::make_move_iterator(first),
                         std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
     page.more = take < remaining;
-    if (take == 0) {
-        page.next = after;  // nothing read: resume where this page was asked to start
+    if (limit == 0) {
+        page.next = after;  // asked for nothing: resume where this page was asked to start
     } else if (page.more) {
         page.next = RetractionCursor{page.entries.back().at, page.entries.back().claim.id};
     }
