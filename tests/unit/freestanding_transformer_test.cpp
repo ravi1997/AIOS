@@ -466,6 +466,40 @@ TEST_CASE("a client accepts only completion replies whose lengths fit their buff
     CHECK_FALSE(svc::valid(svc::TopReply{}));
 }
 
+TEST_CASE("the step counters report every call, refusals included (M5.59 review)") {
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const char* alphabet = static_cast<const char*>(fs::kCompleterAlphabet);
+    const std::size_t alen = sizeof fs::kCompleterAlphabet - 1;
+    std::array<char, 96> out{};
+    std::array<long, 3> lengths{};
+    std::array<float, 3> confidences{};
+    float confidence = 0.0F;
+    const auto steps_of_complete = [&](const char* prefix, std::size_t n, std::size_t a = 0) {
+        std::size_t steps = 99;  // a sentinel the call must overwrite
+        (void)fs::complete(baked, alphabet, a == 0 ? alen : a, prefix, n, kv.data(), work.data(), out.data(),
+                           out.size(), &confidence, &steps);
+        return steps;
+    };
+    const auto steps_of_top = [&](const char* prefix, std::size_t n, std::size_t k) {
+        std::size_t steps = 99;
+        (void)fs::complete_k(baked, alphabet, alen, prefix, n, kv.data(), work.data(), k, out.data(), 24,
+                             lengths.data(), confidences.data(), &steps);
+        return steps;
+    };
+    CHECK(steps_of_complete("DO", 2) == 1);              // the start step ran, then 'D' was refused
+    CHECK(steps_of_complete("hiD", 3) == 3);             // start, 'h', 'i', then 'D' refused
+    CHECK(steps_of_complete("hist", 4, alen - 1) == 0);  // refused before any step: wrong alphabet
+    std::array<char, 64> long_prefix{};
+    long_prefix.fill('a');
+    CHECK(steps_of_complete(long_prefix.data(), long_prefix.size()) == 0);  // longer than max_seq - 2
+    CHECK(steps_of_top("DO", 2, 2) == 0);                                   // the whole prefix is checked first
+    CHECK(steps_of_top("hist", 4, fs::kMaxTop + 1) == 0);
+    CHECK(steps_of_complete("hist", 4) > 4);
+    CHECK(steps_of_top("hist", 4, 0) == 0);
+}
+
 TEST_CASE("completer replies carry the model steps they took (M5.63)") {
     namespace svc = fs::completion;
     constexpr fs::TransformerRef baked = fs::completer_model();
