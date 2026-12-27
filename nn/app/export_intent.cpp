@@ -7,6 +7,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <exception>
 #include <format>
 #include <iostream>
 #include <span>
@@ -194,21 +195,29 @@ int emit_completer_q8() {
 }  // namespace
 
 int main(int argc, char** argv) {
-    const std::span<char*> args(argv, static_cast<std::size_t>(argc));
-    if (args.size() == 2 && std::string_view(args[1]) == "slots") {
-        const auto t = aios::nn::SlotTagger::train_default();
-        return emit("Slot", t.net(), t.model_hash());
+    // One exception boundary for every export path (M5.46c1 review): a failure is a nonzero exit, not a crash.
+    try {
+        const std::span<char*> args(argv, static_cast<std::size_t>(argc));
+        if (args.size() == 2 && std::string_view(args[1]) == "slots") {
+            const auto t = aios::nn::SlotTagger::train_default();
+            return emit("Slot", t.net(), t.model_hash());
+        }
+        if (args.size() == 2 && std::string_view(args[1]) == "completer") {
+            return emit_completer();
+        }
+        if (args.size() == 2 && std::string_view(args[1]) == "completer-q8") {
+            return emit_completer_q8();
+        }
+        if (args.size() != 1) {
+            std::cerr << "usage: aios-nn-export-intent [slots | completer | completer-q8]\n";
+            return 2;
+        }
+        const auto c = aios::nn::IntentClassifier::train_default();
+        return emit("Intent", c.net(), c.model_hash());
+    } catch (const std::exception& e) {
+        std::cerr << "aios-nn-export-intent: " << e.what() << '\n';
+        return 1;
+    } catch (...) {
+        return 1;
     }
-    if (args.size() == 2 && std::string_view(args[1]) == "completer") {
-        return emit_completer();
-    }
-    if (args.size() == 2 && std::string_view(args[1]) == "completer-q8") {
-        return emit_completer_q8();
-    }
-    if (args.size() != 1) {
-        std::cerr << "usage: aios-nn-export-intent [slots | completer | completer-q8]\n";
-        return 2;
-    }
-    const auto c = aios::nn::IntentClassifier::train_default();
-    return emit("Intent", c.net(), c.model_hash());
 }
