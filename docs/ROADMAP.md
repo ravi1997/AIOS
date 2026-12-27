@@ -314,7 +314,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.221 Shell `find <word> in <scope>` searches the user's memory and only that scope's notes
 - [x] M2.222 Shell `history refused since <tick>` combines the refused and tick filters
 - [x] M2.223 Shell `export <kind>` prints only the records of one kind
-- [ ] M2.224 Shell `export <kind> since <tick>` combines the kind and tick filters
+- [x] M2.224 Shell `export <kind> since <tick>` combines the kind and tick filters
 - [ ] M2.225 Shell `find <word> under <scope>` searches the notes of a scope and its whole subtree
 - [ ] M2.226 Shell `notes <scope> tree` lists the believed notes of a scope and of every scope under it
 - [ ] M2.227 Shell `history refused <command>` combines the refused and command filters
