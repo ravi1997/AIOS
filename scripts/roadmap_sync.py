@@ -230,10 +230,19 @@ class GitHub:
             raise RuntimeError(f"{method} {path}: {run.stderr.strip() or run.stdout.strip()}")
 
     def all_pages(self, path: str) -> list[dict]:
-        out, page = [], 1
+        # Another sync (or a person) may change issues while we page. The default issue order is
+        # "recently updated first", so an update moves an issue across pages: list issues by
+        # creation order instead, and keep each object once.
+        if path.startswith("issues?"):
+            path += "&sort=created&direction=asc"
+        out, seen, page = [], set(), 1
         sep = "&" if "?" in path else "?"
         while batch := self.api("GET", f"{path}{sep}per_page=100&page={page}"):
-            out += batch
+            for obj in batch:
+                key = obj.get("number", obj.get("id", obj.get("name")))
+                if key not in seen:
+                    seen.add(key)
+                    out.append(obj)
             page += 1
         return out
 

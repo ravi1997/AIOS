@@ -92,6 +92,9 @@ private:
 struct RetractionNote {
     ClaimId retraction;
     RetractionReason reason;
+    /// The audit id the Governor returned for the retracting Step (its last record when the Step
+    /// has several effects), so a review can find who decided it and when (M2.81).
+    std::optional<core::AuditId> audit = std::nullopt;
 };
 
 /// One entry of `KnowledgeService::retractions` (M2.66): the Claim as it was believed, and its
