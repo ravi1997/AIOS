@@ -64,6 +64,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: completer gave the top 2 when asked for 2 and rejected k = 0" \
   "AIOS user: completer refused an unknown tag as malformed" \
   "AIOS user: completer service counted 5 answered, 1 refused, 4 malformed" \
+  "AIOS user: completer service's step total matches its replies" \
   "AIOS kernel: domain 17 exited with code 0" "AIOS kernel: domain 20 exited with code 1703" \
   "AIOS kernel: domain 19 syscall denied: reserved user stack guard page" \
   "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
