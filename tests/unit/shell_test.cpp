@@ -2311,7 +2311,7 @@ TEST_CASE("notes <scope> lists only the believed notes, with the tick each was w
     CHECK_FALSE(has(listed, "scope.name"));  // the scope's name is not a note
     REQUIRE(has(sh.handle("retract 35184372088833"), "retracted"));
     CHECK_FALSE(has(sh.handle("notes plans"), "alpha"));
-    CHECK(has(sh.handle("notes"), "usage: notes <scope> [since <tick>]"));
+    CHECK(has(sh.handle("notes"), "usage: notes <scope> [tree | since <tick>]"));
 }
 
 TEST_CASE("export since <tick> prints only records recorded at or after that tick (M2.211)") {
@@ -2368,7 +2368,7 @@ TEST_CASE("notes <scope> since <tick> lists only notes written from that tick on
     CHECK(has(listed, ": beta\n"));
     CHECK_FALSE(has(listed, "alpha"));
     CHECK(has(sh.handle("notes plans since 5"), "written since tick 5"));
-    CHECK(has(sh.handle("notes plans since x"), "usage: notes <scope> [since <tick>]"));
+    CHECK(has(sh.handle("notes plans since x"), "usage: notes <scope> [tree | since <tick>]"));
 }
 
 TEST_CASE("why scope <scope> lists the scope's renames with their typed command and tick (M2.215)") {
@@ -2548,4 +2548,27 @@ TEST_CASE("find <word> under <scope> searches the notes of the whole subtree (M2
     CHECK_FALSE(has(kitchen, "card in drawer"));
     CHECK_FALSE(has(sh.handle("find bank in home"), "statements on top"));
     CHECK(has(sh.handle("find bank under nowhere"), "no knowledge scope"));
+}
+
+TEST_CASE("notes <scope> tree lists the notes of a scope and every scope under it (M2.226)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> tree"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    REQUIRE(has(sh.handle("note home keys by the door"), "noted"));
+    REQUIRE(has(sh.handle("note kitchen milk in fridge"), "noted"));
+    REQUIRE(has(sh.handle("note work standup at ten"), "noted"));
+    const auto out = sh.handle("notes home tree");
+    const auto home = out.find("\"home\":\n");
+    const auto kitchen = out.find("\"kitchen\":\n");
+    REQUIRE(home != std::string::npos);
+    REQUIRE(kitchen != std::string::npos);
+    CHECK(home < kitchen);
+    CHECK(out.find("keys by the door") < kitchen);
+    CHECK(out.find("milk in fridge") > kitchen);
+    CHECK_FALSE(has(out, "standup"));
+    CHECK(has(sh.handle("notes kitchen tree"), "milk in fridge"));
+    CHECK_FALSE(has(sh.handle("notes kitchen tree"), "keys by the door"));
+    CHECK(has(sh.handle("notes home branch"), "usage: notes <scope> [tree | since <tick>]"));
 }

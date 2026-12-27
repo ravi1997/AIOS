@@ -5,6 +5,7 @@
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
@@ -672,7 +673,7 @@ std::string Shell::handle(std::string_view line) {
         return scope ? retractions(*scope, all, tree, since) : scope.error();
     }
     if (cmd == "notes") {  // M2.210; `since <tick>` M2.214
-        constexpr const char* kUsage = "usage: notes <scope> [since <tick>]\n";
+        constexpr const char* kUsage = "usage: notes <scope> [tree | since <tick>]\n";
         std::optional<core::Instant> since;
         if (w.size() == 4 && w[2] == "since") {
             const auto tick = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
@@ -680,6 +681,9 @@ std::string Shell::handle(std::string_view line) {
                 return kUsage;
             }
             since = core::Instant{*tick};
+        } else if (w.size() == 3 && w[2] == "tree") {  // the scope and its subtree (M2.226)
+            const auto scope = scope_ref(w[1]);
+            return scope ? notes_tree(*scope) : scope.error();
         } else if (w.size() != 2) {
             return kUsage;
         }
@@ -916,6 +920,7 @@ std::string Shell::help() {
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  notes <scope> [since <tick>]  the notes believed in a scope (from a tick on), oldest first\n"
+           "  notes <scope> tree     the notes of a scope and of every scope under it\n"
            "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
            "tick)\n"
            "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
@@ -2828,6 +2833,36 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
     return out.empty() ? "no notes believed in " + scope_label(scope) + "\n" : out;
 }
 
+std::vector<core::ObjectId> Shell::subtree(core::ObjectId root) const {
+    // The open scopes at or below `root`, root first, then the rest in listing order (M2.225).
+    const std::vector<services::ScopeEntry> listed = knowledge_.list_scopes(caps_);
+    std::set<core::ObjectId> keep{root};
+    for (bool grew = true; grew;) {
+        grew = false;
+        for (const services::ScopeEntry& e : listed) {
+            if (keep.contains(e.parent) && keep.insert(e.scope).second) {
+                grew = true;
+            }
+        }
+    }
+    std::vector<core::ObjectId> out{root};
+    for (const services::ScopeEntry& e : listed) {
+        if (e.scope != root && keep.contains(e.scope)) {
+            out.push_back(e.scope);
+        }
+    }
+    return out;
+}
+
+std::string Shell::notes_tree(core::ObjectId root) const {
+    // `notes <scope> tree` (M2.226): each scope of the subtree under its own heading.
+    std::string out;
+    for (const core::ObjectId scope : subtree(root)) {
+        out += scope_label(scope) + ":\n" + notes(scope);
+    }
+    return out;
+}
+
 std::optional<std::vector<core::ClaimId>> Shell::cascade_of(core::ClaimId record) const {
     const auto stats = memory_.recall_stats(caps_, kMemorySpace);
     if (!stats) {
@@ -3290,7 +3325,7 @@ std::string Shell::export_memory(std::optional<core::Instant> since, std::option
     return out;
 }
 
-std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in, bool subtree) const {
+std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in, bool under) const {
     // The user's records whose content has the word (M2.155). Matching reads with list + read_own,
     // which note no recall; then only the matches are recalled, so only they count as used.
     const std::string want = lower(word);
@@ -3323,16 +3358,10 @@ std::string Shell::find_word(const std::string& word, std::optional<core::Object
     }
     // `under <scope>` (M2.225) keeps the scope and every open scope below it.
     std::set<core::ObjectId> keep;
-    if (in) {
+    if (in && under) {
+        std::ranges::copy(subtree(*in), std::inserter(keep, keep.end()));
+    } else if (in) {
         keep.insert(*in);
-        for (bool grew = subtree; grew;) {
-            grew = false;
-            for (const services::ScopeEntry& e : listed) {
-                if (keep.contains(e.parent) && keep.insert(e.scope).second) {
-                    grew = true;
-                }
-            }
-        }
     }
     for (const services::ScopeEntry& e : listed) {
         if (in && !keep.contains(e.scope)) {
