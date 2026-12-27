@@ -126,6 +126,9 @@ add_test(NAME nn_slot_blob_current
 # The baked freestanding command completer (M5.42b) too.
 add_test(NAME nn_completer_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp")
+# And its Q8_0 matrices (M5.46c1).
+add_test(NAME nn_completer_q8_blob_current
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp")
 # The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
 add_test(NAME nn_intent_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
