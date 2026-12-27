@@ -167,13 +167,19 @@ TEST_CASE("stale_sources says why each source went: forgotten, retracted with it
     REQUIRE(view.has_value());
 
     h.retract(2, 90);
+    const AuditId retracted_by{h.audit.count()};  // the retracting Step's decision
     h.forget(11);
+    const AuditId tombstone{h.audit.count()};
+    CHECK(h.memory.tombstone_of(ClaimId{11}) == tombstone);
+    CHECK_FALSE(h.memory.tombstone_of(ClaimId{2}).has_value());
     const auto sources = h.context.stale_sources(caps, *view);
     REQUIRE(sources.has_value());
     REQUIRE(sources->size() == 2);
     CHECK((*sources)[0].id == ClaimId{2});
     CHECK((*sources)[0].why == StaleSource::Why::Retracted);
     CHECK((*sources)[0].reason == std::optional{RetractionReason::user()});
+    CHECK((*sources)[0].audit == retracted_by);
+    CHECK((*sources)[1].audit == tombstone);
     CHECK((*sources)[1].id == ClaimId{11});
     CHECK((*sources)[1].why == StaleSource::Why::Forgotten);
     CHECK_FALSE((*sources)[1].reason.has_value());
@@ -185,6 +191,8 @@ TEST_CASE("stale_sources says why each source went: forgotten, retracted with it
     CHECK((*narrow)[0].why == StaleSource::Why::Unavailable);
     CHECK((*narrow)[1].why == StaleSource::Why::Unavailable);
     CHECK_FALSE((*narrow)[1].reason.has_value());
+    CHECK_FALSE((*narrow)[1].audit.has_value());  // nothing about why it went
+    CHECK((*narrow)[2].audit == tombstone);
     CHECK((*narrow)[2].why == StaleSource::Why::Forgotten);
 }
 

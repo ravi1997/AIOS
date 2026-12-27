@@ -379,6 +379,8 @@ public:
     /// Erases every record past its kind's retention at `now` and drops every share whose end
     /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
+    /// How many timed grants `expire` has dropped so far (M2.80).
+    [[nodiscard]] std::uint64_t expired_grants() const noexcept { return expired_grants_; }
 
     /// The earliest instant at which `expire` would erase a live record (recorded time plus its
     /// kind's retention, saturating) or drop a timed share, or nullopt when there is neither.
@@ -388,6 +390,8 @@ public:
     /// True once record `id` was erased (forgotten, expired, or its space closed). Erased ids
     /// are never reused, so this stays true (M2.48).
     [[nodiscard]] bool erased(ClaimId id) const { return retired_.contains(id); }
+    /// The audit id of record `id`'s tombstone once it was erased (M2.81); nullopt otherwise.
+    [[nodiscard]] std::optional<core::AuditId> tombstone_of(ClaimId id) const;
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
 
 private:
@@ -407,6 +411,7 @@ private:
     };
     std::map<ObjectId, ShareHistory> share_history_;
     std::size_t share_window_{kShareHistoryWindow};
+    std::uint64_t expired_grants_{0};
     /// Appends to `space`'s history, dropping its oldest event first when the window is full.
     /// Does not allocate when the history already has room (see `erase`).
     void note_share(ObjectId space, const ShareEvent& event);
@@ -459,7 +464,9 @@ private:
     std::map<ClaimId, Record> records_;
     core::ContentStore content_;  ///< Record contents, one hold per record (M2.71).
     AppliedEffects applied_;
-    std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
+    /// Erased ids, with their tombstone once written (M2.81): never reused, so stale
+    /// authorizations stay dead.
+    std::map<ClaimId, std::optional<core::AuditId>> retired_;
     std::map<std::string, Instant, std::less<>> retention_;
     /// Declared kinds per space (M2.50, M2.51).
     std::map<ObjectId, std::map<std::string, MemoryKind, std::less<>>> kinds_;
