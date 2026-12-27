@@ -2,11 +2,15 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "aios/nn/command_completer.hpp"
 
 /// Held-out evaluation of the native judges (roadmap M5.39). Each default model is scored on sentences
 /// that are never in its training set, and each score has a pinned floor: a training change that loses
@@ -36,6 +40,12 @@ struct EvalScore {
 /// returns the rest of a line, or nullopt for a refusal, which counts as a miss. A line passes when
 /// its completion is empty (the completer ends it at once). Deterministic for a deterministic model.
 [[nodiscard]] EvalScore evaluate_completer(const std::function<std::optional<std::string>(std::string_view)>& complete);
+
+/// Loads a candidate completer file, native or GGUF (load_completer_file, M5.73), and scores it on the
+/// held-out lines through its judge, as `model use completer` does before activating it (M5.77). A file
+/// that does not load as a completer is the load error; a score below the floor still returns the score.
+[[nodiscard]] std::expected<EvalScore, ModelFileRegistration> evaluate_completer_file(
+    std::span<const std::uint8_t> file);
 
 /// FNV-1a 64 over the held-out lines and the floor, so an activation can record which set it passed.
 [[nodiscard]] std::uint64_t completer_eval_set_hash() noexcept;

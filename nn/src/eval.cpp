@@ -167,6 +167,22 @@ EvalScore evaluate_completer(const std::function<std::optional<std::string>(std:
     return lines;
 }
 
+std::expected<EvalScore, ModelFileRegistration> evaluate_completer_file(std::span<const std::uint8_t> file) {
+    auto loaded = load_completer_file(file);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
+    }
+    return evaluate_completer([&loaded](std::string_view line) -> std::optional<std::string> {
+        core::Claim typed{};
+        typed.predicate = "command_prefix";
+        typed.object = std::string(line);
+        typed.status = core::EpistemicStatus::UserAsserted;
+        const core::ContextView view({typed}, CommandCompleter::kCost);
+        auto r = loaded->judge(view, CommandCompleter::kCost);
+        return r ? std::optional<std::string>(std::move(r->value)) : std::nullopt;
+    });
+}
+
 std::uint64_t completer_eval_set_hash() noexcept {
     Fnv h;
     for (const std::string_view line : kCompleterHeldOut) {
