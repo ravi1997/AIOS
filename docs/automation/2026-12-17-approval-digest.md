@@ -32,3 +32,7 @@ This draft reconciles `d0c5136799d4839f2dbc380c11cc2826086ff48c` with main `180e
 Verified the focused compilation inputs against the integrated tree. Direct GCC 14 with the repository warning set and `-Werror` passed 4 cases and 31 assertions, including the legacy Plan identity vector and Step/Plan approval vectors. Clang-format 19.1.1 passed on the changed C++ files. A separate direct GCC UBSan invocation with `-Werror` stopped on a sign-conversion warning in the unchanged ed25519.cpp dependency; this invocation did not run tests. Full CI with the repository presets is required.
 
 Recovery: re-fetch the draft head and main, check all exact-head CI and review states, and retain the owner-required eligible independent approval. Coordinate guard framing with #242 only after #240 settles. BLOCKED_FOR_INDEPENDENT_APPROVAL.
+
+## 2026-12-27 current-main reconciliation
+
+Fast-forward candidate from 1494ced18bb280a83d084f8078ea250bf5f45e90 to include main c804560d6e366af776d0f1eb70a78273e7e273ac. Verified exact inputs for the ROADMAP and test-registration three-way merge, reviewed the current-main delta, and kept all existing C++ and regression-test blobs. Re-executed the prior strict-GCC approval-digest binary (4 cases, 31 assertions); this is focused verification, with fresh integrated CI required. Prior exact head passed all seven jobs. Keep this draft subject to eligible independent approval and re-fetch its head and base before any follow-up.
