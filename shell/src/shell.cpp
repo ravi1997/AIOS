@@ -605,12 +605,16 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "empty") {
             return scopes_empty();  // M2.231
         }
+        if (w.size() == 4 && w[1] == "empty" && w[2] == "since") {  // M2.240
+            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            return since ? scopes_empty(core::Instant{*since}) : "usage: scopes empty since <tick>\n";
+        }
         if (w.size() == 3 && w[1] == "since") {  // M2.203
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? scopes(std::nullopt, core::Instant{*since}) : "usage: scopes since <tick>\n";
         }
         if (w.size() != 2) {
-            return "usage: scopes [<scope> | by use | by size | since <tick> | empty]\n";
+            return "usage: scopes [<scope> | by use | by size | since <tick> | empty [since <tick>]]\n";
         }
         const auto scope = scope_ref(w[1]);
         return scope ? scopes(*scope) : scope.error();
@@ -966,6 +970,7 @@ std::string Shell::help() {
            "  scopes by size         list your open knowledge scopes, most believed claims first\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
+           "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -2256,15 +2261,19 @@ std::string Shell::scopes_by_use(bool by_size) const {
     return out.empty() ? "no knowledge scopes\n" : out;
 }
 
-std::string Shell::scopes_empty() const {
+std::string Shell::scopes_empty(std::optional<core::Instant> since) const {
     // Open scopes holding no believed Claim besides their name (M2.231), by id: candidates to
-    // close. The shell names every scope it creates, and the name is a believed Claim.
+    // close. The shell names every scope it creates, and the name is a believed Claim. `since`
+    // keeps only scopes created at or after that tick (M2.240).
     std::string out;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
         const std::size_t name = scope_names_.contains(e.scope) ? 1 : 0;
-        if (e.claims <= name) {
+        if (e.claims <= name && (!since || created_at(e.scope).value_or(0) >= *since)) {
             out += "  " + scope_label(e.scope) + "\n";
         }
+    }
+    if (out.empty() && since) {
+        return "no empty knowledge scope created since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "every open knowledge scope holds a claim besides its name\n" : out;
 }

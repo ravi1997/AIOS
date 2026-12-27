@@ -1753,7 +1753,8 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     CHECK(plans < trips);
     CHECK(has(listed, "\"plans\": 2 claims, last used at tick 1\n"));
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
-    CHECK(has(sh.handle("scopes by use now"), "usage: scopes [<scope> | by use | by size | since <tick> | empty]"));
+    CHECK(has(sh.handle("scopes by use now"),
+              "usage: scopes [<scope> | by use | by size | since <tick> | empty [since <tick>]]"));
 }
 
 TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
@@ -2643,6 +2644,23 @@ TEST_CASE("scopes empty lists the open scopes holding nothing but their name (M2
     CHECK_FALSE(has(out, "\"work\""));
     REQUIRE(has(sh.handle("note plans buy milk"), "noted"));
     CHECK(has(sh.handle("scopes empty"), "every open knowledge scope holds a claim besides its name"));
+}
+
+TEST_CASE("scopes empty since <tick> lists only empty scopes created at or after a tick (M2.240)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes empty since <tick>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    REQUIRE(has(sh.handle("note work standup at ten"), "noted"));
+    const auto out = sh.handle("scopes empty since 1");
+    CHECK(has(out, "\"trips\""));
+    CHECK_FALSE(has(out, "\"plans\""));  // empty, but created before tick 1
+    CHECK_FALSE(has(out, "\"work\""));   // recent, but holds a note
+    CHECK(has(sh.handle("scopes empty since 0"), "\"plans\""));
+    CHECK(has(sh.handle("scopes empty since 9"), "no empty knowledge scope created since tick 9"));
+    CHECK(has(sh.handle("scopes empty since x"), "usage: scopes empty since <tick>"));
 }
 
 TEST_CASE("audit refused lists only the Denied decisions (M2.232)") {
