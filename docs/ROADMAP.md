@@ -283,6 +283,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
   - [x] M5.44b Shell `complete` also runs registered candidate completers in shadow, records where they disagree with the active model, and a `shadow` command lists the disagreements; candidates are never shown as the suggestion
 - [x] M5.45 `aios-user-complete` serves completions over IPC (`fs::completion` protocol: Request/Reply in one message, refusals and malformed requests answered, kStopTag ends it); client domain 20 asks for "hist" and exits 1703
 - [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
+  - [ ] M5.46a Train a 32-wide completer (d_model = d_ff = 32) with the same corpus and schedule; keep it only if it holds the 20/21 eval floor, else record its score and stop
+  - [ ] M5.46b `fs::step_q8`: one transformer step over Q8Ref weights via fs::q8_matvec, bit-identical to the hosted Q8_0 forward on the 32-wide model
+  - [ ] M5.46c Bake the Q8_0 completer blob (`aios-nn-export-intent completer-q8`, ctest blob_current) and serve it from the completer service; Info names the Q8 hash
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
 - [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
 - [x] M5.51 The intent classifier and slot tagger served over IPC like the completer (`fs::intent_service`: one line per request; reply: kind and slot offsets), replacing the fixed line in `aios-user-intent`; client domain 21 exits 4042
@@ -303,6 +306,10 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M5.64 Intent service refuses a reply whose slot confidence is not a probability in (0, 1]: `valid()` also checks the three confidence fields of M5.61
 - [x] M5.65 `aios-nn-bench --completer` takes the prefix from the command line (default "hist") and exits 1 when complete_k(k) ever takes more steps than k separate completions
 - [x] M5.66 Intent service kInfoTag also names the slot tagger's confidence rule (min over span tokens) as a version number, so a client can tell replies with and without slot confidences apart
+- [ ] M5.67 Q8 matvec edge tests: a width above 4096 (several fold blocks), non-finite and signed-zero scales, and the output left untouched on an invalid width
+- [ ] M5.68 Intent `valid()` refuses a reply whose has_goal is neither 0 nor 1, and whose goal is nonzero without has_goal
+- [ ] M5.69 The completer client bounds a reply's `steps` by what the request could cost (at most k times max_seq) in 64-bit arithmetic before comparing, so a fabricated count cannot wrap
+- [ ] M5.70 `aios-nn-bench --intent` reports time per classify and per slot extraction on the held-out lines, and exits 1 above the judges' declared cost
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
