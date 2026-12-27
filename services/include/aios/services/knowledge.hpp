@@ -306,6 +306,16 @@ public:
         const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
         std::optional<RetractionCursor> after, std::span<const RetractionReason::Kind> kinds = {}) const;
 
+    /// knowledge.retractions in pages (M2.73): the same entries as `retractions`, in (retraction
+    /// time, Claim id) order, at most `limit` of them, starting after `after`. The cursor names a
+    /// position, not an entry, so retractions recorded later land on a later page; one recorded
+    /// with the same time at or before the cursor's key is not seen by later pages. With `limit` 0
+    /// the page is empty and `next` repeats `after` (there is no synthetic "before first" key, which
+    /// could collide with a real (0, ClaimId 0) entry); `more` says whether entries remain.
+    [[nodiscard]] std::expected<RetractionPage, KnowledgeError> retractions_page(
+        const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
+        std::optional<RetractionCursor> after) const;
+
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
     [[nodiscard]] std::expected<std::vector<Claim>, KnowledgeError> semantic_query(const core::CapSet& caps,
