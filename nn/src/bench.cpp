@@ -255,12 +255,16 @@ std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, st
     return costs;
 }
 
+bool all_save(const std::vector<CompletionCost>& costs) noexcept {
+    return std::ranges::all_of(costs, [](const CompletionCost& c) { return c.saves(); });
+}
+
 std::string to_json(const std::vector<CompletionCost>& costs) {
     std::string s = R"({"completions":[)";
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const CompletionCost& c = costs[i];
-        s += std::format(R"({}{{"workload":"{}","k":{},"steps":{},"naive_steps":{},"ns":{}}})", i == 0 ? "" : ",",
-                         c.workload, c.k, c.steps, c.naive_steps, c.ns);
+        s += std::format(R"({}{{"workload":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"saves":{}}})",
+                         i == 0 ? "" : ",", c.workload, c.k, c.steps, c.naive_steps, c.ns, c.saves());
     }
     return s + "]}";
 }

@@ -110,3 +110,22 @@ TEST_CASE("the completion bench counts the steps complete_k saves by reading the
     CHECK_THROWS_AS((void)measure_completion_steps("hist", 0), std::invalid_argument);
     CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1), std::invalid_argument);  // outside the alphabet
 }
+
+TEST_CASE("the completion bench takes any prefix and flags a complete_k that costs more than k completions (M5.65)") {
+    for (const std::string_view prefix : {"hist", "s", "rem"}) {
+        CAPTURE(prefix);
+        const std::vector<CompletionCost> costs = measure_completion_steps(prefix, 1);
+        REQUIRE(costs.size() == 4);
+        CHECK(all_save(costs));
+        CHECK(costs[3].saves());
+    }
+    CompletionCost worse{.workload = "complete_k", .k = 2, .steps = 11, .naive_steps = 10, .ns = 1};
+    CHECK_FALSE(worse.saves());
+    CompletionCost even = worse;
+    even.steps = 10;
+    CHECK(even.saves());  // equal cost is not a regression
+    CHECK_FALSE(all_save({even, worse}));
+    CHECK(all_save({}));
+    CHECK(to_json(std::vector{worse}).find("\"saves\":false") != std::string::npos);
+    CHECK(to_json(std::vector{even}).find("\"saves\":true") != std::string::npos);
+}
