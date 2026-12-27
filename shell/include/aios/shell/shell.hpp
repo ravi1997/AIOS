@@ -117,8 +117,8 @@ private:
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string audit_since(core::Instant since) const;  ///< M2.206
-    /// `audit refused` (M2.232): only the Denied decisions.
-    [[nodiscard]] std::string audit_refused() const;
+    /// `audit refused` (M2.232): only the Denied decisions; `since <tick>` from a tick on (M2.236).
+    [[nodiscard]] std::string audit_refused(std::optional<core::Instant> since = std::nullopt) const;
     std::string outbox() const;
     /// `share <claim> <principal>`: shares one of the user's memory records with a principal, as
     /// the user's own memory.share Step (M2.111). Unused grants then show up in `reviews`.

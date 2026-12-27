@@ -326,7 +326,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.233 Shell `records expiring before <tick>` lists the records retention will erase by then
 - [x] M2.234 Shell `records expiring before <tick>` sorts soonest expiry first
 - [ ] M2.235 Shell `history refused` notes how many refused entries fell out of the bounded typed history
-- [ ] M2.236 Shell `audit refused since <tick>` combines the refused and tick filters
+- [x] M2.236 Shell `audit refused since <tick>` combines the refused and tick filters
 - [ ] M2.237 Shell `find <word> in memory as <kind>` searches only one kind of the user's memory records
 - [ ] M2.238 Shell `kinds since <tick> by size` combines the tick filter with size ordering
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

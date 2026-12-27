@@ -2692,3 +2692,15 @@ TEST_CASE("records expiring before <tick> lists the soonest expiry first (M2.234
     CHECK(five < twenty);
     CHECK(twenty < fifty);
 }
+
+TEST_CASE("audit refused since <tick> combines the refused and tick filters (M2.236)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit refused [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    CHECK(has(sh.handle("audit refused since 0"), " Denied ("));
+    CHECK(has(sh.handle("audit refused since 100000"), "no decision recorded since tick 100000 was Denied"));
+    CHECK(has(sh.handle("audit refused since x"), "usage: audit refused [since <tick>]"));
+}
