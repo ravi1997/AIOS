@@ -157,6 +157,10 @@ private:
     [[nodiscard]] std::string why_scope(std::string_view word) const;
     /// `notes <scope>`: the believed notes, oldest first (M2.210).
     [[nodiscard]] std::string notes(core::ObjectId scope, std::optional<core::Instant> since = std::nullopt) const;
+    /// `notes <scope> tree` (M2.226): the notes of the scope and of every open scope under it.
+    [[nodiscard]] std::string notes_tree(core::ObjectId root) const;
+    /// The open scopes at or below `root`, root first.
+    [[nodiscard]] std::vector<core::ObjectId> subtree(core::ObjectId root) const;
     /// The tick the shell created `scope` at, from its create_scope audit record (M2.195).
     [[nodiscard]] std::optional<core::Instant> created_at(core::ObjectId scope) const;
     /// Why `name` cannot name a scope: an open scope other than `except` has it (M2.172).
@@ -291,7 +295,7 @@ private:
     /// `find <word> in <scope>` (M2.221): the same, but only that scope's notes.
     /// `find <word> under <scope>` (M2.225): that scope's notes and those of every scope below it.
     std::string find_word(const std::string& word, std::optional<core::ObjectId> in = std::nullopt,
-                          bool subtree = false) const;
+                          bool under = false) const;
     /// `export` (M2.156): memory.export as a typed Step, printed record by record.
     /// `export <kind>` (M2.223) prints only the records of that kind.
     std::string export_memory(std::optional<core::Instant> since = std::nullopt,
