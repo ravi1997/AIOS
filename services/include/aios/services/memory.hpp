@@ -112,6 +112,28 @@ struct ShareEvent {
     /// tombstone. That audit record's time is when it happened.
     std::optional<core::AuditId> audit;
     std::optional<Instant> at;  ///< Expired: the grant's end time, when it really stopped.
+    /// Position in the space's history, from 1, never reused even after the window drops the
+    /// event (M2.77).
+    std::uint64_t seq{0};
+};
+
+/// Where a page of `MemoryService::share_history_page` ended: the last event's seq (M2.77).
+struct ShareCursor {
+    std::uint64_t seq{0};
+
+    constexpr bool operator==(const ShareCursor&) const = default;
+};
+
+/// One page of share history (M2.77); `next` is nullopt on the last page.
+struct ShareHistoryPage {
+    std::vector<ShareEvent> events;
+    std::optional<ShareCursor> next;
+};
+
+/// One grant of `MemoryService::shared_with` (M2.78): the record and when the grant ends.
+struct GrantEntry {
+    ClaimId record;
+    std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
@@ -317,6 +339,13 @@ public:
     std::expected<void, MemoryError> unshare(const core::Authorized<core::StepSpec>& auth, ClaimId id,
                                              PrincipalId with);
 
+    /// The records of `space` shared with `with` (M2.78), by record id, with each grant's end
+    /// time: exactly what `unshare_all_plan` would drop, ended grants that `expire` has not yet
+    /// dropped included. Needs Read on the space.
+    [[nodiscard]] std::expected<std::vector<GrantEntry>, MemoryError> shared_with(const core::CapSet& caps,
+                                                                                  ObjectId space,
+                                                                                  PrincipalId with) const;
+
     /// memory.unshare for a whole principal (M2.70): a Plan for `goal` whose Steps (ids from
     /// `first`, no edges: they are independent) carry one memory.unshare effect per record of
     /// `space` shared with `with`, EffectSet::kCapacity to a Step, by record id. Each effect is
@@ -333,6 +362,13 @@ public:
     /// space are kept (M2.76); the audit log still holds every share, unshare and tombstone.
     [[nodiscard]] std::expected<std::vector<ShareEvent>, MemoryError> share_history(const core::CapSet& caps,
                                                                                     ObjectId space) const;
+
+    /// memory.share_history in pages (M2.77): the same events, oldest first, at most `limit` of
+    /// them, with seq after `after`. The cursor names a position, so it stays valid when the
+    /// window drops older events; events the window already dropped are skipped. With `limit` 0
+    /// a non-empty remainder gives back a cursor that does not move.
+    [[nodiscard]] std::expected<ShareHistoryPage, MemoryError> share_history_page(
+        const core::CapSet& caps, ObjectId space, std::size_t limit, std::optional<ShareCursor> after) const;
 
     /// How many share_history events each space keeps (M2.76), dropping the oldest first,
     /// including from histories already longer. Default kShareHistoryWindow. Throws
@@ -365,7 +401,11 @@ private:
     };
 
     /// share_history per space (M2.75), oldest first.
-    std::map<ObjectId, std::vector<ShareEvent>> share_history_;
+    struct ShareHistory {
+        std::vector<ShareEvent> events;
+        std::uint64_t last_seq{0};
+    };
+    std::map<ObjectId, ShareHistory> share_history_;
     std::size_t share_window_{kShareHistoryWindow};
     /// Appends to `space`'s history, dropping its oldest event first when the window is full.
     /// Does not allocate when the history already has room (see `erase`).
