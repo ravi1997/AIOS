@@ -26,6 +26,7 @@ aios_add_test(unit_tests
   unit/label_test.cpp
   unit/audit_test.cpp
   unit/audit_window_test.cpp
+  unit/content_hold_test.cpp
   unit/content_store_test.cpp
   unit/governor_test.cpp
   unit/fixed_text_test.cpp

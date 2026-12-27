@@ -98,6 +98,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
       - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
         - [x] M1.5c2b3a `ContentStore` reference counts: every `put` is a hold, `release` drops (zeroes and frees) the bytes with the last hold, `bytes()` in use
         - [ ] M1.5c2b3b Services and the shell put the payloads they propose into the `ContentStore` and release them when the effect is applied, refused or forgotten (Memory forget drops content)
+          - [x] M1.5c2b3b1 Move-only `ContentHold` (one hold, given up when it goes) and `ContentStore::retain`; the executor's Outbox retains what it sent, so a proposer drops its hold after the Step ran or was refused and nothing leaks; the stale archiver holds its content only while it lives
+          - [ ] M1.5c2b3b2 `GovernedModelRegistry` and `GovernedTunable` proposals carry their `ContentHold`, so a proposal never committed leaks no content (tell the NN thread before touching `nn/`)
+          - [ ] M1.5c2b3b3 Memory keeps each record's content in the `ContentStore` under one hold; forget and expiry release it, so forgotten content is dropped (zeroed) from the store
         - [ ] M1.5c2b3c Per-principal content quotas: a put over the principal's byte quota is refused before anything is proposed
     - [x] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
       - [x] M1.5c2c1 Inline `EffectSet` of at most 16 effects (refused, never truncated), so a `StepSpec` is trivially copyable and authorising a Step allocates nothing
@@ -205,7 +208,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
 - [x] M2.80 Grant expiry on the simulator clock: RetentionSweeper already runs `expire` at `next_expiry()` (share end times included, M2.38); it now counts the grants it dropped (`dropped_grants`, from `MemoryService::expired_grants`), each an Expired event in share_history
 - [x] M2.81 `context.stale_sources` names the audit record that made each source stale: the tombstone (MemoryService::tombstone_of) or the retracting Step's decision (RetractionNote::audit), so a Goal can show why its context changed
-- [ ] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
+- [x] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
 - [ ] M2.83 Memory share notices: `shared_into` gains the share's audit id and start, so a grantee sees when a record became visible to them
 - [ ] M2.84 sim::ShareReviewJudge: proposes `unshare_all_plan` for principals whose grants were all unused for a configured time (proposal only; the user approves each Step)
 - [ ] M2.85 `memory.share_history` across all spaces a principal owns, merged by audit order, for one "who can see my memory" view
@@ -339,7 +342,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.61 The intent reply carries the slot tagger's confidence for each found slot, equal to the hosted SlotTagger probabilities bit for bit
 - [x] M5.62 Both NN servers refuse a request whose tag they do not know with kBadRequest under the request's own tag, counted as malformed, instead of parsing it as a work request
 - [x] M5.63 The completer service reports its own step count per reply (TopReply and Reply carry `steps`), so a client sees what a top-k request cost; the kernel client checks top-3 for "hist" costs fewer steps than three single completions
-- [ ] M5.64 Intent service refuses a reply whose slot confidence is not a probability in (0, 1]: `valid()` also checks the three confidence fields of M5.61
+- [x] M5.64 Intent service refuses a reply whose slot confidence is not a probability in (0, 1]: `valid()` also checks the three confidence fields of M5.61
 - [ ] M5.65 `aios-nn-bench --completer` takes the prefix from the command line (default "hist") and exits 1 when complete_k(k) ever takes more steps than k separate completions
 - [ ] M5.66 Intent service kInfoTag also names the slot tagger's confidence rule (min over span tokens) as a version number, so a client can tell replies with and without slot confidences apart
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
