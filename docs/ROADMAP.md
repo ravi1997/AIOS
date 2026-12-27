@@ -317,7 +317,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.224 Shell `export <kind> since <tick>` combines the kind and tick filters
 - [x] M2.225 Shell `find <word> under <scope>` searches the notes of a scope and its whole subtree
 - [x] M2.226 Shell `notes <scope> tree` lists the believed notes of a scope and of every scope under it
-- [ ] M2.227 Shell `history refused <command>` combines the refused and command filters
+- [x] M2.227 Shell `history refused <command>` combines the refused and command filters
 - [ ] M2.228 Shell `kinds since <tick>` counts only the records recorded at or after a tick
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
