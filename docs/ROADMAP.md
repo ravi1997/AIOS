@@ -324,6 +324,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M5.78 `aios-nn-export-intent completer-q8 <file.gguf>` bakes any GGUF Q8_0 completer that passes the floor, so a better candidate can replace the built-in blob without retraining
 - [ ] M5.79 `fs::matvec` (F32, [in, out] column walk) computes four output columns at a time with F4 accumulators, each column in the canonical 16-lane order, bit-identical to the scalar path
 - [ ] M5.80 Q8_0 for the freestanding intent classifier and slot tagger where their widths are whole blocks; record each eval score and keep F32 where Q8_0 drops below its floor
+- [ ] M5.81 Native completer files meet the same working-set and CPU bounds as GGUF ones (completer_working_set_bytes, completer_macs) at load, not only at judge time
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)

@@ -107,9 +107,21 @@ struct CompleterFile {
     ModelRegistry<std::string>::Fn judge;
 };
 
+/// The bytes one complete_k call holds for a completer of this shape (M5.73 review): two KV caches (the
+/// prompt's and the copy each candidate decodes in) plus per-step activations. A loaded GGUF completer
+/// must fit CommandCompleter::kCost.memory_bytes, the budget its judge charges.
+[[nodiscard]] std::uint64_t completer_working_set_bytes(const TransformerConfig& c) noexcept;
+
+/// Multiply-accumulates of one whole-window completion (every position of max_seq), the CPU bound a
+/// loaded GGUF completer must meet: kMaxCompleterMacs is 16 times the shipped shape's cost, so a
+/// candidate may be wider or deeper but cannot outrun kCost.cpu_ns by orders of magnitude.
+[[nodiscard]] std::uint64_t completer_macs(const TransformerConfig& c) noexcept;
+inline constexpr std::uint64_t kMaxCompleterMacs = 4'000'000;
+
 /// Loads a native model file as a CommandCompleter without registering it (Malformed or NotACompleter
 /// on error). Since M5.73 a GGUF file (magic "GGUF") loads too: Q8_0 matrices as a Q8CommandCompleter,
-/// F32 ones as a CommandCompleter, identified by fnv1a64 of the whole file. Used by register_completer_file and by
+/// F32 ones as a CommandCompleter, identified by fnv1a64 of the whole file; a GGUF shape past
+/// completer_working_set_bytes or completer_macs bounds is NotACompleter. Used by register_completer_file and by
 /// callers that own another kind of registry.
 [[nodiscard]] std::expected<CompleterFile, ModelFileRegistration> load_completer_file(
     std::span<const std::uint8_t> file);

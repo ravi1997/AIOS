@@ -145,3 +145,25 @@ TEST_CASE("model use accepts a GGUF Q8_0 completer, scores it and activates it a
     const std::vector<std::uint8_t> cut(gguf.begin(), gguf.begin() + 100);
     CHECK(sh.add_completer_file(6, cut).error() == aios::nn::ModelFileRegistration::Malformed);
 }
+
+TEST_CASE("a GGUF completer too big for the judge's budget is refused at load (M5.73 review)") {
+    using namespace aios::nn;
+    // Fits the alphabet and the context, but its KV caches alone pass CommandCompleter::kCost's 512 KiB.
+    const TransformerConfig big{
+        .vocab = kCommandAlphabet.size(), .d_model = 512, .n_heads = 8, .d_ff = 512, .n_layers = 4, .max_seq = 64};
+    CHECK(completer_working_set_bytes(big) > CommandCompleter::kCost.memory_bytes);
+    Shell sh;
+    CHECK(sh.add_completer_file(2, save_gguf(TinyTransformer(big, 3), GgufWeights::Q8_0)).error() ==
+          ModelFileRegistration::NotACompleter);
+    // The shipped shape is well inside both bounds.
+    const TransformerConfig shipped = CommandCompleter::train_default().model().config();
+    CHECK(completer_working_set_bytes(shipped) <= CommandCompleter::kCost.memory_bytes);
+    CHECK(completer_macs(shipped) <= kMaxCompleterMacs);
+    // So is a model that is only too slow: many layers of a wide FFN at the full context.
+    const TransformerConfig slow{
+        .vocab = kCommandAlphabet.size(), .d_model = 32, .n_heads = 4, .d_ff = 2048, .n_layers = 8, .max_seq = 64};
+    CHECK(completer_working_set_bytes(slow) <= CommandCompleter::kCost.memory_bytes);
+    CHECK(completer_macs(slow) > kMaxCompleterMacs);
+    CHECK(sh.add_completer_file(3, save_gguf(TinyTransformer(slow, 3), GgufWeights::Q8_0)).error() ==
+          ModelFileRegistration::NotACompleter);
+}
