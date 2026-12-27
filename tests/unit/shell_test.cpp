@@ -2483,8 +2483,8 @@ TEST_CASE("find <word> in <scope> searches memory and only that scope's notes (M
     CHECK_FALSE(has(out, "closes at five"));
     CHECK(has(sh.handle("find bank"), "closes at five"));
     CHECK(has(sh.handle("find bank in nowhere"), "no knowledge scope"));
-    CHECK(has(sh.handle("find bank in"), "usage: find <word> [in <scope>]"));
-    CHECK(has(sh.handle("find bank at plans"), "usage: find <word> [in <scope>]"));
+    CHECK(has(sh.handle("find bank in"), "usage: find <word> [in | under <scope>]"));
+    CHECK(has(sh.handle("find bank at plans"), "usage: find <word> [in | under <scope>]"));
 }
 
 TEST_CASE("history refused since <tick> combines both filters (M2.222)") {
@@ -2527,4 +2527,25 @@ TEST_CASE("export <kind> since <tick> combines both filters (M2.224)") {
     const auto late = sh.handle("export note since 100000");
     CHECK(has(late, "exported 0 records recorded since tick 100000 of kind note (of 3)\n"));
     CHECK(has(sh.handle("export note since x"), "usage: export [<kind>] [since <tick>]"));
+}
+
+TEST_CASE("find <word> under <scope> searches the notes of the whole subtree (M2.225)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "find <word> under <scope>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("scope shelf under kitchen"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    REQUIRE(has(sh.handle("note home bank card in drawer"), "noted"));
+    REQUIRE(has(sh.handle("note shelf bank statements on top"), "noted"));
+    REQUIRE(has(sh.handle("note work bank meeting"), "noted"));
+    const auto out = sh.handle("find bank under home");
+    CHECK(has(out, "card in drawer"));
+    CHECK(has(out, "statements on top"));
+    CHECK_FALSE(has(out, "bank meeting"));
+    const auto kitchen = sh.handle("find bank under kitchen");
+    CHECK(has(kitchen, "statements on top"));
+    CHECK_FALSE(has(kitchen, "card in drawer"));
+    CHECK_FALSE(has(sh.handle("find bank in home"), "statements on top"));
+    CHECK(has(sh.handle("find bank under nowhere"), "no knowledge scope"));
 }
