@@ -336,7 +336,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.243 Shell `audit refused <contract> since <tick>` combines the contract and tick filters
 - [x] M2.244 Shell `scopes empty under <scope>` lists only the empty scopes in one subtree
 - [x] M2.245 Shell `kinds empty` lists the declared memory kinds that hold no live record
-- [ ] M2.246 Shell `shares expiring before <tick>` lists grants that end before a tick, soonest first
+- [x] M2.246 Shell `shares expiring before <tick>` lists grants that end before a tick, soonest first
 - [ ] M2.247 Shell `history refused <n>` shows only the last n refused entries
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on

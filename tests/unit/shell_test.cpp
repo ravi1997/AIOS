@@ -721,7 +721,7 @@ TEST_CASE("shares <principal> lists only the grants to that principal (M2.143)")
     CHECK(has(seven, "claim#1 with principal#7, granted at tick 2, never recalled\n"));
     CHECK_FALSE(has(seven, "principal#8"));
     CHECK(has(sh.handle("shares 9"), "nothing shared with principal#9"));
-    CHECK(has(sh.handle("shares x"), "usage: shares [<principal> | by use | since <tick>]"));
+    CHECK(has(sh.handle("shares x"), "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]"));
     CHECK(has(sh.handle("shares 7 8"), "usage"));
 }
 
@@ -1872,7 +1872,8 @@ TEST_CASE("shares by use lists grants least recently recalled first (M2.179)") {
     REQUIRE(eight != std::string::npos);
     REQUIRE(seven != std::string::npos);
     CHECK(eight < seven);  // never recalled before recalled
-    CHECK(has(sh.handle("shares by use now"), "usage: shares [<principal> | by use | since <tick>]"));
+    CHECK(has(sh.handle("shares by use now"),
+              "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]"));
 }
 
 TEST_CASE("remember <text> until <tick> keeps a note that Memory erases at that tick (M2.180)") {
@@ -2224,7 +2225,29 @@ TEST_CASE("shares since <tick> lists only grants made at or after that tick (M2.
     CHECK(has(listed, "claim#2 with principal#8, granted at tick 2"));
     CHECK_FALSE(has(listed, "claim#1 with principal#7"));
     CHECK(has(sh.handle("shares since 9"), "nothing shared since tick 9"));
-    CHECK(has(sh.handle("shares since x"), "usage: shares [<principal> | by use | since <tick>]"));
+    CHECK(has(sh.handle("shares since x"),
+              "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]"));
+}
+
+TEST_CASE("shares expiring before <tick> lists grants ending before a tick, soonest first (M2.246)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares expiring before <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7 until 50"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8 until 20"), "shared"));
+    REQUIRE(has(sh.handle("share 3 9"), "shared"));  // no end: never expiring
+    const auto out = sh.handle("shares expiring before 40");
+    CHECK(has(out, "claim#2 with principal#8"));
+    CHECK_FALSE(has(out, "claim#1 with principal#7"));  // ends at 50
+    CHECK_FALSE(has(out, "claim#3"));
+    const auto both = sh.handle("shares expiring before 60");
+    REQUIRE(has(both, "claim#1 with principal#7"));
+    CHECK(both.find("claim#2 with principal#8") < both.find("claim#1 with principal#7"));  // soonest first
+    CHECK(has(sh.handle("shares expiring before 10"), "no grant ends before tick 10"));
+    CHECK(has(sh.handle("shares expiring before x"),
+              "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]"));
 }
 
 TEST_CASE("retractions <scope> since <tick> lists only retractions from that tick on (M2.205)") {
