@@ -166,4 +166,13 @@ TEST_CASE("a GGUF completer too big for the judge's budget is refused at load (M
     CHECK(completer_macs(slow) > kMaxCompleterMacs);
     CHECK(sh.add_completer_file(3, save_gguf(TinyTransformer(slow, 3), GgufWeights::Q8_0)).error() ==
           ModelFileRegistration::NotACompleter);
+    // A declared shape whose products would wrap 64 bits is over budget, never small (review).
+    const TransformerConfig huge{.vocab = kCommandAlphabet.size(),
+                                 .d_model = std::size_t{1} << 40,
+                                 .n_heads = 8,
+                                 .d_ff = std::size_t{1} << 40,
+                                 .n_layers = std::size_t{1} << 30,
+                                 .max_seq = 64};
+    CHECK(completer_working_set_bytes(huge) > CommandCompleter::kCost.memory_bytes);
+    CHECK(completer_macs(huge) > kMaxCompleterMacs);
 }
