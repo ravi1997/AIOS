@@ -98,6 +98,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
       - [ ] M1.5c2b3 Services (Knowledge, Memory, tunables, shell) put content before proposing; reference counts, forgetting drops content, per-principal quotas
         - [x] M1.5c2b3a `ContentStore` reference counts: every `put` is a hold, `release` drops (zeroes and frees) the bytes with the last hold, `bytes()` in use
         - [ ] M1.5c2b3b Services and the shell put the payloads they propose into the `ContentStore` and release them when the effect is applied, refused or forgotten (Memory forget drops content)
+          - [x] M1.5c2b3b1 Move-only `ContentHold` (one hold, given up when it goes) and `ContentStore::retain`; the executor's Outbox retains what it sent, so a proposer drops its hold after the Step ran or was refused and nothing leaks; the stale archiver holds its content only while it lives
+          - [ ] M1.5c2b3b2 `GovernedModelRegistry` and `GovernedTunable` proposals carry their `ContentHold`, so a proposal never committed leaks no content (tell the NN thread before touching `nn/`)
+          - [ ] M1.5c2b3b3 Memory keeps each record's content in the `ContentStore` under one hold; forget and expiry release it, so forgotten content is dropped (zeroed) from the store
         - [ ] M1.5c2b3c Per-principal content quotas: a put over the principal's byte quota is refused before anything is proposed
     - [x] M1.5c2c Fixed-capacity, inline `EffectSet` (a Step with too many effects is refused), so authorising a Step or a Plan allocates nothing
       - [x] M1.5c2c1 Inline `EffectSet` of at most 16 effects (refused, never truncated), so a `StepSpec` is trivially copyable and authorising a Step allocates nothing
@@ -205,7 +208,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.79 `knowledge.retractions` filtered by reason kind (user, source forgotten, scope closed), so a review can show only what the system removed on its own
 - [x] M2.80 Grant expiry on the simulator clock: RetentionSweeper already runs `expire` at `next_expiry()` (share end times included, M2.38); it now counts the grants it dropped (`dropped_grants`, from `MemoryService::expired_grants`), each an Expired event in share_history
 - [x] M2.81 `context.stale_sources` names the audit record that made each source stale: the tombstone (MemoryService::tombstone_of) or the retracting Step's decision (RetractionNote::audit), so a Goal can show why its context changed
-- [ ] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
+- [x] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
 - [ ] M2.83 Memory share notices: `shared_into` gains the share's audit id and start, so a grantee sees when a record became visible to them
 - [ ] M2.84 sim::ShareReviewJudge: proposes `unshare_all_plan` for principals whose grants were all unused for a configured time (proposal only; the user approves each Step)
 - [ ] M2.85 `memory.share_history` across all spaces a principal owns, merged by audit order, for one "who can see my memory" view
@@ -389,9 +392,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
-- [ ] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
+- [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
   - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
-  - [ ] M6.18b SchedContext slots: free one when the last capability naming it is removed
+  - [x] M6.18b SchedContext slots: free one when the last capability naming it is removed
 
 ## M7. System services on the kernel (System Services, HAL)
 

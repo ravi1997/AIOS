@@ -45,7 +45,7 @@ struct Thread {
     bool superseded = false;         // a later spawn of the same domain id replaced this record
 };
 
-constexpr std::size_t kMaxSchedContexts = 32;  // one per thread at most in the boot tests
+constexpr std::size_t kMaxSchedContexts = 32;
 
 struct SchedContext {
     std::uint8_t priority = 0;
@@ -481,8 +481,11 @@ std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t p
         return std::unexpected(cap::CapError::OutOfSlots);  // no such CPU to run on
     }
     const KernelLockGuard lock;
+    // A slot is free once no capability names its context any more: threads keep only the
+    // parameters spawn copied, so dropping the last capability gives the slot back.
     std::size_t i = 0;
-    while (i < kMaxSchedContexts && g_sched_contexts[i].used) {
+    while (i < kMaxSchedContexts && g_sched_contexts[i].used &&
+           cap::tables().names(cap::KObject{.type = cap::KObjectType::SchedContext, .id = i})) {
         ++i;
     }
     if (i == kMaxSchedContexts || period == 0) {

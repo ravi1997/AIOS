@@ -50,7 +50,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
   "AIOS user: 'cancel the running job' is a cancel request" "AIOS kernel: domain 14 exited with code 44" \
-  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: 40 domains ran one after another in reused thread slots" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
+  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: 40 domains ran one after another in reused thread slots" "AIOS kernel: 40 SchedContexts were created and dropped in reused slots" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
   "AIOS user: intent service: move '~/downloads/a.pdf' to '~/docs'" \
   "AIOS user: intent service runs the trained classifier and slot tagger (eval floors 32, 62)" \
   "AIOS user: intent service refused a line with too many words" \
