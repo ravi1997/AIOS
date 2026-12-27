@@ -10,6 +10,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <ranges>
 #include <set>
 #include <stdexcept>
 #include <string>
@@ -2960,10 +2961,34 @@ std::vector<core::ObjectId> Shell::subtree(core::ObjectId root) const {
 }
 
 std::string Shell::notes_tree(core::ObjectId root, std::optional<core::Instant> since) const {
-    // `notes <scope> tree` (M2.226): each scope of the subtree under its own heading.
+    // `notes <scope> tree` (M2.226): each scope of the subtree under its own heading, in
+    // pre-order (children by id, right under their parent) and indented by depth, as `scopes`
+    // shows the tree (M2.242).
+    const std::vector<core::ObjectId> open = subtree(root);
+    std::map<core::ObjectId, std::vector<core::ObjectId>> children;
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        if (e.scope != root && std::ranges::find(open, e.scope) != open.end()) {
+            children[e.parent].push_back(e.scope);
+        }
+    }
     std::string out;
-    for (const core::ObjectId scope : subtree(root)) {
-        out += scope_label(scope) + ":\n" + notes(scope, since);
+    std::vector<std::pair<core::ObjectId, std::size_t>> todo{{root, 0}};
+    while (!todo.empty()) {
+        const auto [scope, depth] = todo.back();
+        todo.pop_back();
+        const std::string indent(2 * depth, ' ');
+        out += indent + scope_label(scope) + ":\n";
+        const std::string listed = notes(scope, since);
+        for (std::size_t at = 0; at < listed.size();) {
+            const std::size_t end = std::min(listed.find('\n', at), listed.size());
+            out += indent + listed.substr(at, end - at) + "\n";
+            at = end + 1;
+        }
+        if (const auto it = children.find(scope); it != children.end()) {
+            for (const core::ObjectId child : std::views::reverse(it->second)) {
+                todo.emplace_back(child, depth + 1);
+            }
+        }
     }
     return out;
 }
