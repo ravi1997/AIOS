@@ -320,8 +320,8 @@ std::expected<CompleterFile, ModelFileRegistration> load_completer_file(std::spa
     if (!model) {
         return std::unexpected(ModelFileRegistration::Malformed);
     }
-    const TransformerConfig& c = model->config();
-    if (c.vocab != kCommandAlphabet.size() || c.max_seq < 3 || c.max_seq > CommandCompleter::kMaxContext) {
+    // M5.81: the same shape, memory and CPU bounds as a GGUF completer.
+    if (!fits_alphabet(model->config())) {
         return std::unexpected(ModelFileRegistration::NotACompleter);
     }
     // std::function needs a copyable callable; the completer is shared, never copied per call.
