@@ -283,7 +283,7 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     const core::ContentRef content = content_.put(claim.object);
     claim.object = std::string{};  // the content lives in content_ only
     try {
-        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content});
+        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content, {}});
     } catch (...) {
         // No record owns the hold put just took: give it back so the bytes cannot outlive it.
         [[maybe_unused]] const auto released = content_.release(content);
@@ -572,8 +572,21 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     }
     // Room for the event first (review of #644): once the grant changes, listing it cannot fail.
     make_room_for_share((*r)->space);
-    (*r)->shared_with.insert_or_assign(with, until);
-    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
+    // Both grant maps change or neither does: a node the second insert fails after is undone.
+    auto [granted, fresh] = (*r)->granted_by.try_emplace(with);
+    try {
+        (*r)->shared_with.insert_or_assign(with, until);
+    } catch (...) {
+        if (fresh) {
+            (*r)->granted_by.erase(granted);
+        }
+        throw;
+    }
+    // This effect's own audit record, not the Step's last: one Step may share with several
+    // principals (review of #653). authorized_record found the effect, so it is there.
+    const core::AuditId decision = effect_audit(auth, *find_effect(auth, kShare, share_payload(id, with, until)));
+    granted->second = decision;
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, decision, {}});
     return {};
 }
 
@@ -584,11 +597,18 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
         return std::unexpected(r.error());
     }
     if (!(*r)->shared_with.contains(with)) {
+        (*r)->granted_by.erase(with);
         return {};
     }
     make_room_for_share((*r)->space);
+    (*r)->granted_by.erase(with);
     (*r)->shared_with.erase(with);
-    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared,
+                                       id,
+                                       with,
+                                       {},
+                                       effect_audit(auth, *find_effect(auth, kUnshare, share_payload(id, with))),
+                                       {}});
     return {};
 }
 
@@ -667,6 +687,7 @@ std::size_t MemoryService::expire(Instant now) {
             const std::optional<Instant> until = grant->second;
             if (until && *until <= now) {
                 note_share(r.space, ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
+                r.granted_by.erase(grant->first);
                 grant = r.shared_with.erase(grant);
                 ++expired_grants_;
             } else {
@@ -773,7 +794,10 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
         if (until && now >= *until) {
             continue;
         }
-        out.push_back(SharedEntry{id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until});
+        const auto granted = r.granted_by.find(who);
+        out.push_back(
+            SharedEntry{id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until,
+                        granted == r.granted_by.end() ? std::nullopt : std::optional<core::AuditId>{granted->second}});
     }
     return out;
 }
