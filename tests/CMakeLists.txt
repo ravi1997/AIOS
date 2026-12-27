@@ -123,8 +123,13 @@ add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # A missing or non-completer candidate file is refused, not scored (M5.77).
-add_test(NAME nn_eval_file_refused COMMAND aios-nn-bench --eval ${PROJECT_SOURCE_DIR}/README.md)
-set_tests_properties(nn_eval_file_refused PROPERTIES WILL_FAIL TRUE)
+# Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
+add_test(NAME nn_eval_file_refused
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/README.md; test $? -eq 2")
+add_test(NAME nn_eval_file_missing
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/no-such-file; test $? -eq 2")
+add_test(NAME nn_eval_file_directory
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/docs; test $? -eq 2")
 # The baked freestanding slot tagger weights (M5.34) too.
 add_test(NAME nn_slot_blob_current
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> slots | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp")

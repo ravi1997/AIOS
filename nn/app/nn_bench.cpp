@@ -6,18 +6,57 @@
 // steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
 // M5.65), for the F32 and the Q8_0 weights (M5.71), and exits 1 if complete_k(k) ever takes more steps than k
 // separate completions. --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
-// lines as `model use` would, and exits 1 below the floor or 2 if the file does not load as a completer.
+// lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
+// 64 MiB, unreadable or not a completer.
 #include <algorithm>
+#include <cstdint>
 #include <exception>
+#include <expected>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
-#include <iterator>
+#include <optional>
 #include <span>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "aios/nn/bench.hpp"
 #include "aios/nn/eval.hpp"
+
+namespace {
+
+/// The largest candidate file --eval reads (M5.77 review): far above any completer that fits
+/// CommandCompleter::kCost, so only a wrong or hostile input reaches it.
+constexpr std::uintmax_t kMaxCandidateBytes = std::uintmax_t{64} << 20;
+
+/// Reads a candidate completer file: a regular file of at most kMaxCandidateBytes, read in full.
+/// Anything else (missing, a directory, a FIFO or device, too big, a short or failed read) is nullopt,
+/// so the caller reports it as exit 2 and never as a low score.
+std::optional<std::vector<std::uint8_t>> read_candidate(const char* path) noexcept {
+    try {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(path, ec) || ec) {
+            return std::nullopt;
+        }
+        const std::uintmax_t size = std::filesystem::file_size(path, ec);
+        if (ec || size > kMaxCandidateBytes) {
+            return std::nullopt;
+        }
+        std::ifstream in(path, std::ios::binary);
+        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): istream reads chars into the byte buffer
+        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
+        if (!in || static_cast<std::uintmax_t>(in.gcount()) != size || in.peek() != std::ifstream::traits_type::eof()) {
+            return std::nullopt;
+        }
+        return bytes;
+    } catch (...) {
+        return std::nullopt;
+    }
+}
+
+}  // namespace
 
 int main(int argc, char** argv) {
     try {
@@ -32,12 +71,12 @@ int main(int argc, char** argv) {
             return aios::nn::all_save(costs) ? 0 : 1;
         }
         if (args.size() == 2 && std::string_view(args[0]) == "--eval") {
-            std::ifstream in(args[1], std::ios::binary);
-            const std::vector<std::uint8_t> file((std::istreambuf_iterator<char>(in)),
-                                                 std::istreambuf_iterator<char>());
-            const auto score = aios::nn::evaluate_completer_file(file);
-            if (!in.is_open() || !score) {
-                std::cerr << "aios-nn-bench: " << args[1] << " is not a completer model file\n";
+            const auto file = read_candidate(args[1]);
+            const auto score = file ? aios::nn::evaluate_completer_file(*file)
+                                    : std::expected<aios::nn::EvalScore, aios::nn::ModelFileRegistration>(
+                                          std::unexpected(aios::nn::ModelFileRegistration::Malformed));
+            if (!score) {
+                std::cerr << "aios-nn-bench: " << args[1] << " is not a readable completer model file\n";
                 return 2;
             }
             std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
