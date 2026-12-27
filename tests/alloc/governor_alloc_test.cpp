@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <new>
 
 #include <doctest/doctest.h>
@@ -12,13 +13,15 @@
 #include "aios/core/capability.hpp"
 #include "aios/core/ed25519.hpp"
 #include "aios/core/governor.hpp"
+#include "alloc_counter.hpp"
 
-namespace {
 std::atomic<std::size_t> g_allocations{0};
-}  // namespace
+std::atomic<std::size_t> g_fail_at{std::numeric_limits<std::size_t>::max()};
 
 void* operator new(std::size_t size) {
-    g_allocations.fetch_add(1, std::memory_order_relaxed);
+    if (g_allocations.fetch_add(1, std::memory_order_relaxed) == g_fail_at.load(std::memory_order_relaxed)) {
+        throw std::bad_alloc{};
+    }
     if (void* p = std::malloc(size == 0 ? 1 : size)) {  // NOLINT(cppcoreguidelines-no-malloc)
         return p;
     }

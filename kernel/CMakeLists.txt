@@ -82,6 +82,10 @@ target_compile_options(aios-user-classify PRIVATE -mno-avx -mno-avx2)
 aios_user_image(aios-user-intent user/intent.cpp)
 target_include_directories(aios-user-intent PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
 target_compile_options(aios-user-intent PRIVATE -mno-avx -mno-avx2)
+# Its client over IPC (roadmap M5.51).
+aios_user_image(aios-user-intent-client user/intent_client.cpp)
+target_include_directories(aios-user-intent-client PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+target_compile_options(aios-user-intent-client PRIVATE -mno-avx -mno-avx2)
 # The command completer (roadmap M5.43).
 aios_user_image(aios-user-complete user/complete.cpp)
 target_include_directories(aios-user-complete PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
@@ -102,6 +106,7 @@ set(aios_user_images
   aios-user-intent
   aios-user-complete
   aios-user-complete-client
+  aios-user-intent-client
 )
 set(aios_user_image_bins "")
 set(aios_user_image_targets "")

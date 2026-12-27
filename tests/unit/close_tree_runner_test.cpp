@@ -1,5 +1,6 @@
 #include "aios/sim/close_tree_runner.hpp"
 
+#include <span>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -35,6 +36,12 @@ Claim claim(std::uint64_t id, std::vector<ClaimId> evidence = {}) {
     return c;
 }
 
+/// A sink that can start failing, to exhaust the audit log.
+struct SwitchSink final : AuditSink {
+    bool ok{true};
+    [[nodiscard]] bool write(std::span<const AuditRecord> /*records*/) noexcept override { return ok; }
+};
+
 /// kRoot with children kA and kB; `caps` holds every scope's root.
 struct Tree {
     ContractRegistry contracts = [] {
@@ -43,7 +50,8 @@ struct Tree {
         return r;
     }();
     CapTable table;
-    AuditLog audit;
+    SwitchSink sink;
+    AuditLog audit{sink};
     Governor gov{Policy{}, contracts, table, audit};
     KnowledgeService knowledge{gov, table};
     CapSet caps;
@@ -80,7 +88,7 @@ struct Tree {
         REQUIRE(knowledge.assert_claim(*auth, c).has_value());
     }
 
-    CloseTreeRunner runner() { return CloseTreeRunner{gov, knowledge, table, {caps, ClaimId{900}}}; }
+    CloseTreeRunner runner() { return CloseTreeRunner{gov, contracts, knowledge, table, {caps, ClaimId{900}}}; }
 };
 
 }  // namespace
@@ -150,7 +158,7 @@ TEST_CASE("a standing grant does not let the runner close a Step without that St
     policy.standing_grants.push_back(
         StandingGrant{ContractId{"knowledge.close_scope"}, {ContentRef::of(KnowledgeService::close_payload(kA))}});
     Governor gov{policy, t.contracts, t.table, t.audit};
-    CloseTreeRunner run{gov, t.knowledge, t.table, {t.caps, ClaimId{900}}};
+    CloseTreeRunner run{gov, t.contracts, t.knowledge, t.table, {t.caps, ClaimId{900}}};
     REQUIRE(run.start(kRoot, kGoal, kFirst).has_value());
     const std::size_t audited = t.audit.entries().size();
     CHECK(run.approve(UserApproval{StepId{kFirst.v + 7}, kUser}, 20).error() == RunError::Denied);
@@ -187,4 +195,29 @@ TEST_CASE("pending_scopes is the plan's remaining suffix, not the scopes' state"
     CHECK(run.approve(UserApproval{kFirst, kUser}, 21).error() == RunError::Denied);
     CHECK_FALSE(run.refusal().has_value());
     CHECK(t.knowledge.close_tree_plan(t.caps, kA, kGoal, kFirst).error().code == KnowledgeError::Code::ScopeClosed);
+}
+
+TEST_CASE("start reports the Governor's preflight denial, not PlanTooLarge, and closes nothing") {
+    Tree t;
+    t.know(claim(1), kA);
+    // Read is enough to plan the tree but not to close it.
+    CapSet read_only;
+    for (const ObjectId scope : {kRoot, kA, kB}) {
+        read_only.add(*t.table.mint_root(kUser, scope, Rights::Read));
+    }
+    CloseTreeRunner reader{t.gov, t.contracts, t.knowledge, t.table, {read_only, ClaimId{900}}};
+    const auto denied = reader.start(kRoot, kGoal, kFirst);
+    REQUIRE_FALSE(denied.has_value());
+    CHECK(denied.error().code == KnowledgeError::Code::MissingCapability);
+    REQUIRE(reader.denial().has_value());
+    CHECK(reader.denial()->reason == DenialReason::MissingCapability);
+    CHECK_FALSE(reader.next_step().has_value());
+    CHECK(t.knowledge.close_tree_plan(t.caps, kRoot, kGoal, kFirst).has_value());  // nothing closed
+
+    t.sink.ok = false;
+    CloseTreeRunner run = t.runner();
+    const auto exhausted = run.start(kRoot, kGoal, kFirst);
+    REQUIRE_FALSE(exhausted.has_value());
+    CHECK(exhausted.error().code == KnowledgeError::Code::AuditUnavailable);
+    CHECK_FALSE(run.next_step().has_value());
 }
