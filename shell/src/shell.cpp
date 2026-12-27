@@ -470,10 +470,10 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? export_memory() : "usage: export [<kind>] [since <tick>]\n";
     }
     if (cmd == "find") {
-        constexpr const char* kUsage = "usage: find <word> [in <scope>]\n";
-        if (w.size() == 4 && w[2] == "in") {  // one scope's notes only (M2.221)
+        constexpr const char* kUsage = "usage: find <word> [in | under <scope>]\n";
+        if (w.size() == 4 && (w[2] == "in" || w[2] == "under")) {  // one scope (M2.221) or subtree (M2.225)
             const auto scope = scope_ref(w[3]);
-            return scope ? find_word(std::string(w[1]), *scope) : scope.error();
+            return scope ? find_word(std::string(w[1]), *scope, w[2] == "under") : scope.error();
         }
         return w.size() == 2 ? find_word(std::string(w[1])) : kUsage;
     }
@@ -887,6 +887,7 @@ std::string Shell::help() {
            "  recall <claim>         read one memory record; counts as using it\n"
            "  find <word> [in <scope>] your memory records, then knowledge notes (of one scope), that mention a word; "
            "counts as use\n"
+           "  find <word> under <scope> the same, with the notes of a scope and every scope under it\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
            "  export <kind>          print only the memory records of one kind\n"
@@ -3289,7 +3290,7 @@ std::string Shell::export_memory(std::optional<core::Instant> since, std::option
     return out;
 }
 
-std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in) const {
+std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in, bool subtree) const {
     // The user's records whose content has the word (M2.155). Matching reads with list + read_own,
     // which note no recall; then only the matches are recalled, so only they count as used.
     const std::string want = lower(word);
@@ -3320,8 +3321,21 @@ std::string Shell::find_word(const std::string& word, std::optional<core::Object
     if (in && !std::ranges::contains(listed, *in, &services::ScopeEntry::scope)) {
         return scope_label(*in) + " is not an open knowledge scope\n";
     }
+    // `under <scope>` (M2.225) keeps the scope and every open scope below it.
+    std::set<core::ObjectId> keep;
+    if (in) {
+        keep.insert(*in);
+        for (bool grew = subtree; grew;) {
+            grew = false;
+            for (const services::ScopeEntry& e : listed) {
+                if (keep.contains(e.parent) && keep.insert(e.scope).second) {
+                    grew = true;
+                }
+            }
+        }
+    }
     for (const services::ScopeEntry& e : listed) {
-        if (in && e.scope != *in) {
+        if (in && !keep.contains(e.scope)) {
             continue;
         }
         const auto claims =
