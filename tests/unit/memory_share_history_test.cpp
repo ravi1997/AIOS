@@ -199,3 +199,74 @@ TEST_CASE("share_history keeps a bounded window per space, newest last") {
     CHECK((*history)[1].record == ClaimId{3});
     CHECK_THROWS_AS(h.memory.keep_share_history(0), std::invalid_argument);
 }
+
+TEST_CASE("share_history_page walks the history after a cursor that survives the window") {
+    Harness h;
+    h.memory.keep_share_history(3);
+    for (const std::uint64_t id : {1U, 2U, 3U}) {
+        h.record(episode(id, "tea"));
+        REQUIRE(h.share(ClaimId{id}, std::nullopt, MemoryService::share_payload(ClaimId{id}, kBob)));
+    }
+    const CapSet read = caps(kAliceSpace, Rights::Read, kAlice);
+    const auto first = h.memory.share_history_page(read, kAliceSpace, 2, std::nullopt);
+    REQUIRE(first.has_value());
+    REQUIRE(first->events.size() == 2);
+    CHECK(first->events[0].record == ClaimId{1});
+    CHECK(first->events[0].seq == 1);
+    CHECK(first->events[1].seq == 2);
+    REQUIRE(first->next.has_value());
+    CHECK(*first->next == ShareCursor{2});
+
+    // Two more events push the first two out of the window; the cursor still names a position.
+    REQUIRE(h.unshare(ClaimId{3}));
+    REQUIRE(h.unshare(ClaimId{2}));
+    const auto second = h.memory.share_history_page(read, kAliceSpace, 2, first->next);
+    REQUIRE(second.has_value());
+    REQUIRE(second->events.size() == 2);
+    CHECK(second->events[0].seq == 3);
+    CHECK(second->events[1].kind == ShareEvent::Kind::Unshared);
+    CHECK(second->events[1].record == ClaimId{3});
+    const auto last = h.memory.share_history_page(read, kAliceSpace, 2, second->next);
+    REQUIRE(last.has_value());
+    REQUIRE(last->events.size() == 1);
+    CHECK(last->events[0].seq == 5);
+    CHECK_FALSE(last->next.has_value());
+
+    // limit 0: no events, a cursor that does not move.
+    const auto none = h.memory.share_history_page(read, kAliceSpace, 0, std::nullopt);
+    REQUIRE(none.has_value());
+    CHECK(none->events.empty());
+    CHECK(none->next == ShareCursor{0});
+
+    CHECK(h.memory.share_history_page(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, 2, std::nullopt).error().code ==
+          MemoryError::Code::MissingCapability);
+}
+
+TEST_CASE("shared_with lists the records of a space shared with one principal, as unshare_all_plan drops them") {
+    Harness h;
+    for (const std::uint64_t id : {1U, 2U, 3U}) {
+        h.record(episode(id, "tea"));
+    }
+    REQUIRE(h.share(ClaimId{3}, Instant{50}, MemoryService::share_payload(ClaimId{3}, kBob, Instant{50})));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    const CapSet read = caps(kAliceSpace, Rights::Read, kAlice);
+    const auto grants = h.memory.shared_with(read, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    REQUIRE(grants->size() == 2);  // by record id
+    CHECK((*grants)[0].record == ClaimId{1});
+    CHECK((*grants)[0].until == std::nullopt);
+    CHECK((*grants)[1].record == ClaimId{3});
+    CHECK((*grants)[1].until == Instant{50});
+
+    const auto plan = h.memory.unshare_all_plan(read, kAliceSpace, kBob, GoalId{1}, StepId{10});
+    REQUIRE(plan.has_value());
+    REQUIRE(plan->records.size() == 1);
+    CHECK(plan->records[0] == std::vector{ClaimId{1}, ClaimId{3}});
+
+    const auto nobody = h.memory.shared_with(read, kAliceSpace, PrincipalId{77});
+    REQUIRE(nobody.has_value());
+    CHECK(nobody->empty());
+    CHECK(h.memory.shared_with(caps(kBobSpace, Rights::Read, kBob), kAliceSpace, kBob).error().code ==
+          MemoryError::Code::MissingCapability);
+    CHECK(h.memory.shared_with(read, ObjectId{999}, kBob).error().code == MemoryError::Code::UnknownSpace);
+}
