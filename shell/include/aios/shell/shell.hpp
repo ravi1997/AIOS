@@ -291,7 +291,9 @@ private:
     /// `find <word> in <scope>` (M2.221): the same, but only that scope's notes.
     std::string find_word(const std::string& word, std::optional<core::ObjectId> in = std::nullopt) const;
     /// `export` (M2.156): memory.export as a typed Step, printed record by record.
-    std::string export_memory(std::optional<core::Instant> since = std::nullopt);
+    /// `export <kind>` (M2.223) prints only the records of that kind.
+    std::string export_memory(std::optional<core::Instant> since = std::nullopt,
+                              std::optional<std::string> kind = std::nullopt);
     /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
     std::string kinds(bool by_size = false, bool by_use = false) const;
     /// `declare <kind> ...` (M2.158): memory.declare_kind as a typed Step ("intent" too, the first time).
