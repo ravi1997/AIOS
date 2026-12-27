@@ -324,7 +324,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.231 Shell `scopes empty` lists the open scopes that hold no believed Claim besides their name
 - [x] M2.232 Shell `audit refused` lists only the Denied decisions in the audit log
 - [x] M2.233 Shell `records expiring before <tick>` lists the records retention will erase by then
-- [ ] M2.234 Shell `records expiring before <tick>` sorts soonest expiry first
+- [x] M2.234 Shell `records expiring before <tick>` sorts soonest expiry first
 - [ ] M2.235 Shell `history refused` notes how many refused entries fell out of the bounded typed history
 - [ ] M2.236 Shell `audit refused since <tick>` combines the refused and tick filters
 - [ ] M2.237 Shell `find <word> in memory as <kind>` searches only one kind of the user's memory records
