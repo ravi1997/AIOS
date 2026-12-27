@@ -2813,6 +2813,31 @@ TEST_CASE("audit refused <contract> lists only one contract's Denied decisions (
     CHECK(has(sh.handle("audit refused x y"), "usage: audit refused [since <tick>] [<contract>]"));
 }
 
+TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history refused <n>"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(has(sh.handle("note chores mop"), "refused"));
+    const auto out = sh.handle("history refused 2");
+    CHECK(has(out, "(1 earlier refused command not shown; history refused lists it)"));
+    const auto denials = [](const std::string& text) {
+        std::size_t n = 0;
+        for (auto at = text.find(" Denied "); at != std::string::npos; at = text.find(" Denied ", at + 1)) {
+            ++n;
+        }
+        return n;
+    };
+    CHECK(denials(out) == 2);
+    CHECK_FALSE(has(out, "close"));  // allowed, so never listed as refused
+    const auto all = sh.handle("history refused 5");
+    CHECK_FALSE(has(all, "not shown"));
+    CHECK(denials(all) == 3);
+}
+
 TEST_CASE("audit refused <contract> since <tick> combines the contract and tick filters (M2.243)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit refused [since <tick>] [<contract>]"));

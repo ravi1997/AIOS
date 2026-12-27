@@ -322,6 +322,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "refused") {
             return history(std::nullopt, std::nullopt, std::nullopt, true);  // M2.196
         }
+        if (const auto last = w.size() == 3 && w[1] == "refused" ? number(w[2]) : std::nullopt) {
+            return history(static_cast<std::size_t>(*last), std::nullopt, std::nullopt, true);  // M2.247
+        }
         if (w.size() == 4 && w[1] == "refused" && w[2] == "since") {  // M2.222
             const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
             return since ? history(std::nullopt, std::nullopt, core::Instant{*since}, true)
@@ -1031,6 +1034,7 @@ std::string Shell::help() {
            "  history since <tick>   list only the typed commands from that tick on\n"
            "  history refused [since <tick>] list only the typed commands the Governor refused, in whole or part\n"
            "  history refused <command> list only the refused entries of one typed command\n"
+           "  history refused <n>    list only the last n refused typed commands\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "  audit refused [since <tick>] [<contract>] list only the decisions the Governor Denied\n"
@@ -1550,7 +1554,10 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
         typed = "  (" + std::to_string(typed_dropped_) + " earlier typed command" + (typed_dropped_ == 1 ? "" : "s") +
                 " not kept; audit has them)\n";
     }
-    if (skipped > 0) {
+    if (skipped > 0 && refused) {  // `history refused <n>` (M2.247)
+        typed += "  (" + std::to_string(skipped) + " earlier refused command" + (skipped == 1 ? "" : "s") +
+                 " not shown; history refused lists " + (skipped == 1 ? "it" : "them") + ")\n";
+    } else if (skipped > 0) {
         typed += "  (" + std::to_string(skipped) + " earlier typed command" + (skipped == 1 ? "" : "s") +
                  " not shown; history lists them)\n";
     }
