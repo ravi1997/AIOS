@@ -368,15 +368,26 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "refused") {
             return audit_refused();  // M2.232
         }
-        if (w.size() == 3 && w[1] == "refused" && w[2].find('.') != std::string_view::npos) {  // M2.241
-            return audit_refused(std::nullopt, w[2]);
-        }
-        if (w.size() >= 3 && w[1] == "refused") {  // M2.236
-            std::optional<std::uint64_t> since;
-            if (w.size() == 4 && w[2] == "since") {
-                since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+        if (w.size() >= 3 && w[1] == "refused") {
+            // `since <tick>` (M2.236) and a contract (M2.241), in either order (M2.243).
+            constexpr const char* kUsage = "usage: audit refused [since <tick>] [<contract>]\n";
+            std::optional<core::Instant> since;
+            std::string_view contract;
+            for (std::size_t i = 2; i < w.size(); ++i) {
+                if (w[i] == "since" && !since && i + 1 < w.size()) {
+                    const auto tick = w[i + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[i + 1]);
+                    if (!tick) {
+                        return kUsage;
+                    }
+                    since = core::Instant{*tick};
+                    ++i;
+                } else if (contract.empty() && w[i].find('.') != std::string_view::npos) {
+                    contract = w[i];
+                } else {
+                    return kUsage;
+                }
             }
-            return since ? audit_refused(core::Instant{*since}) : "usage: audit refused [since <tick> | <contract>]\n";
+            return audit_refused(since, contract);
         }
         return audit(w.size() > 1 ? w[1] : std::string_view{});
     }
@@ -1006,8 +1017,8 @@ std::string Shell::help() {
            "  history refused <command> list only the refused entries of one typed command\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
-           "  audit refused [since <tick> | <contract>] list only the decisions the Governor Denied\n"
-           "                         (from a tick on, or for one contract)\n"
+           "  audit refused [since <tick>] [<contract>] list only the decisions the Governor Denied\n"
+           "                         (from a tick on, for one contract, or both)\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  quit                   leave\n";
@@ -1609,7 +1620,8 @@ std::string Shell::audit_since(core::Instant since) const {
 
 std::string Shell::audit_refused(std::optional<core::Instant> since, std::string_view contract) const {
     // `audit refused` (M2.232): every Denied decision, oldest first, read and never changed.
-    // `since` keeps those from a tick on (M2.236), `contract` those of one contract (M2.241).
+    // `since` keeps those from a tick on (M2.236), `contract` those of one contract (M2.241),
+    // and both filters combine (M2.243).
     if (!contract.empty() && contracts_.find(contract) == nullptr) {
         return "no contract named " + std::string(contract) + "\n";
     }
@@ -1621,7 +1633,8 @@ std::string Shell::audit_refused(std::optional<core::Instant> since, std::string
         }
     }
     if (out.empty() && !contract.empty()) {
-        return "no " + std::string(contract) + " decision was Denied\n";
+        return "no " + std::string(contract) + " decision" +
+               (since ? " recorded since tick " + std::to_string(*since) : std::string{}) + " was Denied\n";
     }
     if (out.empty() && since) {
         return "no decision recorded since tick " + std::to_string(*since) + " was Denied\n";
