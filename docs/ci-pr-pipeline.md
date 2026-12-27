@@ -35,15 +35,15 @@ A failed benchmark pipeline must fail CI (explicit bash enables pipefail).
 - Resolution agent independently validates findings, fixes with regression
   tests, updates only the relevant branch (non-force), reconciles parent
   changes and requests fresh review. Never merge a draft, unresolved finding,
-  missing required review or check, or stale SHA.
+  missing required check, or stale SHA. Merge eligibility is defined in
+  docs/merge-policy.md: agents merge on green CI, no human approval needed.
 - Use GitHub comments/threads for durable handoffs. One agent owns a branch
   mutation at a time; if refs change, stop and reassess. Do not bypass
   repository protections or infer permission from a passing CI run.
-- The current branch protection policy must be verified separately before
-  merging. Recommended policy: require full CI including the aggregate
-  docker check, up-to-date integration, independent review, resolved
-  conversations, and restrict force-push/deletion. No settings are changed
-  by this PR.
+- Branch protection: see "GitHub settings this policy needs" in
+  docs/merge-policy.md (required checks including the aggregate docker
+  check, no required approvals, force-push/deletion blocked). No settings
+  are changed by this PR.
 - CodeRabbit configuration enables draft and stacked-branch review; reviewer
-  capacity is external. Do not bypass quota or treat automated feedback
-  as independent formal approval.
+  capacity is external. Do not bypass quota; fix or answer its findings
+  as docs/merge-policy.md describes.
