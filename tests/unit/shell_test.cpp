@@ -1754,7 +1754,7 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     CHECK(has(listed, "\"plans\": 2 claims, last used at tick 1\n"));
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
     CHECK(has(sh.handle("scopes by use now"),
-              "usage: scopes [<scope> | by use | by size | since <tick> | empty [since <tick>]]"));
+              "usage: scopes [<scope> | by use | by size | since <tick> | empty [since <tick> | under <scope>]]"));
 }
 
 TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
@@ -2661,6 +2661,26 @@ TEST_CASE("scopes empty since <tick> lists only empty scopes created at or after
     CHECK(has(sh.handle("scopes empty since 0"), "\"plans\""));
     CHECK(has(sh.handle("scopes empty since 9"), "no empty knowledge scope created since tick 9"));
     CHECK(has(sh.handle("scopes empty since x"), "usage: scopes empty since <tick>"));
+}
+
+TEST_CASE("scopes empty under <scope> lists only the empty scopes in one subtree (M2.244)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes empty under <scope>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("scope garden under home"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    REQUIRE(has(sh.handle("note garden roses"), "noted"));
+    const auto out = sh.handle("scopes empty under home");
+    CHECK(has(out, "\"home\""));  // the subtree's root counts too
+    CHECK(has(out, "\"kitchen\""));
+    CHECK_FALSE(has(out, "\"garden\""));  // holds a note
+    CHECK_FALSE(has(out, "\"work\""));    // outside the subtree
+    REQUIRE(has(sh.handle("note kitchen milk"), "noted"));
+    REQUIRE(has(sh.handle("note home keys"), "noted"));
+    CHECK(has(sh.handle("scopes empty under home"),
+              "every open knowledge scope under scope#2001 \"home\" holds a claim"));
+    CHECK(has(sh.handle("scopes empty under nowhere"), "no knowledge scope is named"));
 }
 
 TEST_CASE("audit refused lists only the Denied decisions (M2.232)") {
