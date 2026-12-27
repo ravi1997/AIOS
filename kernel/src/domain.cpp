@@ -635,7 +635,8 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
 
 namespace {
 
-/// The most recently spawned thread of domain `id`, or nullptr.
+/// The thread of the newest run of domain `id`, or nullptr once that run's slot was reused. Older
+/// runs are superseded when `id` spawns again and never count, even while their slots stay used.
 const Thread* latest(std::uint32_t id) noexcept {
     const Thread* found = nullptr;
     for (const Thread& t : g_threads) {
