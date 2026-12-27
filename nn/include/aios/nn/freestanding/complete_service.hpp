@@ -94,6 +94,21 @@ struct Info {
                 .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
 }
 
+/// The most model steps k completions can take on the server `info` names (M5.69): each runs at
+/// most one whole window of max_prefix + 2 positions. 64-bit, so no peer value can wrap it.
+[[nodiscard]] constexpr std::uint64_t max_steps(const Info& info, std::uint32_t k) noexcept {
+    return std::uint64_t{k} * (std::uint64_t{info.max_prefix} + 2);
+}
+
+/// Whether a top-k reply's `top` steps saved work against one completion's `one` steps (M5.69):
+/// both counts nonzero and within max_steps, k in 1..kTop, and top < k * one in 64 bits, so a
+/// fabricated count cannot wrap the comparison.
+[[nodiscard]] constexpr bool top_saves(const Info& info, std::uint32_t one, std::uint32_t top,
+                                       std::uint32_t k) noexcept {
+    return k >= 1 && k <= kTop && one != 0 && top != 0 && one <= max_steps(info, 1) && top <= max_steps(info, k) &&
+           std::uint64_t{top} < std::uint64_t{k} * one;
+}
+
 /// Completes `req` with `m` (greedy, as fs::complete). kv holds kv_floats(m) floats and work
 /// complete_floats(m). Never reads past req.prefix, whatever req.length says.
 [[nodiscard]] inline Reply answer(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
