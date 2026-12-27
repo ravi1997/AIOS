@@ -16,6 +16,7 @@ AIOS_USER_IMAGE("aios_hello_image", "aios-user-hello.bin");
 AIOS_USER_IMAGE("aios_stack_image", "aios-user-stack.bin");
 AIOS_USER_IMAGE("aios_virtio_blk_image", "aios-user-virtio-blk.bin");
 AIOS_USER_IMAGE("aios_pingpong_image", "aios-user-pingpong.bin");
+AIOS_USER_IMAGE("aios_blkclient_image", "aios-user-blkclient.bin");
 AIOS_USER_IMAGE("aios_classify_image", "aios-user-classify.bin");
 AIOS_USER_IMAGE("aios_intent_image", "aios-user-intent.bin");
 AIOS_USER_IMAGE("aios_complete_image", "aios-user-complete.bin");

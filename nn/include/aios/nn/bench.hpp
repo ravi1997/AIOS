@@ -75,12 +75,17 @@ struct CompletionCost {
     std::size_t steps{0};
     std::size_t naive_steps{0};
     std::uint64_t ns{0};
+    /// complete_k may never cost more model steps than k separate completions (M5.65).
+    [[nodiscard]] bool saves() const noexcept { return steps <= naive_steps; }
 };
+
+/// True when every measured completion saves() (M5.65); `aios-nn-bench --completer` exits 1 otherwise.
+[[nodiscard]] bool all_save(const std::vector<CompletionCost>& costs) noexcept;
 
 /// Completes `prefix` with complete() and complete_k(k = 1..3), `repeats` times each. Throws
 /// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
 [[nodiscard]] std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats);
-/// One JSON object: {"completions":[{workload, k, steps, naive_steps, ns}...]}.
+/// One JSON object: {"completions":[{workload, k, steps, naive_steps, ns, saves}...]}.
 [[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
 
 }  // namespace aios::nn

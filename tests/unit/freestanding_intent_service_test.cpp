@@ -82,6 +82,8 @@ TEST_CASE("a client accepts only spans inside its own line, with no wraparound (
     r.object_len = 17;
     r.destination_begin = 28;
     r.destination_len = 6;
+    r.object_confidence_bits = std::bit_cast<std::uint32_t>(0.9F);  // M5.64: found slots carry probabilities
+    r.destination_confidence_bits = std::bit_cast<std::uint32_t>(1.0F);
     CHECK(svc::valid(r, kSize));
     r.destination_begin = 0xFFFF'FFF0U;
     r.destination_len = 0x20U;
@@ -111,4 +113,41 @@ TEST_CASE("the intent service names its models and eval sets (M5.55)") {
     REQUIRE(scores.size() == 3);
     CHECK(scores[0].floor == kIntentEvalFloor);
     CHECK(scores[1].floor == kSlotEvalFloor);
+}
+
+TEST_CASE("a client accepts slot confidences only as probabilities of found slots (M5.64)") {
+    constexpr std::uint32_t kSize = 14;  // "cancel goal 42"
+    svc::Reply r;
+    r.status = svc::kOk;
+    r.kind = 4;
+    r.has_goal = 1;
+    r.goal = 42;
+    r.goal_confidence_bits = std::bit_cast<std::uint32_t>(0.75F);
+    CHECK(svc::valid(r, kSize));
+    for (const float bad : {0.0F, -0.5F, 1.5F, __builtin_inff(), __builtin_nanf("")}) {
+        CAPTURE(bad);
+        r.goal_confidence_bits = std::bit_cast<std::uint32_t>(bad);
+        CHECK_FALSE(svc::valid(r, kSize));  // a found goal needs a probability in (0, 1]
+    }
+    r.goal_confidence_bits = std::bit_cast<std::uint32_t>(1.0F);
+    CHECK(svc::valid(r, kSize));
+    // An absent slot has no confidence: anything but +0 is a peer making it up.
+    r.object_confidence_bits = std::bit_cast<std::uint32_t>(0.5F);
+    CHECK_FALSE(svc::valid(r, kSize));
+    r.object_confidence_bits = 0x8000'0000U;  // -0
+    CHECK_FALSE(svc::valid(r, kSize));
+    r.object_confidence_bits = 0;
+    r.destination_confidence_bits = 1;  // the smallest subnormal
+    CHECK_FALSE(svc::valid(r, kSize));
+    r.destination_confidence_bits = 0;
+    r.has_goal = 0;
+    CHECK_FALSE(svc::valid(r, kSize));  // the goal is absent but still has a confidence
+    r.goal_confidence_bits = 0;
+    CHECK(svc::valid(r, kSize));
+    // Every reply the service gives passes.
+    for (const std::string_view t : {"cancel goal 42", "move ~/downloads/a.pdf into ~/docs", "find the budget", ""}) {
+        CAPTURE(t);
+        CHECK(svc::valid(svc::answer(request(t, static_cast<std::uint32_t>(t.size()))),
+                         static_cast<std::uint32_t>(t.size())));
+    }
 }
