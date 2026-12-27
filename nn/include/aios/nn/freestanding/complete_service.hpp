@@ -1,0 +1,171 @@
+#pragma once
+
+// The command-completion protocol (roadmap M5.45): a client calls the completer domain with
+// kCompleteTag and a Request; the reply carries a Reply under the same tag. kInfoTag (any payload)
+// answers an Info naming the model (M5.50); kTopTag answers the 3 best completions (M5.52b). kStopTag ends the server.
+// Every struct fits one 112-byte IPC message payload. Freestanding: no std, no heap.
+
+#include <cstddef>
+#include <cstdint>
+
+#include "aios/nn/freestanding/service_stats.hpp"
+#include "aios/nn/freestanding/transformer.hpp"
+
+namespace aios::nn::fs::completion {
+
+inline constexpr std::uint64_t kCompleteTag = 0xC0'3E'0001;
+inline constexpr std::uint64_t kStopTag = 0xC0'3E'0002;
+inline constexpr std::uint64_t kInfoTag = 0xC0'3E'0003;
+inline constexpr std::uint64_t kTopTag = 0xC0'3E'0004;    ///< a TopRequest; the reply is a TopReply (M5.52b, M5.58)
+inline constexpr std::uint64_t kStatsTag = 0xC0'3E'0005;  ///< any payload; the reply is a ServiceStats (M5.56)
+
+/// M5.62: the tags this service answers. Any other tag gets a default Reply (kBadRequest) under its own
+/// tag and counts as malformed, instead of being parsed as a completion request.
+constexpr bool known_tag(std::uint64_t tag) {
+    return tag == kCompleteTag || tag == kStopTag || tag == kInfoTag || tag == kTopTag || tag == kStatsTag;
+}
+
+/// completer_eval_set_hash() and the completer floor (nn/src/eval.cpp): the held-out set a client can
+/// check the baked model passed. A test pins both to the hosted values.
+inline constexpr std::uint64_t kCompleterEvalSetHash = 0xd0c632d752bae445ULL;
+inline constexpr std::uint32_t kCompleterEvalFloor = 20;
+
+inline constexpr std::uint32_t kOk = kServiceOk;
+inline constexpr std::uint32_t kRefused =
+    kServiceRefused;  ///< outside the alphabet, a '\n', or too long for the window
+inline constexpr std::uint32_t kBadRequest =
+    kServiceBadRequest;  ///< malformed: wrong tag or size, or a length past the buffer
+
+inline constexpr std::uint32_t kMaxText = 32;
+
+// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+struct Request {
+    std::uint32_t length = 0;
+    char prefix[kMaxText] = {};
+};
+
+struct Reply {
+    std::uint32_t status = kBadRequest;
+    std::uint32_t length = 0;
+    std::uint32_t confidence_bits = 0;  ///< the float confidence, bit for bit
+    char rest[kMaxText] = {};
+};
+
+/// Alternatives in a TopReply, and the room each has: three fit one message.
+inline constexpr std::uint32_t kTop = 3;
+inline constexpr std::uint32_t kTopText = 24;
+
+struct Alternative {
+    std::uint32_t length = 0;
+    std::uint32_t confidence_bits = 0;
+    char rest[kTopText] = {};
+};
+
+/// fs::complete_k with the request's k: best first character first; alternatives[0] is the Reply's
+/// answer, and alternatives[count..kTop) are empty.
+struct TopReply {
+    std::uint32_t status = kBadRequest;
+    std::uint32_t count = 0;
+    Alternative alternatives[kTop] = {};
+};
+
+/// A top-k request (M5.58): the k best completions, 1 <= k <= kTop; any other k is malformed.
+struct TopRequest {
+    std::uint32_t k = kTop;
+    Request request;
+};
+// NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+
+/// What answers: the model file hash (fs::model_file_hash), the held-out set and floor it is
+/// scored against, and the longest prefix it accepts.
+struct Info {
+    std::uint64_t model_hash = 0;
+    std::uint64_t eval_set_hash = 0;
+    std::uint32_t eval_floor = 0;
+    std::uint32_t max_prefix = 0;
+};
+
+[[nodiscard]] inline Info info(const TransformerRef& m) noexcept {
+    return Info{.model_hash = model_file_hash(m),
+                .eval_set_hash = kCompleterEvalSetHash,
+                .eval_floor = kCompleterEvalFloor,
+                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
+}
+
+/// Completes `req` with `m` (greedy, as fs::complete). kv holds kv_floats(m) floats and work
+/// complete_floats(m). Never reads past req.prefix, whatever req.length says.
+[[nodiscard]] inline Reply answer(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                  const Request& req, float* kv, float* work) noexcept {
+    Reply r;
+    if (req.length > kMaxText) {
+        return r;
+    }
+    float confidence = 0.0F;
+    const long n = complete(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work,
+                            static_cast<char*>(r.rest), kMaxText, &confidence);
+    if (n < 0) {
+        r.status = kRefused;
+        return r;
+    }
+    r.status = kOk;
+    r.length = static_cast<std::uint32_t>(n);
+    r.confidence_bits = __builtin_bit_cast(std::uint32_t, confidence);
+    return r;
+}
+
+/// Whether a client may read a reply that came over IPC: an answer (kOk) whose length fits its
+/// buffer. Message::as checks only the tag and the size, so a peer controls every field.
+[[nodiscard]] constexpr bool valid(const Reply& r) noexcept {
+    return r.status == kOk && r.length <= kMaxText;
+}
+
+/// As above for a TopReply: at most kTop alternatives, each no longer than kTopText. Lengths past
+/// count are never read.
+[[nodiscard]] constexpr bool valid(const TopReply& r) noexcept {
+    if (r.status != kOk || r.count > kTop) {
+        return false;
+    }
+    for (std::uint32_t i = 0; i < r.count; ++i) {
+        if (r.alternatives[i].length > kTopText) {  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The top.k best completions of top.request (fs::complete_k), in alternatives[0..k); the rest stay
+/// empty. kBadRequest when k is outside 1..kTop or the length is past the buffer; kRefused also when
+/// an alternative is longer than kTopText, which a model with max_seq <= kTopText + 1 never produces.
+[[nodiscard]] inline TopReply answer_top(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+                                         const TopRequest& top, float* kv, float* work) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+    TopReply r;
+    const Request& req = top.request;
+    if (top.k == 0 || top.k > kTop || req.length > kMaxText) {
+        return r;
+    }
+    char text[kTop * kTopText];
+    long lengths[kTop];
+    float confidences[kTop];
+    const long n =
+        complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work, top.k,
+                   static_cast<char*>(text), kTopText, static_cast<long*>(lengths), static_cast<float*>(confidences));
+    if (n < 0) {
+        r.status = kRefused;
+        return r;
+    }
+    for (std::size_t i = 0; i < static_cast<std::size_t>(n); ++i) {
+        Alternative& a = r.alternatives[i];
+        a.length = static_cast<std::uint32_t>(lengths[i]);
+        a.confidence_bits = __builtin_bit_cast(std::uint32_t, confidences[i]);
+        for (std::size_t c = 0; c < a.length; ++c) {
+            a.rest[c] = text[(i * kTopText) + c];
+        }
+    }
+    r.status = kOk;
+    r.count = static_cast<std::uint32_t>(n);
+    return r;
+    // NOLINTEND(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+}
+
+}  // namespace aios::nn::fs::completion

@@ -102,6 +102,22 @@ constexpr std::array<std::string_view, 21> kCompleterHeldOut{
 // Pinned from the deterministic score: raise it when a training change improves it.
 constexpr std::size_t kCompleterFloor = 20;  // M5.40b: the corpus has varied ids (was 12)
 
+// FNV-1a 64, one byte at a time.
+class Fnv {
+public:
+    void byte(std::uint64_t b) noexcept { h_ = (h_ ^ b) * 0x100000001b3ULL; }
+    void line(std::string_view text) noexcept {
+        for (const char c : text) {
+            byte(static_cast<std::uint8_t>(c));
+        }
+        byte('\n');
+    }
+    [[nodiscard]] std::uint64_t value() const noexcept { return h_; }
+
+private:
+    std::uint64_t h_ = 0xcbf29ce484222325ULL;
+};
+
 std::size_t argmax_kind(const IntentClassifier& c, std::string_view text) {
     return static_cast<std::size_t>(c.classify(text).kind);
 }
@@ -109,18 +125,15 @@ std::size_t argmax_kind(const IntentClassifier& c, std::string_view text) {
 }  // namespace
 
 std::vector<EvalScore> evaluate_default_models() {
-    // Pinned from the deterministic scores (M5.39): raise these when a training change improves them.
-    constexpr std::size_t kIntentFloor = 32;
-    constexpr std::size_t kSlotFloor = 62;
-
     const IntentClassifier classifier = IntentClassifier::train_default();
-    EvalScore intent{.model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentFloor};
+    EvalScore intent{
+        .model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentEvalFloor};
     for (const auto& c : kIntentHeldOut) {
         intent.correct += argmax_kind(classifier, c.text) == static_cast<std::size_t>(c.kind) ? 1U : 0U;
     }
 
     const SlotTagger& tagger = SlotTagger::default_model();
-    EvalScore slots{.model = "slot_tagger", .correct = 0, .total = 0, .floor = kSlotFloor};
+    EvalScore slots{.model = "slot_tagger", .correct = 0, .total = 0, .floor = kSlotEvalFloor};
     constexpr std::string_view kLetters = "nodg";
     for (const auto& c : kSlotHeldOut) {
         const auto tags = tagger.tag(c.text);
@@ -155,16 +168,32 @@ EvalScore evaluate_completer(const std::function<std::optional<std::string>(std:
 }
 
 std::uint64_t completer_eval_set_hash() noexcept {
-    std::uint64_t h = 0xcbf29ce484222325ULL;
-    const auto mix = [&h](std::uint64_t byte) { h = (h ^ byte) * 0x100000001b3ULL; };
+    Fnv h;
     for (const std::string_view line : kCompleterHeldOut) {
-        for (const char c : line) {
-            mix(static_cast<std::uint8_t>(c));
-        }
-        mix('\n');
+        h.line(line);
     }
-    mix(kCompleterFloor);
-    return h;
+    h.byte(kCompleterFloor);
+    return h.value();
+}
+
+std::uint64_t intent_eval_set_hash() noexcept {
+    Fnv h;
+    for (const auto& c : kIntentHeldOut) {
+        h.line(c.text);
+        h.byte(static_cast<std::uint64_t>(c.kind));
+    }
+    h.byte(kIntentEvalFloor);
+    return h.value();
+}
+
+std::uint64_t slot_eval_set_hash() noexcept {
+    Fnv h;
+    for (const auto& c : kSlotHeldOut) {
+        h.line(c.text);
+        h.line(c.tags);
+    }
+    h.byte(kSlotEvalFloor);
+    return h.value();
 }
 
 std::string to_json(const std::vector<EvalScore>& scores) {
