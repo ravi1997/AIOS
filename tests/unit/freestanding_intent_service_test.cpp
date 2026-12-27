@@ -151,3 +151,14 @@ TEST_CASE("a client accepts slot confidences only as probabilities of found slot
                          static_cast<std::uint32_t>(t.size())));
     }
 }
+
+TEST_CASE("the intent service's Info names the slot confidence rule (M5.66)") {
+    static_assert(sizeof(svc::Info) <= 112, "fits one IPC message");
+    // Rule 1: a found slot's confidence is the minimum over its span's tokens (M5.61); 0 means no
+    // slot confidences at all, so a client can tell older replies apart.
+    static_assert(svc::kSlotConfidenceRule == 1);
+    const svc::Info info = svc::info();
+    CHECK(info.slot_confidence_rule == svc::kSlotConfidenceRule);
+    CHECK(info.reserved == 0);
+    CHECK(svc::Info{}.slot_confidence_rule == 0);  // a default Info claims no rule
+}

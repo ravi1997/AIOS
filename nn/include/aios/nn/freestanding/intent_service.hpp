@@ -3,8 +3,8 @@
 // The intent-reading protocol (roadmap M5.51): a client calls the intent domain with kReadTag and a
 // Request holding one line; the reply, under the same tag, is a Reply with the IntentKind index
 // (IntentClassifier) and the slots (SlotTagger::extract) as offsets into the line. kStopTag ends
-// the server. kInfoTag (any payload) answers an Info naming both models and their eval sets (M5.55).
-// Every struct fits one 112-byte IPC message payload. Freestanding: no std, no heap.
+// the server. kInfoTag (any payload) answers an Info naming both models and their eval sets (M5.55) and the slot
+// confidence rule (M5.66). Every struct fits one 112-byte IPC message payload. Freestanding: no std, no heap.
 
 #include <cstddef>
 #include <cstdint>
@@ -76,7 +76,14 @@ struct Info {
     std::uint64_t slot_eval_set_hash = 0;
     std::uint32_t intent_eval_floor = 0;
     std::uint32_t slot_eval_floor = 0;
+    /// How Reply's slot confidences are computed (M5.66): kSlotConfidenceRule, or 0 for none.
+    std::uint32_t slot_confidence_rule = 0;
+    std::uint32_t reserved = 0;  ///< always 0, so no stack bytes ride in the padding
 };
+
+/// Version of the slot confidence rule (M5.66). 1: a found slot's confidence is the minimum of the
+/// slot tagger's probability over the span's tokens (M5.61). Bump it whenever that rule changes.
+inline constexpr std::uint32_t kSlotConfidenceRule = 1;
 
 /// Hashes the baked weights, so a server whose weights were altered names what it really runs.
 [[nodiscard]] inline Info info() noexcept {
@@ -87,7 +94,8 @@ struct Info {
                 .intent_eval_set_hash = kIntentEvalSetHash,
                 .slot_eval_set_hash = kSlotEvalSetHash,
                 .intent_eval_floor = kIntentEvalFloor,
-                .slot_eval_floor = kSlotEvalFloor};
+                .slot_eval_floor = kSlotEvalFloor,
+                .slot_confidence_rule = kSlotConfidenceRule};
 }
 
 /// Whether [begin, begin + len) lies inside a text of `size` bytes, checked without overflow:
