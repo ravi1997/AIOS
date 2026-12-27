@@ -979,7 +979,7 @@ TEST_CASE("export prints every record of the user's, as an audited Step (M2.156)
     CHECK(has(out, " note note: \"pay rent\"\n"));
     CHECK(has(sh.handle("explain"), "memory.export"));
     CHECK(has(sh.handle("history"), "export: your memory:"));
-    CHECK(has(sh.handle("export now"), "usage"));
+    CHECK(has(sh.handle("export now please"), "usage"));
     CHECK(has(sh.handle("audit"), "verified"));
 }
 
@@ -2324,7 +2324,7 @@ TEST_CASE("export since <tick> prints only records recorded at or after that tic
     CHECK(has(out, "exported 2 records recorded since tick 1 (of 3)\n"));
     CHECK(has(out, "\"new note\""));
     CHECK_FALSE(has(out, "\"old note\""));
-    CHECK(has(sh.handle("export since x"), "usage: export [since <tick>]"));
+    CHECK(has(sh.handle("export since x"), "usage: export [<kind> | since <tick>]"));
     CHECK(has(sh.handle("history export"), "export: your memory: Allowed memory.export"));
 }
 
@@ -2500,4 +2500,18 @@ TEST_CASE("history refused since <tick> combines both filters (M2.222)") {
     CHECK(has(sh.handle("history refused since 100000"),
               "the Governor refused none of your typed commands since tick 100000"));
     CHECK(has(sh.handle("history refused since x"), "usage: history refused [since <tick>]"));
+}
+
+TEST_CASE("export <kind> prints only the records of one kind (M2.223)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "export <kind>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
+    const auto notes = sh.handle("export note");
+    CHECK(has(notes, "exported 1 record of kind note (of 2)\n"));
+    CHECK(has(notes, " note note: \"buy milk\""));
+    CHECK_FALSE(has(notes, " intent "));
+    CHECK(has(sh.handle("export intent"), " intent "));
+    CHECK(has(sh.handle("export plans"), "exported 0 records of kind plans (of 2)\n"));
+    CHECK(has(sh.handle("export note extra"), "usage: export [<kind> | since <tick>]"));
 }

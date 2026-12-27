@@ -457,9 +457,12 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "export") {
         if (w.size() == 3 && w[1] == "since") {  // M2.211
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
-            return since ? export_memory(core::Instant{*since}) : "usage: export [since <tick>]\n";
+            return since ? export_memory(core::Instant{*since}) : "usage: export [<kind> | since <tick>]\n";
         }
-        return w.size() == 1 ? export_memory() : "usage: export [since <tick>]\n";
+        if (w.size() == 2 && w[1] != "since") {
+            return export_memory(std::nullopt, std::string(w[1]));  // one kind (M2.223)
+        }
+        return w.size() == 1 ? export_memory() : "usage: export [<kind> | since <tick>]\n";
     }
     if (cmd == "find") {
         constexpr const char* kUsage = "usage: find <word> [in <scope>]\n";
@@ -881,6 +884,7 @@ std::string Shell::help() {
            "counts as use\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
+           "  export <kind>          print only the memory records of one kind\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
@@ -3225,7 +3229,7 @@ std::string Shell::kinds(bool by_size, bool by_use) const {
     return out;
 }
 
-std::string Shell::export_memory(std::optional<core::Instant> since) {
+std::string Shell::export_memory(std::optional<core::Instant> since, std::optional<std::string> kind) {
     // memory.export as a typed Step (M2.156): the Governor audits it, and it exports once. Every
     // record of the user's own, with kind, expiry and grants, so they can take their memory along.
     explain_as("export: your memory");
@@ -3244,13 +3248,19 @@ std::string Shell::export_memory(std::optional<core::Instant> since) {
     // Step is the same memory.export of the space.
     std::vector<const services::ExportedRecord*> shown;
     for (const services::ExportedRecord& r : *exported) {
-        if (!since || r.claim.recorded_at >= *since) {
+        if ((!since || r.claim.recorded_at >= *since) && (!kind || r.kind == *kind)) {
             shown.push_back(&r);
         }
     }
     std::string out = "exported " + std::to_string(shown.size()) + " record" + (shown.size() == 1 ? "" : "s");
     if (since) {
-        out += " recorded since tick " + std::to_string(*since) + " (of " + std::to_string(exported->size()) + ")";
+        out += " recorded since tick " + std::to_string(*since);
+    }
+    if (kind) {
+        out += " of kind " + *kind;  // M2.223: the audited Step is still the whole space's export
+    }
+    if (since || kind) {
+        out += " (of " + std::to_string(exported->size()) + ")";
     }
     out += "\n";
     for (const services::ExportedRecord* rp : shown) {
