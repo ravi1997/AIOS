@@ -605,13 +605,24 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "empty") {
             return kinds_empty();  // M2.245
         }
-        if (w.size() == 2 && w[1] == "count") {  // M2.333; memory.list notes no recall, so this is not use
+        if ((w.size() == 2 || (w.size() == 4 && w[2] == "since")) && w[1] == "count") {
+            // M2.333; `since <tick>` M2.334. memory.list notes no recall, so this is not use.
+            std::optional<std::uint64_t> since{0};
+            if (w.size() == 4) {
+                since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            }
+            if (!since) {
+                return "usage: kinds count [since <tick>]\n";
+            }
             std::set<std::string> used;
             for (const services::RecordEntry& r :
                  memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
-                used.insert(r.kind);
+                if (r.recorded_at >= core::Instant{*since}) {
+                    used.insert(r.kind);
+                }
             }
-            return std::to_string(used.size()) + " kind" + (used.size() == 1 ? "" : "s") + " in use, " +
+            return std::to_string(used.size()) + " kind" + (used.size() == 1 ? "" : "s") + " in use" +
+                   (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + ", " +
                    std::to_string(declared_kinds_.size()) + " declared\n";
         }
         if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[1] == "empty" && w[2] == "count") {
@@ -1212,6 +1223,7 @@ std::string Shell::help() {
            "  kinds empty            the declared memory kinds that hold no live record\n"
            "  kinds empty since <tick>  the declared kinds with no record recorded at or after a tick\n"
            "  kinds count            only how many kinds your records use, and how many are declared\n"
+           "  kinds count since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds empty count [since <tick>]  only how many declared kinds hold no live record (from a tick on)\n"
            "  kinds empty by age     the same, the earliest declared first, with the tick each was declared\n"
            "  kinds empty by age since <tick>  the same, counting only records recorded at or after a tick\n"
