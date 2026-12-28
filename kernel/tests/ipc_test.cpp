@@ -26,12 +26,11 @@ struct Sum {
 constexpr std::uint64_t kAddTag = 0xadd;
 constexpr std::uint64_t kSumTag = 0x5a;
 
-Engine started(std::initializer_list<ThreadId> threads) {
-    Engine e;
+// The engine owns a lock, so it can't be moved: tests start their threads in place.
+void start_all(Engine& e, std::initializer_list<ThreadId> threads) {
     for (ThreadId t : threads) {
         REQUIRE(e.start(t).has_value());
     }
-    return e;
 }
 
 }  // namespace
@@ -46,7 +45,8 @@ TEST_CASE("typed messages round-trip and refuse the wrong tag or type size") {
 }
 
 TEST_CASE("started threads run in FIFO order") {
-    Engine e = started({kClient, kServer, kOther});
+    Engine e;
+    start_all(e, {kClient, kServer, kOther});
     CHECK(e.pick_next() == kClient);
     CHECK(e.pick_next() == kServer);
     CHECK(e.pick_next() == kOther);
@@ -54,7 +54,8 @@ TEST_CASE("started threads run in FIFO order") {
 }
 
 TEST_CASE("a receiver waiting first gets the message; the sender does not block") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
     CHECK(e.state(kServer) == ThreadState::RecvBlocked);
     CHECK(e.send(kClient, kEp, Message::of(kAddTag, Add{1, 2})).value() == Outcome::Continue);
@@ -64,7 +65,8 @@ TEST_CASE("a receiver waiting first gets the message; the sender does not block"
 }
 
 TEST_CASE("a sender waiting first blocks until a receiver takes the message") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     (void)e.pick_next();
     (void)e.pick_next();
     CHECK(e.send(kClient, kEp, Message::of(kAddTag, Add{5, 6})).value() == Outcome::Blocked);
@@ -76,7 +78,8 @@ TEST_CASE("a sender waiting first blocks until a receiver takes the message") {
 }
 
 TEST_CASE("call blocks for the reply, and reply wakes exactly the caller") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     (void)e.pick_next();
     (void)e.pick_next();
     CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
@@ -91,7 +94,8 @@ TEST_CASE("call blocks for the reply, and reply wakes exactly the caller") {
 }
 
 TEST_CASE("a call that finds no receiver queues, then waits for the reply") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     (void)e.pick_next();
     (void)e.pick_next();
     CHECK(e.call(kClient, kEp, Message::of(kAddTag, Add{1, 1})).value() == Outcome::Blocked);
@@ -103,7 +107,8 @@ TEST_CASE("a call that finds no receiver queues, then waits for the reply") {
 }
 
 TEST_CASE("queued senders are served in arrival order") {
-    Engine e = started({kClient, kServer, kOther});
+    Engine e;
+    start_all(e, {kClient, kServer, kOther});
     for (int i = 0; i < 3; ++i) {
         (void)e.pick_next();
     }
@@ -116,7 +121,8 @@ TEST_CASE("queued senders are served in arrival order") {
 }
 
 TEST_CASE("blocked or unknown threads cannot issue IPC, and bad endpoints are refused") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     (void)e.recv(kServer, kEp);
     CHECK(e.send(kServer, kEp, Message{}).error() == IpcError::NotRunnable);
     CHECK(e.send(7, kEp, Message{}).error() == IpcError::NotRunnable);
@@ -125,7 +131,8 @@ TEST_CASE("blocked or unknown threads cannot issue IPC, and bad endpoints are re
 }
 
 TEST_CASE("when a server dies, its caller wakes with PeerDied and its queues are cleaned") {
-    Engine e = started({kClient, kServer, kOther});
+    Engine e;
+    start_all(e, {kClient, kServer, kOther});
     for (int i = 0; i < 3; ++i) {
         (void)e.pick_next();
     }
@@ -143,7 +150,8 @@ TEST_CASE("when a server dies, its caller wakes with PeerDied and its queues are
 }
 
 TEST_CASE("messages are copied: changing the original after send does not change the delivery") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     (void)e.recv(kServer, kEp);
     Message m = Message::of(kAddTag, Add{7, 7});
     (void)e.send(kClient, kEp, m);
@@ -152,7 +160,8 @@ TEST_CASE("messages are copied: changing the original after send does not change
 }
 
 TEST_CASE("a server must reply before it receives again") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     (void)e.recv(kServer, kEp);
     (void)e.call(kClient, kEp, Message::of(kAddTag, Add{1, 1}));
     CHECK(e.recv(kServer, kEp).error() == IpcError::ReplyPending);
@@ -183,7 +192,8 @@ TEST_CASE("a pluggable ready queue sees every wake-up and block") {
 }
 
 TEST_CASE("a notification wakes a waiting receiver with its bits and no sender") {
-    Engine e = started({kServer});
+    Engine e;
+    start_all(e, {kServer});
     REQUIRE(e.recv(kServer, kEp).value() == Outcome::Blocked);
     e.notify(kEp, 0b101);
     CHECK(e.state(kServer) == ThreadState::Ready);
@@ -194,7 +204,8 @@ TEST_CASE("a notification wakes a waiting receiver with its bits and no sender")
 }
 
 TEST_CASE("has_receivers tells whether a thread waits on an endpoint") {
-    Engine e = started({kServer});
+    Engine e;
+    start_all(e, {kServer});
     CHECK_FALSE(e.has_receivers(kEp));
     REQUIRE(e.recv(kServer, kEp).value() == Outcome::Blocked);
     CHECK(e.has_receivers(kEp));
@@ -205,7 +216,8 @@ TEST_CASE("has_receivers tells whether a thread waits on an endpoint") {
 
 TEST_CASE("a server that owes a reply can wait for a notification, and still reply after it") {
     constexpr EndpointId kIrq = 1;
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     REQUIRE(e.call(kClient, kEp, Message::of(kAddTag, Add{1, 2})).value() == Outcome::Blocked);
     REQUIRE(e.recv(kServer, kEp).value() == Outcome::Continue);
     CHECK_FALSE(e.recv(kServer, kIrq).has_value());  // a plain receive is refused while a reply is owed
@@ -220,7 +232,8 @@ TEST_CASE("a server that owes a reply can wait for a notification, and still rep
 }
 
 TEST_CASE("wait takes pending bits at once, and senders never satisfy it") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     e.notify(kEp, 1);
     CHECK(e.wait(kServer, kEp).value() == Outcome::Continue);
     CHECK(e.inbox(kServer).tag == kNotificationTag);
@@ -233,7 +246,8 @@ TEST_CASE("wait takes pending bits at once, and senders never satisfy it") {
 }
 
 TEST_CASE("notifications with nobody waiting accumulate and are taken by the next receive") {
-    Engine e = started({kServer});
+    Engine e;
+    start_all(e, {kServer});
     e.notify(kEp, 0b001);
     e.notify(kEp, 0b100);
     CHECK(e.recv(kServer, kEp).value() == Outcome::Continue);
@@ -242,7 +256,8 @@ TEST_CASE("notifications with nobody waiting accumulate and are taken by the nex
 }
 
 TEST_CASE("pending notifications come before queued senders, and never block anyone") {
-    Engine e = started({kClient, kServer});
+    Engine e;
+    start_all(e, {kClient, kServer});
     REQUIRE(e.send(kClient, kEp, Message::of(kAddTag, Add{.a = 1, .b = 2})).value() == Outcome::Blocked);
     e.notify(kEp, 1);
     CHECK(e.recv(kServer, kEp).value() == Outcome::Continue);
@@ -255,7 +270,8 @@ TEST_CASE("pending notifications come before queued senders, and never block any
 }
 
 TEST_CASE("only a dead thread can be reclaimed, and then started again") {
-    Engine e = started({kClient});
+    Engine e;
+    start_all(e, {kClient});
     CHECK(e.reclaim(kClient).error() == IpcError::NotRunnable);  // still live
     CHECK(e.reclaim(kServer).error() == IpcError::NotRunnable);  // never started
     CHECK(e.reclaim(8).error() == IpcError::InvalidThread);

@@ -338,7 +338,10 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
   - [x] M5.46a Train a 32-wide completer (d_model = d_ff = 32) with the same corpus and schedule; keep it only if it holds the 20/21 eval floor, else record its score and stop
   - [x] M5.46b `fs::step_q8`: one transformer step over Q8Ref weights via fs::q8_matvec, bit-identical to the hosted Q8_0 forward on the 32-wide model
-  - [ ] M5.46c Bake the Q8_0 completer blob (`aios-nn-export-intent completer-q8`, ctest blob_current) and serve it from the completer service; Info names the Q8 hash
+  - [ ] M5.46c Serve the Q8_0 completer
+    - [x] M5.46c1 Bake the Q8_0 completer blob (`aios-nn-export-intent completer-q8`, ctest nn_completer_q8_blob_current; matrices only, sharing the F32 blob's embeddings and gains) named by the fnv1a64 of its GGUF Q8_0 file
+    - [ ] M5.46c2 `fs::complete`/`complete_k` over a Q8TransformerRef (one template over the step), and the Q8_0 completer scored on the held-out lines: keep serving F32 unless it holds the 20/21 floor
+    - [ ] M5.46c3 The kernel completer service answers with the Q8_0 blob and Info names its file hash; the image shrinks by the F32 matrices
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
 - [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
 - [x] M5.51 The intent classifier and slot tagger served over IPC like the completer (`fs::intent_service`: one line per request; reply: kind and slot offsets), replacing the fixed line in `aios-user-intent`; client domain 21 exits 4042
@@ -409,6 +412,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [ ] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
+      - [x] M6.16j2a The IPC engine locks itself: every public call holds its own TicketLock, tested from several host threads
+      - [ ] M6.16j2b The per-CPU schedulers lock themselves (lock order: IPC engine, then scheduler)
+      - [ ] M6.16j2c Interrupt-safe locks (interrupts off while held); IPC syscalls run without the big kernel lock
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
   - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
