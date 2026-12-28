@@ -49,6 +49,8 @@ extern "C" const std::byte aios_intent_client_image_start[];
 extern "C" const std::byte aios_intent_client_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
+extern "C" const std::byte aios_blkclient_image_start[];
+extern "C" const std::byte aios_blkclient_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
 extern "C" const std::byte aios_dma_image_end[];
 extern "C" const std::byte aios_waiter_image_start[];
@@ -362,6 +364,68 @@ bool run_stack_domains() noexcept {
     return true;
 }
 
+// Domain 40 runs 40 times in a row (roadmap M6.18a): more than the kernel has thread slots, so each
+// run must reuse the slot of a domain that was torn down. It has no console capability, so
+// kernel/user/hello.cpp fails to print and exits with 1.
+bool run_slot_reuse() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr int kRuns = 40;
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!sc) {
+        return false;
+    }
+    for (int i = 0; i < kRuns; ++i) {
+        auto domain = aios::kernel::create_domain(40, 40, aios_hello_image_start,
+                                                  image_size(aios_hello_image_start, aios_hello_image_end));
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc) || aios::kernel::run_until_idle() != 0) {
+            aios::kernel::serial::write("AIOS kernel: run of domain 40 could not start\n");
+            return false;
+        }
+        const auto exit = aios::kernel::exit_of(40);
+        if (exit.faulted || exit.status != 1) {
+            return false;
+        }
+    }
+    // A record that a later run of the same id replaced must not come back once that later run's
+    // slot is reused: fill every slot so that domain 41's first run sits in the last one, run it
+    // again (another program with another exit code, in slot 0), then let domain 43 take slot 0.
+    const auto hello_size = image_size(aios_hello_image_start, aios_hello_image_end);
+    for (int i = 0; i < 16; ++i) {
+        const std::uint32_t id = i < 15 ? 42 : 41;
+        auto domain =
+            aios::kernel::create_domain(id, static_cast<cap::SpaceId>(id), aios_hello_image_start, hello_size);
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc)) {
+            return false;
+        }
+    }
+    auto again = aios::kernel::create_domain(41, 41, aios_stack_image_start,
+                                             image_size(aios_stack_image_start, aios_stack_image_end));
+    auto other = aios::kernel::create_domain(43, 43, aios_hello_image_start, hello_size);
+    if (aios::kernel::run_until_idle() != 0 || aios::kernel::exit_of(41).status != 1 || !again ||
+        !aios::kernel::spawn(*again, 0, 1, *sc) || aios::kernel::run_until_idle() != 0 ||
+        aios::kernel::exit_of(41).status == 1 || !other || !aios::kernel::spawn(*other, 0, 0, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const auto lost = aios::kernel::exit_of(41);
+    if (!lost.faulted || lost.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: an older run's exit record came back\n");
+        return false;
+    }
+    (void)cap::tables().remove(cap::kBootRootSpace, *sc);
+    aios::kernel::serial::write("AIOS kernel: 40 domains ran one after another in reused thread slots\n");
+    // Roadmap M6.18b: removing a SchedContext's last capability gives its slot back.
+    for (int i = 0; i < kRuns; ++i) {
+        auto again = aios::kernel::create_sched_context(1, 10, 10);
+        if (!again || !cap::tables().remove(cap::kBootRootSpace, *again)) {
+            aios::kernel::serial::write("AIOS kernel: SchedContext slots ran out\n");
+            return false;
+        }
+    }
+    aios::kernel::serial::write("AIOS kernel: 40 SchedContexts were created and dropped in reused slots\n");
+    return true;
+}
+
 // Domain 14 runs the native intent classifier (kernel/user/classify.cpp, roadmap M5.24c) on a fixed
 // request: floating-point inference in an unprivileged domain, using only SSE state the kernel saves.
 // It exits with 40 + the intent kind; "cancel the running job" is Cancel (4).
@@ -648,7 +712,7 @@ bool run_virtio_blk_domain() noexcept {
     const auto rw = cap::KRights::Read | cap::KRights::Write;
     auto& t = cap::tables();
     // Delegated in this order, so the driver finds them at handles 0, 1, 2, 3..., then the endpoint.
-    cap::CapHandle roots[4 + kMaxBarPages] = {};
+    cap::CapHandle roots[5 + kMaxBarPages] = {};
     std::size_t root_count = 0;
     bool ok = true;
     auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
@@ -671,11 +735,26 @@ bool run_virtio_blk_domain() noexcept {
     give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
                   cap::KRights::Receive | cap::KRights::Delegate),
          cap::KRights::Receive);
+    // The driver serves block reads on endpoint 4 (Receive); domain 15, on CPU 1, is its client.
+    constexpr std::uint32_t kServiceEndpoint = 4;
+    constexpr cap::SpaceId kClientSpace = 15;
+    auto service =
+        t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
+                 cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    give(service, cap::KRights::Receive);
+    auto client_service =
+        service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
+    auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
+    auto client = aios::kernel::create_domain(15, kClientSpace, aios_blkclient_image_start,
+                                              image_size(aios_blkclient_image_start, aios_blkclient_image_end));
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, aios::kernel::arch::smp::cpus_online() > 1 ? 1 : 0);
     auto domain = aios::kernel::create_domain(10, kSpace, aios_virtio_blk_image_start,
                                               image_size(aios_virtio_blk_image_start, aios_virtio_blk_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
     // The deadline (5 s) stops the driver if its interrupt never comes.
-    if (!ok || !domain || !sc || !aios::kernel::spawn(*domain, pages, bar, *sc) ||
+    if (!ok || !domain || !sc || !client_service || !client_console || !client || !client_sc ||
+        !aios::kernel::spawn(*domain, pages, bar, *sc) ||
+        !aios::kernel::spawn(*client, *client_console, *client_service, *client_sc) ||
         aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) != 0) {
         return false;
     }
@@ -685,7 +764,8 @@ bool run_virtio_blk_domain() noexcept {
     }
     (void)mm::frames().free(mm::PhysAddr{dma_phys});
     const auto exit = aios::kernel::exit_of(10);
-    return !exit.faulted && exit.status == 0;
+    const auto client_exit = aios::kernel::exit_of(15);
+    return !exit.faulted && exit.status == 0 && !client_exit.faulted && client_exit.status == 0;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -1035,8 +1115,8 @@ extern "C" [[noreturn]] void kmain() {
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
-        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
-        !run_ap_domain() || !run_cross_cpu_ipc()) {
+        !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

@@ -62,6 +62,18 @@ struct Harness {
         REQUIRE(auth.has_value());
         REQUIRE(memory.record(*auth, c, std::move(kind)).has_value());
     }
+
+    void share(std::uint64_t id, PrincipalId with, Instant until) {
+        StepSpec spec{StepId{2}, "memory.share", {}, Budget{1, 0, 0}};
+        spec.effects.push_back(Effect{Operation::Write, kSpace,
+                                      ContentRef::of(MemoryService::share_payload(ClaimId{id}, with, until)),
+                                      Reversibility::Reversible, kTrusted, "memory.share"});
+        CapSet sharer;
+        sharer.add(*table.mint_root(kAlice, kSpace, Rights::Write | Rights::Delegate));
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, sharer, kPlenty);
+        REQUIRE(auth.has_value());
+        REQUIRE(memory.share(*auth, ClaimId{id}, with, until).has_value());
+    }
 };
 
 }  // namespace
@@ -139,5 +151,34 @@ TEST_CASE("a sweep that cannot tombstone stops instead of spinning, keeping the 
     CHECK(queue.run() == 1);
     CHECK(h.memory.size() == 1);
     CHECK(sweeper.stalled());
+    CHECK(queue.empty());
+}
+
+TEST_CASE("the sweeper drops timed grants at their end time and counts them (M2.80)") {
+    Harness h;
+    EventQueue queue;
+    RetentionSweeper sweeper{queue, h.memory};
+    h.record(1, 0, "note");
+    h.record(2, 0, "note");
+    h.share(1, PrincipalId{2}, 40);
+    h.share(2, PrincipalId{2}, 60);
+    h.share(2, PrincipalId{3}, 60);
+    sweeper.arm();
+
+    queue.run(40);
+    CHECK(sweeper.dropped_grants() == 1);
+    CHECK(sweeper.erased() == 0);
+    queue.run();
+    CHECK(queue.now() == 60);
+    CHECK(sweeper.dropped_grants() == 3);
+    CHECK(h.memory.expired_grants() == 3);
+    CHECK(h.memory.size() == 2);  // no record erased
+    CapSet reader;
+    reader.add(*h.table.mint_root(kAlice, kSpace, Rights::Read));
+    const auto history = h.memory.share_history(reader, kSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 6);
+    CHECK(history->back().kind == ShareEvent::Kind::Expired);
+    CHECK(history->back().at == Instant{60});
     CHECK(queue.empty());
 }
