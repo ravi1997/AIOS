@@ -127,6 +127,18 @@ add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
 add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
+# A missing or non-completer candidate file is refused, not scored (M5.77).
+# Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
+add_test(NAME nn_eval_file_refused
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/README.md; test $? -eq 2")
+add_test(NAME nn_eval_file_missing
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/no-such-file; test $? -eq 2")
+add_test(NAME nn_eval_file_directory
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/docs; test $? -eq 2")
+# A FIFO is refused at once (exit 2), not waited on for a writer (M5.77 review): the file is opened
+# non-blocking and its type checked on that descriptor.
+add_test(NAME nn_eval_file_fifo
+         COMMAND sh -c "d=\$(mktemp -d) && mkfifo \$d/f && timeout 20 $<TARGET_FILE:aios-nn-bench> --eval \$d/f; rc=\$?; rm -rf \$d; test \$rc -eq 2")
 # The baked freestanding slot tagger weights (M5.34) too.
 add_test(NAME nn_slot_blob_current
          COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> slots > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
