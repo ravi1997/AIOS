@@ -376,8 +376,8 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
     if (const auto r = g_ipc.result(this_cpu().current); r != ipc::IpcError::None) {
         return to_sys(r);
     }
-    if (out != 0 &&
-        !mm::copy_to_user(current().domain.memory, out, &g_ipc.inbox(this_cpu().current), sizeof(ipc::Message))) {
+    const ipc::Message received = g_ipc.inbox(this_cpu().current);
+    if (out != 0 && !mm::copy_to_user(current().domain.memory, out, &received, sizeof(ipc::Message))) {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
     }
