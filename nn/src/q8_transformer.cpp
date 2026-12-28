@@ -1,5 +1,7 @@
 #include "aios/nn/q8_transformer.hpp"
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <span>
@@ -115,6 +117,30 @@ std::size_t QuantizedTransformer<M>::weight_bytes() const noexcept {
              storage_bytes(l.w1) + storage_bytes(l.w2);
     }
     return n + storage_bytes(w_out_);
+}
+
+namespace {
+
+bool finite(const Tensor& t) noexcept {
+    return std::ranges::all_of(t.data(),
+                               [](float v) { return (std::bit_cast<std::uint32_t>(v) & 0x7f800000U) != 0x7f800000U; });
+}
+
+template <typename M>
+bool finite_scales(const M& m) noexcept {
+    return std::ranges::all_of(m.scales, [](std::uint16_t h) { return (h & 0x7c00U) != 0x7c00U; });
+}
+
+}  // namespace
+
+template <typename M>
+bool QuantizedTransformer<M>::weights_finite() const noexcept {
+    bool ok = finite(tok_emb_) && finite(pos_emb_) && finite(final_gain_) && finite_scales(w_out_);
+    for (const QuantizedLayer<M>& l : layers_) {
+        ok = ok && finite(l.attn_gain) && finite(l.mlp_gain) && finite_scales(l.wq) && finite_scales(l.wk) &&
+             finite_scales(l.wv) && finite_scales(l.wo) && finite_scales(l.w1) && finite_scales(l.w2);
+    }
+    return ok;
 }
 
 template class QuantizedTransformer<Q8Matrix>;

@@ -34,6 +34,16 @@ namespace aios::services {
     return it == effects.end() ? nullptr : &*it;
 }
 
+/// The audit record the Governor wrote for `effect`, one of `auth`'s Step effects (review of
+/// #653). It audits one record per effect, in order and in one batch, so the records have
+/// consecutive ids ending at `auth.audit()`; `auth.audit()` alone names only the last effect's.
+[[nodiscard]] inline core::AuditId effect_audit(const core::Authorized<core::StepSpec>& auth,
+                                                const core::Effect& effect) noexcept {
+    const auto& effects = auth.value().effects;
+    const auto index = static_cast<std::size_t>(&effect - effects.begin());
+    return core::AuditId{auth.audit().v - (effects.size() - 1 - index)};
+}
+
 /// True when some capability in `caps` that `table` still holds live grants `need` over `target`.
 /// A Cap built from fields, or one whose ancestor was revoked, grants nothing.
 [[nodiscard]] inline bool grants_live(const core::CapTable& table, const core::CapSet& caps, core::ObjectId target,
