@@ -56,7 +56,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: intent service refused a line with too many words" \
   "AIOS user: intent service refused an unknown tag as malformed" \
   "AIOS user: intent service counted 3 answered, 1 refused, 2 malformed" \
-  "AIOS user: completer service runs the trained model (eval floor 20)" \
+  "AIOS user: completer service runs the trained Q8_0 model (eval floor 20)" \
   "AIOS user: completer over IPC: 'hist' completes to 'history'" \
   "AIOS user: completer answered a 12-character prefix" \
   "AIOS user: completer's top 3 for 'hist': 'history' 'histery' 'histainivt'" \

@@ -12,6 +12,7 @@
 
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/freestanding/q8.hpp"
@@ -264,4 +265,81 @@ TEST_CASE("fs::complete refuses a Q8_0 model with a mismatched matrix before any
                        2, kv.data(), work.data(), out.data(), out.size(), &confidence, &steps) == -1);
     CHECK(steps == 0);
     CHECK(kv == std::vector<float>(kv.size(), -3.0F));
+}
+
+TEST_CASE("the completer service answers with the Q8_0 completer and names its file (M5.46c3)") {
+    namespace svc = fs::completion;
+    constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
+    const svc::Info info = svc::info(q8, fs::kCompleterQ8FileHash);
+    CHECK(info.model_hash == fs::kCompleterQ8FileHash);
+    CHECK(info.eval_set_hash == svc::kCompleterEvalSetHash);
+    CHECK(info.eval_floor == svc::kCompleterEvalFloor);
+    CHECK(info.max_prefix == 22);
+    std::vector<float> kv(fs::kv_floats(q8));
+    std::vector<float> work(fs::complete_floats(q8));
+    const char* alphabet = static_cast<const char*>(fs::kCompleterAlphabet);
+    const std::size_t alen = sizeof fs::kCompleterAlphabet - 1;
+    for (const std::string_view prefix : {"hist", "say cancel g", "DO"}) {
+        CAPTURE(prefix);
+        svc::Request req;
+        for (std::size_t i = 0; i < prefix.size(); ++i) {
+            req.prefix[i] = prefix[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+        }
+        req.length = static_cast<std::uint32_t>(prefix.size());
+        std::array<char, svc::kMaxText> out{};
+        float confidence = 0.0F;
+        std::size_t steps = 0;
+        const long n = fs::complete(q8, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(),
+                                    out.data(), out.size(), &confidence, &steps);
+        const svc::Reply r = svc::answer(q8, alphabet, alen, req, kv.data(), work.data());
+        CHECK(r.steps == steps);
+        if (n < 0) {
+            CHECK(r.status == svc::kRefused);
+            continue;
+        }
+        REQUIRE(r.status == svc::kOk);
+        CHECK(std::string_view(static_cast<const char*>(r.rest), r.length) ==
+              std::string_view(out.data(), static_cast<std::size_t>(n)));
+        CHECK(r.confidence_bits == std::bit_cast<std::uint32_t>(confidence));
+        const svc::TopReply top = svc::answer_top(q8, alphabet, alen, svc::TopRequest{.k = svc::kTop, .request = req},
+                                                  kv.data(), work.data());
+        REQUIRE(top.status == svc::kOk);
+        CHECK(top.count == svc::kTop);
+        CHECK(top.alternatives[0].length == r.length);
+        // Every alternative, its confidence and the step count are fs::complete_k's over the Q8 model.
+        std::array<char, std::size_t{svc::kTop} * svc::kTopText> alts{};
+        std::array<long, svc::kTop> lengths{};
+        std::array<float, svc::kTop> confidences{};
+        std::size_t top_steps = 0;
+        REQUIRE(fs::complete_k(q8, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), svc::kTop,
+                               alts.data(), svc::kTopText, lengths.data(), confidences.data(),
+                               &top_steps) == static_cast<long>(svc::kTop));
+        CHECK(top.steps == top_steps);
+        for (std::size_t i = 0; i < svc::kTop; ++i) {
+            CAPTURE(i);
+            const svc::Alternative& alt =
+                top.alternatives[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            REQUIRE(alt.length == static_cast<std::uint32_t>(lengths.at(i)));
+            CHECK(std::string_view(static_cast<const char*>(alt.rest), alt.length) ==
+                  std::string_view(alts.data() + (i * svc::kTopText), alt.length));
+            CHECK(alt.confidence_bits == std::bit_cast<std::uint32_t>(confidences.at(i)));
+        }
+    }
+}
+
+TEST_CASE("the Q8_0 completer's baked weights hash to what the exporter computed (M5.46c3)") {
+    constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
+    CHECK(fs::q8_param_hash(q8) == fs::kCompleterQ8ParamHash);
+    CHECK(fs::q8_param_hash(Q8Completer(fs::completer_model()).ref) == fs::kCompleterQ8ParamHash);
+    // Any altered weight changes it.
+    std::vector<std::int8_t> values(q8.w_out.values, q8.w_out.values + (q8.w_out.rows * q8.w_out.cols));  // NOLINT
+    values[5] = static_cast<std::int8_t>(values[5] ^ 1);
+    fs::Q8TransformerRef altered = q8;
+    altered.w_out.values = values.data();
+    CHECK(fs::q8_param_hash(altered) != fs::kCompleterQ8ParamHash);
+    altered = q8;
+    altered.max_seq = 23;
+    CHECK(fs::q8_param_hash(altered) != fs::kCompleterQ8ParamHash);
+    altered.d_ff = 31;  // shapes no longer fit
+    CHECK(fs::q8_param_hash(altered) == 0);
 }
