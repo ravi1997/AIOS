@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Boot an ISO in QEMU, then check the exit status and the serial log.
 #   boot/qemu-run.sh <aios.iso> <timeout-seconds> <expected-status> [expected-line...]
+# An expected line that starts with '!' must NOT appear in the log (the '!' is not matched).
 # The ISO must be built with the `qemu-exit` kernel flag so the kernel leaves through isa-debug-exit:
 # status 33 is success, 35 is a kernel failure, 124 means QEMU hit the timeout.
 set -euo pipefail
@@ -34,6 +35,13 @@ if [[ ${status} -ne ${expected_status} ]]; then
   exit 1
 fi
 for line in "$@"; do
+  if [[ "${line}" == '!'* ]]; then
+    if grep -qF -- "${line:1}" "${log}"; then
+      echo "qemu-run: ${iso}: unexpected '${line:1}'" >&2
+      exit 1
+    fi
+    continue
+  fi
   if ! grep -qF -- "${line}" "${log}"; then
     echo "qemu-run: ${iso}: missing '${line}'" >&2
     exit 1

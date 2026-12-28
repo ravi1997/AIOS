@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <optional>
 
 #include "aios/kernel/acpi/acpi.hpp"
 
@@ -236,6 +237,75 @@ std::expected<PowerOff, AcpiError> power_off_plan(Tables<Env>& tables) {
                     .sleep_type_b = s5->b,
                     .smi_command = static_cast<std::uint16_t>(f->smi_command),
                     .acpi_enable = f->acpi_enable};
+}
+
+/// Generic address space ids (ACPI 5.2.3.2) the reset register may use.
+inline constexpr std::uint8_t kSystemMemory = 0;
+inline constexpr std::uint8_t kSystemIo = 1;
+
+/// The FADT's RESET_REG and RESET_VALUE: writing `value` to it resets the machine.
+struct ResetRegister {
+    std::uint8_t space = kSystemIo;
+    std::uint64_t address = 0;
+    std::uint8_t value = 0;
+};
+
+/// The reset register, when the FADT has one (RESET_REG_SUP, flag bit 10) and it is an 8-bit
+/// register at offset 0, as the specification requires; nullopt otherwise.
+template <class Env>
+std::expected<std::optional<ResetRegister>, AcpiError> read_reset_register(Tables<Env>& tables) {
+    auto t = tables.find("FACP");
+    if (!t) {
+        return std::unexpected(t.error());
+    }
+    constexpr std::size_t kResetValueEnd = 129;
+    if (t->length < kResetValueEnd) {
+        return std::optional<ResetRegister>{};  // an ACPI 1.0 FADT has no reset register
+    }
+    const std::byte* p = tables.bytes(*t);
+    if (p == nullptr) {
+        return std::unexpected(AcpiError::Unmappable);
+    }
+    constexpr std::uint32_t kResetRegSup = 1U << 10;
+    const auto flags = detail::read<std::uint32_t>(p + 112);
+    const auto width = std::to_integer<std::uint8_t>(p[117]);
+    const auto offset = std::to_integer<std::uint8_t>(p[118]);
+    if ((flags & kResetRegSup) == 0 || width != 8 || offset != 0) {
+        return std::optional<ResetRegister>{};
+    }
+    return std::optional<ResetRegister>{ResetRegister{.space = std::to_integer<std::uint8_t>(p[116]),
+                                                      .address = detail::read<std::uint64_t>(p + 120),
+                                                      .value = std::to_integer<std::uint8_t>(p[128])}};
+}
+
+/// Resets the machine through `ports` (inb, outb, pause, falling_back): the ACPI reset register
+/// when it is an I/O port, then, if the machine is still running, the keyboard controller's reset
+/// line (0xFE to port 0x64, once its input buffer is empty). `falling_back()` is called between the
+/// two, so a caller can tell which one reset the machine. Returns only if neither took.
+template <class Ports>
+void reboot(const std::optional<ResetRegister>& reset, Ports& ports) {
+    auto settle = [&] {
+        for (int i = 0; i < 1'000'000; ++i) {
+            ports.pause();
+        }
+    };
+    // TODO(roadmap M14.3): memory-space reset registers, which need the address mapped first.
+    if (reset && reset->space == kSystemIo && reset->address <= 0xFFFF) {
+        ports.outb(static_cast<std::uint16_t>(reset->address), reset->value);
+        settle();
+        ports.falling_back();
+    }
+    constexpr std::uint16_t kControllerStatus = 0x64;
+    constexpr std::uint8_t kInputFull = 1U << 1;
+    constexpr std::uint8_t kPulseReset = 0xFE;
+    for (int i = 0; i < 1'000'000; ++i) {
+        if ((ports.inb(kControllerStatus) & kInputFull) == 0) {
+            ports.outb(kControllerStatus, kPulseReset);
+            settle();
+            return;
+        }
+        ports.pause();
+    }
 }
 
 }  // namespace aios::kernel::acpi
