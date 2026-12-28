@@ -9,6 +9,7 @@
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/intent_classifier.hpp"
+#include "aios/nn/intent_parser.hpp"
 
 using namespace aios::nn;
 
@@ -68,13 +69,18 @@ TEST_CASE("a benchmark that cannot fit its context is refused") {
 
 TEST_CASE("judge cost measurement reports every judge against its declared kCost (M5.27)") {
     const std::vector<JudgeCost> costs = measure_judge_costs(1);
-    REQUIRE(costs.size() == 3);
+    REQUIRE(costs.size() == 4);
     CHECK(costs[1].judgments == kCommandAlphabet.size());  // the empty prefix and each character but newline
     CHECK(costs[0].judge == "intent_classifier");
     CHECK(costs[0].budget_ns == IntentClassifier::kCost.cpu_ns);
     CHECK(costs[1].judge == "command_completer");
     CHECK(costs[2].judge == "intent_parser");
     CHECK(costs[1].budget_ns == CommandCompleter::kCost.cpu_ns);
+    // M5.70: the kernel's freestanding intent service, over requests filling its whole text with
+    // words of every length, is held to the hosted parser's declared cost.
+    CHECK(costs[3].judge == "intent_service");
+    CHECK(costs[3].budget_ns == IntentParser::kCost.cpu_ns);
+    CHECK(costs[3].judgments == 12);
     for (const JudgeCost& c : costs) {
         CHECK(c.worst_ns > 0);
         CHECK(c.judgments >= 1);
@@ -109,4 +115,23 @@ TEST_CASE("the completion bench counts the steps complete_k saves by reading the
     CHECK(json.find("\"naive_steps\":") != std::string::npos);
     CHECK_THROWS_AS((void)measure_completion_steps("hist", 0), std::invalid_argument);
     CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1), std::invalid_argument);  // outside the alphabet
+}
+
+TEST_CASE("the completion bench takes any prefix and flags a complete_k that costs more than k completions (M5.65)") {
+    for (const std::string_view prefix : {"hist", "s", "rem"}) {
+        CAPTURE(prefix);
+        const std::vector<CompletionCost> costs = measure_completion_steps(prefix, 1);
+        REQUIRE(costs.size() == 4);
+        CHECK(all_save(costs));
+        CHECK(costs[3].saves());
+    }
+    CompletionCost worse{.workload = "complete_k", .k = 2, .steps = 11, .naive_steps = 10, .ns = 1};
+    CHECK_FALSE(worse.saves());
+    CompletionCost even = worse;
+    even.steps = 10;
+    CHECK(even.saves());  // equal cost is not a regression
+    CHECK_FALSE(all_save({even, worse}));
+    CHECK(all_save({}));
+    CHECK(to_json(std::vector{worse}).find("\"saves\":false") != std::string::npos);
+    CHECK(to_json(std::vector{even}).find("\"saves\":true") != std::string::npos);
 }

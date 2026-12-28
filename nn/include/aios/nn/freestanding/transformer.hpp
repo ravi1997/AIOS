@@ -120,11 +120,15 @@ inline void softmax(const float* in, std::size_t n, float* out) noexcept {
     }
 }
 
-/// Decodes `token` at position `pos` (0 <= pos < max_seq, token < vocab, positions 0..pos-1 already
-/// decoded into kv), writes this position's keys and values and the logits [vocab]. `work` holds
-/// step_floats(m) floats; `kv` holds kv_floats(m). Bit-identical to TinyTransformer::step.
-inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint32_t token, float* work,
-                 float* logits) noexcept {
+namespace detail {
+
+/// The step itself, over any weight layout: Model has TransformerRef's configuration fields,
+/// embeddings and gains, and its layers' and output matrices are whatever `mv(x, k, w, n, out)`
+/// multiplies (out[j] = x . column j of a [k, n] matrix), so the F32 and Q8_0 steps share every
+/// other operation and its order.
+template <typename Model, typename MatVec>
+inline void step_with(const Model& m, float* kv, std::size_t pos, std::uint32_t token, float* work, float* logits,
+                      const MatVec& mv) noexcept {
     const std::size_t d = m.d_model;
     const std::size_t dh = d / m.n_heads;
     float* x = work;
@@ -140,13 +144,13 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     }
     const float scale = 1.0F / sqrt_f(static_cast<float>(dh));
     for (std::size_t l = 0; l < m.n_layers; ++l) {
-        const LayerRef& layer = m.layers[l];
+        const auto& layer = m.layers[l];
         float* keys = kv + (2 * l * m.max_seq * d);
         float* values = keys + (m.max_seq * d);
         rms_norm(x, layer.attn_gain, d, h);
-        matvec(h, d, layer.wq, d, q);
-        matvec(h, d, layer.wk, d, keys + (pos * d));
-        matvec(h, d, layer.wv, d, values + (pos * d));
+        mv(h, d, layer.wq, d, q);
+        mv(h, d, layer.wk, d, keys + (pos * d));
+        mv(h, d, layer.wv, d, values + (pos * d));
         for (std::size_t head = 0; head < m.n_heads; ++head) {
             const std::size_t first = head * dh;
             for (std::size_t j = 0; j <= pos; ++j) {
@@ -157,22 +161,34 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
                 heads[first + c] = dot_strided(p, 1, values + first + c, d, pos + 1);
             }
         }
-        matvec(heads, d, layer.wo, d, t);
+        mv(heads, d, layer.wo, d, t);
         for (std::size_t c = 0; c < d; ++c) {
             x[c] = x[c] + t[c];
         }
         rms_norm(x, layer.mlp_gain, d, h);
-        matvec(h, d, layer.w1, m.d_ff, a);
+        mv(h, d, layer.w1, m.d_ff, a);
         for (std::size_t i = 0; i < m.d_ff; ++i) {
             a[i] = a[i] * math::sigmoid(a[i]);  // SiLU
         }
-        matvec(a, m.d_ff, layer.w2, d, t);
+        mv(a, m.d_ff, layer.w2, d, t);
         for (std::size_t c = 0; c < d; ++c) {
             x[c] = x[c] + t[c];
         }
     }
     rms_norm(x, m.final_gain, d, h);
-    matvec(h, d, m.w_out, m.vocab, logits);
+    mv(h, d, m.w_out, m.vocab, logits);
+}
+
+}  // namespace detail
+
+/// Decodes `token` at position `pos` (0 <= pos < max_seq, token < vocab, positions 0..pos-1 already
+/// decoded into kv), writes this position's keys and values and the logits [vocab]. `work` holds
+/// step_floats(m) floats; `kv` holds kv_floats(m). Bit-identical to TinyTransformer::step.
+inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint32_t token, float* work,
+                 float* logits) noexcept {
+    detail::step_with(
+        m, kv, pos, token, work, logits,
+        [](const float* x, std::size_t k, const float* w, std::size_t n, float* out) { matvec(x, k, w, n, out); });
 }
 
 /// Floats of working memory complete() and complete_k() need, besides kv: one step plus the logits,

@@ -141,6 +141,7 @@ TEST_CASE("a client accepts slot confidences only as probabilities of found slot
     CHECK_FALSE(svc::valid(r, kSize));
     r.destination_confidence_bits = 0;
     r.has_goal = 0;
+    r.goal = 0;                         // an absent goal carries no id (M5.68)
     CHECK_FALSE(svc::valid(r, kSize));  // the goal is absent but still has a confidence
     r.goal_confidence_bits = 0;
     CHECK(svc::valid(r, kSize));
@@ -149,5 +150,48 @@ TEST_CASE("a client accepts slot confidences only as probabilities of found slot
         CAPTURE(t);
         CHECK(svc::valid(svc::answer(request(t, static_cast<std::uint32_t>(t.size()))),
                          static_cast<std::uint32_t>(t.size())));
+    }
+}
+
+TEST_CASE("the intent service's Info names the slot confidence rule (M5.66)") {
+    static_assert(sizeof(svc::Info) <= 112, "fits one IPC message");
+    // Rule 1: a found slot's confidence is the minimum over its span's tokens (M5.61); 0 means no
+    // slot confidences at all, so a client can tell older replies apart.
+    static_assert(svc::kSlotConfidenceRule == 1);
+    const svc::Info info = svc::info();
+    CHECK(info.slot_confidence_rule == svc::kSlotConfidenceRule);
+    CHECK(info.reserved == 0);
+    CHECK(svc::Info{}.slot_confidence_rule == 0);  // a default Info claims no rule
+}
+
+TEST_CASE("a client accepts has_goal only as 0 or 1, and a goal only with has_goal (M5.68)") {
+    constexpr std::uint32_t kSize = 14;  // "cancel goal 42"
+    svc::Reply r;
+    r.status = svc::kOk;
+    r.kind = 4;
+    r.has_goal = 1;
+    r.goal = 42;
+    r.goal_confidence_bits = std::bit_cast<std::uint32_t>(0.75F);
+    CHECK(svc::valid(r, kSize));
+    for (const std::uint32_t flag : {2U, 0x100U, 0xFFFF'FFFFU}) {
+        CAPTURE(flag);
+        r.has_goal = flag;  // noncanonical: neither present nor absent
+        CHECK_FALSE(svc::valid(r, kSize));
+    }
+    r.has_goal = 1;
+    r.goal = 0;  // "goal 0" is a goal
+    CHECK(svc::valid(r, kSize));
+    r.has_goal = 0;
+    r.goal_confidence_bits = 0;
+    CHECK(svc::valid(r, kSize));
+    r.goal = 42;  // a goal id with no goal found
+    CHECK_FALSE(svc::valid(r, kSize));
+    // Every real reply is canonical.
+    for (const std::string_view line : {"cancel goal 42", "find the budget", "move report to archive", "hello"}) {
+        CAPTURE(line);
+        const auto size = static_cast<std::uint32_t>(line.size());
+        const svc::Reply real = svc::answer(request(line, size));
+        CHECK(svc::valid(real, size));
+        CHECK(real.has_goal <= 1);
     }
 }

@@ -37,6 +37,7 @@ aios_add_test(unit_tests
   unit/close_tree_runner_test.cpp
   unit/plan_runner_test.cpp
   unit/unshare_all_runner_test.cpp
+  unit/share_review_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
@@ -113,10 +114,12 @@ aios_add_test(nn_tests
   unit/freestanding_transformer_test.cpp
   unit/freestanding_intent_service_test.cpp
   unit/freestanding_q8_test.cpp
+  unit/freestanding_q8_step_test.cpp
   unit/freestanding_service_stats_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
 add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
+add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # The baked freestanding slot tagger weights (M5.34) too.

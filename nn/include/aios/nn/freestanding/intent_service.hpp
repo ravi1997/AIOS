@@ -3,8 +3,8 @@
 // The intent-reading protocol (roadmap M5.51): a client calls the intent domain with kReadTag and a
 // Request holding one line; the reply, under the same tag, is a Reply with the IntentKind index
 // (IntentClassifier) and the slots (SlotTagger::extract) as offsets into the line. kStopTag ends
-// the server. kInfoTag (any payload) answers an Info naming both models and their eval sets (M5.55).
-// Every struct fits one 112-byte IPC message payload. Freestanding: no std, no heap.
+// the server. kInfoTag (any payload) answers an Info naming both models and their eval sets (M5.55) and the slot
+// confidence rule (M5.66). Every struct fits one 112-byte IPC message payload. Freestanding: no std, no heap.
 
 #include <cstddef>
 #include <cstdint>
@@ -76,7 +76,14 @@ struct Info {
     std::uint64_t slot_eval_set_hash = 0;
     std::uint32_t intent_eval_floor = 0;
     std::uint32_t slot_eval_floor = 0;
+    /// How Reply's slot confidences are computed (M5.66): kSlotConfidenceRule, or 0 for none.
+    std::uint32_t slot_confidence_rule = 0;
+    std::uint32_t reserved = 0;  ///< always 0, so no stack bytes ride in the padding
 };
+
+/// Version of the slot confidence rule (M5.66). 1: a found slot's confidence is the minimum of the
+/// slot tagger's probability over the span's tokens (M5.61). Bump it whenever that rule changes.
+inline constexpr std::uint32_t kSlotConfidenceRule = 1;
 
 /// Hashes the baked weights, so a server whose weights were altered names what it really runs.
 [[nodiscard]] inline Info info() noexcept {
@@ -87,7 +94,8 @@ struct Info {
                 .intent_eval_set_hash = kIntentEvalSetHash,
                 .slot_eval_set_hash = kSlotEvalSetHash,
                 .intent_eval_floor = kIntentEvalFloor,
-                .slot_eval_floor = kSlotEvalFloor};
+                .slot_eval_floor = kSlotEvalFloor,
+                .slot_confidence_rule = kSlotConfidenceRule};
 }
 
 /// Whether [begin, begin + len) lies inside a text of `size` bytes, checked without overflow:
@@ -108,10 +116,11 @@ struct Info {
 
 /// Whether a client may use a reply to a request of `size` bytes that came over IPC: an answer
 /// (kOk) with a known kind, both spans inside the request and each slot confidence fitting its slot
-/// (M5.64). Message::as checks only the tag and the size, so a peer controls every field.
+/// (M5.64), has_goal 0 or 1 and a goal only with has_goal (M5.68). Message::as checks only the tag and the size, so a
+/// peer controls every field.
 [[nodiscard]] constexpr bool valid(const Reply& r, std::uint32_t size) noexcept {
-    return r.status == kOk && r.kind < kIntentKinds && span_ok(r.object_begin, r.object_len, size) &&
-           span_ok(r.destination_begin, r.destination_len, size) &&
+    return r.status == kOk && r.kind < kIntentKinds && r.has_goal <= 1 && (r.has_goal == 1 || r.goal == 0) &&
+           span_ok(r.object_begin, r.object_len, size) && span_ok(r.destination_begin, r.destination_len, size) &&
            slot_confidence_ok(r.object_len != 0, r.object_confidence_bits) &&
            slot_confidence_ok(r.destination_len != 0, r.destination_confidence_bits) &&
            slot_confidence_ok(r.has_goal != 0, r.goal_confidence_bits);
