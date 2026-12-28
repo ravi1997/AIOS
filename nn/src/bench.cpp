@@ -307,7 +307,8 @@ namespace {
 
 template <typename Completer>
 std::vector<CompletionCost> hosted_completion(const Completer& c, std::uint64_t bytes, std::string_view weights,
-                                              std::string_view prefix, std::size_t repeats) {
+                                              std::string_view prefix, std::size_t repeats,
+                                              std::string_view engine = "hosted") {
     const auto timed = [repeats](const auto& once) {
         std::uint64_t best = UINT64_MAX;
         for (std::size_t r = 0; r < repeats; ++r) {
@@ -324,14 +325,14 @@ std::vector<CompletionCost> hosted_completion(const Completer& c, std::uint64_t 
     std::vector<CompletionCost> costs;
     costs.push_back({.workload = "complete",
                      .weights = std::string(weights),
-                     .engine = "hosted",
+                     .engine = std::string(engine),
                      .k = 1,
                      .ns = timed([&] { return c.complete(prefix).has_value(); }),
                      .memory_bytes = bytes});
     for (std::size_t k = 1; k <= 3; ++k) {
         costs.push_back({.workload = "complete_k",
                          .weights = std::string(weights),
-                         .engine = "hosted",
+                         .engine = std::string(engine),
                          .k = k,
                          .ns = timed([&] { return c.complete_k(prefix, k).has_value(); }),
                          .memory_bytes = bytes});
@@ -357,6 +358,23 @@ std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, s
         return hosted_completion(c, bytes, "q8_0", prefix, repeats);
     }
     return hosted_completion(f32, bytes, "f32", prefix, repeats);
+}
+
+std::vector<CompletionCost> measure_completer_file(const CompleterFile& file, std::string_view prefix,
+                                                   std::size_t repeats) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_completer_file: repeats must be at least 1");
+    }
+    if (!file.complete || !file.complete_k) {
+        throw std::invalid_argument("measure_completer_file: the file has no completer");
+    }
+    // hosted_completion calls c.complete / c.complete_k; adapt the file's two functions to that shape.
+    struct Adapter {
+        const CompleterFile* f;
+        [[nodiscard]] auto complete(std::string_view p) const { return f->complete(p); }
+        [[nodiscard]] auto complete_k(std::string_view p, std::size_t k) const { return f->complete_k(p, k); }
+    };
+    return hosted_completion(Adapter{&file}, file.working_set_bytes, "file", prefix, repeats, "candidate");
 }
 
 bool all_save(const std::vector<CompletionCost>& costs) noexcept {

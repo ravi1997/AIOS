@@ -9,7 +9,9 @@
 // and exits 1 if complete_k(k) ever takes more steps than k separate completions.
 // --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
-// 64 MiB, unreadable or not a completer.
+// 64 MiB, unreadable or not a completer. A second JSON line (M5.91) times the candidate on the --completer
+// workloads for "hist" beside the hosted default (engine "candidate" vs "hosted"), so a slower replacement
+// is visible; it is {"completions":[]} when the candidate refuses that prefix. Timing never changes the exit code.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -18,10 +20,12 @@
 #include <iostream>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 
 #include "aios/nn/bench.hpp"
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
 #include "read_candidate.hpp"
 namespace {
@@ -65,6 +69,19 @@ int main(int argc, char** argv) {
                 return 2;
             }
             std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
+            std::vector<aios::nn::CompletionCost> costs;
+            try {
+                const auto loaded = file ? aios::nn::load_completer_file(*file)
+                                         : std::unexpected(aios::nn::ModelFileRegistration::Malformed);
+                if (loaded) {
+                    costs = aios::nn::measure_hosted_completion("hist", 20);
+                    const auto candidate = aios::nn::measure_completer_file(*loaded, "hist", 20);
+                    costs.insert(costs.end(), candidate.begin(), candidate.end());
+                }
+            } catch (const std::invalid_argument&) {  // the candidate refused "hist": no timing row
+                costs.clear();
+            }
+            std::cout << aios::nn::to_json(costs) << '\n';
             return score->passes() ? 0 : 1;
         }
         for (const char* arg : args) {

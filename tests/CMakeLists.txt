@@ -189,6 +189,10 @@ add_executable(nn_variant_blob_check fixtures/variant_blob_check.cpp ${aios_vari
 target_include_directories(nn_variant_blob_check PRIVATE ${PROJECT_SOURCE_DIR}/nn/include ${aios_variant_dir})
 aios_set_warnings(nn_variant_blob_check)
 add_test(NAME nn_variant_blob_check COMMAND nn_variant_blob_check)
+# M5.91: --eval <file> also times the candidate beside the hosted default (a second JSON line).
+add_test(NAME nn_eval_file_timing
+         COMMAND sh -c "\"$0\" --eval \"$1\" | grep -q '\"engine\":\"candidate\"'" $<TARGET_FILE:aios-nn-bench>
+                 ${aios_variant_dir}/variant.gguf)
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
 # Sanitizers need a runtime, so the ASan build skips it.
