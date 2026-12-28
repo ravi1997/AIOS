@@ -231,7 +231,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.101 `share_history_page` reports `more`, like the retraction and recall-stats pages, so a zero-limit page is never mistaken for the last
 - [x] M2.102 RetentionReview lists, with each suggestion, the records its forgetting would take along (the cascade), so the user sees them before approving
 - [x] M2.103 sim::ReviewInbox::propose(item): the Proposal that acts on an item (unshare_all_plan, close_tree_plan, or a memory.forget Step); it only proposes, each Step is approved
-- [ ] M2.104 The shell's `reviews` sweeps before listing, and `keep <n>` refuses when the listing changed since it was shown (full Item match, as ReviewInbox::dismiss)
+- [x] M2.104 The shell's `reviews` sweeps before listing, and `keep <n>` refuses when the listing changed since it was shown (full Item match, as ReviewInbox::dismiss)
 - [ ] M2.105 One sim::Review<Idle> base for the three reviews' scheduling, dismissal and saved state, replacing the three copies
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
@@ -427,7 +427,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
   - [x] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
   - [x] M6.15d Wait syscall: a server that owes a reply can still wait for notifications (its device interrupt)
-- [ ] M6.16 Symmetric multiprocessing
+- [x] M6.16 Symmetric multiprocessing
   - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
   - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
@@ -548,7 +548,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 ## M13. Storage and semantic filesystem (System Services)
 
 - [ ] M13.1 Block device interface (read, write, flush sectors) with a RAM-disk implementation, hosted-tested
-- [ ] M13.2 virtio-blk writes and flush in the driver domain (after M7.3d)
+- [x] M13.2 virtio-blk writes and flush in the driver domain (after M7.3d): writes are staged over IPC a message at a time, then written and flushed; boot/kernel-tests.sh finds the write in the disk image
 - [ ] M13.3 Log-structured on-disk object store: append-only segments of content-addressed objects, a crash-consistent superblock and a checker
 - [ ] M13.4 Crash tests: cut power at every write of a recorded run and check the store recovers to a committed prefix
 - [ ] M13.5 Snapshots: name a store root hash; restoring one is a Governor-authorised Step
