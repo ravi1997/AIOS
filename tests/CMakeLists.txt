@@ -176,8 +176,10 @@ set(aios_variant_dir ${CMAKE_CURRENT_BINARY_DIR}/variant)
 add_custom_command(
   OUTPUT ${aios_variant_dir}/completer_q8_variant.hpp
   COMMAND ${CMAKE_COMMAND} -E make_directory ${aios_variant_dir}
-  COMMAND sh -c "$<TARGET_FILE:nn_variant_completer_gguf> > ${aios_variant_dir}/variant.gguf"
-  COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 ${aios_variant_dir}/variant.gguf > ${aios_variant_dir}/completer_q8_variant.hpp.tmp"
+  # Paths go to sh as quoted positional arguments, so build directories with spaces work (M5.86 review).
+  COMMAND sh -c "\"$0\" > \"$1\"" $<TARGET_FILE:nn_variant_completer_gguf> ${aios_variant_dir}/variant.gguf
+  COMMAND sh -c "\"$0\" completer-q8 \"$1\" > \"$2\"" $<TARGET_FILE:aios-nn-export-intent>
+          ${aios_variant_dir}/variant.gguf ${aios_variant_dir}/completer_q8_variant.hpp.tmp
   COMMAND ${CMAKE_COMMAND} -E rename ${aios_variant_dir}/completer_q8_variant.hpp.tmp ${aios_variant_dir}/completer_q8_variant.hpp
   DEPENDS nn_variant_completer_gguf aios-nn-export-intent
   COMMENT "Baking a variant Q8_0 completer header (M5.86)"
