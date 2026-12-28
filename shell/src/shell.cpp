@@ -325,6 +325,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[1] == "by" && w[2] == "command" && w[3] != "since") {  // one command (M2.279)
             return history_by_command(std::nullopt, std::string(w[3]));
         }
+        if (w.size() == 6 && w[1] == "by" && w[2] == "command" && w[3] != "since" && w[4] == "since") {  // M2.280
+            const auto since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+            return since ? history_by_command(core::Instant{*since}, std::string(w[3]))
+                         : "usage: history by command [<command>] [since <tick>]\n";
+        }
         if (w.size() >= 4 && w[1] == "by" && w[2] == "command") {  // M2.258
             std::optional<std::uint64_t> since;
             if (w.size() == 5 && w[3] == "since") {
@@ -1220,7 +1225,7 @@ std::string Shell::help() {
            "  history refused <n>    list only the last n refused typed commands\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
-           "  history by command <command>  the same, for one command's entries only\n"
+           "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "  audit refused [since <tick>] [<contract>] list only the decisions the Governor Denied\n"

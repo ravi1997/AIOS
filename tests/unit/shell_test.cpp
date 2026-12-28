@@ -3152,9 +3152,21 @@ TEST_CASE("history by command since <tick> counts only the typed commands from a
     CHECK(has(sh.handle("history by command since x"), "usage: history by command [since <tick>]"));
 }
 
+TEST_CASE("history by command <command> since <tick> counts one command's entries from a tick on (M2.280)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history by command <command> [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));  // tick 0
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));                    // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                        // tick 1
+    REQUIRE(has(sh.handle("note chores dust"), "noted"));                     // tick 1
+    CHECK(sh.handle("history by command note since 1") == "  note: 1 command, none refused\n");
+    CHECK(sh.handle("history by command scope since 1") == "no scope commands reached the Governor\n");
+    CHECK(has(sh.handle("history by command note since x"), "usage: history by command [<command>] [since <tick>]"));
+}
+
 TEST_CASE("history by command <command> counts one command's entries and refusals only (M2.279)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "history by command <command>"));
+    CHECK(has(sh.handle("help"), "history by command <command> ["));
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("note chores sweep"), "noted"));
     REQUIRE(has(sh.handle("close chores"), "approve"));
