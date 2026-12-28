@@ -20,8 +20,8 @@ namespace aios::sim {
 /// Knowledge has a read clock. A scope never written nor read has nothing to measure from and is
 /// not suggested. The user can dismiss a suggestion to keep the scope: it is not suggested again
 /// while the scope stays unused from the same time. Using the scope drops its suggestion or
-/// dismissal at the next sweep. The review must outlive the queue's pending events, or be stopped
-/// first.
+/// dismissal at the next sweep. It may be destroyed with a sweep still queued: that sweep then does
+/// nothing.
 class ScopeReview {
 public:
     /// One unused scope, unused since `since`.

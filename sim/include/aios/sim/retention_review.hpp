@@ -12,13 +12,15 @@ namespace aios::sim {
 
 /// Finds Memory records their owner no longer uses (roadmap M2.92): every `period` it looks at
 /// each open space `caps` can read and suggests the records not recalled by the owner for `idle`
-/// (recall_stats; a record never recalled counts from when it was recorded). It only suggests;
-/// forgetting stays an approved memory.forget Step.
+/// (recall_stats; a record never recalled counts from when it was recorded). Forgetting a record
+/// also forgets the records citing it, transitively, so a record is suggested only while every
+/// one of those is unused too (M2.97). It only suggests; forgetting stays an approved
+/// memory.forget Step.
 ///
 /// The user can dismiss a suggestion to keep the record: it is not suggested again while it stays
 /// unused from the same time. A recall by the owner, or the record being erased, drops its
-/// suggestion or dismissal at the next sweep. The review must outlive the queue's pending events,
-/// or be stopped first.
+/// suggestion or dismissal at the next sweep. It may be destroyed with a sweep still queued: that
+/// sweep then does nothing.
 class RetentionReview {
 public:
     /// One unused record of a space, unused since `since`.
