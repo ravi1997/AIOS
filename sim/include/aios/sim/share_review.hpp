@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
@@ -44,7 +45,10 @@ private:
 ///
 /// The user can dismiss a suggestion to keep the grant: it is not suggested again while the
 /// grantee stays idle from the same time. Once they recall something or are granted again, the
-/// dismissal lapses, and going idle again is a new suggestion. A suggestion whose grantee is no
+/// dismissal lapses, and going idle again is a new suggestion. A grant's time is its decision's
+/// (M2.87), so a share decided no later than the dismissed idleness began but applied after the
+/// dismissal does not lapse it (review of #658): TODO(roadmap M2.88a) key dismissals by grant
+/// identity as well. A suggestion whose grantee is no
 /// longer idle (or no longer sees the space) is dropped at the next sweep. The sweep must outlive
 /// the queue's pending events, or be stopped first.
 class ShareReviewSweep {
@@ -70,8 +74,8 @@ public:
     /// changes nothing.
     void start();
     /// No further sweeps; the one already scheduled does nothing when it runs, even if this
-    /// sweep has been destroyed by then.
-    void stop() noexcept { running_ = false; }
+    /// sweep has been destroyed or started again by then.
+    void stop() noexcept;
     /// Reviews every open space `caps` can read at `now`, updating `pending()` and `dismissed()`.
     void sweep(core::Instant now);
 
@@ -86,7 +90,7 @@ public:
     bool reconsider(core::ObjectId space, core::PrincipalId with);
 
 private:
-    void tick();
+    void tick(std::uint64_t generation);
 
     EventQueue* queue_;
     const services::MemoryService* memory_;
@@ -95,6 +99,7 @@ private:
     core::Instant period_;
     bool running_{false};
     bool scheduled_{false};
+    std::uint64_t generation_{0};  ///< Bumped by stop, so ticks queued before it do nothing.
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
     /// Queued ticks hold a weak reference to this, so one that runs after destruction does

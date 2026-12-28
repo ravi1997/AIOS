@@ -4,7 +4,9 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 namespace aios::sim {
 
@@ -37,6 +39,16 @@ void RetentionReview::tick() {
     start();
 }
 
+namespace {
+
+// Oldest first, then space and record id: the documented order of pending() and dismissed().
+void oldest_first(std::vector<RetentionReview::Idle>& list) {
+    std::ranges::sort(list, {},
+                      [](const RetentionReview::Idle& i) { return std::tuple{i.since, i.space.v, i.record.v}; });
+}
+
+}  // namespace
+
 void RetentionReview::sweep(core::Instant now) {
     // Since when each record of each readable space has gone unrecalled by its owner.
     std::map<std::pair<core::ObjectId, core::ClaimId>, core::Instant> unused;
@@ -64,6 +76,7 @@ void RetentionReview::sweep(core::Instant now) {
         }
         pending_.push_back(idle);
     }
+    oldest_first(pending_);  // not (space, record) order (as for ScopeReview, review of #661)
 }
 
 bool RetentionReview::dismiss(core::ClaimId record) {
@@ -73,6 +86,7 @@ bool RetentionReview::dismiss(core::ClaimId record) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    oldest_first(dismissed_);
     return true;
 }
 

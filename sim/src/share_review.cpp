@@ -43,15 +43,26 @@ void ShareReviewSweep::start() {
     running_ = true;
     if (!scheduled_) {
         scheduled_ = true;
-        queue_->schedule_after(period_, [self = std::weak_ptr<ShareReviewSweep*>{self_}] {
+        // A tick queued before a stop carries an older generation and does nothing, so a restart
+        // sweeps a full period after it (review of #658).
+        queue_->schedule_after(period_, [self = std::weak_ptr<ShareReviewSweep*>{self_}, generation = generation_] {
             if (const auto alive = self.lock()) {
-                (*alive)->tick();
+                (*alive)->tick(generation);
             }
         });
     }
 }
 
-void ShareReviewSweep::tick() {
+void ShareReviewSweep::stop() noexcept {
+    running_ = false;
+    scheduled_ = false;
+    ++generation_;
+}
+
+void ShareReviewSweep::tick(std::uint64_t generation) {
+    if (generation != generation_) {
+        return;  // queued before a stop
+    }
     scheduled_ = false;
     if (!running_) {
         return;
