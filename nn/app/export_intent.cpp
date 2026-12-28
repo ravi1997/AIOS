@@ -25,6 +25,7 @@
 
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/gguf_hash.hpp"
 #include "aios/nn/freestanding/q8_transformer.hpp"
@@ -283,8 +284,8 @@ int emit_completer_q8(const aios::nn::Q8Transformer& m) {
 }
 
 /// Loads a GGUF Q8_0 completer whose weights and block scales are all finite (a NaN or infinity has no
-/// C++ float literal, M5.78 review) and whose window is the baked completer's; otherwise says why on
-/// stderr and returns nullopt.
+/// C++ float literal, M5.78 review), whose window is the baked completer's and whose buffers fit the
+/// kernel service's stack (fs::fits_service_stack); otherwise says why on stderr and returns nullopt.
 std::optional<aios::nn::Q8Transformer> load_q8_for_baking(std::span<const std::uint8_t> file) {
     auto loaded = aios::nn::load_gguf_q8_transformer(file);
     if (!loaded) {
@@ -302,6 +303,20 @@ std::optional<aios::nn::Q8Transformer> load_q8_for_baking(std::span<const std::u
         std::cerr << "aios-nn-export-intent: the model's window is " << loaded->config().max_seq
                   << " positions; the kernel completer is built for " << aios::nn::fs::completer_model().max_seq
                   << "\n";
+        return std::nullopt;
+    }
+    // The kernel service keeps the KV cache and step buffers on its stack (M5.78 review).
+    const auto& c = loaded->config();
+    aios::nn::fs::Q8TransformerRef shape{};  // only the dimensions: the buffer sizes depend on nothing else
+    shape.vocab = c.vocab;
+    shape.d_model = c.d_model;
+    shape.n_heads = c.n_heads;
+    shape.d_ff = c.d_ff;
+    shape.n_layers = c.n_layers;
+    shape.max_seq = c.max_seq;
+    if (!aios::nn::fs::completion::fits_service_stack(shape)) {
+        std::cerr << "aios-nn-export-intent: the model's buffers do not fit the kernel completer's "
+                  << aios::nn::fs::completion::kServiceBufferBytes << " bytes of stack\n";
         return std::nullopt;
     }
     return std::move(*loaded);
