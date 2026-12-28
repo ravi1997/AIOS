@@ -383,7 +383,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.290 Shell `notes <scope> tree by age` adds each note's age to the subtree listing
 - [x] M2.291 Shell `shares by principal by use` orders the per-principal counts by their least recent recall
 - [x] M2.292 Shell `retractions by scope since <tick>` counts per scope only the retractions made from a tick on
-- [ ] M2.293 Shell `scopes by use since <tick>` lists only the scopes created from a tick on, most recently used first
+- [x] M2.293 Shell `scopes by use since <tick>` lists only the scopes created from a tick on, most recently used first
 - [ ] M2.294 Shell `kinds by age as <kind>` gives one kind's oldest and newest record ticks
 - [ ] M2.295 Shell `history by command refused` lists only the command names with refusals, most refused first
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
