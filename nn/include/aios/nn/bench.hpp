@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -109,6 +110,13 @@ enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
 /// std::invalid_argument when repeats is 0 or the candidate refuses the prefix.
 [[nodiscard]] std::vector<CompletionCost> measure_completer_file(const CompleterFile& file, std::string_view prefix,
                                                                  std::size_t repeats);
+/// The `--eval <file>` timing line (M5.91): to_json of the hosted default's workloads on `prefix`
+/// followed by the candidate's, or {"completions":[]} when the file does not load or refuses the
+/// prefix. Never throws (M5.91 review): any failure, allocation included, yields the empty report, or
+/// an empty string when even that cannot be built, so optional timing can never change the score's
+/// exit code.
+[[nodiscard]] std::string candidate_timing_json(std::span<const std::uint8_t> file, std::string_view prefix,
+                                                std::size_t repeats) noexcept;
 /// One JSON object: {"completions":[{workload, weights, engine, k, steps, naive_steps, ns, memory_bytes, saves}...]}.
 [[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
 

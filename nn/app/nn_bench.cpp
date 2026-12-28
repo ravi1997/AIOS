@@ -20,12 +20,11 @@
 #include <iostream>
 #include <optional>
 #include <span>
-#include <stdexcept>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "aios/nn/bench.hpp"
-#include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
 #include "read_candidate.hpp"
 namespace {
@@ -69,19 +68,13 @@ int main(int argc, char** argv) {
                 return 2;
             }
             std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
-            std::vector<aios::nn::CompletionCost> costs;
-            try {
-                const auto loaded = file ? aios::nn::load_completer_file(*file)
-                                         : std::unexpected(aios::nn::ModelFileRegistration::Malformed);
-                if (loaded) {
-                    costs = aios::nn::measure_hosted_completion("hist", 20);
-                    const auto candidate = aios::nn::measure_completer_file(*loaded, "hist", 20);
-                    costs.insert(costs.end(), candidate.begin(), candidate.end());
-                }
-            } catch (const std::invalid_argument&) {  // the candidate refused "hist": no timing row
-                costs.clear();
+            // Optional timing never changes the score's verdict (M5.91 review): it cannot throw.
+            const std::string timing = file ? aios::nn::candidate_timing_json(*file, "hist", 20) : std::string{};
+            if (timing.empty()) {
+                std::cerr << "aios-nn-bench: candidate timing unavailable\n";
+            } else {
+                std::cout << timing << '\n';
             }
-            std::cout << aios::nn::to_json(costs) << '\n';
             return score->passes() ? 0 : 1;
         }
         for (const char* arg : args) {
