@@ -283,7 +283,8 @@ int emit_completer_q8(const aios::nn::Q8Transformer& m) {
 }
 
 /// Loads a GGUF Q8_0 completer whose weights and block scales are all finite (a NaN or infinity has no
-/// C++ float literal, M5.78 review); otherwise says why on stderr and returns nullopt.
+/// C++ float literal, M5.78 review) and whose window is the baked completer's; otherwise says why on
+/// stderr and returns nullopt.
 std::optional<aios::nn::Q8Transformer> load_q8_for_baking(std::span<const std::uint8_t> file) {
     auto loaded = aios::nn::load_gguf_q8_transformer(file);
     if (!loaded) {
@@ -292,6 +293,15 @@ std::optional<aios::nn::Q8Transformer> load_q8_for_baking(std::span<const std::u
     }
     if (!loaded->weights_finite()) {
         std::cerr << "aios-nn-export-intent: the model has a NaN or infinite weight or block scale\n";
+        return std::nullopt;
+    }
+    // The kernel completer service's replies and its client are sized for the baked window (kTopText,
+    // max_prefix 22), so another window could pass the floor here and still fail there (M5.78 review).
+    // TODO(roadmap M5.87): let the service and client take any window the IPC replies fit.
+    if (loaded->config().max_seq != aios::nn::fs::completer_model().max_seq) {
+        std::cerr << "aios-nn-export-intent: the model's window is " << loaded->config().max_seq
+                  << " positions; the kernel completer is built for " << aios::nn::fs::completer_model().max_seq
+                  << "\n";
         return std::nullopt;
     }
     return std::move(*loaded);
