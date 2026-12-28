@@ -152,6 +152,18 @@ add_test(NAME nn_completer_q8_blob_current
 add_test(NAME nn_intent_blob_current
          COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # A write error is a failed export, not a cut header with exit 0 (M5.46c1 review).
+# M5.78: a GGUF Q8_0 completer file bakes to the same blob as the default (the default's own file
+# shares completer_model.hpp's F32 arrays), and a file that is not a passing completer is refused, exit 2.
+add_test(NAME nn_export_q8_file_round_trip
+         COMMAND sh -c "d=\$(mktemp -d) && $<TARGET_FILE:aios-nn-export-intent> completer-gguf > \$d/c.gguf && $<TARGET_FILE:aios-nn-export-intent> completer-q8 \$d/c.gguf > \$d/c.hpp && cmp \$d/c.hpp ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -rf \$d; exit \$rc")
+add_test(NAME nn_export_q8_file_refused
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 ${PROJECT_SOURCE_DIR}/README.md > \$out; rc=\$?; test -s \$out && rc=99; rm -f \$out; test \$rc -eq 2")
+add_test(NAME nn_export_q8_file_missing
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 ${PROJECT_SOURCE_DIR}/no-such-file > \$out; rc=\$?; test -s \$out && rc=99; rm -f \$out; test \$rc -eq 2")
+# The baked hash is the one the kernel recomputes from the weights (gguf_q8_file_hash), not the source
+# file's bytes: a file with trailing bytes still bakes to the same blob (M5.78 review).
+add_test(NAME nn_export_q8_file_trailing_bytes
+         COMMAND sh -c "d=\$(mktemp -d) && $<TARGET_FILE:aios-nn-export-intent> completer-gguf > \$d/c.gguf && printf x >> \$d/c.gguf && $<TARGET_FILE:aios-nn-export-intent> completer-q8 \$d/c.gguf > \$d/c.hpp && cmp \$d/c.hpp ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -rf \$d; exit \$rc")
 add_test(NAME nn_export_write_error
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
 

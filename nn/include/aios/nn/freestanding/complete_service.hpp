@@ -40,6 +40,17 @@ inline constexpr std::uint32_t kBadRequest =
 
 inline constexpr std::uint32_t kMaxText = 32;
 
+/// Bytes of the kernel completer service's user stack (four pages, M6.17) its KV cache and complete()
+/// buffers may take, leaving the rest for calls. kernel/user/complete.cpp asserts it for the baked
+/// model, and aios-nn-export-intent completer-q8 <file> refuses a model that needs more (M5.78 review).
+inline constexpr std::size_t kServiceBufferBytes = 12 * 1024;
+
+/// True when `m`'s kv_floats + complete_floats fit in `budget` bytes.
+template <typename Model>
+[[nodiscard]] constexpr bool fits_service_stack(const Model& m, std::size_t budget = kServiceBufferBytes) noexcept {
+    return (kv_floats(m) + complete_floats(m)) * sizeof(float) <= budget;
+}
+
 // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 struct Request {
     std::uint32_t length = 0;

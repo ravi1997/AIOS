@@ -384,10 +384,16 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.75 Completer kStatsTag also counts model steps (a running total of Reply/TopReply steps, a 64-bit counter saturating at UINT64_MAX), so a client sees the service's total work; the kernel client checks it equals the sum of the steps its replies reported
 - [x] M5.76 Completer Info names the weight format (F32 or Q8_0) in a field of its own, and the kernel client checks it says Q8_0
 - [x] M5.77 `aios-nn-bench --eval <file>` scores a candidate completer file (native or GGUF) on the held-out lines and exits 1 below the floor, the same gate `model use` applies
-- [ ] M5.78 `aios-nn-export-intent completer-q8 <file.gguf>` bakes any GGUF Q8_0 completer that passes the floor, so a better candidate can replace the built-in blob without retraining
+- [x] M5.78 `aios-nn-export-intent completer-q8 <file.gguf>` bakes any GGUF Q8_0 completer that passes the floor, so a better candidate can replace the built-in blob without retraining
 - [x] M5.79 `fs::matvec` (F32, [in, out] column walk) computes four output columns at a time with F4 accumulators, each column in the canonical 16-lane order, bit-identical to the scalar path
 - [ ] M5.80 Q8_0 for the freestanding intent classifier and slot tagger where their widths are whole blocks; record each eval score and keep F32 where Q8_0 drops below its floor
 - [x] M5.81 Native completer files meet the same working-set and CPU bounds as GGUF ones (completer_working_set_bytes, completer_macs) at load, not only at judge time
+- [ ] M5.82 `fs::q8_matvec` computes four output rows at a time (rows are contiguous in [out, in] Q8_0), each row in the canonical 16-lane order, bit-identical to the one-row path
+- [ ] M5.83 Window-edge parity: hosted Q8CommandCompleter and fs::complete_k agree on prefixes that reach max_seq, F32 and Q8_0
+- [ ] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
+- [ ] M5.85 `aios-nn-export-intent completer-q4` bakes a Q4_0 completer blob; record its eval score and kernel image size, and serve it only if it passes the floor
+- [ ] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
+- [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
@@ -431,17 +437,17 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M6.16g Per-CPU ring-0 stack in each CPU's TSS and per-CPU kernel TLS (FS base kept in the CPU block), checked across CPUs in QEMU
   - [x] M6.16h Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state
   - [x] M6.16i IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
-  - [ ] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
+  - [x] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
-    - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
+    - [x] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
       - [x] M6.16j2a The IPC engine locks itself: every public call holds its own TicketLock, tested from several host threads
       - [x] M6.16j2b The per-CPU schedulers lock themselves (lock order: IPC engine, then scheduler)
-      - [ ] M6.16j2c Interrupt-safe locks (interrupts off while held); IPC syscalls run without the big kernel lock
+      - [x] M6.16j2c Interrupt-safe locks (interrupts off while held); IPC syscalls run without the big kernel lock
         - [x] M6.16j2c1 Interrupt-safe lock guard (interrupts off on this CPU while held, flag restored after); the IPC engine and the schedulers use it
         - [x] M6.16j2c2 IPC syscalls run their engine operation without the big kernel lock (QEMU: IPC on CPU 1 goes through while CPU 0 holds it)
-        - [ ] M6.16j2c3 IPC syscalls also check capabilities, copy user memory and block without the big kernel lock (needs a console lock for denials, and a blocking hand-off to the scheduler)
+        - [x] M6.16j2c3 IPC syscalls also check capabilities, copy user memory and block without the big kernel lock (needs a console lock for denials, and a blocking hand-off to the scheduler)
           - [x] M6.16j2c3a Capability checks, user copies and denials run outside the big kernel lock (denials take it for their line; QEMU counts copies made while another CPU holds it)
-          - [ ] M6.16j2c3b Blocking hands the CPU to the scheduler without the big kernel lock (per-CPU scheduler entry instead of one lock)
+          - [x] M6.16j2c3b Blocking hands the CPU to the scheduler without the big kernel lock (per-CPU hand-off locks; the boot CPU holds the others' to scan for idle; IPC system calls, timer ticks and wake IPIs never take the big lock)
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
   - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
