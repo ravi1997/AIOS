@@ -13,15 +13,23 @@ concurrency:
 permissions:
   contents: read
 
+defaults:
+  run:
+    shell: bash
+
 jobs:
   format:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install clang-format 19
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y clang-format-19
       - name: Check formatting
         run: git ls-files '*.cpp' '*.hpp' | xargs clang-format-19 --dry-run --Werror
+      - name: Verify CI stage orchestration
+        run: python3 tests/tools/check_script_test.py
 
   build-test:
     name: ${{ matrix.preset }}
@@ -32,12 +40,36 @@ jobs:
         preset: [ci-gcc, ci-clang, ci-asan, ci-gcc-v3]
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install toolchain
         run: |
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update
-          sudo apt-get install -y ninja-build g++-14 clang-19 clang-tidy-19 doctest-dev
+          sudo apt-get install -y ninja-build g++-14 clang-19 clang-tidy-19 doctest-dev ccache
+      - name: Identify compiler cache namespace
+        id: cache-key
+        run: |
+          fingerprint=$(dpkg-query -W -f='${binary:Package}=${Version}\n' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)
+          echo "prefix=aios-ccache-v1-${RUNNER_OS}-${RUNNER_ARCH}-${{ matrix.preset }}-$fingerprint-" >> "$GITHUB_OUTPUT"
+      - name: Restore compiler cache
+        uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        id: cache
+        with:
+          path: ${{ runner.temp }}/aios-ccache
+          key: ${{ steps.cache-key.outputs.prefix }}${{ github.sha }}
+          restore-keys: ${{ steps.cache-key.outputs.prefix }}
       - name: Configure, build, test
+        env:
+          CMAKE_CXX_COMPILER_LAUNCHER: ccache
+          CCACHE_DIR: ${{ runner.temp }}/aios-ccache
+          CCACHE_COMPILERCHECK: content
+          CCACHE_MAXSIZE: 256M
         run: cmake --workflow --preset ${{ matrix.preset }}
+      - name: Compiler cache statistics
+        if: always()
+        env:
+          CCACHE_DIR: ${{ runner.temp }}/aios-ccache
+        run: ccache --show-stats
       - name: NN benchmark (tokens per second, reference vs AVX2)
         if: matrix.preset == 'ci-gcc'
         run: build/ci-gcc/nn/aios-nn-bench | tee nn-bench.json
@@ -59,6 +91,12 @@ jobs:
       - name: clang-tidy
         if: matrix.preset == 'ci-clang'
         run: run-clang-tidy-19 -clang-tidy-binary clang-tidy-19 -p build/ci-clang -quiet '^(?!.*/(_deps|build)/).*/(src|app)/[^/]+\.cpp$'
+      - name: Save compiler cache (successful main push only)
+        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@5a3ec84eff668545956fd18022155c47e93e2684 # v4.2.3
+        with:
+          path: ${{ runner.temp }}/aios-ccache
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       - name: Upload test log on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -71,6 +109,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - name: Install toolchain
         run: sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list && sudo apt-get update && sudo apt-get install -y ninja-build g++-14 xorriso qemu-system-x86
       - name: Build freestanding kernel
@@ -88,11 +128,34 @@ jobs:
           path: build/kernel/tests/*.serial.log
           if-no-files-found: ignore
 
-  docker:
+  docker-stage:
+    name: docker (${{ matrix.stage }})
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        stage: [format, ci-gcc, ci-clang, ci-asan, ci-gcc-v3, kernel]
     steps:
       - uses: actions/checkout@v4
-      - name: Build dev image
-        run: docker build -t aios-dev .
-      - name: Full check inside the dev image
-        run: docker run --rm -v "$PWD":/work -w /work --user root aios-dev bash -c "git config --global --add safe.directory /work && scripts/check.sh"
+        with:
+          persist-credentials: false
+      - name: Build fresh dev image
+        run: docker build --pull -t aios-dev .
+      - name: Run isolated check in dev image
+        env:
+          STAGE: ${{ matrix.stage }}
+        run: |
+          docker run --rm -v "$PWD":/work -w /work --user root aios-dev \
+            bash -c 'git config --global --add safe.directory /work && scripts/check.sh --stage "$1"' _ "$STAGE"
+
+  # Preserve the existing check name. Never pass if any Docker stage fails,
+  # is cancelled or skipped. The matrix is intentionally fail-fast: false.
+  docker:
+    runs-on: ubuntu-24.04
+    needs: docker-stage
+    if: always()
+    steps:
+      - name: Require every Docker stage to succeed
+        env:
+          RESULT: ${{ needs.docker-stage.result }}
+        run: test "$RESULT" = success
