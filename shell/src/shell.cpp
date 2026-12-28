@@ -679,15 +679,18 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "principal") {
             return shares_by_principal();  // M2.255
         }
-        if (w.size() == 5 && w[1] == "by" && w[2] == "principal" && w[3] == "by" && w[4] == "use") {
-            return shares_by_principal(std::nullopt, true);  // M2.291
-        }
-        if (w.size() >= 4 && w[1] == "by" && w[2] == "principal") {  // M2.262
-            std::optional<std::uint64_t> since;
-            if (w.size() == 5 && w[3] == "since") {
-                since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+        if (w.size() >= 4 && w[1] == "by" && w[2] == "principal") {  // `since` M2.262, `by use` M2.291, both M2.306
+            const bool by_use = w[3] == "by" && w.size() >= 5 && w[4] == "use";
+            const std::size_t at = by_use ? 5 : 3;  // where `since <tick>` would start
+            if (by_use && w.size() == 5) {
+                return shares_by_principal(std::nullopt, true);
             }
-            return since ? shares_by_principal(core::Instant{*since}) : "usage: shares by principal [since <tick>]\n";
+            std::optional<std::uint64_t> since;
+            if (w.size() == at + 2 && w[at] == "since") {
+                since = w[at + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[at + 1]);
+            }
+            return since ? shares_by_principal(core::Instant{*since}, by_use)
+                         : "usage: shares by principal [by use] [since <tick>]\n";
         }
         if (w.size() == 3 && w[1] == "since") {  // M2.204
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
@@ -1138,6 +1141,7 @@ std::string Shell::help() {
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
+           "  shares by principal by use since <tick>  the same, only the grants made at or after a tick\n"
            "  shares expiring before <tick>  list only the grants that end before a tick, soonest first\n"
            "  shares <principal> expiring before <tick>  the same, for one principal's grants only\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"

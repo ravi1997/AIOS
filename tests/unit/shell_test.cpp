@@ -3557,6 +3557,26 @@ TEST_CASE("shares by principal by use orders grantees by their least recent reca
     CHECK(out.find("principal#8") < out.find("principal#7"));
 }
 
+TEST_CASE(
+    "shares by principal by use since <tick> counts only grants from a tick on, least recently recalled first "
+    "(M2.306)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares by principal by use since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 6"), "shared"));     // before the tick asked for
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    const auto out = sh.handle("shares by principal by use since 2");
+    CHECK(has(out, "  principal#8: 1 grant, none ends, never recalled\n"));
+    CHECK(has(out, "  principal#7: 1 grant, none ends, last recalled at tick 2\n"));
+    CHECK(out.find("principal#8") < out.find("principal#7"));
+    CHECK_FALSE(has(out, "principal#6"));
+    CHECK(has(sh.handle("shares by principal by use since x"), "usage: shares by principal [by use] [since <tick>]"));
+    CHECK(has(sh.handle("shares by principal by age"), "usage: shares by principal [by use] [since <tick>]"));
+}
+
 TEST_CASE("shares by principal since <tick> counts only the grants made from a tick on (M2.262)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares by principal since <tick>"));
@@ -3569,7 +3589,7 @@ TEST_CASE("shares by principal since <tick> counts only the grants made from a t
     CHECK(has(out, "  principal#7: 1 grant, the first ends at tick 30\n"));
     CHECK(has(out, "  principal#8: 1 grant, none ends\n"));
     CHECK(has(sh.handle("shares by principal since 9"), "nothing shared since tick 9"));
-    CHECK(has(sh.handle("shares by principal since x"), "usage: shares by principal [since <tick>]"));
+    CHECK(has(sh.handle("shares by principal since x"), "usage: shares by principal [by use] [since <tick>]"));
 }
 
 TEST_CASE("scopes by age since <tick> lists only scopes created from a tick on, oldest first (M2.264)") {
