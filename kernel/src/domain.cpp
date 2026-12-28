@@ -14,6 +14,7 @@
 #include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
 #include "aios/kernel/smp/per_cpu.hpp"
+#include "aios/kernel/sync/irq_lock.hpp"
 #include "aios/kernel/sync/ticket_lock.hpp"
 #include "aios/kernel/syscall.hpp"
 
@@ -133,15 +134,10 @@ std::uint64_t stack_top(ipc::ThreadId t) noexcept {
 /// Holds the kernel lock with interrupts off for a scope, restoring the interrupt flag after.
 class KernelLockGuard {
 public:
-    KernelLockGuard() noexcept : interrupts_were_on_(interrupts_enabled()) {
-        arch::disable_interrupts();
-        g_kernel_lock.lock();
-    }
+    KernelLockGuard() noexcept : interrupts_were_on_(sync::InterruptFlag::save_and_disable()) { g_kernel_lock.lock(); }
     ~KernelLockGuard() {
         g_kernel_lock.unlock();
-        if (interrupts_were_on_) {
-            arch::enable_interrupts();
-        }
+        sync::InterruptFlag::restore(interrupts_were_on_);
     }
     KernelLockGuard(const KernelLockGuard&) = delete;
     KernelLockGuard& operator=(const KernelLockGuard&) = delete;
@@ -149,11 +145,6 @@ public:
     KernelLockGuard& operator=(KernelLockGuard&&) = delete;
 
 private:
-    static bool interrupts_enabled() noexcept {
-        std::uint64_t flags = 0;
-        asm volatile("pushfq; popq %0" : "=r"(flags));
-        return (flags & (1U << 9U)) != 0;
-    }
     bool interrupts_were_on_;
 };
 
