@@ -220,8 +220,8 @@ TEST_CASE("bytes inside a Buffer that look like an \\_S5 declaration are skipped
 }
 
 TEST_CASE("two root \\_S5 declarations are refused rather than guessed between") {
-    const auto two = bytes({0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x04, 0x02, 0x0A, 0x01, 0x00,
-                            0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x04, 0x02, 0x0A, 0x05, 0x00});
+    const auto two = bytes({0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x01, 0x00,
+                            0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
     CHECK(s5_sleep_type(two.data(), two.size()).error() == AcpiError::BadTable);
 }
 
@@ -257,6 +257,20 @@ TEST_CASE("Methods, Devices, regions, mutexes and externals before \\_S5 are ste
     CHECK(s.b == 3);
 }
 
+TEST_CASE("Scope names resolve against the scope that holds them") {
+    // Scope () (NullName: the current scope, here the root) { Name (_S5, Package { 5, 0 }) }
+    const auto null_name = bytes({0x10, 0x0D, 0x00, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(null_name.data(), null_name.size()).value().a == 5);
+    // Scope (\_SB) { Scope (^) { Name (_S5, ...) } }: ^ from \_SB is the root.
+    const auto parent = bytes({0x10, 0x15, 0x5C, '_', 'S', 'B',  '_',  0x10, 0x0E, '^',  0x00,
+                               0x08, '_',  'S',  '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(parent.data(), parent.size()).value().a == 5);
+    // Scope (\_SB) { Name (^_S5, ...) } declares \_S5 too.
+    const auto caret = bytes(
+        {0x10, 0x12, 0x5C, '_', 'S', 'B', '_', 0x08, '^', '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(caret.data(), caret.size()).value().a == 5);
+}
+
 TEST_CASE("an OperationRegion whose offset or length names an object is stepped over") {
     // Name (BASE, 0x60); OperationRegion (REG_, SystemIO, BASE, \LEN_); Name (\_S5, Package { 5, 0 })
     const auto aml =
@@ -273,7 +287,7 @@ TEST_CASE("an \\_S5 package that runs past its enclosing Scope is refused") {
 
 TEST_CASE("AML the walk cannot step over, or a scope that runs past the table, is refused") {
     // An opcode the walk does not know (StoreOp) before \_S5: it cannot tell where the term ends.
-    const auto unknown = bytes({0x70, 0x01, 0x60, 0x08, '_', 'S', '5', '_', 0x12, 0x04, 0x02, 0x0A, 0x05, 0x00});
+    const auto unknown = bytes({0x70, 0x01, 0x60, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
     CHECK(s5_sleep_type(unknown.data(), unknown.size()).error() == AcpiError::BadTable);
     // A Scope whose PkgLength claims more bytes than the table has.
     const auto overrun = bytes({0x10, 0x30, 0x5C, 0x00, 0x08, '_', 'S', '5', '_'});

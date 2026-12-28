@@ -122,8 +122,8 @@ std::expected<Fadt, AcpiError> read_fadt(Tables<Env>& tables) {
 }
 
 /// SLP_TYPa and SLP_TYPb from the `\_S5` package in `aml` (a DSDT body), found by walking the
-/// AML's terms: Scope and Device bodies are walked into (a relative `_S5_` counts only in the root
-/// scope), and Method, If, Buffer, Field and the like are stepped over whole, so bytes inside them
+/// AML's terms: Scope and Device bodies are walked into, and names are resolved against the
+/// scope that declares them, and Method, If, Buffer, Field and the like are stepped over whole, so bytes inside them
 /// never match. NotFound when there is none; BadTable when the package is cut off, its first two
 /// elements are not integers from 0 to 7, the AML declares \_S5 twice, or the walk meets a
 /// top-level term it cannot step over before finding it. A term it cannot step over inside a
@@ -193,8 +193,10 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
         }
         return SleepType{.a = values[0], .b = values[1]};
     };
-    // The walk over the AML's terms. `root` says whether the current scope is the root, so that
-    // a relative `_S5_` declares \_S5; a rooted `\_S5_` counts in any scope.
+    // The walk over the AML's terms. Each scope's `level` is how many NameSegs it lies below the
+    // root (0 is the root), or kUnknownLevel; a name declares \_S5 when it resolves to the root's
+    // `_S5_` from there (`\_S5_` anywhere, `_S5_` in the root, `^_S5_` one level down, ...).
+    constexpr int kUnknownLevel = -1;
     std::size_t found = 0;
     std::optional<SleepType> s5;
     bool bad = false;
@@ -222,18 +224,18 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
     struct Name {
         std::size_t end;
         bool rooted;
-        bool parent;
+        std::size_t carets;  // '^' prefixes
         std::size_t segments;
         std::size_t last;  // where the last NameSeg starts
     };
     auto name = [&](std::size_t k, std::size_t limit) -> std::optional<Name> {
-        Name n{.end = k, .rooted = false, .parent = false, .segments = 0, .last = k};
+        Name n{.end = k, .rooted = false, .carets = 0, .segments = 0, .last = k};
         if (k < limit && at(k) == kRootChar) {
             n.rooted = true;
             ++k;
         } else {
             while (k < limit && at(k) == '^') {
-                n.parent = true;
+                ++n.carets;
                 ++k;
             }
         }
@@ -263,11 +265,20 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
         n.end = k + n.segments * 4;
         return n;
     };
-    auto is_s5 = [&](const Name& n, bool root) {
-        return n.segments == 1 && !n.parent && (n.rooted || root) && at(n.last) == '_' && at(n.last + 1) == 'S' &&
+    // The level of the scope a name lies in, plus its own segments: where it resolves from `level`.
+    auto resolve = [&](const Name& n, int level) {
+        if (n.rooted) {
+            return static_cast<int>(n.segments);
+        }
+        if (level == kUnknownLevel || n.carets > static_cast<std::size_t>(level)) {
+            return kUnknownLevel;
+        }
+        return level - static_cast<int>(n.carets) + static_cast<int>(n.segments);
+    };
+    auto is_s5 = [&](const Name& n, int level) {
+        return n.segments == 1 && resolve(n, level) == 1 && at(n.last) == '_' && at(n.last + 1) == 'S' &&
                at(n.last + 2) == '5' && at(n.last + 3) == '_';
     };
-    auto is_root = [&](const Name& n) { return n.rooted && n.segments == 0; };
     // A constant DataRefObject or TermArg at k (integers, strings, Buffer, Package): its end.
     auto data = [&](std::size_t k, std::size_t limit) -> std::optional<std::size_t> {
         if (k >= limit) {
@@ -310,7 +321,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
     };
     // The terms in [k, limit). Returns false when it met a term it cannot step over; the caller
     // then skips the rest of that scope (at the root, the walk ends there).
-    auto walk = [&](auto& self, std::size_t k, std::size_t limit, bool root, int depth) -> bool {
+    auto walk = [&](auto& self, std::size_t k, std::size_t limit, int level, int depth) -> bool {
         while (k < limit && !bad) {
             const std::uint8_t op = at(k);
             std::optional<std::size_t> next;
@@ -319,7 +330,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
                 if (!n) {
                     return false;
                 }
-                if (is_s5(*n, root)) {
+                if (is_s5(*n, level)) {
                     ++found;
                     auto parsed = parse(n->end - 4, limit);
                     if (!parsed) {
@@ -340,7 +351,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
                 if (!n) {
                     return false;
                 }
-                self(self, n->end, *end, is_root(*n), depth + 1);
+                self(self, n->end, *end, resolve(*n, level), depth + 1);
                 next = end;
             } else if (op == 0x14 || op == 0x11 || op == 0x12 || op == 0x13 || op == 0xA0 || op == 0xA1 ||
                        op == 0xA2) {  // Method, Buffer, Package, VarPackage, If, Else, While
@@ -362,7 +373,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
                     }
                     const auto n = name(k + 3 + (at(k + 2) >> 6U), *end);
                     if (n) {
-                        self(self, n->end, *end, false, depth + 1);
+                        self(self, n->end, *end, resolve(*n, level), depth + 1);
                     }
                     next = end;
                 } else if (ext == 0x81 || ext == 0x83 || ext == 0x84 || ext == 0x85 || ext == 0x86 ||
@@ -387,7 +398,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
         }
         return true;
     };
-    const bool complete = walk(walk, 0, len, true, 0);
+    const bool complete = walk(walk, 0, len, 0, 0);
     // A walk that stopped at a top-level term it cannot step over, before any \_S5, cannot say
     // there is none.
     if (bad || found > 1 || (!s5 && !complete)) {
