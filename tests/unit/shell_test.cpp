@@ -3287,6 +3287,18 @@ TEST_CASE("scopes empty lists the open scopes holding nothing but their name (M2
     CHECK(has(sh.handle("scopes empty"), "every open knowledge scope holds a claim besides its name"));
 }
 
+TEST_CASE("scopes empty count prints only how many open scopes hold nothing but their name (M2.318)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes empty count"));
+    CHECK(sh.handle("scopes empty count") == "0 open knowledge scopes hold nothing but their name\n");
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    CHECK(sh.handle("scopes empty count") == "1 open knowledge scope holds nothing but its name\n");
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    CHECK(sh.handle("scopes empty count") == "2 open knowledge scopes hold nothing but their name\n");
+    REQUIRE(has(sh.handle("note trips pack"), "noted"));
+    CHECK(sh.handle("scopes empty count") == "1 open knowledge scope holds nothing but its name\n");
+}
+
 TEST_CASE("scopes empty by age lists the empty scopes oldest first with their creation tick (M2.303)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes empty by age"));
@@ -3307,7 +3319,7 @@ TEST_CASE("scopes empty by age lists the empty scopes oldest first with their cr
     CHECK_FALSE(has(recent, "\"plans\""));
     CHECK(has(sh.handle("scopes empty since 1 by age"), "\"trips\", created at tick 1"));
     CHECK_FALSE(has(sh.handle("scopes empty"), "created at tick"));  // unchanged without `by age`
-    CHECK(has(sh.handle("scopes empty by age by age"), "usage: scopes empty [by age]"));
+    CHECK(has(sh.handle("scopes empty by age by age"), "usage: scopes empty [count | [by age]"));
 }
 
 TEST_CASE("scopes empty since <tick> lists only empty scopes created at or after a tick (M2.240)") {
@@ -3324,7 +3336,8 @@ TEST_CASE("scopes empty since <tick> lists only empty scopes created at or after
     CHECK_FALSE(has(out, "\"work\""));   // recent, but holds a note
     CHECK(has(sh.handle("scopes empty since 0"), "\"plans\""));
     CHECK(has(sh.handle("scopes empty since 9"), "no empty knowledge scope created since tick 9"));
-    CHECK(has(sh.handle("scopes empty since x"), "usage: scopes empty [by age] [since <tick>] [under <scope>]"));
+    CHECK(has(sh.handle("scopes empty since x"),
+              "usage: scopes empty [count | [by age] [since <tick>] [under <scope>]]"));
 }
 
 TEST_CASE("scopes empty under <scope> lists only the empty scopes in one subtree (M2.244)") {
@@ -3363,7 +3376,7 @@ TEST_CASE("scopes empty since <tick> under <scope> combines the tick and subtree
     CHECK(has(sh.handle("scopes empty since 9 under home"),
               "no empty knowledge scope under scope#2001 \"home\" created since tick 9"));
     CHECK(has(sh.handle("scopes empty since x under home"),
-              "usage: scopes empty [by age] [since <tick>] [under <scope>]"));
+              "usage: scopes empty [count | [by age] [since <tick>] [under <scope>]]"));
 }
 
 TEST_CASE("audit refused lists only the Denied decisions (M2.232)") {

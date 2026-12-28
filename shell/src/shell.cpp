@@ -815,11 +815,17 @@ std::string Shell::handle(std::string_view line) {
             const auto scope = scope_ref(w[4]);
             return scope ? scopes_by_age(*scope) : scope.error();
         }
+        if (w.size() == 3 && w[1] == "empty" && w[2] == "count") {  // M2.318
+            const std::string listed = scopes_empty();
+            const auto n = listed.starts_with("  ") ? std::ranges::count(listed, '\n') : 0;
+            return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + " hold" + (n == 1 ? "s" : "") +
+                   " nothing but " + (n == 1 ? "its" : "their") + " name\n";
+        }
         if (w.size() >= 2 && w[1] == "empty") {
             // `since <tick>` (M2.240) and `under <scope>` (M2.244), alone or together in either
             // order (M2.249).
             // `by age` (M2.303) in any position among them.
-            constexpr const char* kUsage = "usage: scopes empty [by age] [since <tick>] [under <scope>]\n";
+            constexpr const char* kUsage = "usage: scopes empty [count | [by age] [since <tick>] [under <scope>]]\n";
             std::optional<core::Instant> since;
             std::optional<core::ObjectId> under;
             bool by_age = false;
@@ -1200,6 +1206,7 @@ std::string Shell::help() {
            "  scopes empty under <scope> list only the empty knowledge scopes in one subtree\n"
            "  scopes empty since <tick> under <scope>  both filters at once\n"
            "  scopes empty by age    the same, oldest first, with the tick each was created (filters may follow)\n"
+           "  scopes empty count     only how many open scopes hold nothing but their name\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
