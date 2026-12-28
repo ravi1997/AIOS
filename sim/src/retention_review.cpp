@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "aios/sim/review_state.hpp"
+
 namespace aios::sim {
 
 RetentionReview::RetentionReview(EventQueue& queue, const services::MemoryService& memory, const core::CapSet& caps,
@@ -49,6 +51,21 @@ void oldest_first(std::vector<RetentionReview::Idle>& list) {
 
 }  // namespace
 
+void RetentionReview::restore(State state, core::Instant now) {
+    detail::normalize_review_state(state.pending, state.dismissed);
+    oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
+}
+
 void RetentionReview::sweep(core::Instant now) {
     // Since when each record of each readable space has gone unrecalled by its owner.
     std::map<std::pair<core::ObjectId, core::ClaimId>, core::Instant> unused;
@@ -66,7 +83,8 @@ void RetentionReview::sweep(core::Instant now) {
         return it != unused.end() && it->second == i.since;
     };
     // A suggestion or dismissal lapses once the owner recalls the record or it is erased.
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    // A suggestion must also still be idle long enough (a restored one may not be).
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};
