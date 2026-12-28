@@ -124,13 +124,20 @@ std::vector<std::byte> bytes(std::initializer_list<std::uint8_t> raw) {
     return out;
 }
 
-// Records port I/O. SCI_EN reads as `sci` until an ACPI-enable write, then as `sci_after_enable`.
+// Records port I/O. SCI_EN reads as `sci` (in the block at `sci_port`) until an ACPI-enable write,
+// then as `sci_after_enable`. Both blocks also read back `kOtherBits`, which writes must keep.
+constexpr std::uint16_t kOtherBits = 0x0202;  // BM_RLD and bit 9
+
 struct FakePorts {
-    FakePorts(bool sci_now, bool sci_after) : sci(sci_now), sci_after_enable(sci_after) {}
+    FakePorts(bool sci_now, bool sci_after, std::uint16_t sci_at = 0x604)
+        : sci(sci_now), sci_after_enable(sci_after), sci_port(sci_at) {}
     bool sci = false;
     bool sci_after_enable = true;
+    std::uint16_t sci_port = 0x604;
     std::vector<std::pair<std::uint16_t, std::uint16_t>> writes;
-    std::uint16_t inw(std::uint16_t) const { return sci ? kSciEnable : 0; }
+    std::uint16_t inw(std::uint16_t port) const {
+        return static_cast<std::uint16_t>(kOtherBits | (sci && port == sci_port ? kSciEnable : 0));
+    }
     void outw(std::uint16_t port, std::uint16_t v) { writes.emplace_back(port, v); }
     void outb(std::uint16_t port, std::uint8_t v) {
         writes.emplace_back(port, v);
@@ -172,13 +179,42 @@ TEST_CASE("power-off writes PM1a and PM1b only once the machine is in ACPI mode"
     FakePorts already{true, true};
     CHECK(power_off(kPlan, already) == PowerOffResult::Written);
     REQUIRE(already.writes.size() == 2);
-    CHECK(already.writes[0] == std::pair<std::uint16_t, std::uint16_t>{0x604, pm1_sleep_value(5)});
-    CHECK(already.writes[1] == std::pair<std::uint16_t, std::uint16_t>{0x608, pm1_sleep_value(1)});
+    // Each block keeps its own other bits (SCI_EN only where it reads set) and gets its sleep type.
+    CHECK(already.writes[0] ==
+          std::pair<std::uint16_t, std::uint16_t>{0x604, kOtherBits | kSciEnable | pm1_sleep_value(5)});
+    CHECK(already.writes[1] == std::pair<std::uint16_t, std::uint16_t>{0x608, kOtherBits | pm1_sleep_value(1)});
 
     FakePorts enabled{false, true};
     CHECK(power_off(kPlan, enabled) == PowerOffResult::Written);
     REQUIRE(enabled.writes.size() == 3);
     CHECK(enabled.writes[0] == std::pair<std::uint16_t, std::uint16_t>{0xB2, 0xF1});
+}
+
+TEST_CASE("SCI_EN set in PM1b alone means the machine is in ACPI mode") {
+    FakePorts in_b{true, true, 0x608};
+    CHECK(power_off(kPlan, in_b) == PowerOffResult::Written);
+    REQUIRE(in_b.writes.size() == 2);  // no ACPI-enable write
+    CHECK(in_b.writes[0].first == 0x604);
+}
+
+TEST_CASE("a sleep type may use a wider integer prefix") {
+    const auto word =
+        bytes({0x08, '_', 'S', '5', '_', 0x12, 0x0A, 0x02, 0x0B, 0x05, 0x00, 0x0C, 0x01, 0x00, 0x00, 0x00});
+    const SleepType s = s5_sleep_type(word.data(), word.size()).value();
+    CHECK(s.a == 5);
+    CHECK(s.b == 1);
+    const auto qword = bytes({0x08, '_', 'S', '5', '_', 0x12, 0x0C, 0x02, 0x0E, 0x07, 0, 0, 0, 0, 0, 0, 0, 0x00});
+    CHECK(s5_sleep_type(qword.data(), qword.size()).value().a == 7);
+    const auto big = bytes({0x08, '_', 'S', '5', '_', 0x12, 0x06, 0x02, 0x0B, 0x05, 0x01, 0x00});
+    CHECK(s5_sleep_type(big.data(), big.size()).error() == AcpiError::BadTable);  // 0x0105 > 7
+}
+
+TEST_CASE("two \\_S5 matches are refused rather than guessed between") {
+    // A Buffer whose bytes look like an \_S5 declaration, followed by the real one.
+    const auto two =
+        bytes({0x11, 0x10, 0x0A, 0x0E, 0x08, 0x5C, '_', 'S', '5',  '_',  0x12, 0x07, 0x04, 0x0A, 0x01, 0x00,
+               0x00, 0x00, 0x08, 0x5C, '_',  'S',  '5', '_', 0x12, 0x07, 0x04, 0x0A, 0x05, 0x00, 0x00, 0x00});
+    CHECK(s5_sleep_type(two.data(), two.size()).error() == AcpiError::BadTable);
 }
 
 TEST_CASE("power-off writes no sleep control when ACPI mode cannot be entered") {

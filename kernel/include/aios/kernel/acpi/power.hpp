@@ -42,6 +42,9 @@ constexpr std::uint16_t pm1_sleep_value(std::uint8_t sleep_type) noexcept {
     return static_cast<std::uint16_t>(((sleep_type & 7U) << 10) | (1U << 13));
 }
 
+/// SLP_TYP and SLP_EN, the PM1 control bits a sleep request sets.
+inline constexpr std::uint16_t kSleepBits = (7U << 10) | (1U << 13);
+
 /// SCI_EN (bit 0) of PM1 control: set once the machine is in ACPI mode.
 inline constexpr std::uint16_t kSciEnable = 1;
 
@@ -56,7 +59,14 @@ enum class PowerOffResult : std::uint8_t {
 /// return either way as a failed power-off.
 template <class Ports>
 PowerOffResult power_off(const PowerOff& plan, Ports& ports) {
-    auto in_acpi_mode = [&] { return (ports.inw(plan.pm1a_control) & kSciEnable) != 0; };
+    // A control bit may live in either block; the one that lacks it reads it as zero.
+    auto in_acpi_mode = [&] {
+        std::uint16_t bits = ports.inw(plan.pm1a_control);
+        if (plan.pm1b_control != 0) {
+            bits = static_cast<std::uint16_t>(bits | ports.inw(plan.pm1b_control));
+        }
+        return (bits & kSciEnable) != 0;
+    };
     if (!in_acpi_mode() && plan.smi_command != 0 && plan.acpi_enable != 0) {
         ports.outb(plan.smi_command, plan.acpi_enable);
         for (int i = 0; i < 1'000'000 && !in_acpi_mode(); ++i) {
@@ -66,9 +76,15 @@ PowerOffResult power_off(const PowerOff& plan, Ports& ports) {
     if (!in_acpi_mode()) {
         return PowerOffResult::NotInAcpiMode;
     }
-    ports.outw(plan.pm1a_control, pm1_sleep_value(plan.sleep_type_a));
-    if (plan.pm1b_control != 0) {
-        ports.outw(plan.pm1b_control, pm1_sleep_value(plan.sleep_type_b));
+    // Each block keeps its own other control bits (SCI_EN above all); only SLP_TYP and SLP_EN change.
+    auto sleep = [&](std::uint16_t port, std::uint8_t type) {
+        const auto kept = static_cast<std::uint16_t>(ports.inw(port) & ~kSleepBits);
+        ports.outw(port, static_cast<std::uint16_t>(kept | pm1_sleep_value(type)));
+    };
+    const std::uint16_t pm1b = plan.pm1b_control;
+    sleep(plan.pm1a_control, plan.sleep_type_a);
+    if (pm1b != 0) {
+        sleep(pm1b, plan.sleep_type_b);
     }
     return PowerOffResult::Written;
 }
@@ -105,20 +121,15 @@ std::expected<Fadt, AcpiError> read_fadt(Tables<Env>& tables) {
 }
 
 /// SLP_TYPa and SLP_TYPb from the `\_S5` package in `aml` (a DSDT body). NotFound when there is
-/// none; BadTable when the package is cut off or its first two elements are not small integers.
+/// none; BadTable when the package is cut off, its first two elements are not integers from 0 to
+/// 7, or the AML holds more than one such declaration.
 inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, std::size_t len) {
     auto at = [&](std::size_t i) { return std::to_integer<std::uint8_t>(aml[i]); };
     constexpr std::uint8_t kNameOp = 0x08;
     constexpr std::uint8_t kRootChar = 0x5C;
     constexpr std::uint8_t kPackageOp = 0x12;
-    for (std::size_t i = 1; i + 4 <= len; ++i) {
-        if (at(i) != '_' || at(i + 1) != 'S' || at(i + 2) != '5' || at(i + 3) != '_') {
-            continue;
-        }
-        const bool named = at(i - 1) == kNameOp || (i >= 2 && at(i - 1) == kRootChar && at(i - 2) == kNameOp);
-        if (!named) {
-            continue;
-        }
+    // The package after a NameOp `_S5_` at i, read only within its own PkgLength.
+    auto parse = [&](std::size_t i) -> std::expected<SleepType, AcpiError> {
         std::size_t k = i + 4;
         if (k >= len || at(k) != kPackageOp) {
             return std::unexpected(AcpiError::BadTable);
@@ -154,18 +165,46 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
             const std::uint8_t op = at(k++);
             if (op == 0x00 || op == 0x01) {  // ZeroOp, OneOp
                 v = op;
-            } else if (op == 0x0A) {  // BytePrefix
-                if (k >= end || at(k) > 7) {
+            } else if (op == 0x0A || op == 0x0B || op == 0x0C || op == 0x0E) {  // Byte/Word/DWord/QWordPrefix
+                const std::size_t width = op == 0x0A ? 1 : op == 0x0B ? 2 : op == 0x0C ? 4 : 8;
+                if (width > end - k) {
                     return std::unexpected(AcpiError::BadTable);
                 }
-                v = at(k++);
+                std::uint64_t value = 0;
+                for (std::size_t b = 0; b < width; ++b) {
+                    value |= std::uint64_t{at(k + b)} << (8U * b);
+                }
+                k += width;
+                if (value > 7) {
+                    return std::unexpected(AcpiError::BadTable);
+                }
+                v = static_cast<std::uint8_t>(value);
             } else {
                 return std::unexpected(AcpiError::BadTable);
             }
         }
         return SleepType{.a = values[0], .b = values[1]};
+    };
+    // TODO(roadmap M14.3): walk AML object boundaries and scopes instead of matching bytes. Until
+    // then a second match (say, inside a Buffer) is refused rather than guessed between.
+    std::size_t found = 0;
+    std::size_t where = 0;
+    for (std::size_t i = 1; i + 4 <= len; ++i) {
+        if (at(i) != '_' || at(i + 1) != 'S' || at(i + 2) != '5' || at(i + 3) != '_') {
+            continue;
+        }
+        if (at(i - 1) == kNameOp || (i >= 2 && at(i - 1) == kRootChar && at(i - 2) == kNameOp)) {
+            ++found;
+            where = i;
+        }
     }
-    return std::unexpected(AcpiError::NotFound);
+    if (found == 0) {
+        return std::unexpected(AcpiError::NotFound);
+    }
+    if (found > 1) {
+        return std::unexpected(AcpiError::BadTable);
+    }
+    return parse(where);
 }
 
 /// The power-off plan from the FADT and the DSDT's `\_S5`. BadTable when the FADT names no PM1a
