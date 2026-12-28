@@ -5,7 +5,9 @@
 #include <memory>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include "aios/sim/review_state.hpp"
 
@@ -40,11 +42,29 @@ void RetentionReview::tick() {
     start();
 }
 
+namespace {
+
+// Oldest first, then space and record id: the documented order of pending() and dismissed().
+void oldest_first(std::vector<RetentionReview::Idle>& list) {
+    std::ranges::sort(list, {},
+                      [](const RetentionReview::Idle& i) { return std::tuple{i.since, i.space.v, i.record.v}; });
+}
+
+}  // namespace
+
 void RetentionReview::restore(State state, core::Instant now) {
     detail::normalize_review_state(state.pending, state.dismissed);
-    pending_ = std::move(state.pending);
-    dismissed_ = std::move(state.dismissed);
-    sweep(now);
+    oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
 }
 
 void RetentionReview::sweep(core::Instant now) {
@@ -97,31 +117,41 @@ void RetentionReview::sweep(core::Instant now) {
     // A suggestion must also still be idle long enough (a restored one may not be).
     std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
+    // Strong guarantee (review of #672): the new list and cascade cache are built aside and published
+    // together, so a throw (allocation failure) leaves pending() and takes() as they were.
+    std::vector<Idle> pending = pending_;
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};
-        if (std::ranges::contains(pending_, idle) || std::ranges::contains(dismissed_, idle) || !cascade_idle(key)) {
+        if (std::ranges::contains(pending, idle) || std::ranges::contains(dismissed_, idle) || !cascade_idle(key)) {
             continue;
         }
-        pending_.push_back(idle);
+        pending.push_back(idle);
     }
     // A pending suggestion whose cascade is no longer all unused is withdrawn.
-    std::erase_if(pending_, [&](const Idle& i) { return !cascade_idle(Key{i.space, i.record}); });
+    std::erase_if(pending, [&](const Idle& i) { return !cascade_idle(Key{i.space, i.record}); });
+    oldest_first(pending);  // not (space, record) order (as for ScopeReview, review of #661)
     // What each suggestion would take along (M2.102).
-    takes_.clear();
-    for (const Idle& i : pending_) {
+    decltype(takes_) takes;
+    for (const Idle& i : pending) {
         std::set<core::ClaimId> along;
         std::vector<Key> todo{Key{i.space, i.record}};
         while (!todo.empty()) {
             const Key k = todo.back();
             todo.pop_back();
-            for (const core::ClaimId next : cited_by[k]) {
+            const auto cites = cited_by.find(k);
+            if (cites == cited_by.end()) {
+                continue;
+            }
+            for (const core::ClaimId next : cites->second) {
                 if (next != i.record && along.insert(next).second) {
                     todo.emplace_back(k.first, next);
                 }
             }
         }
-        takes_.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
+        takes.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
     }
+    pending_.swap(pending);
+    takes_.swap(takes);
 }
 
 std::vector<core::ClaimId> RetentionReview::takes(core::ClaimId record) const {
@@ -136,6 +166,7 @@ bool RetentionReview::dismiss(core::ClaimId record) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    oldest_first(dismissed_);
     takes_.erase(record);  // only pending records take anything (review of #672)
     // A suggestion whose forgetting would take the kept record along is withdrawn now, not at
     // the next sweep (review of #673): the next sweep would not suggest it either.
