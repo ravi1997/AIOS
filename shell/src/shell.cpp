@@ -597,6 +597,12 @@ std::string Shell::handle(std::string_view line) {
             return before ? shares(std::nullopt, false, std::nullopt, core::Instant{*before})
                           : "usage: shares [<principal> | by use | since <tick> | expiring before <tick>]\n";
         }
+        if (w.size() == 5 && w[2] == "expiring" && w[3] == "before") {  // one principal (M2.248)
+            const auto with = number(w[1]);
+            const auto before = number(w[4]);
+            return with && before ? shares(core::PrincipalId{*with}, false, std::nullopt, core::Instant{*before})
+                                  : "usage: shares <principal> expiring before <tick>\n";
+        }
         if (w.size() == 4 && w[2] == "by" && w[3] == "use") {  // one principal, by use (M2.217)
             const auto with = number(w[1]);
             return with ? shares(core::PrincipalId{*with}, true) : "usage: shares <principal> by use\n";
@@ -994,6 +1000,7 @@ std::string Shell::help() {
            "  shares [<principal>] by use  list what you share (or with one principal), least recently recalled first\n"
            "  shares since <tick>    list only the grants you made at or after a tick\n"
            "  shares expiring before <tick>  list only the grants that end before a tick, soonest first\n"
+           "  shares <principal> expiring before <tick>  the same, for one principal's grants only\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  forget all <kind>      show, then on approve forget every record of that kind\n"
            "  forget since <tick>    show, then on approve forget every record recorded from that tick on\n"
@@ -2150,7 +2157,8 @@ std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use, st
         out += line.second;
     }
     if (out.empty() && expiring_before) {
-        out = "no grant ends before tick " + std::to_string(*expiring_before) + "\n";
+        out = "no grant " + (only ? "to principal#" + std::to_string(only->v) + " " : std::string{}) +
+              "ends before tick " + std::to_string(*expiring_before) + "\n";
     } else if (out.empty() && since) {
         out = "nothing shared since tick " + std::to_string(*since) + "\n";
     } else if (out.empty()) {
