@@ -155,9 +155,10 @@ TEST_CASE("RetentionReview does not suggest a record whose forgetting would take
     REQUIRE(review.pending().size() == 1);
     CHECK(review.pending()[0].record == ClaimId{4});
     review.sweep(200);  // 3 has gone unused too: the whole chain may be suggested
-    REQUIRE(review.pending().size() == 4);
-    CHECK(review.pending()[1] == RetentionReview::Idle{kSpace, ClaimId{1}, 0});
-    CHECK(review.pending()[2] == RetentionReview::Idle{kSpace, ClaimId{2}, 0});
+    REQUIRE(review.pending().size() == 4);  // oldest first, then by record id
+    CHECK(review.pending()[0] == RetentionReview::Idle{kSpace, ClaimId{1}, 0});
+    CHECK(review.pending()[1] == RetentionReview::Idle{kSpace, ClaimId{2}, 0});
+    CHECK(review.pending()[2] == RetentionReview::Idle{kSpace, ClaimId{4}, 0});
     CHECK(review.pending()[3] == RetentionReview::Idle{kSpace, ClaimId{3}, 60});
     // Using a dependent again withdraws what would cascade into it.
     h.recall(2, 210);
