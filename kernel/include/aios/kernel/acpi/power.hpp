@@ -45,6 +45,34 @@ constexpr std::uint16_t pm1_sleep_value(std::uint8_t sleep_type) noexcept {
 /// SCI_EN (bit 0) of PM1 control: set once the machine is in ACPI mode.
 inline constexpr std::uint16_t kSciEnable = 1;
 
+enum class PowerOffResult : std::uint8_t {
+    Written,        ///< the sleep control writes were issued
+    NotInAcpiMode,  ///< SCI_EN stayed clear: nothing was written to PM1 control
+};
+
+/// Carries out `plan` through `ports` (inw, outw, outb, pause). Enters ACPI mode through the SMI
+/// command when SCI_EN is clear, waits a bounded time for it, and writes the PM1 sleep control only
+/// once SCI_EN is set. On real hardware a Written result does not return; the caller treats a
+/// return either way as a failed power-off.
+template <class Ports>
+PowerOffResult power_off(const PowerOff& plan, Ports& ports) {
+    auto in_acpi_mode = [&] { return (ports.inw(plan.pm1a_control) & kSciEnable) != 0; };
+    if (!in_acpi_mode() && plan.smi_command != 0 && plan.acpi_enable != 0) {
+        ports.outb(plan.smi_command, plan.acpi_enable);
+        for (int i = 0; i < 1'000'000 && !in_acpi_mode(); ++i) {
+            ports.pause();
+        }
+    }
+    if (!in_acpi_mode()) {
+        return PowerOffResult::NotInAcpiMode;
+    }
+    ports.outw(plan.pm1a_control, pm1_sleep_value(plan.sleep_type_a));
+    if (plan.pm1b_control != 0) {
+        ports.outw(plan.pm1b_control, pm1_sleep_value(plan.sleep_type_b));
+    }
+    return PowerOffResult::Written;
+}
+
 template <class Env>
 std::expected<Fadt, AcpiError> read_fadt(Tables<Env>& tables) {
     auto t = tables.find("FACP");
@@ -96,21 +124,38 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
             return std::unexpected(AcpiError::BadTable);
         }
         ++k;
+        // PkgLength counts from its own first byte: bits 7..6 of the lead byte say how many more
+        // bytes follow; with none, bits 5..0 are the length, else bits 3..0 are its low nibble.
+        const std::size_t package = k;
         if (k >= len) {
             return std::unexpected(AcpiError::BadTable);
         }
-        k += 1U + static_cast<std::size_t>(at(k) >> 6U);  // PkgLength: lead byte plus 0..3 more
-        ++k;                                              // NumElements
+        const std::uint8_t lead = at(k++);
+        const std::size_t extra = lead >> 6U;
+        std::size_t length = extra == 0 ? (lead & 0x3FU) : (lead & 0x0FU);
+        for (std::size_t b = 0; b < extra; ++b) {
+            if (k >= len) {
+                return std::unexpected(AcpiError::BadTable);
+            }
+            length |= static_cast<std::size_t>(at(k++)) << (4U + 8U * b);
+        }
+        if (length > len - package) {
+            return std::unexpected(AcpiError::BadTable);
+        }
+        const std::size_t end = package + length;
+        if (k >= end || at(k++) < 2) {  // NumElements: SLP_TYPa and SLP_TYPb at least
+            return std::unexpected(AcpiError::BadTable);
+        }
         std::uint8_t values[2] = {};
         for (std::uint8_t& v : values) {
-            if (k >= len) {
+            if (k >= end) {
                 return std::unexpected(AcpiError::BadTable);
             }
             const std::uint8_t op = at(k++);
             if (op == 0x00 || op == 0x01) {  // ZeroOp, OneOp
                 v = op;
             } else if (op == 0x0A) {  // BytePrefix
-                if (k >= len || at(k) > 7) {
+                if (k >= end || at(k) > 7) {
                     return std::unexpected(AcpiError::BadTable);
                 }
                 v = at(k++);

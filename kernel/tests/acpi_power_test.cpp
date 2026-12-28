@@ -113,3 +113,83 @@ TEST_CASE("a FADT without PM1a control or a DSDT that is not a DSDT gives no pow
     auto t2 = Tables<Firmware::Env>::open(other.env(), 0x100).value();
     CHECK(power_off_plan(t2).error() == AcpiError::BadTable);
 }
+
+namespace {
+
+std::vector<std::byte> bytes(std::initializer_list<std::uint8_t> raw) {
+    std::vector<std::byte> out;
+    for (auto b : raw) {
+        out.push_back(std::byte{b});
+    }
+    return out;
+}
+
+// Records port I/O. SCI_EN reads as `sci` until an ACPI-enable write, then as `sci_after_enable`.
+struct FakePorts {
+    FakePorts(bool sci_now, bool sci_after) : sci(sci_now), sci_after_enable(sci_after) {}
+    bool sci = false;
+    bool sci_after_enable = true;
+    std::vector<std::pair<std::uint16_t, std::uint16_t>> writes;
+    std::uint16_t inw(std::uint16_t) const { return sci ? kSciEnable : 0; }
+    void outw(std::uint16_t port, std::uint16_t v) { writes.emplace_back(port, v); }
+    void outb(std::uint16_t port, std::uint8_t v) {
+        writes.emplace_back(port, v);
+        sci = sci_after_enable;
+    }
+    void pause() {}
+};
+
+constexpr PowerOff kPlan{.pm1a_control = 0x604,
+                         .pm1b_control = 0x608,
+                         .sleep_type_a = 5,
+                         .sleep_type_b = 1,
+                         .smi_command = 0xB2,
+                         .acpi_enable = 0xF1};
+
+}  // namespace
+
+TEST_CASE("an \\_S5 package is read only within its declared length and element count") {
+    // An empty package (length 2, no elements) followed by bytes that look like sleep types.
+    const auto empty = bytes({0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x02, 0x00, 0x01, 0x00});
+    CHECK(s5_sleep_type(empty.data(), empty.size()).error() == AcpiError::BadTable);
+    // One element only.
+    const auto one = bytes({0x08, '_', 'S', '5', '_', 0x12, 0x04, 0x01, 0x0A, 0x05, 0x01});
+    CHECK(s5_sleep_type(one.data(), one.size()).error() == AcpiError::BadTable);
+    // A declared length past the end of the AML.
+    const auto overlong = bytes({0x08, '_', 'S', '5', '_', 0x12, 0x30, 0x02, 0x00, 0x00});
+    CHECK(s5_sleep_type(overlong.data(), overlong.size()).error() == AcpiError::BadTable);
+    // A BytePrefix whose byte lies past the package end.
+    const auto split = bytes({0x08, '_', 'S', '5', '_', 0x12, 0x04, 0x02, 0x00, 0x0A, 0x05});
+    CHECK(s5_sleep_type(split.data(), split.size()).error() == AcpiError::BadTable);
+    // A two-byte PkgLength (0x40 | low nibble, then the next 8 bits): 6 bytes from its own start.
+    const auto wide = bytes({0x08, '_', 'S', '5', '_', 0x12, 0x46, 0x00, 0x02, 0x0A, 0x05, 0x00});
+    const SleepType s = s5_sleep_type(wide.data(), wide.size()).value();
+    CHECK(s.a == 5);
+    CHECK(s.b == 0);
+}
+
+TEST_CASE("power-off writes PM1a and PM1b only once the machine is in ACPI mode") {
+    FakePorts already{true, true};
+    CHECK(power_off(kPlan, already) == PowerOffResult::Written);
+    REQUIRE(already.writes.size() == 2);
+    CHECK(already.writes[0] == std::pair<std::uint16_t, std::uint16_t>{0x604, pm1_sleep_value(5)});
+    CHECK(already.writes[1] == std::pair<std::uint16_t, std::uint16_t>{0x608, pm1_sleep_value(1)});
+
+    FakePorts enabled{false, true};
+    CHECK(power_off(kPlan, enabled) == PowerOffResult::Written);
+    REQUIRE(enabled.writes.size() == 3);
+    CHECK(enabled.writes[0] == std::pair<std::uint16_t, std::uint16_t>{0xB2, 0xF1});
+}
+
+TEST_CASE("power-off writes no sleep control when ACPI mode cannot be entered") {
+    FakePorts stuck{false, false};
+    CHECK(power_off(kPlan, stuck) == PowerOffResult::NotInAcpiMode);
+    REQUIRE(stuck.writes.size() == 1);  // only the enable attempt
+    CHECK(stuck.writes[0].first == 0xB2);
+
+    PowerOff no_smi = kPlan;
+    no_smi.smi_command = 0;
+    FakePorts legacy{false, true};
+    CHECK(power_off(no_smi, legacy) == PowerOffResult::NotInAcpiMode);
+    CHECK(legacy.writes.empty());
+}

@@ -1040,18 +1040,17 @@ void acpi_power_off() noexcept {
         serial::write("AIOS kernel: no ACPI S5 power-off on this machine\n");
         return;
     }
-    const acpi::PowerOff& p = *g_power_off;
-    if ((arch::inw(p.pm1a_control) & acpi::kSciEnable) == 0 && p.smi_command != 0 && p.acpi_enable != 0) {
-        arch::outb(p.smi_command, p.acpi_enable);
-        for (int i = 0; i < 1'000'000 && (arch::inw(p.pm1a_control) & acpi::kSciEnable) == 0; ++i) {
-            asm volatile("pause");
-        }
-    }
+    struct Ports {
+        std::uint16_t inw(std::uint16_t port) const noexcept { return arch::inw(port); }
+        void outw(std::uint16_t port, std::uint16_t v) noexcept { arch::outw(port, v); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
     serial::write("AIOS kernel: powering off through ACPI S5\n");
     asm volatile("cli");
-    arch::outw(p.pm1a_control, acpi::pm1_sleep_value(p.sleep_type_a));
-    if (p.pm1b_control != 0) {
-        arch::outw(p.pm1b_control, acpi::pm1_sleep_value(p.sleep_type_b));
+    if (acpi::power_off(*g_power_off, ports) == acpi::PowerOffResult::NotInAcpiMode) {
+        serial::write("AIOS kernel: ACPI mode could not be entered, so nothing was written to PM1 control\n");
+        return;
     }
     for (int i = 0; i < 100'000'000; ++i) {
         asm volatile("pause");
