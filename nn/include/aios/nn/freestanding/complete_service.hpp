@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/nn/freestanding/service_stats.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 
@@ -78,8 +79,9 @@ struct TopRequest {
 };
 // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 
-/// What answers: the model file hash (fs::model_file_hash), the held-out set and floor it is
-/// scored against, and the longest prefix it accepts.
+/// What answers: the model file hash (fs::model_file_hash of the native file, or the fnv1a64 of the
+/// GGUF Q8_0 file a Q8_0 model was baked from, M5.46c3), the held-out set and floor it is scored
+/// against, and the longest prefix it accepts.
 struct Info {
     std::uint64_t model_hash = 0;
     std::uint64_t eval_set_hash = 0;
@@ -89,6 +91,15 @@ struct Info {
 
 [[nodiscard]] inline Info info(const TransformerRef& m) noexcept {
     return Info{.model_hash = model_file_hash(m),
+                .eval_set_hash = kCompleterEvalSetHash,
+                .eval_floor = kCompleterEvalFloor,
+                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
+}
+
+/// The same for a Q8_0 model, named by its GGUF file's hash (kCompleterQ8FileHash for the baked one).
+/// TODO(roadmap M5.46d): recompute that hash from the baked arrays, as model_file_hash does for F32.
+[[nodiscard]] inline Info info(const Q8TransformerRef& m, std::uint64_t file_hash) noexcept {
+    return Info{.model_hash = file_hash,
                 .eval_set_hash = kCompleterEvalSetHash,
                 .eval_floor = kCompleterEvalFloor,
                 .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
@@ -110,9 +121,11 @@ struct Info {
 }
 
 /// Completes `req` with `m` (greedy, as fs::complete). kv holds kv_floats(m) floats and work
-/// complete_floats(m). Never reads past req.prefix, whatever req.length says.
-[[nodiscard]] inline Reply answer(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                  const Request& req, float* kv, float* work) noexcept {
+/// complete_floats(m). Never reads past req.prefix, whatever req.length says. Model is a
+/// TransformerRef or a Q8TransformerRef (M5.46c3).
+template <typename Model>
+[[nodiscard]] inline Reply answer(const Model& m, const char* alphabet, std::size_t alphabet_len, const Request& req,
+                                  float* kv, float* work) noexcept {
     Reply r;
     if (req.length > kMaxText) {
         return r;
@@ -155,7 +168,8 @@ struct Info {
 /// The top.k best completions of top.request (fs::complete_k), in alternatives[0..k); the rest stay
 /// empty. kBadRequest when k is outside 1..kTop or the length is past the buffer; kRefused also when
 /// an alternative is longer than kTopText, which a model with max_seq <= kTopText + 1 never produces.
-[[nodiscard]] inline TopReply answer_top(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+template <typename Model>
+[[nodiscard]] inline TopReply answer_top(const Model& m, const char* alphabet, std::size_t alphabet_len,
                                          const TopRequest& top, float* kv, float* work) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
     TopReply r;

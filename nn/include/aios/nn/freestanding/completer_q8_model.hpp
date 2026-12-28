@@ -292,6 +292,9 @@ inline constexpr std::int8_t kCompleterQ8WOutValues[1344] = {
     -11, -24, 20, 25, 7, -21, -16, 101, 57, -56, 48, -70, -48, 27, -16, 15, 37, -6, 41, -11, 18, 92, 15, 127, 5, -57, 68, -29, 117, 11, 31, 48,
 };
 
+/// fs::q8_param_hash of completer_q8_model(), from the hosted quantisation (M5.46c3).
+inline constexpr std::uint64_t kCompleterQ8ParamHash = 0x8aa13cdfe3904ab8ULL;
+
 inline constexpr Q8LayerRef kCompleterQ8Layers[1] = {
     {kCompleterL0AttnGain, Q8Ref{kCompleterQ8L0WqScales, kCompleterQ8L0WqValues, 32, 32}, Q8Ref{kCompleterQ8L0WkScales, kCompleterQ8L0WkValues, 32, 32}, Q8Ref{kCompleterQ8L0WvScales, kCompleterQ8L0WvValues, 32, 32}, Q8Ref{kCompleterQ8L0WoScales, kCompleterQ8L0WoValues, 32, 32}, kCompleterL0MlpGain, Q8Ref{kCompleterQ8L0W1Scales, kCompleterQ8L0W1Values, 32, 32}, Q8Ref{kCompleterQ8L0W2Scales, kCompleterQ8L0W2Values, 32, 32}},
 };

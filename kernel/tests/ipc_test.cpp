@@ -191,6 +191,32 @@ TEST_CASE("a pluggable ready queue sees every wake-up and block") {
     CHECK(RecordingQueue::shared.back() == 2);
 }
 
+namespace {
+/// Records whether this CPU's interrupts were off each time the engine called the ready queue.
+struct InterruptCheckingQueue {
+    static inline std::vector<bool> interrupts_on;
+    void push(ThreadId /*t*/) { interrupts_on.push_back(aios::kernel::sync::InterruptFlag::enabled()); }
+    void remove(ThreadId /*t*/) { interrupts_on.push_back(aios::kernel::sync::InterruptFlag::enabled()); }
+    [[nodiscard]] bool empty() const { return true; }
+    ThreadId pop() { return kNoThread; }
+};
+}  // namespace
+
+TEST_CASE("the engine keeps interrupts off while it holds its lock, and restores them after") {
+    using aios::kernel::sync::InterruptFlag;
+    InterruptCheckingQueue::interrupts_on.clear();
+    InterruptFlag::set_for_test(true);
+    Ipc<4, 1, InterruptCheckingQueue> e;
+    REQUIRE(e.start(1).has_value());
+    REQUIRE(e.start(2).has_value());
+    (void)e.recv(2, 0);
+    CHECK(InterruptFlag::enabled());
+    e.notify(0, 1);  // as an interrupt handler would
+    CHECK(InterruptFlag::enabled());
+    REQUIRE(InterruptCheckingQueue::interrupts_on.size() >= 4);  // two starts, a block, a wake
+    CHECK(std::ranges::none_of(InterruptCheckingQueue::interrupts_on, [](bool on) { return on; }));
+}
+
 TEST_CASE("a notification wakes a waiting receiver with its bits and no sender") {
     Engine e;
     start_all(e, {kServer});
