@@ -3008,6 +3008,22 @@ TEST_CASE("history by command counts the typed commands per command name, refuse
     CHECK(has(out, "  scope: 1 command, none refused\n"));
 }
 
+TEST_CASE("audit refused by contract since <tick> counts only the denials from a tick on (M2.260)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit refused by reason|contract since <tick>"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));      // tick 1
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(has(sh.handle("audit refused by contract since 1"), "  knowledge.assert: 1 decision\n"));
+    CHECK(has(sh.handle("audit refused by reason since 0"), "  MissingCapability: 2 decisions\n"));
+    CHECK(has(sh.handle("audit refused by contract since 9"), "no decision recorded since tick 9 was Denied"));
+    CHECK(has(sh.handle("audit refused by contract since x"),
+              "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
+}
+
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history refused <n>"));
