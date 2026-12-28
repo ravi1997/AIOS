@@ -337,7 +337,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.45 `aios-user-complete` serves completions over IPC (`fs::completion` protocol: Request/Reply in one message, refusals and malformed requests answered, kStopTag ends it); client domain 20 asks for "hist" and exits 1703
 - [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
   - [x] M5.46a Train a 32-wide completer (d_model = d_ff = 32) with the same corpus and schedule; keep it only if it holds the 20/21 eval floor, else record its score and stop
-  - [ ] M5.46b `fs::step_q8`: one transformer step over Q8Ref weights via fs::q8_matvec, bit-identical to the hosted Q8_0 forward on the 32-wide model
+  - [x] M5.46b `fs::step_q8`: one transformer step over Q8Ref weights via fs::q8_matvec, bit-identical to the hosted Q8_0 forward on the 32-wide model
   - [ ] M5.46c Bake the Q8_0 completer blob (`aios-nn-export-intent completer-q8`, ctest blob_current) and serve it from the completer service; Info names the Q8 hash
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
 - [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
