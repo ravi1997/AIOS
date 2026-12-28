@@ -308,3 +308,31 @@ TEST_CASE("restored review state is checked before it shows (review of #664)") {
     longer.restore(ShareReviewSweep::State{{Idle{kSpace, kBob, 0}}, {}}, 200);
     CHECK(longer.pending().empty());
 }
+
+TEST_CASE("ShareReviewSweep lists suggestions and dismissals oldest first, also when restored (review of #664)") {
+    Host h;
+    EventQueue queue;
+    h.audit.set_clock([&queue] { return queue.now(); });
+    h.record(1);
+    h.record(2);
+    h.share(1, kBob);    // granted at 0
+    h.share(2, kCarol);  // granted at 0
+    // Bob, the lower id, used his grant more recently than Carol.
+    REQUIRE(h.memory.recall(h.caps(kBobSpace, kBob, Rights::Read), kBobSpace, {}, 70).has_value());
+    const CapSet read = h.caps(kSpace, kAlice, Rights::Read);
+    using Idle = ShareReviewSweep::Idle;
+
+    ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
+    sweep.sweep(200);
+    CHECK(sweep.pending() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    REQUIRE(sweep.dismiss(kSpace, kBob));  // dismissed newest first
+    REQUIRE(sweep.dismiss(kSpace, kCarol));
+    CHECK(sweep.dismissed() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+
+    ShareReviewSweep restored{queue, h.memory, read, 100, 50};
+    restored.restore(ShareReviewSweep::State{{}, {Idle{kSpace, kBob, 70}, Idle{kSpace, kCarol, 0}}}, 200);
+    CHECK(restored.dismissed() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    ShareReviewSweep again{queue, h.memory, read, 100, 50};
+    again.restore(ShareReviewSweep::State{{Idle{kSpace, kBob, 70}, Idle{kSpace, kCarol, 0}}, {}}, 200);
+    CHECK(again.pending() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+}

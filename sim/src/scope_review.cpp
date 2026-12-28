@@ -61,9 +61,16 @@ void oldest_first(std::vector<ScopeReview::Idle>& list) {
 void ScopeReview::restore(State state, core::Instant now) {
     detail::normalize_review_state(state.pending, state.dismissed);
     oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
-    pending_ = std::move(state.pending);
-    dismissed_ = std::move(state.dismissed);
-    sweep(now);
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
 }
 
 void ScopeReview::sweep(core::Instant now) {
