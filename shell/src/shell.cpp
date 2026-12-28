@@ -673,6 +673,14 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return shares(std::nullopt, false, std::nullopt, std::nullopt, true);  // M2.271
         }
+        if (w.size() >= 4 && w[1] == "by" && w[2] == "age") {  // M2.275
+            std::optional<std::uint64_t> since;
+            if (w.size() == 5 && w[3] == "since") {
+                since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            }
+            return since ? shares(std::nullopt, false, core::Instant{*since}, std::nullopt, true)
+                         : "usage: shares by age [since <tick>]\n";
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "principal") {
             return shares_by_principal();  // M2.255
         }
@@ -1143,6 +1151,7 @@ std::string Shell::help() {
            "  shares since <tick>    list only the grants you made at or after a tick\n"
            "  shares [<principal>] by age  list your live grants (or one principal's) oldest first, with the tick each "
            "was made\n"
+           "  shares by age since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares expiring before <tick>  list only the grants that end before a tick, soonest first\n"

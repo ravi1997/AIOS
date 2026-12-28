@@ -2306,6 +2306,24 @@ TEST_CASE("scopes since <tick> lists only scopes created at or after that tick (
     CHECK(has(sh.handle("scopes since x"), "usage: scopes since <tick>"));
 }
 
+TEST_CASE("shares by age since <tick> lists only the live grants made from a tick on, oldest first (M2.275)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares by age since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));     // granted at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));     // granted at tick 2
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 3
+    REQUIRE(has(sh.handle("share 3 7"), "shared"));     // granted at tick 3
+    const auto out = sh.handle("shares by age since 2");
+    CHECK_FALSE(has(out, "claim#1 "));
+    CHECK(has(out, "claim#2 with principal#8, granted at tick 2"));
+    CHECK(has(out, "claim#3 with principal#7, granted at tick 3"));
+    CHECK(out.find("claim#2 ") < out.find("claim#3 "));
+    CHECK(has(sh.handle("shares by age since 9"), "nothing shared since tick 9"));
+    CHECK(has(sh.handle("shares by age since x"), "usage: shares by age [since <tick>]"));
+}
+
 TEST_CASE("shares <principal> by age lists one principal's live grants oldest first (M2.272)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares [<principal>] by age"));
