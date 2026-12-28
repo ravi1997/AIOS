@@ -417,7 +417,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.324 Shell `records count since <tick>` counts only the live records recorded at or after a tick
 - [x] M2.325 Shell `shares count <principal>` counts the live grants made to one principal
 - [x] M2.326 Shell `history count [refused]` prints only how many typed commands (or refused ones) the history holds
-- [ ] M2.327 Shell `notes count <scope>` prints only how many notes a scope believes
+- [x] M2.327 Shell `notes count <scope>` prints only how many notes a scope believes
 - [ ] M2.328 Shell `audit count [<contract>]` prints only how many decisions the audit log holds (for one contract)
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
