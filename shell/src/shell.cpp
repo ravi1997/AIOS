@@ -471,6 +471,15 @@ std::string Shell::handle(std::string_view line) {
             }
             return audit_refused(since, contract);
         }
+        if ((w.size() == 2 || w.size() == 3) && w[1] == "count") {  // only how many (M2.328)
+            if (w.size() == 3 && contracts_.find(w[2]) == nullptr) {
+                return "no contract named " + std::string(w[2]) + "\n";
+            }
+            const auto n = static_cast<std::size_t>(std::ranges::count_if(
+                log_.entries(), [&](const core::AuditRecord& r) { return w.size() == 2 || r.contract == w[2]; }));
+            return std::to_string(n) + " decision" + (n == 1 ? "" : "s") +
+                   (w.size() == 3 ? " for " + std::string(w[2]) : std::string{}) + " in the audit log\n";
+        }
         if (w.size() == 4 && w[2] == "since") {  // one contract or prefix from a tick on (M2.316)
             const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
             return since && w[1].find('.') != std::string_view::npos
@@ -1289,6 +1298,7 @@ std::string Shell::help() {
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
            "  history by command refused [since <tick>]  only the command names with refusals (from a tick on), most "
            "refused first\n"
+           "  audit count [<contract>]  only how many decisions the audit log holds (for one contract)\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
