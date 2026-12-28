@@ -154,7 +154,7 @@ TEST_CASE("RetentionReview does not suggest a record whose forgetting would take
     // Forgetting 1 or 2 would cascade into 3, which is still in use; 4 stands alone.
     REQUIRE(review.pending().size() == 1);
     CHECK(review.pending()[0].record == ClaimId{4});
-    review.sweep(200);  // 3 has gone unused too: the whole chain may be suggested
+    review.sweep(200);                      // 3 has gone unused too: the whole chain may be suggested
     REQUIRE(review.pending().size() == 4);  // oldest first, then by record id
     CHECK(review.pending()[0] == RetentionReview::Idle{kSpace, ClaimId{1}, 0});
     CHECK(review.pending()[1] == RetentionReview::Idle{kSpace, ClaimId{2}, 0});
