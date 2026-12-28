@@ -3361,6 +3361,20 @@ TEST_CASE("scopes by age under <scope> limits the age listing to one subtree (M2
     CHECK(has(sh.handle("scopes by age under nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("shares by principal by use orders grantees by their least recent recall (M2.291)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares by principal by use"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    const auto out = sh.handle("shares by principal by use");
+    CHECK(has(out, "  principal#8: 1 grant, none ends, never recalled\n"));
+    CHECK(has(out, "  principal#7: 1 grant, none ends, last recalled at tick 2\n"));
+    CHECK(out.find("principal#8") < out.find("principal#7"));
+}
+
 TEST_CASE("shares by principal since <tick> counts only the grants made from a tick on (M2.262)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares by principal since <tick>"));

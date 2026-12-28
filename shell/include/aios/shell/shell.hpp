@@ -144,7 +144,8 @@ private:
                        std::optional<core::Instant> since = std::nullopt) const;
     [[nodiscard]] bool live_grant(const std::optional<core::Instant>& until) const;
     /// `by_use`: least recently recalled first (M2.179).
-    [[nodiscard]] std::string shares_by_principal(std::optional<core::Instant> since = std::nullopt) const;
+    [[nodiscard]] std::string shares_by_principal(std::optional<core::Instant> since = std::nullopt,
+                                                  bool by_use = false) const;
     std::string shares(std::optional<core::PrincipalId> only = std::nullopt, bool by_use = false,
                        std::optional<core::Instant> since = std::nullopt,
                        std::optional<core::Instant> expiring_before = std::nullopt, bool by_age = false) const;
