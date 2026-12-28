@@ -62,6 +62,9 @@ public:
     [[nodiscard]] std::span<const QuantizedLayer<M>> layers() const noexcept { return layers_; }
     [[nodiscard]] const Tensor& final_gain() const noexcept { return final_gain_; }
     [[nodiscard]] const M& w_out() const noexcept { return w_out_; }
+    /// True when every F32 weight (embeddings, gains) is finite and every block scale is a finite F16
+    /// (M5.78 review): the loader accepts any bits, so a tool that bakes the weights checks first.
+    [[nodiscard]] bool weights_finite() const noexcept;
     /// Bytes of weight storage: F32 tensors at 4 per element; per 32 matrix weights, 34 bytes for Q8_0
     /// and 18 for Q4_0 (an F16 scale and the codes).
     [[nodiscard]] std::size_t weight_bytes() const noexcept;

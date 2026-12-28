@@ -188,6 +188,10 @@ int emit_completer_q8(std::span<const std::uint8_t> file) {
         return 2;
     }
     const aios::nn::Q8Transformer& m = *loaded;
+    if (!m.weights_finite()) {  // a NaN or infinity has no C++ float literal (M5.78 review): refuse, write nothing
+        std::cerr << "aios-nn-export-intent: the model has a NaN or infinite weight or block scale\n";
+        return 2;
+    }
     const auto& c = m.config();
     const bool share = shares_baked_f32(m);
     const std::string f32 = share ? "kCompleter" : "kCompleterQ8";  // prefix of the F32 arrays used
