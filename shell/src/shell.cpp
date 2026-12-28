@@ -737,6 +737,12 @@ std::string Shell::handle(std::string_view line) {
             return with && before ? shares(core::PrincipalId{*with}, false, std::nullopt, core::Instant{*before})
                                   : "usage: shares <principal> expiring before <tick>\n";
         }
+        if (w.size() == 4 && w[2] == "since" && w[1] != "by") {  // one principal, from a tick on (M2.285)
+            const auto with = number(w[1]);
+            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            return with && since ? shares(core::PrincipalId{*with}, false, core::Instant{*since})
+                                 : "usage: shares <principal> since <tick>\n";
+        }
         if (w.size() == 4 && w[2] == "by" && w[3] == "age") {  // one principal, by age (M2.272)
             const auto with = number(w[1]);
             return with ? shares(core::PrincipalId{*with}, false, std::nullopt, std::nullopt, true)
@@ -1190,7 +1196,7 @@ std::string Shell::help() {
            "  shared since <tick>    what is shared with you that was recorded at or after a tick\n"
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares [<principal>] by use  list what you share (or with one principal), least recently recalled first\n"
-           "  shares since <tick>    list only the grants you made at or after a tick\n"
+           "  shares [<principal>] since <tick>  list only the grants you made (to one principal) at or after a tick\n"
            "  shares [<principal>] by age  list your live grants (or one principal's) oldest first, with the tick each "
            "was made\n"
            "  shares by age since <tick>  the same, only the grants made at or after a tick\n"
