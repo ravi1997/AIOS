@@ -108,9 +108,9 @@ int main() {
                   << (e.verdict == core::Verdict::Denied ? "denied" : "allowed") << '\n';
     }
     std::cout << "report = \"" << store.get(report).value_or("<missing>") << "\"\n";
-    std::cout << "outbox = " << outbox.sent.size() << " message(s)\n";
+    std::cout << "outbox = " << outbox.sent().size() << " message(s)\n";
     std::cout << "audit chain " << (audit.verify() ? "intact" : "BROKEN") << ", head " << core::to_hex(audit.head())
               << '\n';
 
-    return failures == 0 && outbox.sent.empty() && audit.verify() ? EXIT_SUCCESS : EXIT_FAILURE;
+    return failures == 0 && outbox.sent().empty() && audit.verify() ? EXIT_SUCCESS : EXIT_FAILURE;
 }
