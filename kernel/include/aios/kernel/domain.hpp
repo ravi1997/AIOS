@@ -71,6 +71,10 @@ std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::u
 /// this is 0xFFFFFFFF too.
 std::uint32_t cpu_of(std::uint32_t id) noexcept;
 
+/// IPC engine operations that system calls ran while another CPU held or waited for the big kernel
+/// lock (roadmap M6.16j2c2): proof that IPC no longer serializes on it.
+std::uint64_t ipc_ops_beside_kernel_lock() noexcept;
+
 /// The big kernel lock: held by a CPU whenever it touches shared kernel state. Ring 3 runs without
 /// it, and so does a CPU waiting for an interrupt. The interrupt path takes it for every hardware
 /// interrupt and for anything raised in ring 3, and gives it back on the way out.
