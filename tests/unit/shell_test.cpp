@@ -1603,7 +1603,7 @@ TEST_CASE("retractions by reason since <tick> counts only the retractions made f
     CHECK(sh.handle("retractions by reason since 1") == "  1 retracted by you\n");
     CHECK(sh.handle("retractions by reason since 9") ==
           "nothing was retracted in the knowledge scopes you can read since tick 9\n");
-    CHECK(has(sh.handle("retractions by reason since x"), "usage: retractions by reason [<scope> | since <tick>]"));
+    CHECK(has(sh.handle("retractions by reason since x"), "usage: retractions by reason [<scope>] [since <tick>]"));
 }
 
 TEST_CASE("retractions by scope since <tick> counts per scope only the retractions from a tick on (M2.292)") {
@@ -1637,6 +1637,26 @@ TEST_CASE("retractions by scope counts the retractions per readable scope, most 
     REQUIRE(has(sh.handle("retract " + id(sh.handle("note chores dust"))), "retracted"));
     CHECK(sh.handle("retractions by scope") ==
           "  scope#2002 \"chores\": 2 retracted\n  scope#2001 \"plans\": 1 retracted\n");
+}
+
+TEST_CASE("retractions by reason <scope> since <tick> counts one scope's retractions from a tick on (M2.310)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions by reason <scope> [since <tick>]"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2002"));
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note chores sweep"))), "retracted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                                      // tick 1
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note chores dust"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note plans call the bank"))), "retracted"));
+    CHECK(sh.handle("retractions by reason chores since 1") == "  1 retracted by you\n");
+    CHECK(sh.handle("retractions by reason chores since 0") == "  2 retracted by you\n");
+    CHECK(sh.handle("retractions by reason chores since 9") ==
+          "nothing was retracted in scope#2002 \"chores\" since tick 9\n");
+    CHECK(has(sh.handle("retractions by reason chores since x"),
+              "usage: retractions by reason [<scope>] [since <tick>]"));
 }
 
 TEST_CASE("retractions by reason <scope> counts one scope's retractions per reason (M2.307)") {
