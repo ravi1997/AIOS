@@ -1,10 +1,13 @@
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "aios/kernel/acpi/acpi.hpp"
+#include "aios/kernel/acpi/power.hpp"
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/io.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
@@ -1025,6 +1028,36 @@ bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
     return true;
 }
 
+/// How to power the machine off, from report_acpi(); unset when ACPI gave no usable \_S5.
+std::optional<acpi::PowerOff> g_power_off;
+
+/// ACPI soft power-off (S5). Enters ACPI mode first when the firmware left the machine in legacy
+/// mode. Returns only if the machine is still running afterwards.
+void acpi_power_off() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    if (!g_power_off) {
+        serial::write("AIOS kernel: no ACPI S5 power-off on this machine\n");
+        return;
+    }
+    struct Ports {
+        std::uint16_t inw(std::uint16_t port) const noexcept { return arch::inw(port); }
+        void outw(std::uint16_t port, std::uint16_t v) noexcept { arch::outw(port, v); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    serial::write("AIOS kernel: powering off through ACPI S5\n");
+    asm volatile("cli");
+    if (acpi::power_off(*g_power_off, ports) == acpi::PowerOffResult::NotInAcpiMode) {
+        serial::write("AIOS kernel: ACPI mode could not be entered, so nothing was written to PM1 control\n");
+        return;
+    }
+    for (int i = 0; i < 100'000'000; ++i) {
+        asm volatile("pause");
+    }
+    serial::write("AIOS kernel: the machine is still on after ACPI S5\n");
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -1039,6 +1072,18 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
         serial::write_dec(static_cast<std::uint64_t>(madt.error()));
         serial::write("\n");
         return false;
+    }
+    if (auto plan = acpi::power_off_plan(*tables); plan) {
+        g_power_off = *plan;
+        serial::write("AIOS kernel: ACPI S5: PM1a control at port 0x");
+        write_hex_digits(plan->pm1a_control, 4);
+        serial::write(", sleep type ");
+        serial::write_dec(plan->sleep_type_a);
+        serial::write("\n");
+    } else {
+        serial::write("AIOS kernel: no ACPI S5 power-off, error ");
+        serial::write_dec(static_cast<std::uint64_t>(plan.error()));
+        serial::write("\n");
     }
     serial::write("AIOS kernel: ACPI MADT: ");
     serial::write_dec(madt->cpu_count);
@@ -1211,6 +1256,11 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
+    if (aios::kernel::cmdline::has_flag(info.cmdline, "acpi-poweroff")) {
+        acpi_power_off();
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
 
     namespace lapic = aios::kernel::arch::lapic;
     constexpr std::uint32_t kTickHz = 1000;
