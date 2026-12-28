@@ -174,7 +174,9 @@ private:
     /// `why scope <scope>`: who created it, when, and its parent (M2.191).
     [[nodiscard]] std::string why_scope(std::string_view word) const;
     /// `notes <scope>`: the believed notes, oldest first (M2.210).
-    [[nodiscard]] std::string retractions_by_reason() const;
+    [[nodiscard]] std::string retractions_by_reason(core::Instant since = 0) const;
+    /// `retractions ...`: the command's parsing, apart from handle().
+    [[nodiscard]] std::string retractions_command(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string notes(core::ObjectId scope, std::optional<core::Instant> since = std::nullopt,
                                     bool with_age = false) const;
     /// `notes <scope> tree` (M2.226): the notes of the scope and of every open scope under it.
