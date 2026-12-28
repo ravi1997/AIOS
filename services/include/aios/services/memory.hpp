@@ -317,8 +317,9 @@ public:
 
     /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
     /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
-    /// `now`. Most similar first, ties by id. Embeddings are computed per call and never kept, so
-    /// nothing of a forgotten record lingers in an index.
+    /// `now`. Most similar first, ties by id. The records returned count as recalled at `now` in
+    /// `recall_stats` (review of #659); the ones only scored do not. Embeddings are computed per
+    /// call and never kept, so nothing of a forgotten record lingers in an index.
     /// TODO(roadmap M10.4): a per-space index, purged on erase, once this is too slow.
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall_by_meaning(const core::CapSet& caps,
                                                                                    ObjectId space,

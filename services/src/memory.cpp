@@ -394,25 +394,31 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall_by_meaning(
         return fail(Code::MissingCapability);
     }
     const Embedding q = embedder.embed(text);
-    std::vector<std::pair<float, Claim>> scored;
+    std::vector<std::pair<float, std::pair<Claim, const Record*>>> scored;
     for (const auto& [id, r] : records_) {
         if (r.space == space && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
             Claim c = full(r);
             const float score = cosine(q, embedder.embed(claim_text(c)));
-            scored.emplace_back(score, std::move(c));
+            scored.emplace_back(score, std::pair{std::move(c), &r});
         }
     }
     // Most similar first, then lowest id: a total, deterministic order.
     std::ranges::sort(scored, [](const auto& a, const auto& b) {
-        return std::pair{b.first, a.second.id} < std::pair{a.first, b.second.id};
+        return std::pair{b.first, a.second.first.id} < std::pair{a.first, b.second.first.id};
     });
     std::vector<Claim> out;
-    for (auto& [score, claim] : scored) {
+    std::vector<const Record*> returned;
+    out.reserve(std::min(k, scored.size()));
+    returned.reserve(std::min(k, scored.size()));
+    for (auto& [score, hit] : scored) {
         if (out.size() == k) {
             break;
         }
-        out.push_back(std::move(claim));
+        out.push_back(std::move(hit.first));
+        returned.push_back(hit.second);
     }
+    // Only the records returned count as used (review of #659), as with `recall`.
+    note_recall(space, returned, now);
     return out;
 }
 
