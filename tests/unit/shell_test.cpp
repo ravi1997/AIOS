@@ -3352,6 +3352,18 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
     CHECK(has(sh.handle("history by command note since x"), "usage: history by command [<command>] [since <tick>]"));
 }
 
+TEST_CASE("history by command refused lists only the command names with refusals, most first (M2.295)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history by command refused"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    CHECK(sh.handle("history by command refused") == "no typed command was refused\n");
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    CHECK(sh.handle("history by command refused") == "  note: 2 commands, 2 refused\n");
+}
+
 TEST_CASE("history by command <command> counts one command's entries and refusals only (M2.279)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history by command <command> ["));
