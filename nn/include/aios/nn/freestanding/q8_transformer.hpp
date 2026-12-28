@@ -68,6 +68,32 @@ struct Q8TransformerRef {
     return true;
 }
 
+/// Overloads that let fs::complete and fs::complete_k run a Q8_0 model (M5.46c2): they check
+/// weights_ok() before any step, so step() itself does not repeat the shape checks.
+[[nodiscard]] constexpr bool weights_ok(const Q8TransformerRef& m) noexcept {
+    return q8_shapes_ok(m);
+}
+[[nodiscard]] constexpr std::size_t kv_floats(const Q8TransformerRef& m) noexcept {
+    return kv_floats_q8(m);
+}
+[[nodiscard]] constexpr std::size_t step_floats(const Q8TransformerRef& m) noexcept {
+    return step_q8_floats(m);
+}
+[[nodiscard]] constexpr std::size_t complete_floats(const Q8TransformerRef& m) noexcept {
+    return step_q8_floats(m) + (3 * m.vocab);
+}
+
+/// fs::step over Q8_0 weights, for a model that passed q8_shapes_ok (pos < max_seq, token < vocab).
+inline void step(const Q8TransformerRef& m, float* kv, std::size_t pos, std::uint32_t token, float* work,
+                 float* logits) noexcept {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+    float* row = work + (6 * m.d_model) + m.d_ff + (2 * m.max_seq) + (2 * m.vocab);
+    detail::step_with(m, kv, pos, token, work, logits,
+                      [row](const float* x, std::size_t, const Q8Ref& w, std::size_t, float* out) {
+                          (void)q8_matvec(x, w, row, out);  // shapes checked by the caller
+                      });
+}
+
 /// fs::step over Q8_0 weights: decodes `token` at `pos`, writes this position's keys and values and
 /// the logits [vocab]. `work` holds step_q8_floats(m) floats; `kv` holds kv_floats_q8(m). Returns
 /// false, writing nothing, when the shapes are wrong (q8_shapes_ok), pos >= max_seq or token >= vocab.
@@ -76,12 +102,7 @@ struct Q8TransformerRef {
     if (!q8_shapes_ok(m) || pos >= m.max_seq || token >= m.vocab) {
         return false;
     }
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    float* row = work + (6 * m.d_model) + m.d_ff + (2 * m.max_seq) + (2 * m.vocab);
-    detail::step_with(m, kv, pos, token, work, logits,
-                      [row](const float* x, std::size_t, const Q8Ref& w, std::size_t, float* out) {
-                          (void)q8_matvec(x, w, row, out);  // shapes checked above
-                      });
+    step(m, kv, pos, token, work, logits);
     return true;
 }
 

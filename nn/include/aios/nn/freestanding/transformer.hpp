@@ -260,14 +260,22 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     return h;
 }
 
+/// Whether a model's weights are usable as they are: always for F32 (shapes are implied by the
+/// configuration); q8_transformer.hpp's overload checks every Q8_0 matrix shape. complete() and
+/// complete_k() refuse, before any step, a model that fails it.
+[[nodiscard]] constexpr bool weights_ok(const TransformerRef& /*m*/) noexcept {
+    return true;
+}
+
 namespace detail {
 
 /// What complete() checks before it runs the model: the shape fits, the prefix leaves room for one
 /// more token, and every prefix character is in the alphabet (and is not '\n').
-[[nodiscard]] inline bool prefix_ok(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                    const char* prefix, std::size_t prefix_len) noexcept {
+template <typename Model>
+[[nodiscard]] inline bool prefix_ok(const Model& m, const char* alphabet, std::size_t alphabet_len, const char* prefix,
+                                    std::size_t prefix_len) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
+    if (!weights_ok(m) || m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
         return false;
     }
     for (std::size_t i = 0; i < prefix_len; ++i) {
@@ -286,7 +294,8 @@ namespace detail {
 /// The prompt pass: decodes '\n' and then the prefix into kv from position 0, leaving the logits for
 /// the next token in `logits`. Returns the next free position, or 0 for a character outside the
 /// alphabet. Counts each model step in *steps.
-[[nodiscard]] inline std::size_t read_prefix(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+template <typename Model>
+[[nodiscard]] inline std::size_t read_prefix(const Model& m, const char* alphabet, std::size_t alphabet_len,
                                              const char* prefix, std::size_t prefix_len, float* kv, float* work,
                                              float* logits, std::size_t& steps) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
@@ -332,9 +341,10 @@ namespace detail {
 /// Greedy continuation from position `pos`, whose logits are in `logits`, starting with token
 /// `next`. Writes only kv positions >= pos, so the prompt's entries below pos stay valid for
 /// another continuation. Returns the length written to out, or -1 when out is too small.
-[[nodiscard]] inline long continue_greedy(const TransformerRef& m, const char* alphabet, float* kv, float* work,
-                                          float* logits, std::size_t pos, std::size_t next, char* out,
-                                          std::size_t out_cap, float* confidence, std::size_t& steps) noexcept {
+template <typename Model>
+[[nodiscard]] inline long continue_greedy(const Model& m, const char* alphabet, float* kv, float* work, float* logits,
+                                          std::size_t pos, std::size_t next, char* out, std::size_t out_cap,
+                                          float* confidence, std::size_t& steps) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     float* probs = logits + m.vocab;
     float conf = 1.0F;
@@ -369,12 +379,13 @@ namespace detail {
 /// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
 /// too small. kv holds kv_floats(m) floats and work complete_floats(m). Writes the model steps it ran
 /// to *steps if given (M5.59), on every return: a refusal reports the steps taken before it.
-[[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                   const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
-                                   std::size_t out_cap, float* confidence, std::size_t* steps = nullptr) noexcept {
+template <typename Model>
+[[nodiscard]] inline long complete(const Model& m, const char* alphabet, std::size_t alphabet_len, const char* prefix,
+                                   std::size_t prefix_len, float* kv, float* work, char* out, std::size_t out_cap,
+                                   float* confidence, std::size_t* steps = nullptr) noexcept {
     std::size_t counted = 0;
     long n = -1;
-    if (m.max_seq >= 3 && prefix_len <= m.max_seq - 2 && alphabet_len == m.vocab) {
+    if (weights_ok(m) && m.max_seq >= 3 && prefix_len <= m.max_seq - 2 && alphabet_len == m.vocab) {
         float* logits = work + step_floats(m);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
         const std::size_t pos =
             detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, counted);
@@ -398,9 +409,10 @@ inline constexpr std::size_t kMaxTop = 8;
 /// would refuse the prefix, an alternative does not fit its slot, or k > min(kMaxTop, vocab).
 /// Reads the prefix once (M5.57): a continuation writes only kv positions after the prompt, so each
 /// alternative restarts from the prompt's saved logits. Counts the model steps in *steps if given.
-[[nodiscard]] inline long complete_k(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                     const char* prefix, std::size_t prefix_len, float* kv, float* work, std::size_t k,
-                                     char* out, std::size_t out_stride, long* lengths, float* confidences,
+template <typename Model>
+[[nodiscard]] inline long complete_k(const Model& m, const char* alphabet, std::size_t alphabet_len, const char* prefix,
+                                     std::size_t prefix_len, float* kv, float* work, std::size_t k, char* out,
+                                     std::size_t out_stride, long* lengths, float* confidences,
                                      std::size_t* steps = nullptr) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     if (steps != nullptr) {
