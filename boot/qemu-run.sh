@@ -9,10 +9,10 @@ limit="$2"
 expected_status="$3"
 shift 3
 log="${iso%.iso}.serial.log"
-# AIOS_DISK names a raw disk image to attach as a modern (virtio 1.x) virtio-blk device.
+# AIOS_DISK names a raw disk image to attach, writable, as a modern (virtio 1.x) virtio-blk device.
 extra=()
 if [ -n "${AIOS_DISK:-}" ]; then
-  extra=(-drive "file=${AIOS_DISK},if=none,id=disk0,format=raw,readonly=on"
+  extra=(-drive "file=${AIOS_DISK},if=none,id=disk0,format=raw"
          -device virtio-blk-pci,drive=disk0,disable-legacy=on)
 fi
 

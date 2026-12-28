@@ -1,7 +1,10 @@
 #pragma once
 
-// The block protocol the virtio-blk driver domain serves over IPC (roadmap M7.3d). A client calls
-// with kReadTag and a ReadRequest; the reply carries a ReadReply. kStopTag ends the server.
+// The block protocol the virtio-blk driver domain serves over IPC (roadmap M7.3d, M13.2). A client
+// calls with kReadTag and a ReadRequest; the reply carries a ReadReply. A sector does not fit in one
+// message, so a write is staged: kStageTag calls copy bytes into the driver's one staged sector,
+// then kWriteTag writes it to a sector and clears it. kFlushTag asks the device to make every
+// completed write durable. Stage, write and flush reply with a Status. kStopTag ends the server.
 
 #include <cstdint>
 
@@ -9,11 +12,16 @@ namespace aios::user::block {
 
 inline constexpr std::uint64_t kReadTag = 0xB10C'0001;
 inline constexpr std::uint64_t kStopTag = 0xB10C'0002;
+inline constexpr std::uint64_t kStageTag = 0xB10C'0003;
+inline constexpr std::uint64_t kWriteTag = 0xB10C'0004;
+inline constexpr std::uint64_t kFlushTag = 0xB10C'0005;
 
 inline constexpr std::uint64_t kOk = 0;
 inline constexpr std::uint64_t kOutOfRange = 1;  ///< the sector is past the end of the disk
 inline constexpr std::uint64_t kDeviceError = 2;
 inline constexpr std::uint64_t kBadRequest = 3;
+inline constexpr std::uint64_t kReadOnly = 4;     ///< the device refuses writes
+inline constexpr std::uint64_t kUnsupported = 5;  ///< the device offers no flush
 
 /// The FNV-1a hash used in a successful ReadReply.
 constexpr std::uint64_t checksum(const char* s, std::uint64_t n) noexcept {
@@ -33,6 +41,21 @@ struct ReadReply {
     std::uint64_t status = kBadRequest;
     std::uint64_t checksum = 0;
     char head[64] = {};
+};
+
+/// Copies `length` bytes into the staged sector at `offset`; refused unless offset + length <= 512.
+struct StageRequest {
+    std::uint32_t offset = 0;
+    std::uint32_t length = 0;
+    char bytes[96] = {};
+};
+
+struct WriteRequest {
+    std::uint64_t sector = 0;
+};
+
+struct Status {
+    std::uint64_t status = kBadRequest;
 };
 
 }  // namespace aios::user::block

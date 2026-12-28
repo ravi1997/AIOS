@@ -1,6 +1,7 @@
 // A client of the virtio-blk driver's block protocol (roadmap M7.3d). rdi is the console, rsi the
 // driver's service endpoint (Send). Reads sector 1 and prints its first line, checks that a sector
-// past the end is refused, then stops the server. Exits 0, or the step that failed.
+// past the end is refused, writes sector 2, flushes it and reads it back (boot/kernel-tests.sh then
+// finds it in the disk image), then stops the server. Exits 0, or the step that failed.
 
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +27,17 @@ std::uint64_t read(std::uint64_t service, std::uint64_t sector, block::ReadReply
     out = *r;
     return 0;
 }
+
+std::uint64_t status_of(std::uint64_t service, std::uint64_t tag, const auto& request) noexcept {
+    user::Message answer;
+    if (user::call(service, user::Message::of(tag, request), answer) != user::SysError::Ok) {
+        return ~std::uint64_t{0};
+    }
+    auto r = answer.as<block::Status>(tag);
+    return r ? r->status : ~std::uint64_t{0};
+}
+
+constexpr char kWritten[] = "AIOS disk: sector 2 written over IPC\n";
 
 }  // namespace
 
@@ -58,6 +70,30 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 11;
     }
     (void)user::print(console, "AIOS user: block client: a sector past the end was refused\n");
+
+    block::StageRequest stage{.offset = 500, .length = 13};
+    if (status_of(service, block::kStageTag, stage) != block::kBadRequest) {
+        return 14;  // past the end of the sector
+    }
+    stage = block::StageRequest{.offset = 0, .length = sizeof kWritten - 1};
+    for (std::size_t i = 0; i < stage.length; ++i) {
+        stage.bytes[i] = kWritten[i];
+    }
+    if (status_of(service, block::kStageTag, stage) != block::kOk ||
+        status_of(service, block::kWriteTag, block::WriteRequest{.sector = 2}) != block::kOk ||
+        status_of(service, block::kFlushTag, std::uint64_t{0}) != block::kOk) {
+        return 15;
+    }
+    if (read(service, 2, reply) != 0 || reply.status != block::kOk) {
+        return 16;
+    }
+    for (std::size_t i = 0; i < sizeof reply.head; ++i) {
+        const char want = i < sizeof kWritten - 1 ? kWritten[i] : '\0';
+        if (reply.head[i] != want) {
+            return 17;  // the staged sector is cleared after a write, so the rest reads back as zero
+        }
+    }
+    (void)user::print(console, "AIOS user: block client wrote sector 2, flushed it and read it back\n");
 
     user::Message done;
     if (user::call(service, user::Message::of(block::kStopTag, std::uint64_t{0}), done) != user::SysError::Ok) {
