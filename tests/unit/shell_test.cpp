@@ -3192,6 +3192,19 @@ TEST_CASE("scopes by age since <tick> lists only scopes created from a tick on, 
     CHECK(has(sh.handle("scopes by age since x"), "usage: scopes by age [since <tick> | under <scope>]"));
 }
 
+TEST_CASE("audit by verdict <contract> counts one contract's decisions per verdict (M2.276)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit by verdict <contract>"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(sh.handle("audit by verdict knowledge.assert") == "  Allowed: 2\n  Denied: 1\n");
+    CHECK(sh.handle("audit by verdict knowledge.create_scope") == "  Allowed: 1\n");
+    CHECK(sh.handle("audit by verdict memory.forget") == "no decisions recorded for memory.forget\n");
+}
+
 TEST_CASE("audit by verdict counts every decision per verdict, optionally from a tick on (M2.273)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit by verdict [since <tick>]"));

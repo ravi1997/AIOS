@@ -381,6 +381,9 @@ std::string Shell::handle(std::string_view line) {
             const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
             return since ? audit_by_verdict(core::Instant{*since}) : "usage: audit by verdict [since <tick>]\n";
         }
+        if (w.size() == 4 && w[1] == "by" && w[2] == "verdict") {  // one contract (M2.276)
+            return audit_by_verdict(std::nullopt, std::string(w[3]));
+        }
         if (w.size() == 5 && w[1] == "by" && w[2] == "contract" && w[3] == "since") {  // M2.269
             const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
             return since ? audit_by_contract(core::Instant{*since}) : "usage: audit by contract [since <tick>]\n";
@@ -1214,6 +1217,7 @@ std::string Shell::help() {
            "verdict\n"
            "  audit refused by reason|contract since <tick>  the same counts, only from a tick on\n"
            "  audit by verdict [since <tick>]  count every decision (or those from a tick on) per verdict\n"
+           "  audit by verdict <contract>  the same, for one contract's decisions only\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  quit                   leave\n";
@@ -1848,18 +1852,23 @@ std::string Shell::audit_since(core::Instant since) const {
     return out.empty() ? "no decisions recorded since tick " + std::to_string(since) + "\n" : out;
 }
 
-std::string Shell::audit_by_verdict(std::optional<core::Instant> since) const {
-    // `audit by verdict [since <tick>]` (M2.273): how many decisions of each verdict the log holds
-    // (from a tick on), across every contract, verdicts in their declared order; read only.
+std::string Shell::audit_by_verdict(std::optional<core::Instant> since,
+                                    const std::optional<std::string>& contract) const {
+    // `audit by verdict [since <tick> | <contract>]` (M2.273, M2.276): how many decisions of each
+    // verdict the log holds (from a tick on, or for one contract), verdicts in their declared
+    // order; read only.
     std::map<core::Verdict, std::size_t> counts;
     for (const core::AuditRecord& r : log_.entries()) {
-        if (!since || r.at >= *since) {
+        if ((!since || r.at >= *since) && (!contract || r.contract.view() == *contract)) {
             ++counts[r.verdict];
         }
     }
     std::string out;
     for (const auto& [verdict, n] : counts) {
         out += "  " + std::string(name(verdict)) + ": " + std::to_string(n) + "\n";
+    }
+    if (out.empty() && contract) {
+        return "no decisions recorded for " + *contract + "\n";
     }
     return out.empty() ? "no decisions recorded\n" : out;
 }
