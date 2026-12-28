@@ -4,7 +4,9 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include "aios/sim/review_state.hpp"
 
@@ -39,11 +41,29 @@ void RetentionReview::tick() {
     start();
 }
 
+namespace {
+
+// Oldest first, then space and record id: the documented order of pending() and dismissed().
+void oldest_first(std::vector<RetentionReview::Idle>& list) {
+    std::ranges::sort(list, {},
+                      [](const RetentionReview::Idle& i) { return std::tuple{i.since, i.space.v, i.record.v}; });
+}
+
+}  // namespace
+
 void RetentionReview::restore(State state, core::Instant now) {
     detail::normalize_review_state(state.pending, state.dismissed);
-    pending_ = std::move(state.pending);
-    dismissed_ = std::move(state.dismissed);
-    sweep(now);
+    oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
 }
 
 void RetentionReview::sweep(core::Instant now) {
@@ -74,6 +94,7 @@ void RetentionReview::sweep(core::Instant now) {
         }
         pending_.push_back(idle);
     }
+    oldest_first(pending_);  // not (space, record) order (as for ScopeReview, review of #661)
 }
 
 bool RetentionReview::dismiss(core::ClaimId record) {
@@ -83,6 +104,7 @@ bool RetentionReview::dismiss(core::ClaimId record) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    oldest_first(dismissed_);
     return true;
 }
 

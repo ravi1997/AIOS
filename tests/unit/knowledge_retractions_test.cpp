@@ -308,6 +308,25 @@ TEST_CASE("retractions_tree lists a scope tree's retractions as one list, skippi
     CHECK(h.knowledge.retractions_tree(reader, ObjectId{999}, 0).error().code == KnowledgeError::Code::UnknownScope);
 }
 
+TEST_CASE("an exhausted positive-limit page clears the cursor, so a caller cannot loop on it") {
+    Harness h;
+    h.know(1);
+    h.retract(1, 20);
+    const CapSet read = h.caps(kScope, Rights::Read);
+    const auto page = h.knowledge.retractions_page(read, kScope, 0, 5, std::nullopt);
+    REQUIRE(page.has_value());
+    REQUIRE(page->entries.size() == 1);
+    const RetractionCursor end{page->entries[0].at, page->entries[0].claim.id};
+    const auto past = h.knowledge.retractions_page(read, kScope, 0, 5, end);
+    REQUIRE(past.has_value());
+    CHECK(past->entries.empty());
+    CHECK_FALSE(past->more);
+    CHECK_FALSE(past->next.has_value());  // the last page: nullopt, as the header promises
+    const auto zero = h.knowledge.retractions_page(read, kScope, 0, 0, end);
+    REQUIRE(zero.has_value());
+    CHECK(zero->next.has_value());  // a zero-limit page still leaves the cursor where it was
+}
+
 TEST_CASE("scope_activity says when a scope was last written, retracted from and read (M2.90)") {
     Harness h;
     Instant clock = 0;

@@ -5,6 +5,7 @@
 #include <memory>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "aios/sim/review_state.hpp"
 
@@ -48,11 +49,28 @@ void ScopeReview::tick() {
     start();
 }
 
+namespace {
+
+// Oldest first, then lowest scope id: the documented order of pending() and dismissed().
+void oldest_first(std::vector<ScopeReview::Idle>& list) {
+    std::ranges::sort(list, {}, [](const ScopeReview::Idle& i) { return std::pair{i.since, i.scope.v}; });
+}
+
+}  // namespace
+
 void ScopeReview::restore(State state, core::Instant now) {
     detail::normalize_review_state(state.pending, state.dismissed);
-    pending_ = std::move(state.pending);
-    dismissed_ = std::move(state.dismissed);
-    sweep(now);
+    oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
 }
 
 void ScopeReview::sweep(core::Instant now) {
@@ -82,6 +100,7 @@ void ScopeReview::sweep(core::Instant now) {
         }
         pending_.push_back(idle);
     }
+    oldest_first(pending_);  // review of #661: not scope id order
 }
 
 bool ScopeReview::dismiss(core::ObjectId scope) {
@@ -91,6 +110,7 @@ bool ScopeReview::dismiss(core::ObjectId scope) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    oldest_first(dismissed_);
     return true;
 }
 
