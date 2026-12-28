@@ -135,3 +135,23 @@ TEST_CASE("the completion bench takes any prefix and flags a complete_k that cos
     CHECK(to_json(std::vector{worse}).find("\"saves\":false") != std::string::npos);
     CHECK(to_json(std::vector{even}).find("\"saves\":true") != std::string::npos);
 }
+
+TEST_CASE("the completion bench measures the Q8_0 completer next to the F32 one (M5.71)") {
+    const std::vector<CompletionCost> f32 = measure_completion_steps("hist", 1);
+    const std::vector<CompletionCost> q8 = measure_completion_steps("hist", 1, CompleterWeights::Q8_0);
+    REQUIRE(q8.size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        CHECK(f32[i].weights == "f32");
+        CHECK(q8[i].weights == "q8_0");
+        CHECK(q8[i].workload == f32[i].workload);
+        CHECK(q8[i].k == f32[i].k);
+        CHECK(q8[i].ns > 0);
+        CHECK(q8[i].saves());
+    }
+    // "hist" completes to "history" with either weights, so the step counts agree.
+    CHECK(q8[0].steps == f32[0].steps);
+    const std::string json = to_json(q8);
+    CHECK(json.find("\"weights\":\"q8_0\"") != std::string::npos);
+    CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1, CompleterWeights::Q8_0), std::invalid_argument);
+}

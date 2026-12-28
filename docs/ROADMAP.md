@@ -372,6 +372,11 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.68 Intent `valid()` refuses a reply whose has_goal is neither 0 nor 1, and whose goal is nonzero without has_goal
 - [x] M5.69 The completer client bounds a reply's `steps` by what the request could cost (at most k times max_seq) in 64-bit arithmetic before comparing, so a fabricated count cannot wrap
 - [x] M5.70 `aios-nn-bench --judges` also times the kernel's freestanding intent service (`fs::intent_service::answer`) on requests filling its whole text with words of 1..12 characters, and exits 1 above IntentParser's declared cost, since it does the parser's work
+- [x] M5.71 `aios-nn-bench --completer` measures the Q8_0 completer next to the F32 one (a `weights` field in each row), so the kernel's switch to Q8_0 shows its time and step cost
+- [ ] M5.72 Freestanding Q4_0: `fs::q4_matvec` and a Q4_0 step bit-identical to the hosted Q4Transformer; score the Q4_0 completer on the held-out lines and record it (serve it only if it holds 20/21)
+- [ ] M5.73 Shell `model use completer <v>` accepts a GGUF Q8_0 file (load_gguf_q8_transformer), scores it with evaluate_completer and activates it only above the floor, like native files (M5.47b)
+- [ ] M5.74 `fs::dot_strided` with SSE2 (the kernel's user programs have no AVX), bit-identical to the scalar canonical 16-lane order, and the completer bench reports the speedup
+- [ ] M5.75 Completer kStatsTag also counts model steps (a running total of Reply/TopReply steps, saturating at UINT32_MAX), so a client sees the service's total work; the kernel client checks it equals the sum of the steps its replies reported
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
