@@ -1526,6 +1526,21 @@ TEST_CASE("retractions by reason since <tick> counts only the retractions made f
     CHECK(has(sh.handle("retractions by reason since x"), "usage: retractions by reason [since <tick>]"));
 }
 
+TEST_CASE("retractions by scope counts the retractions per readable scope, most first (M2.289)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions by scope"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2002"));
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note plans call the bank"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note chores sweep"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note chores dust"))), "retracted"));
+    CHECK(sh.handle("retractions by scope") ==
+          "  scope#2002 \"chores\": 2 retracted\n  scope#2001 \"plans\": 1 retracted\n");
+}
+
 TEST_CASE("retractions by reason counts the retractions in every readable scope per reason (M2.287)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "retractions by reason ["));

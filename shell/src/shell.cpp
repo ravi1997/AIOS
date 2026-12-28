@@ -1215,6 +1215,7 @@ std::string Shell::help() {
            "first, and why\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
+           "  retractions by scope   count the retractions in each scope you can read, most first\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
@@ -3394,6 +3395,9 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
     // Parsed apart from handle(), which is at its size limit.
+    if (w.size() == 3 && w[1] == "by" && w[2] == "scope") {
+        return retractions_by_scope();  // M2.289
+    }
     if (w.size() >= 3 && w[1] == "by" && w[2] == "reason") {  // M2.287
         if (w.size() == 3) {
             return retractions_by_reason();
@@ -3432,6 +3436,28 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
     }
     const auto scope = scope_ref(w[1]);
     return scope ? retractions(*scope, all, tree, since) : scope.error();
+}
+
+std::string Shell::retractions_by_scope() const {
+    // `retractions by scope` (M2.289): how many retractions each open scope the user can read
+    // holds, most first (ties by id). Reading retractions is not a use of a scope.
+    std::vector<std::pair<std::size_t, core::ObjectId>> counts;
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        const std::size_t n = knowledge_.retractions(caps_, e.scope, 0)
+                                  .transform(&std::vector<services::RetractedClaim>::size)
+                                  .value_or(0);
+        if (n > 0) {
+            counts.emplace_back(n, e.scope);
+        }
+    }
+    std::ranges::sort(counts, [](const auto& a, const auto& b) {
+        return a.first != b.first ? a.first > b.first : a.second < b.second;
+    });
+    std::string out;
+    for (const auto& [n, scope] : counts) {
+        out += "  " + scope_label(scope) + ": " + std::to_string(n) + " retracted\n";
+    }
+    return out.empty() ? "nothing was retracted in the knowledge scopes you can read\n" : out;
 }
 
 std::string Shell::retractions_by_reason(core::Instant since) const {
