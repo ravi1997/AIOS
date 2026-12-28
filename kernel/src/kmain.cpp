@@ -701,9 +701,9 @@ bool run_reverse_cross_cpu_ipc() noexcept {
 
 // Domains 48 (server) and 49 (client) play 5000 rounds of IPC ping-pong on CPU 1 while domain 50 on
 // CPU 0 makes system calls (roadmap M6.16j2c3b). Every round blocks both ends. Once, from a timer
-// tick, CPU 0 holds the big kernel lock for a bounded time: blocking hands the CPU over without that
-// lock, so CPU 1's scheduler keeps taking the CPU back meanwhile (until CPU 1's own next tick, which
-// still takes the lock). A hand-off that needed the lock would leave the count at zero.
+// tick, CPU 0 holds the big kernel lock for a bounded time: blocking (and CPU 1's own ticks) never
+// take that lock, so CPU 1's scheduler must take the CPU back 64 times meanwhile. A hand-off that
+// needed the lock would leave the count at zero.
 bool run_blocking_beside_kernel_lock() noexcept {
     namespace cap = aios::kernel::cap;
     namespace serial = aios::kernel::serial;
@@ -726,8 +726,8 @@ bool run_blocking_beside_kernel_lock() noexcept {
     auto locked_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
     aios::kernel::hold_kernel_lock_once();
     if (!server_ep || !client_ep || !mine || !server || !client || !locked_side || !server_sc || !client_sc ||
-        !locked_sc || !aios::kernel::spawn(*server, *server_ep, 0, *server_sc) ||
-        !aios::kernel::spawn(*client, *client_ep, 1, *client_sc) ||
+        !locked_sc || !aios::kernel::spawn(*server, *server_ep, 2, *server_sc) ||
+        !aios::kernel::spawn(*client, *client_ep, 3, *client_sc) ||
         !aios::kernel::spawn(*locked_side, *mine, 1, *locked_sc) || aios::kernel::run_until_idle() != 0) {
         serial::write("AIOS kernel: could not run the blocking-beside-the-lock domains\n");
         return false;
