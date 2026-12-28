@@ -441,3 +441,11 @@ TEST_CASE("fits_service_stack is the kernel completer's stack budget, shared wit
     CHECK_FALSE(fs::completion::fits_service_stack(
         baked, ((fs::kv_floats(baked) + fs::complete_floats(baked)) * sizeof(float)) - 1));
 }
+
+TEST_CASE("the default Q8_0 blob's source file is the canonical file the kernel verifies (M5.92)") {
+    // kCompleterQ8SourceHash names the bytes the header was baked from (provenance); for the default
+    // blob that is save_gguf's own canonical file, so it equals kCompleterQ8FileHash.
+    const auto bytes = nn::save_gguf(nn::CommandCompleter::train_default().model(), nn::GgufWeights::Q8_0);
+    CHECK(fs::kCompleterQ8SourceHash == nn::fnv1a64(bytes));
+    CHECK(fs::kCompleterQ8SourceHash == fs::kCompleterQ8FileHash);
+}

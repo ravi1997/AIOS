@@ -161,9 +161,10 @@ add_test(NAME nn_export_q8_file_refused
 add_test(NAME nn_export_q8_file_missing
          COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 ${PROJECT_SOURCE_DIR}/no-such-file > \$out; rc=\$?; test -s \$out && rc=99; rm -f \$out; test \$rc -eq 2")
 # The baked hash is the one the kernel recomputes from the weights (gguf_q8_file_hash), not the source
-# file's bytes: a file with trailing bytes still bakes to the same blob (M5.78 review).
+# file's bytes: a file with trailing bytes still bakes to the same blob (M5.78 review), apart from the
+# provenance line kCompleterQ8SourceHash, which names those exact bytes and so must differ (M5.92).
 add_test(NAME nn_export_q8_file_trailing_bytes
-         COMMAND sh -c "d=\$(mktemp -d) && $<TARGET_FILE:aios-nn-export-intent> completer-gguf > \$d/c.gguf && printf x >> \$d/c.gguf && $<TARGET_FILE:aios-nn-export-intent> completer-q8 \$d/c.gguf > \$d/c.hpp && cmp \$d/c.hpp ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -rf \$d; exit \$rc")
+         COMMAND sh -c "d=\$(mktemp -d) && b=${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp && $<TARGET_FILE:aios-nn-export-intent> completer-gguf > \$d/c.gguf && printf x >> \$d/c.gguf && $<TARGET_FILE:aios-nn-export-intent> completer-q8 \$d/c.gguf > \$d/c.hpp && grep -v kCompleterQ8SourceHash \$d/c.hpp > \$d/a && grep -v kCompleterQ8SourceHash \$b > \$d/b && cmp \$d/a \$d/b && grep -q kCompleterQ8SourceHash \$d/c.hpp && ! cmp -s \$d/c.hpp \$b; rc=\$?; rm -rf \$d; exit \$rc")
 add_test(NAME nn_export_write_error
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
 # M5.86: a passing completer whose position embedding differs from the F32 blob bakes a header with its own
