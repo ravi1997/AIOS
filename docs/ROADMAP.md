@@ -419,7 +419,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.326 Shell `history count [refused]` prints only how many typed commands (or refused ones) the history holds
 - [x] M2.327 Shell `notes count <scope>` prints only how many notes a scope believes
 - [x] M2.328 Shell `audit count [<contract>]` prints only how many decisions the audit log holds (for one contract)
-- [ ] M2.329 Shell `audit count since <tick>` counts only the decisions recorded at or after a tick
+- [x] M2.329 Shell `audit count since <tick>` counts only the decisions recorded at or after a tick
 - [ ] M2.330 Shell `audit count refused [<contract>]` counts only the Denied decisions (of one contract)
 - [ ] M2.331 Shell `notes <scope> count since <tick>` counts only the notes written at or after a tick
 - [ ] M2.332 Shell `scopes count` prints only how many open scopes you can read

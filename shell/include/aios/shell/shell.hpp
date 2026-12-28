@@ -191,6 +191,7 @@ private:
     /// `retractions ...`: the command's parsing, apart from handle().
     [[nodiscard]] std::string records_command(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string notes_command(const std::vector<std::string_view>& w) const;
+    [[nodiscard]] std::string audit_count(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string retractions_command(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string notes(core::ObjectId scope, std::optional<core::Instant> since = std::nullopt,
                                     bool with_age = false) const;

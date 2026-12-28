@@ -3919,6 +3919,21 @@ TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisi
               "usage: audit by verdict [<contract> | denied] [since <tick>]"));
 }
 
+TEST_CASE("audit count since <tick> counts only the decisions recorded from a tick on (M2.329)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit count [<contract>] [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                        // tick 1
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    CHECK(sh.handle("audit count since 9") == "0 decisions recorded since tick 9 in the audit log\n");
+    const auto recent = sh.handle("audit count knowledge.assert since 1");
+    CHECK(has(recent, " for knowledge.assert recorded since tick 1 in the audit log\n"));
+    CHECK_FALSE(has(recent, "0 decisions"));
+    CHECK(sh.handle("audit count since 1 knowledge.assert") == recent);  // either order
+    CHECK(has(sh.handle("audit count since x"), "usage: audit count [<contract>] [since <tick>]"));
+    CHECK(has(sh.handle("audit count oops"), "usage: audit count [<contract>] [since <tick>]"));
+}
+
 TEST_CASE("audit count [<contract>] prints only how many decisions the audit log holds (M2.328)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit count [<contract>]"));
