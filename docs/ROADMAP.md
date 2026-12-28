@@ -344,7 +344,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.251 Shell `find <word> since <tick>` searches only records and notes recorded from a tick on
 - [x] M2.252 Shell `kinds empty since <tick>` lists declared kinds with no record recorded from a tick on
 - [x] M2.253 Shell `find <word> in memory since <tick>` combines the memory-only and tick filters
-- [ ] M2.254 Shell `audit refused by contract` counts the Denied decisions per contract
+- [x] M2.254 Shell `audit refused by contract` counts the Denied decisions per contract
 - [ ] M2.255 Shell `shares by principal` counts the live grants per principal, with the soonest end
 - [ ] M2.256 Shell `scopes by age` lists open scopes oldest first, with their creation tick
 - [ ] M2.257 Shell `history by command` counts the typed commands per command name, refused ones apart

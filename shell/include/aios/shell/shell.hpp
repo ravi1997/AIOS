@@ -118,7 +118,7 @@ private:
     std::string audit(std::string_view arg) const;
     std::string audit_since(core::Instant since) const;  ///< M2.206
     /// `audit refused` (M2.232): only the Denied decisions; `since <tick>` from a tick on (M2.236).
-    [[nodiscard]] std::string audit_refused_by_reason() const;
+    [[nodiscard]] std::string audit_refused_by(bool by_contract) const;
     [[nodiscard]] std::string audit_refused(std::optional<core::Instant> since = std::nullopt,
                                             std::string_view contract = {}) const;
     std::string outbox() const;

@@ -2815,7 +2815,8 @@ TEST_CASE("audit refused since <tick> combines the refused and tick filters (M2.
     CHECK(has(sh.handle("note chores sweep"), "refused"));
     CHECK(has(sh.handle("audit refused since 0"), " Denied ("));
     CHECK(has(sh.handle("audit refused since 100000"), "no decision recorded since tick 100000 was Denied"));
-    CHECK(has(sh.handle("audit refused since x"), "usage: audit refused [since <tick>] [<contract>] | by reason"));
+    CHECK(has(sh.handle("audit refused since x"),
+              "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
 TEST_CASE("notes <scope> tree indents each scope by its depth, children right under their parent (M2.242)") {
@@ -2847,7 +2848,8 @@ TEST_CASE("audit refused <contract> lists only one contract's Denied decisions (
     CHECK_FALSE(has(out, "knowledge.close_scope"));
     CHECK(has(sh.handle("audit refused memory.forget"), "no memory.forget decision was Denied"));
     CHECK(has(sh.handle("audit refused no.such"), "no contract named no.such"));
-    CHECK(has(sh.handle("audit refused x y"), "usage: audit refused [since <tick>] [<contract>] | by reason"));
+    CHECK(has(sh.handle("audit refused x y"),
+              "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
 TEST_CASE("shares <principal> expiring before <tick> limits the expiring list to one principal (M2.248)") {
@@ -2910,7 +2912,24 @@ TEST_CASE("audit refused by reason counts the Denied decisions per denial reason
     const auto out = sh.handle("audit refused by reason");
     CHECK(has(out, "  MissingCapability: 2 decisions\n"));
     CHECK_FALSE(has(out, " Denied ("));  // counts, not the records themselves
-    CHECK(has(sh.handle("audit refused by kind"), "usage: audit refused [since <tick>] [<contract>] | by reason"));
+    CHECK(has(sh.handle("audit refused by kind"),
+              "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
+}
+
+TEST_CASE("audit refused by contract counts the Denied decisions per contract (M2.254)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit refused by contract"));
+    CHECK(has(sh.handle("audit refused by contract"), "no decision in the audit log was Denied"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    const auto out = sh.handle("audit refused by contract");
+    CHECK(has(out, "  knowledge.assert: 2 decisions\n"));
+    CHECK_FALSE(has(out, "knowledge.close_scope"));
+    CHECK(has(sh.handle("audit refused by kind"),
+              "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
@@ -2950,7 +2969,7 @@ TEST_CASE("audit refused <contract> since <tick> combines the contract and tick 
               "no knowledge.assert decision recorded since tick 100000 was Denied"));
     CHECK(has(sh.handle("audit refused no.such since 0"), "no contract named no.such"));
     CHECK(has(sh.handle("audit refused knowledge.assert since x"),
-              "usage: audit refused [since <tick>] [<contract>] | by reason"));
+              "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
 TEST_CASE("find <word> in memory as <kind> searches one kind of memory record (M2.237)") {
