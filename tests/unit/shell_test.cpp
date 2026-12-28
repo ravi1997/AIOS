@@ -3490,6 +3490,18 @@ TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisi
               "usage: audit by verdict [<contract>] [since <tick>]"));
 }
 
+TEST_CASE("audit by verdict denied lists only the contracts with Denied decisions, most first (M2.297)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit by verdict denied"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    CHECK(sh.handle("audit by verdict denied") == "no decision was Denied\n");
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(sh.handle("audit by verdict denied") == "  knowledge.assert: 1 of 3 Denied\n");
+}
+
 TEST_CASE("audit by verdict <contract> counts one contract's decisions per verdict (M2.276)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit by verdict <contract> ["));
