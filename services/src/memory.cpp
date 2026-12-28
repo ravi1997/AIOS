@@ -329,14 +329,30 @@ std::expected<std::vector<const MemoryService::Record*>, MemoryError> MemoryServ
 }
 
 void MemoryService::note_recall(ObjectId space, std::span<const Record* const> hits, Instant now) const {
+    // All or nothing (review of #655): new entries are inserted first, and taken out again if
+    // one insert throws; only then do existing entries move forward, which cannot throw.
     const PrincipalId who = owner_of_space_.at(space);
-    for (const Record* r : hits) {
-        if (r->space == space) {
-            continue;  // the owner's own record: no grant was used
+    std::vector<decltype(last_recall_)::iterator> added;
+    added.reserve(hits.size());
+    try {
+        for (const Record* r : hits) {
+            if (r->space == space) {
+                continue;  // the owner's own record: no grant was used
+            }
+            if (auto [at, fresh] = last_recall_.try_emplace({r->claim.id, who}, now); fresh) {
+                added.push_back(at);
+            }
         }
-        auto [at, fresh] = last_recall_.try_emplace({r->claim.id, who}, now);
-        if (!fresh) {
-            at->second = std::max(at->second, now);
+    } catch (...) {
+        for (const auto at : added) {
+            last_recall_.erase(at);
+        }
+        throw;
+    }
+    for (const Record* r : hits) {
+        if (r->space != space) {
+            Instant& at = last_recall_.find({r->claim.id, who})->second;
+            at = std::max(at, now);
         }
     }
 }
@@ -596,6 +612,17 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     }
     // Room for the event first (review of #644): once the grant changes, listing it cannot fail.
     make_room_for_share((*r)->space);
+    // A grant that had already ended when this share was decided is replaced by a new one, not
+    // renewed: the grantee's recalls under the old grant are dropped, whether or not the expiry
+    // sweep ran in between (review of #655). The decision's audit time stands in for `now`.
+    const core::AuditId decision = effect_audit(auth, *find_effect(auth, kShare, share_payload(id, with, until)));
+    bool lapsed = false;
+    if (const auto old = (*r)->shared_with.find(with); old != (*r)->shared_with.end()) {
+        const std::optional<Instant>& ended = old->second;
+        const auto& entries = audit_->entries();
+        const auto record = std::ranges::find(entries, decision.v, &core::AuditRecord::seq);
+        lapsed = ended.has_value() && record != entries.end() && *ended <= record->at;
+    }
     // Both grant maps change or neither does: a node the second insert fails after is undone.
     auto [granted, fresh] = (*r)->granted_by.try_emplace(with);
     try {
@@ -607,9 +634,11 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
         throw;
     }
     // This effect's own audit record, not the Step's last: one Step may share with several
-    // principals (review of #653). authorized_record found the effect, so it is there.
-    const core::AuditId decision = effect_audit(auth, *find_effect(auth, kShare, share_payload(id, with, until)));
+    // principals (review of #653).
     granted->second = decision;
+    if (lapsed) {
+        last_recall_.erase({id, with});  // only once the new grant is in place
+    }
     note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, decision, {}});
     return {};
 }

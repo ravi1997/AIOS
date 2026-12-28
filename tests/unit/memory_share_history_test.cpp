@@ -416,3 +416,28 @@ TEST_CASE("one Step sharing with two principals names each grant's own audit rec
     CHECK((*history)[0].audit == bobs);
     CHECK((*history)[1].audit == carols);
 }
+
+TEST_CASE(
+    "sharing again after a grant lapsed starts a fresh recall history; a live renewal keeps it (review of #655)") {
+    Harness h;
+    Instant clock = 0;
+    h.audit.set_clock([&clock] { return clock; });
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    REQUIRE(h.share(ClaimId{1}, Instant{20}, MemoryService::share_payload(ClaimId{1}, kBob, Instant{20})));
+    REQUIRE(h.share(ClaimId{2}, Instant{20}, MemoryService::share_payload(ClaimId{2}, kBob, Instant{20})));
+    REQUIRE(h.bob_sees(15) == 2);
+
+    clock = 18;  // claim#2's grant is still live: renewing it keeps Bob's last recall
+    REQUIRE(h.share(ClaimId{2}, Instant{40}, MemoryService::share_payload(ClaimId{2}, kBob, Instant{40})));
+    clock = 30;  // claim#1's grant ended at 20, and no expiry sweep ran since
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+
+    const auto grants = h.memory.shared_with(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    REQUIRE(grants->size() == 2);
+    CHECK((*grants)[0].record == ClaimId{1});
+    CHECK_FALSE((*grants)[0].last_recall.has_value());  // the new grant was never used
+    CHECK((*grants)[1].record == ClaimId{2});
+    CHECK((*grants)[1].last_recall == Instant{15});
+}
