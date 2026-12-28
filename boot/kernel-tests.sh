@@ -76,7 +76,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: block client: a sector past the end was refused" "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
   "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" \
   "AIOS kernel: domain 12 exited with code 0" "AIOS kernel: domain 13 exited with code 0" \
-  "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
+  "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: IPC system calls run without the big kernel lock" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \

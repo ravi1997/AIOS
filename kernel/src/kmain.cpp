@@ -49,6 +49,8 @@ extern "C" const std::byte aios_intent_client_image_start[];
 extern "C" const std::byte aios_intent_client_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
+extern "C" const std::byte aios_beside_lock_image_start[];
+extern "C" const std::byte aios_beside_lock_image_end[];
 extern "C" const std::byte aios_blkclient_image_start[];
 extern "C" const std::byte aios_blkclient_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
@@ -618,6 +620,42 @@ bool run_cross_cpu_ipc() noexcept {
     return true;
 }
 
+// Domains 44 (CPU 1) and 45 (CPU 0) run kernel/user/beside_lock.cpp (roadmap M6.16j2c2): 44 makes
+// IPC calls while 45 makes system calls that take the big kernel lock. IPC runs without that lock,
+// so some of 44's calls must go through while CPU 0 holds it.
+bool run_ipc_beside_kernel_lock() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, 45, cap::KRights::Write) : console;
+    const auto size = image_size(aios_beside_lock_image_start, aios_beside_lock_image_end);
+    auto ipc_side = aios::kernel::create_domain(44, 44, aios_beside_lock_image_start, size);
+    auto locked_side = aios::kernel::create_domain(45, 45, aios_beside_lock_image_start, size);
+    auto ipc_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    auto locked_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
+    const std::uint64_t before = aios::kernel::ipc_ops_beside_kernel_lock();
+    if (!mine || !ipc_side || !locked_side || !ipc_sc || !locked_sc || !aios::kernel::spawn(*ipc_side, 0, 0, *ipc_sc) ||
+        !aios::kernel::spawn(*locked_side, *mine, 1, *locked_sc) || aios::kernel::run_until_idle() != 0) {
+        serial::write("AIOS kernel: could not run the IPC-beside-the-lock domains\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const std::uint64_t beside = aios::kernel::ipc_ops_beside_kernel_lock() - before;
+    const auto a = aios::kernel::exit_of(44);
+    const auto b = aios::kernel::exit_of(45);
+    serial::write("AIOS kernel: ");
+    serial::write_dec(beside);
+    serial::write(" IPC calls ran while another CPU held the kernel lock\n");
+    if (a.faulted || a.status != 0 || b.faulted || b.status != 0 || aios::kernel::cpu_of(44) != 1 ||
+        aios::kernel::cpu_of(45) != 0 || beside == 0) {
+        return false;
+    }
+    serial::write("AIOS kernel: IPC system calls run without the big kernel lock\n");
+    return true;
+}
+
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t g_virtio_blk_config = 0;
@@ -1116,7 +1154,7 @@ extern "C" [[noreturn]] void kmain() {
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
         !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
-        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc()) {
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
