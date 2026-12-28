@@ -14,6 +14,7 @@
 #include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
 #include "aios/kernel/smp/per_cpu.hpp"
+#include "aios/kernel/sync/irq_lock.hpp"
 #include "aios/kernel/sync/ticket_lock.hpp"
 #include "aios/kernel/syscall.hpp"
 
@@ -27,7 +28,7 @@ constexpr std::uint64_t kUserStackTop = 0x7ffffffff000;
 // overflow faults instead of reaching anything else.
 constexpr std::uint64_t kUserStackPages = 4;
 constexpr std::uint64_t kUserStackBottom = kUserStackTop - kUserStackPages * 4096;
-constexpr std::size_t kMaxThreads = 32;  // slots are not reused yet (TODO(roadmap M6.18))
+constexpr std::size_t kMaxThreads = 16;  // a slot is reused once its domain is torn down
 constexpr std::size_t kMaxEndpoints = 16;
 constexpr std::size_t kKernelStack = 16 * 1024;
 
@@ -41,9 +42,11 @@ struct Thread {
     bool reported = false;
     bool torn_down = false;          // address space and capabilities released
     std::uint32_t cpu = 0xFFFFFFFF;  // the CPU it last ran on
+    std::uint64_t generation = 0;    // spawn order: the latest record of a domain id wins
+    bool superseded = false;         // a later spawn of the same domain id replaced this record
 };
 
-constexpr std::size_t kMaxSchedContexts = 32;  // one per thread at most in the boot tests
+constexpr std::size_t kMaxSchedContexts = 32;
 
 struct SchedContext {
     std::uint8_t priority = 0;
@@ -79,6 +82,7 @@ struct SchedulerReadyQueue {
 };
 
 Thread g_threads[kMaxThreads];
+std::uint64_t g_spawns = 0;
 alignas(16) std::uint8_t g_stacks[kMaxThreads][kKernelStack];
 ipc::Ipc<kMaxThreads, kMaxEndpoints, SchedulerReadyQueue> g_ipc;
 SchedContext g_sched_contexts[kMaxSchedContexts];
@@ -130,15 +134,10 @@ std::uint64_t stack_top(ipc::ThreadId t) noexcept {
 /// Holds the kernel lock with interrupts off for a scope, restoring the interrupt flag after.
 class KernelLockGuard {
 public:
-    KernelLockGuard() noexcept : interrupts_were_on_(interrupts_enabled()) {
-        arch::disable_interrupts();
-        g_kernel_lock.lock();
-    }
+    KernelLockGuard() noexcept : interrupts_were_on_(sync::InterruptFlag::save_and_disable()) { g_kernel_lock.lock(); }
     ~KernelLockGuard() {
         g_kernel_lock.unlock();
-        if (interrupts_were_on_) {
-            arch::enable_interrupts();
-        }
+        sync::InterruptFlag::restore(interrupts_were_on_);
     }
     KernelLockGuard(const KernelLockGuard&) = delete;
     KernelLockGuard& operator=(const KernelLockGuard&) = delete;
@@ -146,11 +145,6 @@ public:
     KernelLockGuard& operator=(KernelLockGuard&&) = delete;
 
 private:
-    static bool interrupts_enabled() noexcept {
-        std::uint64_t flags = 0;
-        asm volatile("pushfq; popq %0" : "=r"(flags));
-        return (flags & (1U << 9U)) != 0;
-    }
     bool interrupts_were_on_;
 };
 
@@ -373,8 +367,8 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
     if (const auto r = g_ipc.result(this_cpu().current); r != ipc::IpcError::None) {
         return to_sys(r);
     }
-    if (out != 0 &&
-        !mm::copy_to_user(current().domain.memory, out, &g_ipc.inbox(this_cpu().current), sizeof(ipc::Message))) {
+    const ipc::Message received = g_ipc.inbox(this_cpu().current);
+    if (out != 0 && !mm::copy_to_user(current().domain.memory, out, &received, sizeof(ipc::Message))) {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
     }
@@ -478,8 +472,11 @@ std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t p
         return std::unexpected(cap::CapError::OutOfSlots);  // no such CPU to run on
     }
     const KernelLockGuard lock;
+    // A slot is free once no capability names its context any more: threads keep only the
+    // parameters spawn copied, so dropping the last capability gives the slot back.
     std::size_t i = 0;
-    while (i < kMaxSchedContexts && g_sched_contexts[i].used) {
+    while (i < kMaxSchedContexts && g_sched_contexts[i].used &&
+           cap::tables().names(cap::KObject{.type = cap::KObjectType::SchedContext, .id = i})) {
         ++i;
     }
     if (i == kMaxSchedContexts || period == 0) {
@@ -501,15 +498,27 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
     if (!sc || sc->object.type != cap::KObjectType::SchedContext || sc->object.id >= kMaxSchedContexts) {
         return false;
     }
+    // The lowest free slot, else the lowest one whose domain is torn down (exited, reported, its
+    // space and capabilities released): nothing refers to its thread or kernel stack any more.
     ipc::ThreadId t = 0;
     while (t < kMaxThreads && g_threads[t].used) {
         ++t;
     }
     if (t == kMaxThreads) {
+        t = 0;
+        while (t < kMaxThreads && !g_threads[t].torn_down) {
+            ++t;
+        }
+    }
+    if (t == kMaxThreads) {
+        return false;
+    }
+    if (g_threads[t].used && !g_ipc.reclaim(t)) {
         return false;
     }
     const SchedContext& params = g_sched_contexts[sc->object.id];
     if (!g_sched.configure(t, params.cpu, params.priority, params.budget, arch::lapic::ticks()) || !g_ipc.start(t)) {
+        g_threads[t].used = false;  // a reclaimed slot is free either way
         return false;
     }
     g_threads[t] = Thread{.domain = domain,
@@ -520,7 +529,13 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
                           .used = true,
                           .reported = false,
                           .torn_down = false,
-                          .cpu = 0xFFFFFFFF};
+                          .cpu = 0xFFFFFFFF,
+                          .generation = ++g_spawns};
+    for (ipc::ThreadId other = 0; other < kMaxThreads; ++other) {
+        if (other != t && g_threads[other].used && g_threads[other].domain.id == domain.id) {
+            g_threads[other].superseded = true;  // only the newest run of an id is ever reported
+        }
+    }
     // A fresh stack that switch_context "returns" into aios_thread_start with six zero registers.
     auto* top = reinterpret_cast<std::uint64_t*>(stack_top(t));
     top[-1] = 0;  // keeps the entry 16-byte aligned as after a call
@@ -609,13 +624,25 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
     return blocked;
 }
 
-DomainExit exit_of(std::uint32_t id) noexcept {
+namespace {
+
+/// The thread of the newest run of domain `id`, or nullptr once that run's slot was reused. Older
+/// runs are superseded when `id` spawns again and never count, even while their slots stay used.
+const Thread* latest(std::uint32_t id) noexcept {
+    const Thread* found = nullptr;
     for (const Thread& t : g_threads) {
-        if (t.used && t.domain.id == id) {
-            return t.exit;
+        if (t.used && !t.superseded && t.domain.id == id && (found == nullptr || t.generation > found->generation)) {
+            found = &t;
         }
     }
-    return DomainExit{.faulted = true, .status = 0};
+    return found;
+}
+
+}  // namespace
+
+DomainExit exit_of(std::uint32_t id) noexcept {
+    const Thread* t = latest(id);
+    return t != nullptr ? t->exit : DomainExit{.faulted = true, .status = 0};
 }
 
 namespace {
@@ -648,12 +675,8 @@ std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::u
 }
 
 std::uint32_t cpu_of(std::uint32_t id) noexcept {
-    for (const Thread& t : g_threads) {
-        if (t.used && t.domain.id == id) {
-            return t.cpu;
-        }
-    }
-    return 0xFFFFFFFF;
+    const Thread* t = latest(id);
+    return t != nullptr ? t->cpu : 0xFFFFFFFF;
 }
 
 bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept {
