@@ -16,7 +16,10 @@ namespace aios::sim {
 ///
 /// Memory does not record when a grant was made, so the review counts from when it first saw a
 /// grantee: call `review` periodically. A grantee that stops being able to see the space is
-/// forgotten, so a later grant starts a new count.
+/// forgotten, so a later grant starts a new count, but only if a review ran while the grantee
+/// could see nothing: a grant revoked and given again between two reviews keeps the old count
+/// (review of #656). TODO(roadmap M2.87): count from the time each grant was made instead, which
+/// needs no sampling and gives every new grant a fresh count.
 class ShareReview {
 public:
     /// Reads with `caps` (Read on the reviewed spaces).
