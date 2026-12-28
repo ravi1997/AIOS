@@ -26,6 +26,7 @@ aios_add_test(unit_tests
   unit/label_test.cpp
   unit/audit_test.cpp
   unit/audit_window_test.cpp
+  unit/content_hold_test.cpp
   unit/content_store_test.cpp
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
@@ -36,6 +37,10 @@ aios_add_test(unit_tests
   unit/close_tree_runner_test.cpp
   unit/plan_runner_test.cpp
   unit/unshare_all_runner_test.cpp
+  unit/share_review_test.cpp
+  unit/scope_review_test.cpp
+  unit/retention_review_test.cpp
+  unit/review_inbox_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
@@ -130,18 +135,25 @@ add_test(NAME nn_eval_file_missing
          COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/no-such-file; test $? -eq 2")
 add_test(NAME nn_eval_file_directory
          COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/docs; test $? -eq 2")
+# A FIFO is refused at once (exit 2), not waited on for a writer (M5.77 review): the file is opened
+# non-blocking and its type checked on that descriptor.
+add_test(NAME nn_eval_file_fifo
+         COMMAND sh -c "d=\$(mktemp -d) && mkfifo \$d/f && timeout 20 $<TARGET_FILE:aios-nn-bench> --eval \$d/f; rc=\$?; rm -rf \$d; test \$rc -eq 2")
 # The baked freestanding slot tagger weights (M5.34) too.
 add_test(NAME nn_slot_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> slots | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> slots > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # The baked freestanding command completer (M5.42b) too.
 add_test(NAME nn_completer_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # And its Q8_0 matrices (M5.46c1).
 add_test(NAME nn_completer_q8_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
 add_test(NAME nn_intent_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
+# A write error is a failed export, not a cut header with exit 0 (M5.46c1 review).
+add_test(NAME nn_export_write_error
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
 # Sanitizers need a runtime, so the ASan build skips it.
@@ -190,7 +202,9 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 
 # Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
 if(NOT AIOS_ENABLE_SANITIZERS)
-  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp)
+  aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp
+  alloc/retention_sweeper_alloc_test.cpp
+  alloc/review_restore_rollback_alloc_test.cpp)
 endif()
 
 aios_add_test(services_tests

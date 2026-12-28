@@ -155,3 +155,35 @@ TEST_CASE("explain shows which Claims the goal was judged on and why") {
     CHECK(has(next, "claim #2 rank 0 kept"));
     CHECK_FALSE(has(next, "claim #1"));  // only the last goal's view
 }
+
+TEST_CASE("keep refuses a suggestion that lapsed since reviews listed it (review of #670)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));   // claim#2, waits
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "waiting for approval"));  // the clock still moves
+    }
+    REQUIRE(has(sh.handle("reviews"), "2. memory claim#2 not recalled since 2"));
+    REQUIRE(has(sh.handle("approve"), "completed"));  // running the goal recalls claim#2 now
+    CHECK(has(sh.handle("keep 2"), "no longer suggested"));
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));  // the numbering is still the listing's
+}
+
+TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M2.100)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "reviews"));
+    CHECK(has(sh.handle("reviews"), "nothing to review"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    CHECK(has(listed, "1. memory claim#"));
+    CHECK(has(listed, "not recalled since 1"));
+    CHECK(has(listed, "suggestions only"));
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));
+    CHECK(has(sh.handle("keep 1"), "no longer suggested"));
+    CHECK_FALSE(has(sh.handle("reviews"), "since 1\n"));
+    CHECK(has(sh.handle("keep 99"), "no item 99"));
+    CHECK(has(sh.handle("keep x"), "usage"));
+    CHECK(has(sh.handle("reviews now"), "usage"));
+}
