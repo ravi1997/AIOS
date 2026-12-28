@@ -218,7 +218,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M2.88a ShareReviewSweep dismissals lapse on any re-grant, even one whose decision is as old as the dismissed idleness (key them by the grant decision as well as its time)
 - [x] M2.89 Memory `recall_stats(caps, space)`: when the owner last recalled each of their own records, so retention review can keep records still in use
 - [x] M2.90 Knowledge `scope_activity(caps, scope)`: last assert, last retraction and last read per scope, for the same "unused" review on Knowledge scopes
-- [ ] M2.91 sim::ScopeReview: a periodic sweep over the Knowledge scopes it can read (list_scopes), suggesting scopes with no assert and no read for an idle time (scope_activity), dismissable like ShareReviewSweep; closing stays close_tree_plan through CloseTreeRunner
+- [x] M2.91 sim::ScopeReview: a periodic sweep over the Knowledge scopes it can read (list_scopes), suggesting scopes with no assert and no read for an idle time (scope_activity), dismissable like ShareReviewSweep; closing stays close_tree_plan through CloseTreeRunner
 - [ ] M2.92 sim::RetentionReview: Memory records their owner has not recalled for an idle time (recall_stats), suggested for forgetting and dismissable; forgetting stays an approved memory.forget Step
 - [ ] M2.93 Memory `recall_stats_page(caps, space, limit, after)`: recall_stats in pages by record id, for large spaces
 - [ ] M2.94 ShareReviewSweep keeps the user's dismissals across a restart: export and import its pending and dismissed lists
@@ -338,7 +338,10 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M5.46 Q8_0 completer: Q8_0 needs d_model and d_ff in multiples of 32 and the completer is 24 wide, so train a 32-wide completer and keep it only if it holds the 20/21 eval floor; then a Q8_0 `fs::step` bit-identical to the hosted Q8 path shrinks the baked weights about 4x
   - [x] M5.46a Train a 32-wide completer (d_model = d_ff = 32) with the same corpus and schedule; keep it only if it holds the 20/21 eval floor, else record its score and stop
   - [x] M5.46b `fs::step_q8`: one transformer step over Q8Ref weights via fs::q8_matvec, bit-identical to the hosted Q8_0 forward on the 32-wide model
-  - [ ] M5.46c Bake the Q8_0 completer blob (`aios-nn-export-intent completer-q8`, ctest blob_current) and serve it from the completer service; Info names the Q8 hash
+  - [ ] M5.46c Serve the Q8_0 completer
+    - [x] M5.46c1 Bake the Q8_0 completer blob (`aios-nn-export-intent completer-q8`, ctest nn_completer_q8_blob_current; matrices only, sharing the F32 blob's embeddings and gains) named by the fnv1a64 of its GGUF Q8_0 file
+    - [ ] M5.46c2 `fs::complete`/`complete_k` over a Q8TransformerRef (one template over the step), and the Q8_0 completer scored on the held-out lines: keep serving F32 unless it holds the 20/21 floor
+    - [ ] M5.46c3 The kernel completer service answers with the Q8_0 blob and Info names its file hash; the image shrinks by the F32 matrices
 - [x] M5.49 `aios-user-complete` uses the full 24-position window now that user stacks have four pages (M6.17); `fs::with_context` stays for callers with less memory
 - [x] M5.50 The completer service answers a kInfoTag request with the baked model hash, `completer_eval_set_hash()` and floor (pinned to the hosted values by a test), so a client can check which model answers it
 - [x] M5.51 The intent classifier and slot tagger served over IPC like the completer (`fs::intent_service`: one line per request; reply: kind and slot offsets), replacing the fixed line in `aios-user-intent`; client domain 21 exits 4042

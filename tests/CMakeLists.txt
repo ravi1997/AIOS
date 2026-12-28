@@ -38,6 +38,7 @@ aios_add_test(unit_tests
   unit/plan_runner_test.cpp
   unit/unshare_all_runner_test.cpp
   unit/share_review_test.cpp
+  unit/scope_review_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
@@ -124,13 +125,19 @@ add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # The baked freestanding slot tagger weights (M5.34) too.
 add_test(NAME nn_slot_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> slots | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> slots > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # The baked freestanding command completer (M5.42b) too.
 add_test(NAME nn_completer_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
+# And its Q8_0 matrices (M5.46c1).
+add_test(NAME nn_completer_q8_blob_current
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
 add_test(NAME nn_intent_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
+# A write error is a failed export, not a cut header with exit 0 (M5.46c1 review).
+add_test(NAME nn_export_write_error
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
 # Sanitizers need a runtime, so the ASan build skips it.
