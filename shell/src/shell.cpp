@@ -541,8 +541,14 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
             return kinds(true);  // M2.200
         }
-        if (w.size() == 5 && w[1] == "by" && w[2] == "size" && w[3] == "as") {
-            return kind_size(std::string(w[4]));  // M2.299
+        if ((w.size() == 5 || (w.size() == 7 && w[5] == "since")) && w[1] == "by" && w[2] == "size" &&
+            w[3] == "as") {  // M2.299; `since <tick>` M2.300
+            std::optional<std::uint64_t> since{0};
+            if (w.size() == 7) {
+                since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+            }
+            return since ? kind_size(std::string(w[4]), core::Instant{*since})
+                         : "usage: kinds by size as <kind> [since <tick>]\n";
         }
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return kinds(false, true);  // M2.220
@@ -1187,7 +1193,8 @@ std::string Shell::help() {
            "  export <kind> since <tick> print only one kind's records recorded at or after a tick\n"
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
-           "  kinds by size as <kind>  one kind's record count and the bytes they take\n"
+           "  kinds by size as <kind> [since <tick>]  one kind's record count and the bytes they take (from a tick "
+           "on)\n"
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
            "  kinds by use since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds by age           the kinds of memory record you hold, by their oldest record, oldest first\n"
@@ -4034,20 +4041,21 @@ std::string Shell::kinds_by_age(std::optional<core::Instant> since) const {
     return out.empty() ? "no memory records, so no kinds in use\n" : out;
 }
 
-std::string Shell::kind_size(const std::string& kind) const {
+std::string Shell::kind_size(const std::string& kind, core::Instant since) const {
     // `kinds by size as <kind>` (M2.299): how many live records one kind has and the bytes they
     // take together. memory.list notes no recall, so this is not use.
     std::size_t n = 0;
     std::uint64_t bytes = 0;
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
-        if (r.kind == kind) {
+        if (r.kind == kind && r.recorded_at >= since) {  // `since <tick>` (M2.300)
             ++n;
             bytes += r.bytes;
         }
     }
     if (n == 0) {
-        return "no memory records of kind \"" + kind + "\"\n";
+        return "no memory records of kind \"" + kind + "\"" +
+               (since > 0 ? " recorded since tick " + std::to_string(since) : std::string{}) + "\n";
     }
     return "  " + kind + ": " + std::to_string(n) + " record" + (n == 1 ? "" : "s") + ", " + std::to_string(bytes) +
            " bytes\n";
