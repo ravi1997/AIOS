@@ -377,7 +377,11 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.284 Shell `kinds by use since <tick>` ranks kinds by least recent recall, counting only records from a tick on
 - [x] M2.285 Shell `shares <principal> since <tick>` lists one principal's grants made from a tick on
 - [x] M2.286 Shell `notes <scope> by age` lists a scope's believed notes oldest first with their age in ticks
-- [ ] M2.287 Shell `retractions by reason` counts the retractions in every readable scope per reason
+- [x] M2.287 Shell `retractions by reason` counts the retractions in every readable scope per reason
+- [ ] M2.288 Shell `retractions by reason since <tick>` counts only the retractions made from a tick on
+- [ ] M2.289 Shell `retractions by scope` counts the retractions per readable scope, most first
+- [ ] M2.290 Shell `notes <scope> tree by age` adds each note's age to the subtree listing
+- [ ] M2.291 Shell `shares by principal by use` orders the per-principal counts by their least recent recall
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

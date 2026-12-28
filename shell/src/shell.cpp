@@ -907,6 +907,9 @@ std::string Shell::handle(std::string_view line) {
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
         return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id> | why scope <scope>\n";
     }
+    if (cmd == "retractions" && w.size() == 3 && w[1] == "by" && w[2] == "reason") {
+        return retractions_by_reason();  // M2.287
+    }
     if (cmd == "retractions") {
         // retractions <scope> [tree] [all] [since <tick>]: `tree` takes in the scopes under it too
         // (M2.163); `since` keeps only retractions made at or after that tick (M2.205).
@@ -1239,6 +1242,7 @@ std::string Shell::help() {
            "  retract <claim>        stop believing one of your knowledge claims\n"
            "  retractions <scope> [tree] [all] [since <tick>]  what was retracted in a scope (or its tree), newest "
            "first, and why\n"
+           "  retractions by reason  count the retractions in every scope you can read, per reason\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
@@ -3414,6 +3418,37 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
         return "no notes believed in " + scope_label(scope) + " written since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no notes believed in " + scope_label(scope) + "\n" : out;
+}
+
+std::string Shell::retractions_by_reason() const {
+    // `retractions by reason` (M2.287): how many retractions every open scope the user can read
+    // holds, per reason. Reading retractions is not a use of a scope, so the reviews are not moved.
+    std::size_t by_user = 0;
+    std::size_t by_forgetting = 0;
+    std::size_t by_closing = 0;
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        for (const services::RetractedClaim& r :
+             knowledge_.retractions(caps_, e.scope, 0).value_or(std::vector<services::RetractedClaim>{})) {
+            switch (r.note.reason.kind()) {
+                case services::RetractionReason::Kind::User: ++by_user; break;
+                case services::RetractionReason::Kind::SourceForgotten: ++by_forgetting; break;
+                case services::RetractionReason::Kind::ScopeClosed: ++by_closing; break;
+            }
+        }
+    }
+    if (by_user + by_forgetting + by_closing == 0) {
+        return "nothing was retracted in the knowledge scopes you can read\n";
+    }
+    std::string out;
+    const auto line = [&out](std::size_t n, const char* why) {
+        if (n > 0) {
+            out += "  " + std::to_string(n) + " retracted" + why + "\n";
+        }
+    };
+    line(by_user, " by you");
+    line(by_forgetting, " when their source was forgotten");
+    line(by_closing, " when their scope was closed");
+    return out;
 }
 
 std::vector<core::ObjectId> Shell::subtree(core::ObjectId root) const {
