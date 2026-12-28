@@ -118,6 +118,7 @@ aios_add_test(nn_tests
   unit/freestanding_intent_service_test.cpp
   unit/freestanding_q8_test.cpp
   unit/freestanding_q8_step_test.cpp
+  unit/freestanding_dot_test.cpp
   unit/freestanding_service_stats_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
