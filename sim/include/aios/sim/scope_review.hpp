@@ -21,6 +21,7 @@ struct IdleScope {
     friend bool operator==(const IdleScope&, const IdleScope&) = default;
     /// Oldest first, then scope id (review of #661): the documented order of pending() and dismissed().
     friend auto order_key(const IdleScope& i) noexcept { return std::tuple{i.since, i.scope.v}; }
+    friend auto operator<=>(const IdleScope&, const IdleScope&) = default;
 };
 
 /// Finds Knowledge scopes nobody uses (roadmap M2.91): every `period` it looks at each scope

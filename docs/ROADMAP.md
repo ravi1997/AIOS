@@ -238,7 +238,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
 - [ ] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen
 - [ ] M2.108 The review sweeps count what they could not read (a capability lapsed mid-sweep) and ReviewInbox reports a partial review instead of a silently shorter list
-- [ ] M2.109 Review::update matches by key in O(n log n) instead of linear scans, with an experiment over a 10k-record space in tests/experiments
+- [x] M2.109 Review::update matches by sorted lookup in O(n log n) instead of linear scans (Idle is totally ordered); a unit test bounds the comparisons of a 20k-item sweep
 - [ ] M2.110 ReviewInbox::snooze(item, until): a dismissal that lapses at a time, kept in the saved State
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
@@ -397,7 +397,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.81 Native completer files meet the same working-set and CPU bounds as GGUF ones (completer_working_set_bytes, completer_macs) at load, not only at judge time
 - [x] M5.82 ~~`fs::q8_matvec` computes four output rows at a time~~ Measured and dropped: dequantising in registers (four rows or one, F4 accumulators, int8 to float with __builtin_convertvector) ran 1.5 to 3 times slower than the current dequantise-a-row-then-F4-dot path on x86-64 SSE2 (no pmovsxbd), so q8_matvec keeps that path; a new test pins it to hosted q8_matmul for 4 to 13 rows, widths across a reduction block and inf/NaN block scales
 - [x] M5.83 Window-edge parity: hosted Q8CommandCompleter and fs::complete_k agree on prefixes that reach max_seq, F32 and Q8_0 (no divergence found: the test pins answers at the edge and refusals past it)
-- [ ] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
+- [x] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
 - [ ] M5.85 `aios-nn-export-intent completer-q4` bakes a Q4_0 completer blob; record its eval score and kernel image size, and serve it only if it passes the floor
 - [ ] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
 - [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
