@@ -4,9 +4,9 @@
 // sends kStopTag. rdi is the console, rsi the service endpoint (Receive). A one-way Send gets no answer and does not
 // stop it. Exits 0 after a stop (the tag alone; its payload is ignored), 1 if Recv failed, or 3 if the baked weights do
 // not hash to the trained model's hash (M5.48), before it answers anything. Built -mno-avx -ffp-contract=off like
-// aios-user-intent, so every answer is bit-identical to the hosted CommandCompleter. Since M5.46c3 it serves the
-// Q8_0 completer (completer_q8_model.hpp, 20/21 held out like the F32 one), bit-identical to the hosted
-// Q8Transformer, and Info names its GGUF Q8_0 file; only the F32 embeddings and gains are linked in.
+// aios-user-intent. Since M5.46c3 it serves the Q8_0 completer (completer_q8_model.hpp, 20/21 held out like the
+// F32 one): every answer is fs::complete/complete_k over it, which match the hosted Q8Transformer bit for bit, and
+// Info names its GGUF Q8_0 file; only the F32 embeddings and gains are linked in.
 
 #include <cstddef>
 #include <cstdint>
