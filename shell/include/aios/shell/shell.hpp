@@ -181,7 +181,8 @@ private:
     [[nodiscard]] std::string retractions_by_reason(core::Instant since = 0,
                                                     std::optional<core::ObjectId> scope = std::nullopt,
                                                     bool tree = false) const;
-    [[nodiscard]] std::string retractions_by_scope(core::Instant since = 0) const;
+    [[nodiscard]] std::string retractions_by_scope(core::Instant since = 0,
+                                                   std::optional<core::ObjectId> under = std::nullopt) const;
     /// `retractions ...`: the command's parsing, apart from handle().
     [[nodiscard]] std::string records_command(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string notes_command(const std::vector<std::string_view>& w) const;
