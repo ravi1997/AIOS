@@ -381,8 +381,17 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "refused") {
             return audit_refused();  // M2.232
         }
-        if (w.size() == 4 && w[1] == "refused" && w[2] == "by" && (w[3] == "reason" || w[3] == "contract")) {
-            return audit_refused_by(w[3] == "contract");  // M2.250, M2.254
+        if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "refused" && w[2] == "by" &&
+            (w[3] == "reason" || w[3] == "contract")) {
+            // M2.250, M2.254; `since <tick>` M2.260.
+            std::optional<std::uint64_t> since;
+            if (w.size() == 6) {
+                since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+                if (!since) {
+                    return "usage: audit refused [since <tick>] [<contract>] | by reason | by contract\n";
+                }
+            }
+            return audit_refused_by(w[3] == "contract", since);
         }
         if (w.size() >= 3 && w[1] == "refused") {
             // `since <tick>` (M2.236) and a contract (M2.241), in either order (M2.243).
@@ -1117,6 +1126,7 @@ std::string Shell::help() {
            "                         (from a tick on, for one contract, or both)\n"
            "  audit refused by reason  count the Denied decisions per denial reason\n"
            "  audit refused by contract  count the Denied decisions per contract\n"
+           "  audit refused by reason|contract since <tick>  the same counts, only from a tick on\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  quit                   leave\n";
@@ -1751,18 +1761,21 @@ std::string Shell::audit_since(core::Instant since) const {
     return out.empty() ? "no decisions recorded since tick " + std::to_string(since) + "\n" : out;
 }
 
-std::string Shell::audit_refused_by(bool by_contract) const {
+std::string Shell::audit_refused_by(bool by_contract, std::optional<core::Instant> since) const {
     // `audit refused by reason` (M2.250) or `by contract` (M2.254): how many Denied decisions
     // each reason or contract had, by name; read from the log, never changed.
     std::map<std::string, std::size_t> counts;
     for (const core::AuditRecord& r : log_.entries()) {
-        if (r.verdict == core::Verdict::Denied) {
+        if (r.verdict == core::Verdict::Denied && (!since || r.at >= *since)) {
             ++counts[by_contract ? std::string(r.contract.view()) : std::string(name(r.reason))];
         }
     }
     std::string out;
     for (const auto& [reason, n] : counts) {
         out += "  " + reason + ": " + std::to_string(n) + " decision" + (n == 1 ? "" : "s") + "\n";
+    }
+    if (out.empty() && since) {
+        return "no decision recorded since tick " + std::to_string(*since) + " was Denied\n";
     }
     return out.empty() ? "no decision in the audit log was Denied\n" : out;
 }
