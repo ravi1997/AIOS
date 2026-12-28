@@ -157,6 +157,13 @@ struct Exposure {
     std::optional<Instant> granted_at = std::nullopt;
 };
 
+/// One record of `MemoryService::recall_stats` (M2.89).
+struct RecallStat {
+    ClaimId record;
+    /// The latest `now` at which the owner recalled it; nullopt if never.
+    std::optional<Instant> last_recall;
+};
+
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
 struct ExportedGrant {
     PrincipalId with;
@@ -247,6 +254,12 @@ public:
     /// space's total `record_bytes` past it (M2.37).
     bool open_space(ObjectId space, PrincipalId owner, std::optional<std::uint64_t> quota_bytes = std::nullopt);
 
+    /// When the space's owner last recalled each record of the space (M2.89), by record id, so
+    /// retention review can keep records still in use. Grantees' recalls are not counted here
+    /// (see `shared_with`). Needs Read on the space.
+    [[nodiscard]] std::expected<std::vector<RecallStat>, MemoryError> recall_stats(const core::CapSet& caps,
+                                                                                   ObjectId space) const;
+
     /// The open spaces some live capability in `caps` can read, ascending (M2.88). Closed spaces
     /// are left out.
     [[nodiscard]] std::vector<ObjectId> open_spaces(const core::CapSet& caps) const;
@@ -283,7 +296,8 @@ public:
     /// `pattern` and valid at `now`, in record order.
     /// When `only` is non-empty, just those records; when `kinds` is non-empty, just records of
     /// those kinds (M2.52). Both filter before anything is copied. Each shared record returned
-    /// counts as a use of its grant at `now` (M2.84; see GrantEntry::last_recall).
+    /// counts as a use of its grant at `now` (M2.84; see GrantEntry::last_recall), and each of
+    /// the owner's own as a use by the owner (M2.89; see `recall_stats`).
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now,
                                                                         std::span<const ClaimId> only = {},
@@ -303,8 +317,9 @@ public:
 
     /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
     /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
-    /// `now`. Most similar first, ties by id. Embeddings are computed per call and never kept, so
-    /// nothing of a forgotten record lingers in an index.
+    /// `now`. Most similar first, ties by id. The records returned count as recalled at `now` in
+    /// `recall_stats` (review of #659); the ones only scored do not. Embeddings are computed per
+    /// call and never kept, so nothing of a forgotten record lingers in an index.
     /// TODO(roadmap M10.4): a per-space index, purged on erase, once this is too slow.
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall_by_meaning(const core::CapSet& caps,
                                                                                    ObjectId space,
@@ -458,6 +473,8 @@ private:
     /// Recall is a read, so this is bookkeeping kept from const methods; a grant that ends or
     /// whose record is erased drops its entry.
     mutable std::map<std::pair<ClaimId, PrincipalId>, Instant> last_recall_;
+    /// When the owner last recalled each of their own records (M2.89); erasing a record drops it.
+    mutable std::map<ClaimId, Instant> owner_recall_;
     /// The records `recall` returns, in its order (M2.84 split it so a page notes only its own).
     [[nodiscard]] std::expected<std::vector<const Record*>, MemoryError> recalled(
         const core::CapSet& caps, ObjectId space, const Pattern& pattern, Instant now, std::span<const ClaimId> only,
