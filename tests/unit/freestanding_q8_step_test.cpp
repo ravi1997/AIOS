@@ -425,3 +425,19 @@ TEST_CASE("completer Info names the weight format by its GGUF type id (M5.76)") 
     // of what a client checks, so a zeroed Info (format F32) is not the Q8_0 server.
     CHECK(svc::Info{}.weights != svc::kWeightsQ8_0);
 }
+
+TEST_CASE("fits_service_stack is the kernel completer's stack budget, shared with the exporter (M5.78 review)") {
+    namespace fs = aios::nn::fs;
+    const fs::Q8TransformerRef baked = fs::completer_q8_model();
+    CHECK(fs::completion::fits_service_stack(baked));
+    // The same model with a 1024-wide MLP passes the hosted bounds but not the service's 12 KiB.
+    fs::Q8TransformerRef wide = baked;
+    wide.d_ff = 1024;
+    CHECK((fs::kv_floats(wide) + fs::complete_floats(wide)) * sizeof(float) > fs::completion::kServiceBufferBytes);
+    CHECK_FALSE(fs::completion::fits_service_stack(wide));
+    // Exactly at the budget still fits.
+    CHECK(
+        fs::completion::fits_service_stack(baked, (fs::kv_floats(baked) + fs::complete_floats(baked)) * sizeof(float)));
+    CHECK_FALSE(fs::completion::fits_service_stack(
+        baked, ((fs::kv_floats(baked) + fs::complete_floats(baked)) * sizeof(float)) - 1));
+}
