@@ -1672,6 +1672,24 @@ TEST_CASE("retractions by reason <scope> since <tick> counts one scope's retract
               "usage: retractions by reason [<scope> [tree]] [since <tick>]"));
 }
 
+TEST_CASE("retractions by reason <scope> tree since <tick> counts a subtree's retractions from a tick on (M2.314)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions by reason <scope> tree [since <tick>]"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note home lights"))), "retracted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                                     // tick 1
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note kitchen sink"))), "retracted"));
+    CHECK(sh.handle("retractions by reason home tree since 1") == "  1 retracted by you\n");
+    CHECK(sh.handle("retractions by reason home tree since 0") == "  2 retracted by you\n");
+    CHECK(sh.handle("retractions by reason home tree since 9") ==
+          "nothing was retracted in scope#2001 \"home\" or under it since tick 9\n");
+    CHECK(has(sh.handle("retractions by reason home tree since x"), "usage: retractions by reason"));
+}
+
 TEST_CASE("retractions by reason <scope> tree counts a subtree's retractions per reason (M2.313)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "retractions by reason <scope> tree"));
