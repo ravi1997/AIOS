@@ -4,6 +4,7 @@
 #include <memory>
 #include <stdexcept>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -18,6 +19,7 @@ struct Unused {
     Instant since{0};
 
     friend bool operator==(const Unused&, const Unused&) = default;
+    friend auto order_key(const Unused& u) noexcept { return std::pair{u.since, u.thing}; }
     friend auto operator<=>(const Unused&, const Unused&) = default;
 };
 
@@ -74,7 +76,7 @@ TEST_CASE("Review keeps suggestions and dismissals in step with what is unused (
 
     r.even_ok = true;  // eligibility is checked on every sweep, for new and standing suggestions
     r.sweep(35);
-    CHECK(r.pending() == std::vector{Unused{1, 25}, Unused{2, 0}});
+    CHECK(r.pending() == std::vector{Unused{2, 0}, Unused{1, 25}});  // oldest first (order_key)
     r.even_ok = false;
     r.sweep(35);
     CHECK(r.pending() == std::vector{Unused{1, 25}});
@@ -116,6 +118,7 @@ struct Counted {
         ++g_compares;
         return std::tie(a.thing, a.since) <=> std::tie(b.thing, b.since);
     }
+    friend auto order_key(const Counted& c) noexcept { return std::pair{c.since, c.thing}; }
 };
 
 class BigReview : public aios::sim::Review<BigReview, Counted> {
