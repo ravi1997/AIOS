@@ -1058,6 +1058,19 @@ TEST_CASE("kinds by age since <tick> ages only the records recorded from a tick 
     CHECK(has(sh.handle("kinds by age since x"), "usage: kinds"));
 }
 
+TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records by age [as <kind>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // claim#1 intent at tick 1
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));  // a note at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));           // tick 2
+    const auto notes = sh.handle("records by age as note");
+    CHECK(has(notes, " note, recorded at tick 1, 1 tick old\n"));
+    CHECK_FALSE(has(notes, "intent"));
+    CHECK(sh.handle("records by age as nothing") == "no memory records of kind \"nothing\"\n");
+    CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>]"));
+}
+
 TEST_CASE("records by age lists memory records oldest first with their age in ticks (M2.267)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "records by age"));

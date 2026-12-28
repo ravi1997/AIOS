@@ -592,8 +592,12 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[2] == "by" && w[3] == "size") {
             return records(std::string(w[1]), false, std::nullopt, false, true);  // one kind, by size (M2.219)
         }
-        if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
-            return records_by_age();  // M2.267
+        if (w.size() >= 3 && w[1] == "by" && w[2] == "age") {  // M2.267; `as <kind>` M2.268
+            if (w.size() == 3) {
+                return records_by_age();
+            }
+            return w.size() == 5 && w[3] == "as" ? records_by_age(std::string(w[4]))
+                                                 : "usage: records by age [as <kind>]\n";
         }
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {  // largest first (M2.199)
             return records(std::nullopt, false, std::nullopt, false, true);
@@ -1068,7 +1072,8 @@ std::string Shell::help() {
            "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
-           "  records by age         list your memory records oldest first, with their age in ticks\n"
+           "  records by age [as <kind>]  list your memory records (or one kind) oldest first, with their age in "
+           "ticks\n"
            "  records expiring before <tick>  list the memory records retention erases before a tick, soonest first\n"
            "  records expiring before <tick> as <kind>  the same, one kind only\n"
            "  usage                  what your memory and scopes hold against their limits\n"
@@ -3643,10 +3648,14 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
     return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
 }
 
-std::string Shell::records_by_age() const {
-    // `records by age` (M2.267): the user's live records, oldest first (ties by id), each with how
-    // many ticks ago it was recorded. memory.list notes no recall, so this is not use.
+std::string Shell::records_by_age(const std::optional<std::string>& kind) const {
+    // `records by age [as <kind>]` (M2.267, M2.268): the user's live records (or one kind's),
+    // oldest first (ties by id), each with how many ticks ago it was recorded. memory.list notes
+    // no recall, so this is not use.
     auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
+    if (kind) {
+        std::erase_if(listed, [&kind](const services::RecordEntry& r) { return r.kind != *kind; });
+    }
     std::ranges::sort(listed, {}, [](const services::RecordEntry& r) { return std::pair{r.recorded_at, r.id}; });
     std::string out;
     for (const services::RecordEntry& r : listed) {
@@ -3654,7 +3663,10 @@ std::string Shell::records_by_age() const {
         out += "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " +
                std::to_string(r.recorded_at) + ", " + std::to_string(age) + " tick" + (age == 1 ? "" : "s") + " old\n";
     }
-    return out.empty() ? "no memory records\n" : out;
+    if (out.empty()) {
+        return kind ? "no memory records of kind \"" + *kind + "\"\n" : "no memory records\n";
+    }
+    return out;
 }
 
 std::string Shell::kinds_by_age(std::optional<core::Instant> since) const {
