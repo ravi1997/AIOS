@@ -5,6 +5,7 @@
 #include <map>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "aios/core/sha256.hpp"
 
@@ -47,8 +48,11 @@ enum class ContentError : std::uint8_t {
 /// of identical bytes share one copy; release() gives up one hold, and the bytes are dropped
 /// (zeroed, then freed) only when the last hold goes, so one holder forgetting its content
 /// never breaks another holder's reference.
-/// TODO(roadmap M1.5c2b3b): services put content before proposing and release it on forget.
+/// Proposers take their hold with hold() (M1.5c2b3b1), so it goes away with the proposal.
+/// TODO(roadmap M1.5c2b3b2): the model registry, tunables and services hold what they propose.
 /// TODO(roadmap M1.5c2b3c): per-principal quotas. Persistence comes with the object store (M7.4).
+class ContentHold;
+
 class ContentStore {
 public:
     enum class Released : std::uint8_t {
@@ -78,6 +82,25 @@ public:
         }
         return ref;
     }
+
+    /// Stores `bytes` like put(), but the hold is owned by the returned ContentHold, which gives
+    /// it up when it goes away. Proposers use this, so a refused or finished proposal leaks
+    /// nothing.
+    [[nodiscard]] ContentHold hold(std::string_view bytes);
+
+    /// Takes one more hold on content that is already stored; never creates content. Whoever
+    /// keeps a reference past its proposer (the Outbox, for what it sent) retains it.
+    std::expected<void, ContentError> retain(const ContentRef& ref) {
+        const auto it = blobs_.find(Key{ref.digest, ref.size});
+        if (it == blobs_.end()) {
+            return std::unexpected(ContentError::NotFound);
+        }
+        ++it->second.holds;
+        return {};
+    }
+
+    /// Retains existing content with a move-only owner; never creates content.
+    [[nodiscard]] std::expected<ContentHold, ContentError> retain_hold(const ContentRef& ref);
 
     /// Gives up one hold. NotFound if the content is not held (never a negative count).
     std::expected<Released, ContentError> release(const ContentRef& ref) {
@@ -135,5 +158,59 @@ private:
     std::map<Key, Blob> blobs_;
     std::uint64_t bytes_{0};
 };
+
+/// Owns exactly one hold on stored content and gives it up when it goes away (M1.5c2b3b1).
+///
+/// Move-only: a copy would give the hold up twice. It must not outlive its ContentStore (nor
+/// survive moving the store). The hold is plumbing for storage, not authority: it lets nobody
+/// change an object.
+class ContentHold {
+public:
+    ContentHold() noexcept = default;
+    ContentHold(const ContentHold&) = delete;
+    ContentHold& operator=(const ContentHold&) = delete;
+    ContentHold(ContentHold&& other) noexcept : store_(std::exchange(other.store_, nullptr)), ref_(other.ref_) {}
+    ContentHold& operator=(ContentHold&& other) noexcept {
+        if (this != &other) {
+            release();
+            store_ = std::exchange(other.store_, nullptr);
+            ref_ = other.ref_;
+        }
+        return *this;
+    }
+    ~ContentHold() { release(); }
+
+    [[nodiscard]] const ContentRef& ref() const noexcept { return ref_; }
+    /// True until the hold is released or moved from.
+    [[nodiscard]] bool held() const noexcept { return store_ != nullptr; }
+
+    /// Gives the hold up now; later calls (and the destructor) do nothing.
+    void release() noexcept {
+        if (store_ == nullptr) {
+            return;
+        }
+        auto* store = std::exchange(store_, nullptr);
+        const auto released = store->release(ref_);
+        (void)released;
+    }
+
+private:
+    friend class ContentStore;
+    ContentHold(ContentStore& store, const ContentRef& ref) noexcept : store_(&store), ref_(ref) {}
+
+    ContentStore* store_{nullptr};
+    ContentRef ref_;
+};
+
+inline ContentHold ContentStore::hold(std::string_view bytes) {
+    return ContentHold{*this, put(bytes)};
+}
+
+inline std::expected<ContentHold, ContentError> ContentStore::retain_hold(const ContentRef& ref) {
+    if (const auto retained = retain(ref); !retained) {
+        return std::unexpected(retained.error());
+    }
+    return ContentHold{*this, ref};
+}
 
 }  // namespace aios::core

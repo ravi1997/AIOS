@@ -56,10 +56,10 @@ struct Harness {
         return *auth;
     }
 
-    void know(std::uint64_t id, ObjectId scope = kScope) {
+    void know(std::uint64_t id, ObjectId scope = kScope, Instant at = 10) {
         REQUIRE(knowledge
                     .assert_claim(authorize("knowledge.assert", Operation::Create, scope, ClaimId{id}, Rights::Create),
-                                  fact(id))
+                                  fact(id, at))
                     .has_value());
     }
 
@@ -238,6 +238,76 @@ TEST_CASE("retractions filters by reason kind before paging; no kinds lists ever
     CHECK_FALSE(rest->next.has_value());
 }
 
+namespace {
+
+// kScope created as a scope, kChild under it, and kGrandchild and kHidden under kChild; the
+// reader never holds kHidden's root.
+struct TreeHarness : Harness {
+    static constexpr ObjectId kChild{20};
+    static constexpr ObjectId kGrandchild{21};
+    static constexpr ObjectId kHidden{22};
+
+    TreeHarness() {
+        const CapSet top = caps(kScope, Rights::Create);
+        REQUIRE(create(ObjectId{1}, kScope, top).has_value());
+        REQUIRE(create(kScope, kChild, top).has_value());
+        REQUIRE(create(kChild, kGrandchild, top).has_value());
+        REQUIRE(create(kChild, kHidden, top).has_value());
+    }
+
+    std::expected<Cap, KnowledgeError> create(ObjectId under, ObjectId scope, const CapSet& held) {
+        const StepSpec spec{StepId{1},
+                            StepName{"create"},
+                            {Effect{Operation::Create, under, ContentRef::of(KnowledgeService::scope_payload(scope)),
+                                    Reversibility::Reversible, kTrusted, "knowledge.create_scope"}},
+                            Budget{1, 0, 0}};
+        CapSet with = held;
+        with.add(*table.mint_root(kUser, under, Rights::Create));
+        auto auth = gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}}, with, kPlenty);
+        REQUIRE(auth.has_value());
+        return knowledge.create_scope(*auth, table, scope);
+    }
+};
+
+}  // namespace
+
+TEST_CASE("retractions_tree lists a scope tree's retractions as one list, skipping scopes the caller cannot read") {
+    TreeHarness h;
+    h.know(1, kScope);
+    h.know(2, TreeHarness::kChild);
+    h.know(3, TreeHarness::kGrandchild);
+    h.know(4, TreeHarness::kHidden);
+    h.know(5, kOther);
+    h.retract(3, 20, RetractionReason::user(), TreeHarness::kGrandchild);
+    h.retract(1, 21, RetractionReason::user(), kScope);
+    h.retract(4, 22, RetractionReason::user(), TreeHarness::kHidden);
+    h.retract(2, 23, RetractionReason::forgotten(ClaimId{77}), TreeHarness::kChild);
+    h.retract(5, 24, RetractionReason::user(), kOther);
+
+    CapSet reader = h.caps(kScope, Rights::Read);
+    reader.add(h.caps(TreeHarness::kChild, Rights::Read).caps().front());
+    reader.add(h.caps(TreeHarness::kGrandchild, Rights::Read).caps().front());
+    const auto tree = h.knowledge.retractions_tree(reader, kScope, 0);
+    REQUIRE(tree.has_value());
+    REQUIRE(tree->size() == 3);  // kHidden is skipped, kOther is outside the tree
+    CHECK((*tree)[0].claim.id == ClaimId{3});
+    CHECK((*tree)[0].scope == TreeHarness::kGrandchild);
+    CHECK((*tree)[1].claim.id == ClaimId{1});
+    CHECK((*tree)[1].scope == kScope);
+    CHECK((*tree)[2].claim.id == ClaimId{2});
+
+    constexpr std::array kForgotten{RetractionReason::Kind::SourceForgotten};
+    const auto forgotten = h.knowledge.retractions_tree(reader, kScope, 0, kForgotten);
+    REQUIRE(forgotten.has_value());
+    REQUIRE(forgotten->size() == 1);
+    CHECK(forgotten->front().claim.id == ClaimId{2});
+    CHECK(h.knowledge.retractions_tree(reader, kScope, 22)->size() == 1);
+
+    CHECK(h.knowledge.retractions_tree(h.caps(TreeHarness::kChild, Rights::Read), kScope, 0).error().code ==
+          KnowledgeError::Code::MissingCapability);
+    CHECK(h.knowledge.retractions_tree(reader, ObjectId{999}, 0).error().code == KnowledgeError::Code::UnknownScope);
+}
+
 TEST_CASE("an exhausted positive-limit page clears the cursor, so a caller cannot loop on it") {
     Harness h;
     h.know(1);
@@ -255,4 +325,50 @@ TEST_CASE("an exhausted positive-limit page clears the cursor, so a caller canno
     const auto zero = h.knowledge.retractions_page(read, kScope, 0, 0, end);
     REQUIRE(zero.has_value());
     CHECK(zero->next.has_value());  // a zero-limit page still leaves the cursor where it was
+}
+
+TEST_CASE("scope_activity says when a scope was last written, retracted from and read (M2.90)") {
+    Harness h;
+    Instant clock = 0;
+    const CapSet read = h.caps(kScope, Rights::Read);
+
+    auto act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(*act == ScopeActivity{});  // nothing yet
+
+    h.know(1, kScope, 10);
+    h.know(2, kScope, 20);
+    h.know(3, kOther, 30);
+    h.retract(1, 40);
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_assert == Instant{20});  // the retraction is not an assert
+    CHECK(act->last_retraction == Instant{40});
+    CHECK_FALSE(act->last_read.has_value());  // no read clock: reads are not noted
+
+    // With a read clock, query, semantic_query and find note the read on the scope they read.
+    h.knowledge.set_read_clock([&clock] { return clock; });
+    clock = 50;
+    REQUIRE(h.knowledge.query(read, kScope, Pattern{}, AsOf{100, 100}).has_value());
+    clock = 45;  // an earlier read never moves the time back
+    REQUIRE(h.knowledge.find(read, ClaimId{2}).has_value());
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_read == Instant{50});
+    clock = 60;
+    REQUIRE(h.knowledge.find(read, ClaimId{2}).has_value());
+    // A refused read is not a read, and reading another scope does not count.
+    CHECK_FALSE(h.knowledge.query(h.caps(kOther, Rights::Write), kScope, Pattern{}, AsOf{100, 100}).has_value());
+    clock = 70;
+    REQUIRE(h.knowledge.query(h.caps(kOther, Rights::Read), kOther, Pattern{}, AsOf{100, 100}).has_value());
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_read == Instant{60});
+    // Asking for activity is not itself a read.
+    act = h.knowledge.scope_activity(read, kScope);
+    REQUIRE(act.has_value());
+    CHECK(act->last_read == Instant{60});
+
+    CHECK(h.knowledge.scope_activity(h.caps(kScope, Rights::Write), kScope).error().code ==
+          KnowledgeError::Code::MissingCapability);
 }
