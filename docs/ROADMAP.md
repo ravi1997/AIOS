@@ -394,7 +394,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.301 Shell `audit by verdict denied since <tick>` lists the contracts with Denied decisions from a tick on
 - [x] M2.302 Shell `records by size as <kind> since <tick>` lists one kind's records from a tick on, largest first
 - [x] M2.303 Shell `scopes empty by age` lists the empty open scopes oldest first with when each was made
-- [ ] M2.304 Shell `kinds empty by age` lists the declared empty kinds, the earliest declared first, with the tick each was declared
+- [x] M2.304 Shell `kinds empty by age` lists the declared empty kinds, the earliest declared first, with the tick each was declared
 - [ ] M2.305 Shell `notes <scope> by age since <tick>` keeps only the notes written at or after a tick, with their ages
 - [ ] M2.306 Shell `shares by principal by use since <tick>` counts only the grants made at or after a tick, least recently recalled grantee first
 - [ ] M2.307 Shell `retractions by reason <scope>` counts one scope's retractions per reason

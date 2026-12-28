@@ -339,13 +339,14 @@ private:
     [[nodiscard]] std::string kinds_by_age(std::optional<core::Instant> since = std::nullopt) const;
     [[nodiscard]] std::string kind_age(const std::string& kind) const;
     [[nodiscard]] std::string kind_size(const std::string& kind, core::Instant since = 0) const;
-    [[nodiscard]] std::string kinds_empty(std::optional<core::Instant> since = std::nullopt) const;
+    [[nodiscard]] std::string kinds_empty(std::optional<core::Instant> since = std::nullopt, bool by_age = false) const;
     std::string kinds(bool by_size = false, bool by_use = false,
                       std::optional<core::Instant> since = std::nullopt) const;
     /// `declare <kind> ...` (M2.158): memory.declare_kind as a typed Step ("intent" too, the first time).
     std::string declare(const std::string& kind, const services::MemoryKind& rules);
     std::uint64_t next_declare_{0};
     std::set<std::string> declared_kinds_;  ///< Kinds `declare` declared in the user's space (review of #723).
+    std::map<std::string, core::Instant> declared_at_;  ///< When `declare` first declared each kind (M2.304).
     std::uint64_t next_export_{0};
     /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
     std::string approve_unshare_all(const PendingUnshareAll& u);

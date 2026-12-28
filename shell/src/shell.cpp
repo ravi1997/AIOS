@@ -575,9 +575,12 @@ std::string Shell::handle(std::string_view line) {
                          "[by size]]\n";
         }
         constexpr const char* kUsage =
-            "usage: kinds [by size | by use | by age | empty [since <tick>] | since <tick> [by size]]\n";
+            "usage: kinds [by size | by use | by age | empty [by age | since <tick>] | since <tick> [by size]]\n";
         if (w.size() == 2 && w[1] == "empty") {
             return kinds_empty();  // M2.245
+        }
+        if (w.size() == 4 && w[1] == "empty" && w[2] == "by" && w[3] == "age") {
+            return kinds_empty(std::nullopt, true);  // M2.304
         }
         if (w.size() == 4 && w[1] == "empty" && w[2] == "since") {  // M2.252
             const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
@@ -1147,6 +1150,7 @@ std::string Shell::help() {
            "  kinds since <tick> by size  the same, the largest in bytes first\n"
            "  kinds empty            the declared memory kinds that hold no live record\n"
            "  kinds empty since <tick>  the declared kinds with no record recorded at or after a tick\n"
+           "  kinds empty by age     the same, the earliest declared first, with the tick each was declared\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"
@@ -4018,6 +4022,7 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
             return false;
         }
         declared_kinds_.insert(name);
+        declared_at_.try_emplace(name, now_);  // the first declaration's tick (M2.304)
         return true;
     };
     std::string out;
@@ -4128,7 +4133,7 @@ std::string Shell::kind_age(const std::string& kind) const {
            std::to_string(span->first) + ", newest from tick " + std::to_string(span->second) + "\n";
 }
 
-std::string Shell::kinds_empty(std::optional<core::Instant> since) const {
+std::string Shell::kinds_empty(std::optional<core::Instant> since, bool by_age) const {
     // The declared kinds no live record has (M2.245), by name: rules nothing uses yet, or any more.
     // `since` counts only records recorded from that tick on (M2.252). memory.list notes no
     // recall, so this is not use.
@@ -4139,11 +4144,20 @@ std::string Shell::kinds_empty(std::optional<core::Instant> since) const {
             used.insert(r.kind);
         }
     }
-    std::string out;
+    // `by age` (M2.304): the earliest declared first (ties by name), each with its declaration tick.
+    std::vector<std::pair<core::Instant, std::string>> order;
     for (const std::string& declared : declared_kinds_) {
         if (!used.contains(declared)) {
-            out += "  " + declared + "\n";
+            const auto at = declared_at_.find(declared);
+            order.emplace_back(at == declared_at_.end() ? core::Instant{0} : at->second, declared);
         }
+    }
+    if (by_age) {
+        std::ranges::sort(order);
+    }
+    std::string out;
+    for (const auto& [at, declared] : order) {
+        out += "  " + declared + (by_age ? ", declared at tick " + std::to_string(at) : std::string{}) + "\n";
     }
     return out.empty() ? "every declared memory kind holds a record\n" : out;
 }
