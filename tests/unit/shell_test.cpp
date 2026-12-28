@@ -3024,6 +3024,20 @@ TEST_CASE("audit refused by contract since <tick> counts only the denials from a
               "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
+TEST_CASE("scopes by age under <scope> limits the age listing to one subtree (M2.261)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by age under <scope>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));                // scope#2001 at tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));               // tick 1
+    REQUIRE(has(sh.handle("scope work"), "created"));                // scope#2002 at tick 1
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));  // scope#2003 at tick 1
+    const auto out = sh.handle("scopes by age under home");
+    CHECK(has(out, "  scope#2001 \"home\", created at tick 0\n"));
+    CHECK(has(out, "  scope#2003 \"kitchen\", created at tick 1\n"));
+    CHECK_FALSE(has(out, "\"work\""));
+    CHECK(has(sh.handle("scopes by age under nowhere"), "no knowledge scope is named"));
+}
+
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history refused <n>"));

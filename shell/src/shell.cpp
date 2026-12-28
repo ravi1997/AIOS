@@ -686,6 +686,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return scopes_by_age();  // M2.256
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "age" && w[3] == "under") {  // M2.261
+            const auto scope = scope_ref(w[4]);
+            return scope ? scopes_by_age(*scope) : scope.error();
+        }
         if (w.size() >= 2 && w[1] == "empty") {
             // `since <tick>` (M2.240) and `under <scope>` (M2.244), alone or together in either
             // order (M2.249).
@@ -1083,6 +1087,7 @@ std::string Shell::help() {
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
            "  scopes by size         list your open knowledge scopes, most believed claims first\n"
            "  scopes by age          list your open knowledge scopes, oldest first, with when each was made\n"
+           "  scopes by age under <scope>  the same, for one scope and the scopes under it\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
            "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
@@ -2451,13 +2456,20 @@ std::optional<core::Instant> Shell::last_use(core::ObjectId scope) const {
     return last;
 }
 
-std::string Shell::scopes_by_age() const {
+std::string Shell::scopes_by_age(std::optional<core::ObjectId> under) const {
     // `scopes by age` (M2.256): the open scopes, oldest first by the tick their create_scope Step
     // was decided (ties by id); a scope the shell did not create has no known age and comes last.
     // Listing is not use.
+    // `under <scope>` keeps only that scope and the open scopes below it (M2.261).
+    std::set<core::ObjectId> keep;
+    if (under) {
+        std::ranges::copy(subtree(*under), std::inserter(keep, keep.end()));
+    }
     std::vector<std::pair<std::optional<core::Instant>, core::ObjectId>> order;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-        order.emplace_back(created_at(e.scope), e.scope);
+        if (!under || keep.contains(e.scope)) {
+            order.emplace_back(created_at(e.scope), e.scope);
+        }
     }
     std::ranges::stable_sort(order, [](const auto& a, const auto& b) {
         if (a.first.has_value() != b.first.has_value()) {
