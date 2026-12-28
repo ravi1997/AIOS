@@ -699,6 +699,58 @@ bool run_reverse_cross_cpu_ipc() noexcept {
     return true;
 }
 
+// Domains 48 (server) and 49 (client) play IPC ping-pong on CPU 1 while domain 50 on CPU 0 makes
+// system calls that take the big kernel lock (roadmap M6.16j2c3b). Every round blocks both ends,
+// and blocking hands the CPU to CPU 1's scheduler without the big kernel lock, so some of those
+// hand-offs happen while CPU 0 holds it.
+bool run_blocking_beside_kernel_lock() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 2};  // idle after run_cross_cpu_ipc
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 48, cap::KRights::Receive) : ep;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 49, cap::KRights::Send) : ep;
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, 50, cap::KRights::Write) : console;
+    const auto pp_size = image_size(aios_pingpong_image_start, aios_pingpong_image_end);
+    const auto bl_size = image_size(aios_beside_lock_image_start, aios_beside_lock_image_end);
+    auto server = aios::kernel::create_domain(48, 48, aios_pingpong_image_start, pp_size);
+    auto client = aios::kernel::create_domain(49, 49, aios_pingpong_image_start, pp_size);
+    auto locked_side = aios::kernel::create_domain(50, 50, aios_beside_lock_image_start, bl_size);
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    auto locked_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
+    const std::uint64_t before = aios::kernel::ipc_blocks_beside_kernel_lock();
+    if (!server_ep || !client_ep || !mine || !server || !client || !locked_side || !server_sc || !client_sc ||
+        !locked_sc || !aios::kernel::spawn(*server, *server_ep, 0, *server_sc) ||
+        !aios::kernel::spawn(*client, *client_ep, 1, *client_sc) ||
+        !aios::kernel::spawn(*locked_side, *mine, 1, *locked_sc) || aios::kernel::run_until_idle() != 0) {
+        serial::write("AIOS kernel: could not run the blocking-beside-the-lock domains\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const std::uint64_t blocks = aios::kernel::ipc_blocks_beside_kernel_lock() - before;
+    serial::write("AIOS kernel: ");
+    serial::write_dec(blocks);
+    serial::write(" IPC calls blocked while another CPU held the kernel lock\n");
+    for (const std::uint32_t id : {48U, 49U, 50U}) {
+        const auto e = aios::kernel::exit_of(id);
+        if (e.faulted || e.status != 0) {
+            return false;
+        }
+    }
+    if (aios::kernel::cpu_of(48) != 1 || aios::kernel::cpu_of(49) != 1 || aios::kernel::cpu_of(50) != 0 ||
+        blocks == 0) {
+        return false;
+    }
+    serial::write("AIOS kernel: blocking IPC hands the CPU over without the big kernel lock\n");
+    return true;
+}
+
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t g_virtio_blk_config = 0;
@@ -1198,7 +1250,7 @@ extern "C" [[noreturn]] void kmain() {
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
         !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
         !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() ||
-        !run_reverse_cross_cpu_ipc()) {
+        !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

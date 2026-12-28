@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "aios/kernel/arch/x86_64/cpu_block.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
@@ -59,9 +60,9 @@ struct SchedContext {
 /// What each processor is doing: the thread it runs and the context its scheduler loop waits in.
 struct CpuState {
     arch::KernelContext scheduler;
-    ipc::ThreadId current = ipc::kNoThread;
-    bool preempting = false;           // set by the timer, acted on as the interrupt returns
-    bool outside_kernel_lock = false;  // an IPC system call on this CPU dropped the big kernel lock
+    std::atomic<ipc::ThreadId> current{ipc::kNoThread};  // read by other CPUs (other_cpu_busy)
+    bool preempting = false;                             // set by the timer, acted on as the interrupt returns
+    bool outside_kernel_lock = false;                    // an IPC system call on this CPU dropped the big kernel lock
 };
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
@@ -88,7 +89,7 @@ std::uint64_t g_spawns = 0;
 alignas(16) std::uint8_t g_stacks[kMaxThreads][kKernelStack];
 ipc::Ipc<kMaxThreads, kMaxEndpoints, SchedulerReadyQueue> g_ipc;
 SchedContext g_sched_contexts[kMaxSchedContexts];
-std::uint64_t g_deadline = UINT64_MAX;  // run_until_idle's deadline, also enforced from the timer
+std::atomic<std::uint64_t> g_deadline{UINT64_MAX};  // run_until_idle's deadline, also enforced from the timer
 /// Device interrupt vectors kDeviceVectorBase.. and the endpoint each one notifies.
 constexpr std::uint8_t kDeviceVectorBase = 0x40;
 constexpr std::size_t kDeviceVectors = 16;
@@ -98,10 +99,16 @@ struct InterruptBinding {
     bool used = false;
 };
 InterruptBinding g_interrupts[kDeviceVectors];
-bool g_running = false;  // run_until_idle is running: application processors may pick
+std::atomic<bool> g_running{false};  // run_until_idle is running: application processors may pick
 sync::TicketLock g_kernel_lock;
+/// Per-CPU hand-off locks (roadmap M6.16j2c3b). A CPU's scheduler runs holding its own; a thread
+/// takes it to give the CPU back (block, preemption, exit) and the thread switched to drops it on its
+/// way back to ring 3. So a CPU starts or stops running a thread only under its hand-off lock, never
+/// under the big kernel lock. Lock order: big kernel lock, then hand-off locks in CPU order.
+sync::TicketLock g_handoff[arch::kMaxCpus];
 std::atomic<std::uint64_t> g_ipc_ops_beside_lock{0};     // see ipc_ops_beside_kernel_lock
 std::atomic<std::uint64_t> g_ipc_copies_beside_lock{0};  // see ipc_copies_beside_kernel_lock
+std::atomic<std::uint64_t> g_ipc_blocks_beside_lock{0};  // see ipc_blocks_beside_kernel_lock
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// The calling processor's index, from its per-CPU block (installed before any domain runs).
@@ -152,6 +159,11 @@ private:
     bool interrupts_were_on_;
 };
 
+/// This CPU's hand-off lock.
+sync::TicketLock& handoff() noexcept {
+    return g_handoff[this_cpu_index()];
+}
+
 /// Waits for an interrupt without the kernel lock, so other CPUs can enter the kernel meanwhile.
 void idle_unlocked() noexcept {
     g_kernel_lock.unlock();
@@ -159,8 +171,9 @@ void idle_unlocked() noexcept {
     g_kernel_lock.lock();
 }
 
-/// Runs thread `t` on this CPU until it gives the CPU back. Called with the kernel lock held; the
-/// thread drops it on its way to ring 3 and takes it again on every entry, so it is held on return.
+/// Runs thread `t` on this CPU until it gives the CPU back. Called with this CPU's hand-off lock held;
+/// the thread drops it on its way to ring 3 and takes it again to give the CPU back, so it is held
+/// on return.
 void run_thread(ipc::ThreadId t) noexcept {
     CpuState& cpu = this_cpu();
     cpu.current = t;
@@ -171,13 +184,13 @@ void run_thread(ipc::ThreadId t) noexcept {
     arch::switch_context(cpu.scheduler, g_threads[t].context);
     arch::disable_interrupts();
     cpu.current = ipc::kNoThread;
-    mm::activate_kernel();  // the boot CPU may tear the space down as soon as the lock is free
+    mm::activate_kernel();  // the boot CPU may tear the space down once it holds this CPU's hand-off lock
 }
 
 /// An application processor's scheduler, called each time it wakes from its idle wait: runs the
 /// threads homed on it while run_until_idle is running and its deadline has not passed.
 void run_application_processor() noexcept {
-    g_kernel_lock.lock();
+    handoff().lock();
     while (g_running && arch::lapic::ticks() < g_deadline) {
         const ipc::ThreadId t = g_sched.pick(this_cpu_index(), arch::lapic::ticks());
         if (t == ipc::kNoThread) {
@@ -185,7 +198,7 @@ void run_application_processor() noexcept {
         }
         run_thread(t);
     }
-    g_kernel_lock.unlock();
+    handoff().unlock();
 }
 
 /// True while another CPU is running one of the domains' threads.
@@ -199,13 +212,43 @@ bool other_cpu_busy() noexcept {
     return false;
 }
 
+/// Holds every other CPU's hand-off lock for a scope (in CPU order, after the big kernel lock), so
+/// no other CPU starts or stops running a thread meanwhile.
+class OtherCpusHeld {
+public:
+    OtherCpusHeld() noexcept {
+        for (sched::CpuId c = 0; c < arch::kMaxCpus; ++c) {
+            if (c != self_) {
+                g_handoff[c].lock();
+            }
+        }
+    }
+    ~OtherCpusHeld() {
+        for (sched::CpuId c = 0; c < arch::kMaxCpus; ++c) {
+            if (c != self_) {
+                g_handoff[c].unlock();
+            }
+        }
+    }
+    OtherCpusHeld(const OtherCpusHeld&) = delete;
+    OtherCpusHeld& operator=(const OtherCpusHeld&) = delete;
+    OtherCpusHeld(OtherCpusHeld&&) = delete;
+    OtherCpusHeld& operator=(OtherCpusHeld&&) = delete;
+
+private:
+    sched::CpuId self_ = this_cpu_index();
+};
+
 /// Gives the CPU back to the scheduler. Returns when this thread is picked again.
 void yield_to_scheduler() noexcept {
     arch::switch_context(current().context, this_cpu().scheduler);
 }
 
 /// Ends the current thread for good: it is never switched back to.
+/// Called with the big kernel lock held (the Exit system call, or a fault from ring 3).
 [[noreturn]] void finish_current(DomainExit how) noexcept {
+    g_kernel_lock.unlock();
+    handoff().lock();  // the scheduler switched back to holds it
     current().exit = how;
     g_ipc.exit(this_cpu().current);
     arch::KernelContext discarded;
@@ -216,7 +259,7 @@ void yield_to_scheduler() noexcept {
 /// First code a new thread runs, on its own kernel stack: drop to ring 3.
 extern "C" [[noreturn]] void aios_thread_start() noexcept {
     Thread& t = current();
-    g_kernel_lock.unlock();  // taken by the scheduler that switched here; ring 3 runs without it
+    handoff().unlock();  // taken by the scheduler that switched here; ring 3 runs without it
     arch::KernelContext unused;
     (void)arch::enter_user(unused, t.domain.entry, t.domain.stack_top, t.arg0, t.arg1);
     __builtin_unreachable();  // threads leave through finish_current
@@ -367,6 +410,11 @@ sys::SysError to_sys(ipc::IpcError e) noexcept {
     }
 }
 
+/// True while another CPU holds or waits for the big kernel lock (this CPU does not hold it here).
+bool other_cpu_in_kernel() noexcept {
+    return g_kernel_lock.is_locked();
+}
+
 /// After an operation that may have blocked: run others until this thread is ready again, then
 /// deliver its inbox to `out` (0 = no delivery).
 sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std::uint64_t out) noexcept {
@@ -374,12 +422,15 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
         return to_sys(outcome.error());
     }
     if (*outcome == ipc::Outcome::Blocked) {
-        // The scheduler runs under the big kernel lock: take it to give the CPU away, and drop it
-        // again once this thread is picked (possibly on another CPU, so look this_cpu() up again).
-        this_cpu().outside_kernel_lock = false;
-        g_kernel_lock.lock();
+        // Give the CPU to its scheduler under this CPU's hand-off lock, not the big kernel lock, and
+        // drop the hand-off lock once picked again (possibly on another CPU: handoff() looks again).
+        if (other_cpu_in_kernel()) {
+            g_ipc_blocks_beside_lock.fetch_add(1, std::memory_order_relaxed);
+        }
+        this_cpu().outside_kernel_lock = false;  // the flag is per CPU; other threads run here now
+        handoff().lock();
         yield_to_scheduler();
-        g_kernel_lock.unlock();
+        handoff().unlock();
         this_cpu().outside_kernel_lock = true;
     }
     if (const auto r = g_ipc.result(this_cpu().current); r != ipc::IpcError::None) {
@@ -413,11 +464,6 @@ public:
     OutsideKernelLock(OutsideKernelLock&&) = delete;
     OutsideKernelLock& operator=(OutsideKernelLock&&) = delete;
 };
-
-/// True while another CPU holds or waits for the big kernel lock (this CPU does not hold it here).
-bool other_cpu_in_kernel() noexcept {
-    return g_kernel_lock.is_locked();
-}
 
 /// Runs one IPC engine operation, counting it when another CPU held the kernel lock throughout.
 template <class Op>
@@ -616,6 +662,7 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
 
 std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
     const KernelLockGuard lock;
+    handoff().lock();  // this CPU's scheduler; only this CPU ever takes it (other_cpus skips self)
     arch::lapic::set_tick_hook(on_tick);
     arch::smp::set_scheduler_hook(run_application_processor);
     g_deadline = deadline;
@@ -627,14 +674,18 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             // waits on an endpoint a device interrupt notifies; otherwise nothing can happen. A
             // thread running on another CPU counts as progress even if the scan sees it blocked: its
             // IPC runs without the kernel lock (OutsideKernelLock), so it can block itself and wake
-            // another thread between two reads of the scan. While this CPU holds the kernel lock no
-            // CPU starts or stops running a thread, so with every other CPU idle the scan is exact.
-            bool can_progress = other_cpu_busy();
-            for (ipc::ThreadId i = 0; i < kMaxThreads; ++i) {
-                can_progress = can_progress || g_ipc.state(i) == ipc::ThreadState::Ready;
-            }
-            for (const InterruptBinding& b : g_interrupts) {
-                can_progress = can_progress || (b.used && g_ipc.has_receivers(b.endpoint));
+            // another thread between two reads of the scan. Holding every other CPU's hand-off lock,
+            // no CPU starts or stops running a thread, so with every other CPU idle the scan is exact.
+            bool can_progress = false;
+            {
+                const OtherCpusHeld held;
+                can_progress = other_cpu_busy();
+                for (ipc::ThreadId i = 0; i < kMaxThreads; ++i) {
+                    can_progress = can_progress || g_ipc.state(i) == ipc::ThreadState::Ready;
+                }
+                for (const InterruptBinding& b : g_interrupts) {
+                    can_progress = can_progress || (b.used && g_ipc.has_receivers(b.endpoint));
+                }
             }
             if (!can_progress) {
                 break;
@@ -642,12 +693,18 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             idle_unlocked();  // until a period starts again, or another CPU's thread finishes
             continue;
         }
+        g_kernel_lock.unlock();  // threads run, block and are preempted without it
         run_thread(t);
+        g_kernel_lock.lock();
     }
     // Application processors stop picking; a thread still in ring 3 there is preempted by its next
     // tick (the deadline has passed) or has run out of work. Wait until none runs any more.
     g_running = false;
-    while (other_cpu_busy()) {
+    // Once every other CPU is idle under its hand-off lock, none starts a thread again (g_running is
+    // false): keep them held while the threads are stopped, reported and torn down.
+    std::optional<OtherCpusHeld> held;
+    for (held.emplace(); other_cpu_busy(); held.emplace()) {
+        held.reset();
         idle_unlocked();
     }
     g_deadline = UINT64_MAX;
@@ -692,6 +749,8 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             th.torn_down = true;
         }
     }
+    held.reset();
+    handoff().unlock();
     return blocked;
 }
 
@@ -753,6 +812,10 @@ std::uint64_t ipc_copies_beside_kernel_lock() noexcept {
     return g_ipc_copies_beside_lock.load(std::memory_order_relaxed);
 }
 
+std::uint64_t ipc_blocks_beside_kernel_lock() noexcept {
+    return g_ipc_blocks_beside_lock.load(std::memory_order_relaxed);
+}
+
 std::uint32_t cpu_of(std::uint32_t id) noexcept {
     const Thread* t = latest(id);
     return t != nullptr ? t->cpu : 0xFFFFFFFF;
@@ -796,8 +859,14 @@ void kill_current_domain(std::uint64_t vector) noexcept {
 extern "C" void aios_interrupt_exit(const aios::kernel::arch::InterruptFrame* frame) noexcept {
     auto& cpu = aios::kernel::this_cpu();
     if (cpu.preempting) {
+        // Only a ring 3 frame is preempted, so the big kernel lock is held here: give the CPU away
+        // under the hand-off lock instead, and take the big lock back once picked again.
         cpu.preempting = false;
+        aios::kernel::g_kernel_lock.unlock();
+        aios::kernel::handoff().lock();
         aios::kernel::yield_to_scheduler();
+        aios::kernel::handoff().unlock();
+        aios::kernel::g_kernel_lock.lock();
     }
     if (aios::kernel::interrupt_takes_kernel_lock(*frame)) {
         aios::kernel::g_kernel_lock.unlock();
@@ -827,7 +896,7 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
 }  // namespace
 
 /// Every system call enters under the kernel lock (interrupts are off: SFMASK clears IF); IPC calls
-/// drop it for their whole run except blocking (OutsideKernelLock).
+/// drop it for their whole run, blocking included (OutsideKernelLock, hand-off locks).
 extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
                                                std::uint64_t /*a3*/, std::uint64_t /*a4*/) noexcept {
     aios::kernel::lock_kernel();
