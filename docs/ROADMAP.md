@@ -349,7 +349,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.256 Shell `scopes by age` lists open scopes oldest first, with their creation tick
 - [x] M2.257 Shell `history by command` counts the typed commands per command name, refused ones apart
 - [x] M2.258 Shell `history by command since <tick>` counts only the typed commands from a tick on
-- [ ] M2.259 Shell `kinds by age` lists the kinds in use by their oldest live record, oldest first
+- [x] M2.259 Shell `kinds by age` lists the kinds in use by their oldest live record, oldest first
 - [ ] M2.260 Shell `audit refused by contract since <tick>` counts only the denials from a tick on
 - [ ] M2.261 Shell `scopes by age under <scope>` limits the age listing to one subtree
 - [ ] M2.262 Shell `shares by principal since <tick>` counts only the grants made from a tick on
