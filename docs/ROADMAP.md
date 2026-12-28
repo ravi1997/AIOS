@@ -238,7 +238,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
 - [ ] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen
 - [ ] M2.108 The review sweeps count what they could not read (a capability lapsed mid-sweep) and ReviewInbox reports a partial review instead of a silently shorter list
-- [ ] M2.109 Review::update matches by key in O(n log n) instead of linear scans, with an experiment over a 10k-record space in tests/experiments
+- [x] M2.109 Review::update matches by sorted lookup in O(n log n) instead of linear scans (Idle is totally ordered); a unit test bounds the comparisons of a 20k-item sweep
 - [ ] M2.110 ReviewInbox::snooze(item, until): a dismissal that lapses at a time, kept in the saved State
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
