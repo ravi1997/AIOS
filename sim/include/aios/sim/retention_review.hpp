@@ -78,6 +78,10 @@ public:
     /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
     void restore(State state, core::Instant now);
 
+    /// The service this review reads and the capabilities it reads with (M2.103).
+    [[nodiscard]] const services::MemoryService& memory() const noexcept { return *memory_; }
+    [[nodiscard]] const core::CapSet& caps() const noexcept { return caps_; }
+
 private:
     void tick();
 

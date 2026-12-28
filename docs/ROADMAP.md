@@ -230,7 +230,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.100 The simulator shell's `reviews` command lists the ReviewInbox and `keep <n>` dismisses a suggestion
 - [x] M2.101 `share_history_page` reports `more`, like the retraction and recall-stats pages, so a zero-limit page is never mistaken for the last
 - [x] M2.102 RetentionReview lists, with each suggestion, the records its forgetting would take along (the cascade), so the user sees them before approving
-- [ ] M2.103 sim::ReviewInbox::propose(item): the Proposal that acts on an item (unshare_all_plan, close_tree_plan, or a memory.forget Step); it only proposes, each Step is approved
+- [x] M2.103 sim::ReviewInbox::propose(item): the Proposal that acts on an item (unshare_all_plan, close_tree_plan, or a memory.forget Step); it only proposes, each Step is approved
 - [ ] M2.104 The shell's `reviews` sweeps before listing, and `keep <n>` refuses when the listing changed since it was shown (full Item match, as ReviewInbox::dismiss)
 - [ ] M2.105 One sim::Review<Idle> base for the three reviews' scheduling, dismissal and saved state, replacing the three copies
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
@@ -437,17 +437,17 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M6.16g Per-CPU ring-0 stack in each CPU's TSS and per-CPU kernel TLS (FS base kept in the CPU block), checked across CPUs in QEMU
   - [x] M6.16h Domains run on application processors: the creator picks a domain's CPU, a kernel lock around shared kernel state
   - [x] M6.16i IPC across CPUs: waking a thread homed on another CPU sends that CPU an IPI
-  - [ ] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
+  - [x] M6.16j Finer kernel locking: per-object locks for IPC and capability tables instead of one lock, kmain setup under the lock
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
-    - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
+    - [x] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
       - [x] M6.16j2a The IPC engine locks itself: every public call holds its own TicketLock, tested from several host threads
       - [x] M6.16j2b The per-CPU schedulers lock themselves (lock order: IPC engine, then scheduler)
-      - [ ] M6.16j2c Interrupt-safe locks (interrupts off while held); IPC syscalls run without the big kernel lock
+      - [x] M6.16j2c Interrupt-safe locks (interrupts off while held); IPC syscalls run without the big kernel lock
         - [x] M6.16j2c1 Interrupt-safe lock guard (interrupts off on this CPU while held, flag restored after); the IPC engine and the schedulers use it
         - [x] M6.16j2c2 IPC syscalls run their engine operation without the big kernel lock (QEMU: IPC on CPU 1 goes through while CPU 0 holds it)
-        - [ ] M6.16j2c3 IPC syscalls also check capabilities, copy user memory and block without the big kernel lock (needs a console lock for denials, and a blocking hand-off to the scheduler)
+        - [x] M6.16j2c3 IPC syscalls also check capabilities, copy user memory and block without the big kernel lock (needs a console lock for denials, and a blocking hand-off to the scheduler)
           - [x] M6.16j2c3a Capability checks, user copies and denials run outside the big kernel lock (denials take it for their line; QEMU counts copies made while another CPU holds it)
-          - [ ] M6.16j2c3b Blocking hands the CPU to the scheduler without the big kernel lock (per-CPU scheduler entry instead of one lock)
+          - [x] M6.16j2c3b Blocking hands the CPU to the scheduler without the big kernel lock (per-CPU hand-off locks; the boot CPU holds the others' to scan for idle; IPC system calls, timer ticks and wake IPIs never take the big lock)
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
   - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
