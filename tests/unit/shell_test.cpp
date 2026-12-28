@@ -2698,7 +2698,7 @@ TEST_CASE("scopes empty since <tick> lists only empty scopes created at or after
     CHECK_FALSE(has(out, "\"work\""));   // recent, but holds a note
     CHECK(has(sh.handle("scopes empty since 0"), "\"plans\""));
     CHECK(has(sh.handle("scopes empty since 9"), "no empty knowledge scope created since tick 9"));
-    CHECK(has(sh.handle("scopes empty since x"), "usage: scopes empty since <tick>"));
+    CHECK(has(sh.handle("scopes empty since x"), "usage: scopes empty [since <tick>] [under <scope>]"));
 }
 
 TEST_CASE("scopes empty under <scope> lists only the empty scopes in one subtree (M2.244)") {
@@ -2719,6 +2719,24 @@ TEST_CASE("scopes empty under <scope> lists only the empty scopes in one subtree
     CHECK(has(sh.handle("scopes empty under home"),
               "every open knowledge scope under scope#2001 \"home\" holds a claim"));
     CHECK(has(sh.handle("scopes empty under nowhere"), "no knowledge scope is named"));
+}
+
+TEST_CASE("scopes empty since <tick> under <scope> combines the tick and subtree filters (M2.249)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes empty since <tick> under <scope>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));                // tick 0
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));               // tick 1
+    REQUIRE(has(sh.handle("scope garden under home"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    const auto out = sh.handle("scopes empty since 1 under home");
+    CHECK(has(out, "\"garden\""));
+    CHECK_FALSE(has(out, "\"kitchen\""));  // empty, but created before tick 1
+    CHECK_FALSE(has(out, "\"work\""));     // recent and empty, but outside the subtree
+    CHECK(has(sh.handle("scopes empty under home since 1"), "\"garden\""));  // either order
+    CHECK(has(sh.handle("scopes empty since 9 under home"),
+              "no empty knowledge scope under scope#2001 \"home\" created since tick 9"));
+    CHECK(has(sh.handle("scopes empty since x under home"), "usage: scopes empty [since <tick>] [under <scope>]"));
 }
 
 TEST_CASE("audit refused lists only the Denied decisions (M2.232)") {
