@@ -1508,9 +1508,27 @@ TEST_CASE("why <claim> shows a Knowledge Claim's chain and why it was retracted 
     CHECK(sh.handle("audit") == before);  // read-only
 }
 
+TEST_CASE("retractions by reason since <tick> counts only the retractions made from a tick on (M2.288)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions by reason [since <tick>]"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    const auto a = sh.handle("note plans call the bank");
+    const auto b = sh.handle("note plans pay rent");
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));         // tick 1
+    REQUIRE(has(sh.handle("retract " + id(b)), "retracted"));  // tick 1
+    CHECK(sh.handle("retractions by reason since 1") == "  1 retracted by you\n");
+    CHECK(sh.handle("retractions by reason since 9") ==
+          "nothing was retracted in the knowledge scopes you can read since tick 9\n");
+    CHECK(has(sh.handle("retractions by reason since x"), "usage: retractions by reason [since <tick>]"));
+}
+
 TEST_CASE("retractions by reason counts the retractions in every readable scope per reason (M2.287)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "retractions by reason"));
+    CHECK(has(sh.handle("help"), "retractions by reason ["));
     CHECK(sh.handle("retractions by reason") == "nothing was retracted in the knowledge scopes you can read\n");
     REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2002"));
