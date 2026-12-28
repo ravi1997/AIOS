@@ -1,5 +1,6 @@
 #include "aios/kernel/domain.hpp"
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -14,6 +15,7 @@
 #include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
 #include "aios/kernel/smp/per_cpu.hpp"
+#include "aios/kernel/sync/irq_lock.hpp"
 #include "aios/kernel/sync/ticket_lock.hpp"
 #include "aios/kernel/syscall.hpp"
 
@@ -27,7 +29,7 @@ constexpr std::uint64_t kUserStackTop = 0x7ffffffff000;
 // overflow faults instead of reaching anything else.
 constexpr std::uint64_t kUserStackPages = 4;
 constexpr std::uint64_t kUserStackBottom = kUserStackTop - kUserStackPages * 4096;
-constexpr std::size_t kMaxThreads = 32;  // slots are not reused yet (TODO(roadmap M6.18))
+constexpr std::size_t kMaxThreads = 16;  // a slot is reused once its domain is torn down
 constexpr std::size_t kMaxEndpoints = 16;
 constexpr std::size_t kKernelStack = 16 * 1024;
 
@@ -41,9 +43,11 @@ struct Thread {
     bool reported = false;
     bool torn_down = false;          // address space and capabilities released
     std::uint32_t cpu = 0xFFFFFFFF;  // the CPU it last ran on
+    std::uint64_t generation = 0;    // spawn order: the latest record of a domain id wins
+    bool superseded = false;         // a later spawn of the same domain id replaced this record
 };
 
-constexpr std::size_t kMaxSchedContexts = 32;  // one per thread at most in the boot tests
+constexpr std::size_t kMaxSchedContexts = 32;
 
 struct SchedContext {
     std::uint8_t priority = 0;
@@ -56,7 +60,8 @@ struct SchedContext {
 struct CpuState {
     arch::KernelContext scheduler;
     ipc::ThreadId current = ipc::kNoThread;
-    bool preempting = false;  // set by the timer, acted on as the interrupt returns
+    bool preempting = false;           // set by the timer, acted on as the interrupt returns
+    bool outside_kernel_lock = false;  // an IPC system call on this CPU dropped the big kernel lock
 };
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
@@ -79,6 +84,7 @@ struct SchedulerReadyQueue {
 };
 
 Thread g_threads[kMaxThreads];
+std::uint64_t g_spawns = 0;
 alignas(16) std::uint8_t g_stacks[kMaxThreads][kKernelStack];
 ipc::Ipc<kMaxThreads, kMaxEndpoints, SchedulerReadyQueue> g_ipc;
 SchedContext g_sched_contexts[kMaxSchedContexts];
@@ -94,6 +100,8 @@ struct InterruptBinding {
 InterruptBinding g_interrupts[kDeviceVectors];
 bool g_running = false;  // run_until_idle is running: application processors may pick
 sync::TicketLock g_kernel_lock;
+std::atomic<std::uint64_t> g_ipc_ops_beside_lock{0};     // see ipc_ops_beside_kernel_lock
+std::atomic<std::uint64_t> g_ipc_copies_beside_lock{0};  // see ipc_copies_beside_kernel_lock
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// The calling processor's index, from its per-CPU block (installed before any domain runs).
@@ -130,15 +138,10 @@ std::uint64_t stack_top(ipc::ThreadId t) noexcept {
 /// Holds the kernel lock with interrupts off for a scope, restoring the interrupt flag after.
 class KernelLockGuard {
 public:
-    KernelLockGuard() noexcept : interrupts_were_on_(interrupts_enabled()) {
-        arch::disable_interrupts();
-        g_kernel_lock.lock();
-    }
+    KernelLockGuard() noexcept : interrupts_were_on_(sync::InterruptFlag::save_and_disable()) { g_kernel_lock.lock(); }
     ~KernelLockGuard() {
         g_kernel_lock.unlock();
-        if (interrupts_were_on_) {
-            arch::enable_interrupts();
-        }
+        sync::InterruptFlag::restore(interrupts_were_on_);
     }
     KernelLockGuard(const KernelLockGuard&) = delete;
     KernelLockGuard& operator=(const KernelLockGuard&) = delete;
@@ -146,11 +149,6 @@ public:
     KernelLockGuard& operator=(KernelLockGuard&&) = delete;
 
 private:
-    static bool interrupts_enabled() noexcept {
-        std::uint64_t flags = 0;
-        asm volatile("pushfq; popq %0" : "=r"(flags));
-        return (flags & (1U << 9U)) != 0;
-    }
     bool interrupts_were_on_;
 };
 
@@ -225,11 +223,19 @@ extern "C" [[noreturn]] void aios_thread_start() noexcept {
 }
 
 void deny(const char* why) noexcept {
+    // Kernel output is written under the big kernel lock, so lines from different CPUs never mix.
+    const bool take_lock = this_cpu().outside_kernel_lock;
+    if (take_lock) {
+        g_kernel_lock.lock();
+    }
     serial::write("AIOS kernel: domain ");
     serial::write_dec(current().domain.id);
     serial::write(" syscall denied: ");
     serial::write(why);
     serial::write("\n");
+    if (take_lock) {
+        g_kernel_lock.unlock();
+    }
 }
 
 /// The capability behind `handle` in the current domain's space, of type `type`, with `need`.
@@ -368,24 +374,79 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
         return to_sys(outcome.error());
     }
     if (*outcome == ipc::Outcome::Blocked) {
+        // The scheduler runs under the big kernel lock: take it to give the CPU away, and drop it
+        // again once this thread is picked (possibly on another CPU, so look this_cpu() up again).
+        this_cpu().outside_kernel_lock = false;
+        g_kernel_lock.lock();
         yield_to_scheduler();
+        g_kernel_lock.unlock();
+        this_cpu().outside_kernel_lock = true;
     }
     if (const auto r = g_ipc.result(this_cpu().current); r != ipc::IpcError::None) {
         return to_sys(r);
     }
-    if (out != 0 &&
-        !mm::copy_to_user(current().domain.memory, out, &g_ipc.inbox(this_cpu().current), sizeof(ipc::Message))) {
+    const ipc::Message received = g_ipc.inbox(this_cpu().current);
+    if (out != 0 && !mm::copy_to_user(current().domain.memory, out, &received, sizeof(ipc::Message))) {
         deny("bad user pointer");
         return sys::SysError::BadUserPointer;
     }
     return sys::SysError::Ok;
 }
 
+/// Drops the big kernel lock for the rest of an IPC system call (roadmap M6.16j2c2, c3a). System
+/// calls enter with it held and interrupts off (SFMASK clears IF). The IPC engine, the schedulers
+/// and the capability tables lock themselves with interrupts off; user copies touch only the
+/// caller's own address space, which nothing else changes while its one thread runs; deny() takes
+/// the lock for its line. The lock is held again when the scope ends, as the dispatcher expects.
+class OutsideKernelLock {
+public:
+    OutsideKernelLock() noexcept {
+        this_cpu().outside_kernel_lock = true;
+        g_kernel_lock.unlock();
+    }
+    ~OutsideKernelLock() {
+        g_kernel_lock.lock();
+        this_cpu().outside_kernel_lock = false;
+    }
+    OutsideKernelLock(const OutsideKernelLock&) = delete;
+    OutsideKernelLock& operator=(const OutsideKernelLock&) = delete;
+    OutsideKernelLock(OutsideKernelLock&&) = delete;
+    OutsideKernelLock& operator=(OutsideKernelLock&&) = delete;
+};
+
+/// True while another CPU holds or waits for the big kernel lock (this CPU does not hold it here).
+bool other_cpu_in_kernel() noexcept {
+    return g_kernel_lock.is_locked();
+}
+
+/// Runs one IPC engine operation, counting it when another CPU held the kernel lock throughout.
+template <class Op>
+auto engine_op(Op op) noexcept {
+    const bool before = other_cpu_in_kernel();
+    auto result = op();
+    if (before && other_cpu_in_kernel()) {
+        g_ipc_ops_beside_lock.fetch_add(1, std::memory_order_relaxed);
+    }
+    return result;
+}
+
+/// The message at user address `ptr`, counting the copy when another CPU held the kernel lock.
+std::expected<ipc::Message, sys::SysError> ipc_message_from_user(std::uint64_t ptr) noexcept {
+    const bool before = other_cpu_in_kernel();
+    auto m = message_from_user(ptr);
+    if (m && before && other_cpu_in_kernel()) {
+        g_ipc_copies_beside_lock.fetch_add(1, std::memory_order_relaxed);
+    }
+    return m;
+}
+
 sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2) noexcept {
     using sys::Number;
+    const OutsideKernelLock unlocked;
     if (nr == Number::Reply) {
-        auto m = message_from_user(a0);
-        return m ? to_sys(g_ipc.reply(this_cpu().current, *m).error_or(ipc::IpcError::None)) : m.error();
+        auto m = ipc_message_from_user(a0);
+        return m ? to_sys(engine_op([&] { return g_ipc.reply(this_cpu().current, *m); }).error_or(ipc::IpcError::None))
+                 : m.error();
     }
     const bool receive = nr == Number::Recv || nr == Number::Wait;
     auto ep = capability(a0, cap::KObjectType::Endpoint, receive ? cap::KRights::Receive : cap::KRights::Send,
@@ -403,19 +464,19 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
         return sys::SysError::BadUserPointer;
     }
     if (nr == Number::Wait) {
-        return finish_ipc(g_ipc.wait(this_cpu().current, id), a1);
+        return finish_ipc(engine_op([&] { return g_ipc.wait(this_cpu().current, id); }), a1);
     }
     if (receive) {
-        return finish_ipc(g_ipc.recv(this_cpu().current, id), a1);
+        return finish_ipc(engine_op([&] { return g_ipc.recv(this_cpu().current, id); }), a1);
     }
-    auto m = message_from_user(a1);
+    auto m = ipc_message_from_user(a1);
     if (!m) {
         return m.error();
     }
     if (nr == Number::Send) {
-        return finish_ipc(g_ipc.send(this_cpu().current, id, *m), 0);
+        return finish_ipc(engine_op([&] { return g_ipc.send(this_cpu().current, id, *m); }), 0);
     }
-    return finish_ipc(g_ipc.call(this_cpu().current, id, *m), a2);
+    return finish_ipc(engine_op([&] { return g_ipc.call(this_cpu().current, id, *m); }), a2);
 }
 
 }  // namespace
@@ -478,8 +539,11 @@ std::expected<cap::CapHandle, cap::CapError> create_sched_context(std::uint8_t p
         return std::unexpected(cap::CapError::OutOfSlots);  // no such CPU to run on
     }
     const KernelLockGuard lock;
+    // A slot is free once no capability names its context any more: threads keep only the
+    // parameters spawn copied, so dropping the last capability gives the slot back.
     std::size_t i = 0;
-    while (i < kMaxSchedContexts && g_sched_contexts[i].used) {
+    while (i < kMaxSchedContexts && g_sched_contexts[i].used &&
+           cap::tables().names(cap::KObject{.type = cap::KObjectType::SchedContext, .id = i})) {
         ++i;
     }
     if (i == kMaxSchedContexts || period == 0) {
@@ -501,15 +565,27 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
     if (!sc || sc->object.type != cap::KObjectType::SchedContext || sc->object.id >= kMaxSchedContexts) {
         return false;
     }
+    // The lowest free slot, else the lowest one whose domain is torn down (exited, reported, its
+    // space and capabilities released): nothing refers to its thread or kernel stack any more.
     ipc::ThreadId t = 0;
     while (t < kMaxThreads && g_threads[t].used) {
         ++t;
     }
     if (t == kMaxThreads) {
+        t = 0;
+        while (t < kMaxThreads && !g_threads[t].torn_down) {
+            ++t;
+        }
+    }
+    if (t == kMaxThreads) {
+        return false;
+    }
+    if (g_threads[t].used && !g_ipc.reclaim(t)) {
         return false;
     }
     const SchedContext& params = g_sched_contexts[sc->object.id];
     if (!g_sched.configure(t, params.cpu, params.priority, params.budget, arch::lapic::ticks()) || !g_ipc.start(t)) {
+        g_threads[t].used = false;  // a reclaimed slot is free either way
         return false;
     }
     g_threads[t] = Thread{.domain = domain,
@@ -520,7 +596,13 @@ bool spawn(const Domain& domain, std::uint64_t arg0, std::uint64_t arg1, cap::Ca
                           .used = true,
                           .reported = false,
                           .torn_down = false,
-                          .cpu = 0xFFFFFFFF};
+                          .cpu = 0xFFFFFFFF,
+                          .generation = ++g_spawns};
+    for (ipc::ThreadId other = 0; other < kMaxThreads; ++other) {
+        if (other != t && g_threads[other].used && g_threads[other].domain.id == domain.id) {
+            g_threads[other].superseded = true;  // only the newest run of an id is ever reported
+        }
+    }
     // A fresh stack that switch_context "returns" into aios_thread_start with six zero registers.
     auto* top = reinterpret_cast<std::uint64_t*>(stack_top(t));
     top[-1] = 0;  // keeps the entry 16-byte aligned as after a call
@@ -542,8 +624,12 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
         const ipc::ThreadId t = g_sched.pick(this_cpu_index(), arch::lapic::ticks());
         if (t == ipc::kNoThread) {
             // Wait while a thread is runnable (on its next period, or on another CPU) or a thread
-            // waits on an endpoint a device interrupt notifies; otherwise nothing can happen.
-            bool can_progress = false;
+            // waits on an endpoint a device interrupt notifies; otherwise nothing can happen. A
+            // thread running on another CPU counts as progress even if the scan sees it blocked: its
+            // IPC runs without the kernel lock (OutsideKernelLock), so it can block itself and wake
+            // another thread between two reads of the scan. While this CPU holds the kernel lock no
+            // CPU starts or stops running a thread, so with every other CPU idle the scan is exact.
+            bool can_progress = other_cpu_busy();
             for (ipc::ThreadId i = 0; i < kMaxThreads; ++i) {
                 can_progress = can_progress || g_ipc.state(i) == ipc::ThreadState::Ready;
             }
@@ -609,13 +695,25 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
     return blocked;
 }
 
-DomainExit exit_of(std::uint32_t id) noexcept {
+namespace {
+
+/// The thread of the newest run of domain `id`, or nullptr once that run's slot was reused. Older
+/// runs are superseded when `id` spawns again and never count, even while their slots stay used.
+const Thread* latest(std::uint32_t id) noexcept {
+    const Thread* found = nullptr;
     for (const Thread& t : g_threads) {
-        if (t.used && t.domain.id == id) {
-            return t.exit;
+        if (t.used && !t.superseded && t.domain.id == id && (found == nullptr || t.generation > found->generation)) {
+            found = &t;
         }
     }
-    return DomainExit{.faulted = true, .status = 0};
+    return found;
+}
+
+}  // namespace
+
+DomainExit exit_of(std::uint32_t id) noexcept {
+    const Thread* t = latest(id);
+    return t != nullptr ? t->exit : DomainExit{.faulted = true, .status = 0};
 }
 
 namespace {
@@ -647,13 +745,17 @@ std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::u
     return std::nullopt;
 }
 
+std::uint64_t ipc_ops_beside_kernel_lock() noexcept {
+    return g_ipc_ops_beside_lock.load(std::memory_order_relaxed);
+}
+
+std::uint64_t ipc_copies_beside_kernel_lock() noexcept {
+    return g_ipc_copies_beside_lock.load(std::memory_order_relaxed);
+}
+
 std::uint32_t cpu_of(std::uint32_t id) noexcept {
-    for (const Thread& t : g_threads) {
-        if (t.used && t.domain.id == id) {
-            return t.cpu;
-        }
-    }
-    return 0xFFFFFFFF;
+    const Thread* t = latest(id);
+    return t != nullptr ? t->cpu : 0xFFFFFFFF;
 }
 
 bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept {
@@ -724,7 +826,8 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
 
 }  // namespace
 
-/// Every system call runs under the kernel lock (interrupts are off: SFMASK clears IF).
+/// Every system call enters under the kernel lock (interrupts are off: SFMASK clears IF); IPC calls
+/// drop it for their whole run except blocking (OutsideKernelLock).
 extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
                                                std::uint64_t /*a3*/, std::uint64_t /*a4*/) noexcept {
     aios::kernel::lock_kernel();

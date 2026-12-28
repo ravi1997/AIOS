@@ -52,11 +52,11 @@ public:
     /// Reviews every scope `caps` can read at `now`, updating `pending()` and `dismissed()`.
     void sweep(core::Instant now);
 
-    /// The suggestions, oldest first.
+    /// The suggestions, oldest first (by `since`, then scope id).
     [[nodiscard]] const std::vector<Idle>& pending() const noexcept { return pending_; }
     /// The user keeps the scope: drops the suggestion and remembers it. False if not pending.
     bool dismiss(core::ObjectId scope);
-    /// The dismissals still in force, oldest first.
+    /// The dismissals still in force, oldest first (by `since`, then scope id).
     [[nodiscard]] const std::vector<Idle>& dismissed() const noexcept { return dismissed_; }
     /// Takes back a dismissal: the next sweep suggests the scope again if it is still unused.
     /// False if not dismissed.
