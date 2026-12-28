@@ -599,8 +599,16 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "empty") {
             return kinds_empty();  // M2.245
         }
-        if (w.size() == 3 && w[1] == "empty" && w[2] == "count") {  // M2.317
-            const std::string listed = kinds_empty();
+        if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[1] == "empty" && w[2] == "count") {
+            // M2.317; `since <tick>` M2.320
+            std::optional<std::uint64_t> since;
+            if (w.size() == 5) {
+                since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+                if (!since) {
+                    return kUsage;
+                }
+            }
+            const std::string listed = kinds_empty(since);
             const auto n = listed.starts_with("  ") ? std::ranges::count(listed, '\n') : 0;
             return std::to_string(n) + " declared memory kind" + (n == 1 ? "" : "s") + " hold" + (n == 1 ? "s" : "") +
                    " no live record\n";
@@ -1175,7 +1183,7 @@ std::string Shell::help() {
            "  kinds since <tick> by size  the same, the largest in bytes first\n"
            "  kinds empty            the declared memory kinds that hold no live record\n"
            "  kinds empty since <tick>  the declared kinds with no record recorded at or after a tick\n"
-           "  kinds empty count      only how many declared kinds hold no live record\n"
+           "  kinds empty count [since <tick>]  only how many declared kinds hold no live record (from a tick on)\n"
            "  kinds empty by age     the same, the earliest declared first, with the tick each was declared\n"
            "  kinds empty by age since <tick>  the same, counting only records recorded at or after a tick\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
