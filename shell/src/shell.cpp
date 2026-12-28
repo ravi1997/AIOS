@@ -1147,6 +1147,7 @@ std::string Shell::help() {
            "  unshare all <principal>  show, then on approve end every grant to that principal\n"
            "  remember <text> [as <kind>] [until <tick>]  keep a note in your memory (of a declared kind)\n"
            "  records count [as <kind>]  only how many live records you hold (of one kind)\n"
+           "  records count since <tick>  only how many of them were recorded at or after a tick\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records by use [as <kind>] since <tick>  the same (or one kind), only the records recorded at or after a "
@@ -3542,13 +3543,24 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 // `records ...` parsing, kept out of handle() for its size (M2.302).
 std::string Shell::records_command(const std::vector<std::string_view>& w) const {
-    if ((w.size() == 2 || (w.size() == 4 && w[2] == "as")) && w[1] == "count") {  // M2.323
-        // Only how many live records (of one kind); memory.list notes no recall, so this is not use.
+    if ((w.size() == 2 || (w.size() == 4 && (w[2] == "as" || w[2] == "since"))) && w[1] == "count") {
+        // Only how many live records (M2.323), of one kind (M2.323) or recorded from a tick on
+        // (M2.324); memory.list notes no recall, so this is not use.
+        const bool as = w.size() == 4 && w[2] == "as";
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 4 && !as) {
+            since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+        }
+        if (!since) {
+            return "usage: records count [as <kind> | since <tick>]\n";
+        }
         const auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
-        const auto n = static_cast<std::size_t>(std::ranges::count_if(
-            listed, [&](const services::RecordEntry& r) { return w.size() == 2 || r.kind == w[3]; }));
+        const auto n = static_cast<std::size_t>(std::ranges::count_if(listed, [&](const services::RecordEntry& r) {
+            return (!as || r.kind == w[3]) && r.recorded_at >= core::Instant{*since};
+        }));
         return std::to_string(n) + " live record" + (n == 1 ? "" : "s") +
-               (w.size() == 4 ? " of kind " + std::string(w[3]) : std::string{}) + "\n";
+               (as ? " of kind " + std::string(w[3]) : std::string{}) +
+               (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{}) + "\n";
     }
     if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
         return records(std::nullopt, true);
