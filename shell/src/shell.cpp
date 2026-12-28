@@ -371,6 +371,9 @@ std::string Shell::handle(std::string_view line) {
         return explain();
     }
     if (cmd == "audit") {
+        if (w.size() == 3 && w[1] == "by" && w[2] == "contract") {
+            return audit_by_contract();  // M2.266
+        }
         if (w.size() >= 2 && w[1] == "since") {  // M2.206
             std::optional<std::uint64_t> since;
             if (w.size() == 3) {
@@ -1153,6 +1156,7 @@ std::string Shell::help() {
            "                         (from a tick on, for one contract, or both)\n"
            "  audit refused by reason  count the Denied decisions per denial reason\n"
            "  audit refused by contract  count the Denied decisions per contract\n"
+           "  audit by contract      count every decision per contract, by verdict\n"
            "  audit refused by reason|contract since <tick>  the same counts, only from a tick on\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
@@ -1786,6 +1790,26 @@ std::string Shell::audit_since(core::Instant since) const {
         }
     }
     return out.empty() ? "no decisions recorded since tick " + std::to_string(since) + "\n" : out;
+}
+
+std::string Shell::audit_by_contract() const {
+    // `audit by contract` (M2.266): per contract, how many decisions of each verdict the log
+    // holds, verdicts in their declared order; read from the log, never changed.
+    std::map<std::string, std::map<core::Verdict, std::size_t>> counts;
+    for (const core::AuditRecord& r : log_.entries()) {
+        ++counts[std::string(r.contract.view())][r.verdict];
+    }
+    std::string out;
+    for (const auto& [contract, verdicts] : counts) {
+        out += "  " + contract + ":";
+        const char* sep = " ";
+        for (const auto& [verdict, n] : verdicts) {
+            out += sep + std::to_string(n) + " " + std::string(name(verdict));
+            sep = ", ";
+        }
+        out += "\n";
+    }
+    return out.empty() ? "no decisions recorded\n" : out;
 }
 
 std::string Shell::audit_refused_by(bool by_contract, std::optional<core::Instant> since) const {
