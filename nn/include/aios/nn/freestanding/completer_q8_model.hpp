@@ -11,8 +11,8 @@
 // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 namespace aios::nn::fs {
 
-/// fnv1a64 over every byte of the GGUF Q8_0 file baked here (by default
-/// save_gguf(CommandCompleter::train_default().model(), GgufWeights::Q8_0); M5.78: any passing file).
+/// fnv1a64 over the canonical GGUF Q8_0 file of these weights (fs::gguf_q8_file_hash, which the
+/// kernel recomputes; by default save_gguf(CommandCompleter::train_default().model(), GgufWeights::Q8_0)).
 inline constexpr std::uint64_t kCompleterQ8FileHash = 0xceb6fb54f300bf1bULL;
 
 inline constexpr std::uint16_t kCompleterQ8L0WqScales[32] = {
