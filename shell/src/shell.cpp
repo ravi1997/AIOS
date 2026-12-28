@@ -374,6 +374,13 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "contract") {
             return audit_by_contract();  // M2.266
         }
+        if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[1] == "by" && w[2] == "verdict") {  // M2.273
+            if (w.size() == 3) {
+                return audit_by_verdict();
+            }
+            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            return since ? audit_by_verdict(core::Instant{*since}) : "usage: audit by verdict [since <tick>]\n";
+        }
         if (w.size() == 5 && w[1] == "by" && w[2] == "contract" && w[3] == "since") {  // M2.269
             const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
             return since ? audit_by_contract(core::Instant{*since}) : "usage: audit by contract [since <tick>]\n";
@@ -1192,6 +1199,7 @@ std::string Shell::help() {
            "  audit by contract [since <tick>]  count every decision (or those from a tick on) per contract, by "
            "verdict\n"
            "  audit refused by reason|contract since <tick>  the same counts, only from a tick on\n"
+           "  audit by verdict [since <tick>]  count every decision (or those from a tick on) per verdict\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  quit                   leave\n";
@@ -1824,6 +1832,22 @@ std::string Shell::audit_since(core::Instant since) const {
         }
     }
     return out.empty() ? "no decisions recorded since tick " + std::to_string(since) + "\n" : out;
+}
+
+std::string Shell::audit_by_verdict(std::optional<core::Instant> since) const {
+    // `audit by verdict [since <tick>]` (M2.273): how many decisions of each verdict the log holds
+    // (from a tick on), across every contract, verdicts in their declared order; read only.
+    std::map<core::Verdict, std::size_t> counts;
+    for (const core::AuditRecord& r : log_.entries()) {
+        if (!since || r.at >= *since) {
+            ++counts[r.verdict];
+        }
+    }
+    std::string out;
+    for (const auto& [verdict, n] : counts) {
+        out += "  " + std::string(name(verdict)) + ": " + std::to_string(n) + "\n";
+    }
+    return out.empty() ? "no decisions recorded\n" : out;
 }
 
 std::string Shell::audit_by_contract(std::optional<core::Instant> since) const {

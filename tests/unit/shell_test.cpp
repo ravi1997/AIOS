@@ -3155,6 +3155,24 @@ TEST_CASE("scopes by age since <tick> lists only scopes created from a tick on, 
     CHECK(has(sh.handle("scopes by age since x"), "usage: scopes by age [since <tick> | under <scope>]"));
 }
 
+TEST_CASE("audit by verdict counts every decision per verdict, optionally from a tick on (M2.273)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit by verdict [since <tick>]"));
+    CHECK(sh.handle("audit by verdict") == "no decisions recorded\n");
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));  // tick 0
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    const auto all = sh.handle("audit by verdict");
+    // The close Plan has two Steps (retract the name, then close), each prechecked and approved.
+    CHECK(all == "  Allowed: 2\n  Denied: 1\n  Approved: 2\n  Prechecked: 2\n");
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    const auto later = sh.handle("audit by verdict since 1");
+    CHECK(has(later, "  Allowed: "));
+    CHECK_FALSE(has(later, "Denied"));
+    CHECK(has(sh.handle("audit by verdict since x"), "usage: audit by verdict [since <tick>]"));
+}
+
 TEST_CASE("audit by contract since <tick> counts only decisions from a tick on (M2.269)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit by contract [since <tick>]"));
