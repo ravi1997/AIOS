@@ -3390,6 +3390,19 @@ TEST_CASE("find <word> in memory since <tick> combines the memory-only and tick 
     CHECK(has(sh.handle("find milk in memory since x"), "usage: find <word> in memory [as <kind>] [since <tick>]"));
 }
 
+TEST_CASE("audit refused by reason <contract> counts one contract's Denied decisions per reason (M2.308)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit refused by reason <contract>"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(sh.handle("audit refused by reason knowledge.assert") == "  MissingCapability: 2 decisions\n");
+    CHECK(sh.handle("audit refused by reason memory.record") == "no memory.record decision was Denied\n");
+    CHECK(sh.handle("audit refused by reason no.such") == "no contract named no.such\n");
+}
+
 TEST_CASE("audit refused by reason counts the Denied decisions per denial reason (M2.250)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit refused by reason"));

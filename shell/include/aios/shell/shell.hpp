@@ -125,8 +125,8 @@ private:
     [[nodiscard]] std::string audit_by_verdict(std::optional<core::Instant> since = std::nullopt,
                                                const std::optional<std::string>& contract = std::nullopt) const;
     [[nodiscard]] std::string audit_by_contract(std::optional<core::Instant> since = std::nullopt) const;
-    [[nodiscard]] std::string audit_refused_by(bool by_contract,
-                                               std::optional<core::Instant> since = std::nullopt) const;
+    [[nodiscard]] std::string audit_refused_by(bool by_contract, std::optional<core::Instant> since = std::nullopt,
+                                               std::string_view contract = {}) const;
     [[nodiscard]] std::string audit_refused(std::optional<core::Instant> since = std::nullopt,
                                             std::string_view contract = {}) const;
     std::string outbox() const;
