@@ -331,6 +331,48 @@ TEST_CASE("exposure sums up who can see a space's records now, per grantee") {
           MemoryError::Code::MissingCapability);
 }
 
+TEST_CASE("Memory notes when a grantee last recalled each shared record (M2.84)") {
+    Harness h;
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    REQUIRE(h.share(ClaimId{2}, std::nullopt, MemoryService::share_payload(ClaimId{2}, kBob)));
+    const CapSet alice = caps(kAliceSpace, Rights::Read, kAlice);
+    const CapSet bob = caps(kBobSpace, Rights::Read, kBob);
+
+    auto grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    CHECK_FALSE((*grants)[0].last_recall.has_value());  // never recalled yet
+
+    // The owner recalling their own records is not a use of the grant.
+    REQUIRE(h.memory.recall(alice, kAliceSpace, {}, 12).has_value());
+    REQUIRE(h.bob_sees(15) == 2);
+    // A page notes only the records it returns.
+    const auto page = h.memory.recall_page(bob, kBobSpace, {}, 20, 1, std::nullopt);
+    REQUIRE(page.has_value());
+    REQUIRE(page->claims.size() == 1);
+    CHECK(page->claims[0].id == ClaimId{1});
+
+    grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    CHECK((*grants)[0].last_recall == Instant{20});
+    CHECK((*grants)[1].last_recall == Instant{15});
+    // An earlier recall never moves the time back.
+    REQUIRE(h.bob_sees(11) == 2);
+    const auto exposed = h.memory.exposure(alice, kAliceSpace, 30);
+    REQUIRE(exposed.has_value());
+    REQUIRE(exposed->size() == 1);
+    CHECK((*exposed)[0].last_recall == Instant{20});
+
+    // Dropping the grant forgets its use: a new grant starts unused.
+    REQUIRE(h.unshare(ClaimId{1}));
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+    grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    CHECK_FALSE((*grants)[0].last_recall.has_value());
+    CHECK((*grants)[1].last_recall == Instant{15});
+}
+
 TEST_CASE("one Step sharing with two principals names each grant's own audit record (review of #653)") {
     Harness h;
     constexpr PrincipalId kCarol{3};
@@ -373,4 +415,29 @@ TEST_CASE("one Step sharing with two principals names each grant's own audit rec
     REQUIRE(history->size() == 2);
     CHECK((*history)[0].audit == bobs);
     CHECK((*history)[1].audit == carols);
+}
+
+TEST_CASE(
+    "sharing again after a grant lapsed starts a fresh recall history; a live renewal keeps it (review of #655)") {
+    Harness h;
+    Instant clock = 0;
+    h.audit.set_clock([&clock] { return clock; });
+    h.record(episode(1, "tea"));
+    h.record(episode(2, "coffee"));
+    REQUIRE(h.share(ClaimId{1}, Instant{20}, MemoryService::share_payload(ClaimId{1}, kBob, Instant{20})));
+    REQUIRE(h.share(ClaimId{2}, Instant{20}, MemoryService::share_payload(ClaimId{2}, kBob, Instant{20})));
+    REQUIRE(h.bob_sees(15) == 2);
+
+    clock = 18;  // claim#2's grant is still live: renewing it keeps Bob's last recall
+    REQUIRE(h.share(ClaimId{2}, Instant{40}, MemoryService::share_payload(ClaimId{2}, kBob, Instant{40})));
+    clock = 30;  // claim#1's grant ended at 20, and no expiry sweep ran since
+    REQUIRE(h.share(ClaimId{1}, std::nullopt, MemoryService::share_payload(ClaimId{1}, kBob)));
+
+    const auto grants = h.memory.shared_with(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace, kBob);
+    REQUIRE(grants.has_value());
+    REQUIRE(grants->size() == 2);
+    CHECK((*grants)[0].record == ClaimId{1});
+    CHECK_FALSE((*grants)[0].last_recall.has_value());  // the new grant was never used
+    CHECK((*grants)[1].record == ClaimId{2});
+    CHECK((*grants)[1].last_recall == Instant{15});
 }

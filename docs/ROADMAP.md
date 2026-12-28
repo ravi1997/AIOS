@@ -210,7 +210,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.81 `context.stale_sources` names the audit record that made each source stale: the tombstone (MemoryService::tombstone_of) or the retracting Step's decision (RetractionNote::audit), so a Goal can show why its context changed
 - [x] M2.82 `knowledge.retractions` for a scope tree: one call over a scope and its descendants, ordered as one list, needing Read on each scope listed
 - [x] M2.83 Memory share notices: `shared_into` names the memory.share decision (audit id) that made each record visible to the grantee; its audit record's time is when the share was authorized
-- [ ] M2.84 Memory records when a grantee last recalled each shared record (per grant, on the simulator clock), so unused grants can be found; prerequisite for M2.86
+- [x] M2.84 Memory records when a grantee last recalled each shared record (per grant, on the simulator clock), so unused grants can be found; prerequisite for M2.86
 - [x] M2.85 `memory.exposure(caps, space, now)`: per grantee, how many records they can see now and until when (one space per principal, so this is the "who can see my memory" view)
 - [ ] M2.86 sim::ShareReviewJudge: proposes `unshare_all_plan` for principals whose grants were all unused (M2.84) for a configured time (proposal only; the user approves each Step)
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
