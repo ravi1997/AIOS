@@ -1023,6 +1023,18 @@ TEST_CASE("kinds empty by age since <tick> counts only records from a tick on (M
     CHECK(has(sh.handle("kinds empty by age since x"), "usage: kinds"));
 }
 
+TEST_CASE("kinds empty count since <tick> counts declared kinds with no record from a tick on (M2.320)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds empty count [since <tick>]"));
+    REQUIRE(has(sh.handle("declare task max 90"), "declared memory kind \"task\""));  // with intent
+    REQUIRE(has(sh.handle("declare note max 80"), "declared memory kind \"note\""));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));  // a note at tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // an intent at tick 1
+    CHECK(sh.handle("kinds empty count") == "1 declared memory kind holds no live record\n");
+    CHECK(sh.handle("kinds empty count since 1") == "2 declared memory kinds hold no live record\n");
+    CHECK(has(sh.handle("kinds empty count since x"), "usage: kinds"));
+}
+
 TEST_CASE("kinds empty count prints only how many declared kinds hold no live record (M2.317)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "kinds empty count"));
