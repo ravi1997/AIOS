@@ -736,6 +736,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
             return scopes_by_use(true);  // M2.209
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "size" && w[3] == "under") {  // M2.274
+            const auto scope = scope_ref(w[4]);
+            return scope ? scopes_by_use(true, *scope) : scope.error();
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return scopes_by_age();  // M2.256
         }
@@ -1149,7 +1153,8 @@ std::string Shell::help() {
            "knowledge:\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  scopes by use          list your open knowledge scopes, most recently used first\n"
-           "  scopes by size         list your open knowledge scopes, most believed claims first\n"
+           "  scopes by size [under <scope>]  list your open knowledge scopes (or one subtree), most believed claims "
+           "first\n"
            "  scopes by age          list your open knowledge scopes, oldest first, with when each was made\n"
            "  scopes by age under <scope>  the same, for one scope and the scopes under it\n"
            "  scopes by age since <tick>  the same, only the scopes created at or after a tick\n"
@@ -2607,12 +2612,19 @@ std::string Shell::scopes_by_age(std::optional<core::ObjectId> under, std::optio
     return out.empty() ? "no knowledge scopes\n" : out;
 }
 
-std::string Shell::scopes_by_use(bool by_size) const {
+std::string Shell::scopes_by_use(bool by_size, std::optional<core::ObjectId> under) const {
     // Open scopes, most recently used first; never-used ones last; ties by id (M2.173).
     // Each line also gives the scope's claims and limit, as `scopes` does (M2.184).
+    // `under <scope>` keeps only that scope and the open scopes below it (M2.274).
+    std::set<core::ObjectId> keep;
+    if (under) {
+        std::ranges::copy(subtree(*under), std::inserter(keep, keep.end()));
+    }
     std::vector<std::pair<std::optional<core::Instant>, services::ScopeEntry>> used;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-        used.emplace_back(last_use(e.scope), e);
+        if (!under || keep.contains(e.scope)) {
+            used.emplace_back(last_use(e.scope), e);
+        }
     }
     // With `by_size` (M2.209): most believed claims first instead; ties by id.
     std::ranges::sort(used, [by_size](const auto& a, const auto& b) {
