@@ -4,7 +4,9 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
+#include <vector>
 
 #include "aios/sim/review_state.hpp"
 
@@ -46,15 +48,26 @@ void ShareReviewSweep::start() {
     running_ = true;
     if (!scheduled_) {
         scheduled_ = true;
-        queue_->schedule_after(period_, [self = std::weak_ptr<ShareReviewSweep*>{self_}] {
+        // A tick queued before a stop carries an older generation and does nothing, so a restart
+        // sweeps a full period after it (review of #658).
+        queue_->schedule_after(period_, [self = std::weak_ptr<ShareReviewSweep*>{self_}, generation = generation_] {
             if (const auto alive = self.lock()) {
-                (*alive)->tick();
+                (*alive)->tick(generation);
             }
         });
     }
 }
 
-void ShareReviewSweep::tick() {
+void ShareReviewSweep::stop() noexcept {
+    running_ = false;
+    scheduled_ = false;
+    ++generation_;
+}
+
+void ShareReviewSweep::tick(std::uint64_t generation) {
+    if (generation != generation_) {
+        return;  // queued before a stop
+    }
     scheduled_ = false;
     if (!running_) {
         return;
@@ -63,11 +76,30 @@ void ShareReviewSweep::tick() {
     start();
 }
 
+namespace {
+
+// Oldest first, then space and grantee id: the documented order of pending() and dismissed()
+// (review of #664).
+void oldest_first(std::vector<ShareReviewSweep::Idle>& list) {
+    std::ranges::sort(list, {},
+                      [](const ShareReviewSweep::Idle& i) { return std::tuple{i.since, i.space.v, i.with.v}; });
+}
+
+}  // namespace
+
 void ShareReviewSweep::restore(State state, core::Instant now) {
     detail::normalize_review_state(state.pending, state.dismissed);
-    pending_ = std::move(state.pending);
-    dismissed_ = std::move(state.dismissed);
-    sweep(now);
+    oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
 }
 
 void ShareReviewSweep::sweep(core::Instant now) {
@@ -101,6 +133,7 @@ void ShareReviewSweep::sweep(core::Instant now) {
         }
         pending_.push_back(idle);
     }
+    oldest_first(pending_);
 }
 
 bool ShareReviewSweep::dismiss(core::ObjectId space, core::PrincipalId with) {
@@ -110,6 +143,7 @@ bool ShareReviewSweep::dismiss(core::ObjectId space, core::PrincipalId with) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    oldest_first(dismissed_);
     return true;
 }
 

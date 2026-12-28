@@ -324,9 +324,11 @@ public:
         std::span<const RetractionReason::Kind> kinds = {}) const;
 
     /// knowledge.retractions over a scope tree (M2.82): `scope` and every scope created under it,
-    /// closed ones included, as one list in `retractions` order. Needs Read on `scope`; descendants
-    /// the caller cannot read are skipped, as in list_scopes. UnknownScope unless `scope` was
-    /// created here.
+    /// as one list in `retractions` order. Needs Read on `scope`; descendants the caller cannot
+    /// read are skipped, as in list_scopes. A closed scope is listed only under a live Read on it:
+    /// close_scope revokes the scope's root and every delegation of it, so a closed descendant is
+    /// skipped unless the capability table minted a new Read on it afterwards (as `retractions`
+    /// and `query` also need). UnknownScope unless `scope` was created here.
     [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions_tree(
         const core::CapSet& caps, ObjectId scope, Instant since,
         std::span<const RetractionReason::Kind> kinds = {}) const;
