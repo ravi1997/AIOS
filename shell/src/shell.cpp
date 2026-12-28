@@ -1192,6 +1192,7 @@ std::string Shell::help() {
            "  notes <scope> by age   the same, with how many ticks ago each note was written\n"
            "  notes <scope> by age since <tick>  the same, only the notes written at or after a tick\n"
            "  notes <scope> tree by age  the same for the scope and every scope under it\n"
+           "  notes <scope> tree by age since <tick>  the same, only the notes written at or after a tick\n"
            "  notes <scope> tree     the notes of a scope and of every scope under it\n"
            "  notes <scope> tree since <tick> the same, only the notes written at or after a tick\n"
            "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
@@ -3567,6 +3568,13 @@ std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
     } else if (w.size() == 4 && w[2] == "by" && w[3] == "age") {  // with each note's age (M2.286)
         const auto scope = scope_ref(w[1]);
         return scope ? notes(*scope, std::nullopt, true) : scope.error();
+    } else if (w.size() == 7 && w[2] == "tree" && w[3] == "by" && w[4] == "age" && w[5] == "since") {  // M2.312
+        const auto tick = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+        if (!tick) {
+            return kUsage;
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? notes_tree(*scope, core::Instant{*tick}, true) : scope.error();
     } else if (w.size() == 5 && w[2] == "tree" && w[3] == "by" && w[4] == "age") {  // M2.290
         const auto scope = scope_ref(w[1]);
         return scope ? notes_tree(*scope, std::nullopt, true) : scope.error();

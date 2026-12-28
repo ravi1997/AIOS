@@ -2801,6 +2801,22 @@ TEST_CASE("scopes by size lists open scopes by believed claim count, most first 
     CHECK(big < small);
 }
 
+TEST_CASE("notes <scope> tree by age since <tick> keeps a subtree's notes from a tick on, with ages (M2.312)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> tree by age since <tick>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("note home lights"), "noted"));   // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));      // tick 1
+    REQUIRE(has(sh.handle("note kitchen sink"), "noted"));  // tick 1
+    const auto out = sh.handle("notes home tree by age since 1");
+    CHECK(has(out, ": sink, 0 ticks old\n"));
+    CHECK_FALSE(has(out, "lights"));
+    CHECK(has(sh.handle("notes home tree by age since 0"), ": lights, 1 tick old\n"));
+    CHECK(has(sh.handle("notes home tree by age since x"), "usage: notes"));
+    CHECK(has(sh.handle("notes nowhere tree by age since 1"), "no knowledge scope is named"));
+}
+
 TEST_CASE("notes <scope> tree by age adds each note's age to the subtree listing (M2.290)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "notes <scope> tree by age"));
