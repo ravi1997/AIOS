@@ -911,7 +911,7 @@ std::string Shell::handle(std::string_view line) {
         return retractions_command(w);
     }
     if (cmd == "notes") {  // M2.210; `since <tick>` M2.214
-        constexpr const char* kUsage = "usage: notes <scope> [tree] [since <tick>] | notes <scope> by age\n";
+        constexpr const char* kUsage = "usage: notes <scope> [tree] [since <tick>] | notes <scope> [tree] by age\n";
         std::optional<core::Instant> since;
         if (w.size() == 4 && w[2] == "since") {
             const auto tick = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
@@ -922,6 +922,9 @@ std::string Shell::handle(std::string_view line) {
         } else if (w.size() == 4 && w[2] == "by" && w[3] == "age") {  // with each note's age (M2.286)
             const auto scope = scope_ref(w[1]);
             return scope ? notes(*scope, std::nullopt, true) : scope.error();
+        } else if (w.size() == 5 && w[2] == "tree" && w[3] == "by" && w[4] == "age") {  // M2.290
+            const auto scope = scope_ref(w[1]);
+            return scope ? notes_tree(*scope, std::nullopt, true) : scope.error();
         } else if (w.size() == 3 && w[2] == "tree") {  // the scope and its subtree (M2.226)
             const auto scope = scope_ref(w[1]);
             return scope ? notes_tree(*scope) : scope.error();
@@ -1204,6 +1207,7 @@ std::string Shell::help() {
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  notes <scope> [since <tick>]  the notes believed in a scope (from a tick on), oldest first\n"
            "  notes <scope> by age   the same, with how many ticks ago each note was written\n"
+           "  notes <scope> tree by age  the same for the scope and every scope under it\n"
            "  notes <scope> tree     the notes of a scope and of every scope under it\n"
            "  notes <scope> tree since <tick> the same, only the notes written at or after a tick\n"
            "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
@@ -3513,7 +3517,7 @@ std::vector<core::ObjectId> Shell::subtree(core::ObjectId root) const {
     return out;
 }
 
-std::string Shell::notes_tree(core::ObjectId root, std::optional<core::Instant> since) const {
+std::string Shell::notes_tree(core::ObjectId root, std::optional<core::Instant> since, bool with_age) const {
     // `notes <scope> tree` (M2.226): each scope of the subtree under its own heading, in
     // pre-order (children by id, right under their parent) and indented by depth, as `scopes`
     // shows the tree (M2.242).
@@ -3531,7 +3535,7 @@ std::string Shell::notes_tree(core::ObjectId root, std::optional<core::Instant> 
         todo.pop_back();
         const std::string indent(2 * depth, ' ');
         out += indent + scope_label(scope) + ":\n";
-        const std::string listed = notes(scope, since);
+        const std::string listed = notes(scope, since, with_age);  // ages: M2.290
         for (std::size_t at = 0; at < listed.size();) {
             const std::size_t end = std::min(listed.find('\n', at), listed.size());
             out += indent + listed.substr(at, end - at) + "\n";
