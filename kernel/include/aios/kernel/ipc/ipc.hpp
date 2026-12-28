@@ -17,9 +17,9 @@
 //
 // The engine locks itself (roadmap M6.16j2a): every public call holds its TicketLock, so CPUs may
 // use it at the same time. The ready queue's push and remove run under that lock, so a kernel
-// scheduler plugged in as ReadyQueue nests its own lock inside this one. TODO(roadmap M6.16j2c):
-// notify runs in interrupt handlers, so once syscalls stop taking the big kernel lock (which keeps
-// interrupts off) this lock must also keep interrupts off on its CPU.
+// scheduler plugged in as ReadyQueue nests its own lock inside this one. notify runs in interrupt
+// handlers, so the lock is held with this CPU's interrupts off (sync::IrqLockGuard, roadmap
+// M6.16j2c1): a handler can never interrupt the holder on its own CPU and spin on the lock.
 
 #include <array>
 #include <cstddef>
@@ -28,7 +28,7 @@
 #include <optional>
 #include <type_traits>
 
-#include "aios/kernel/sync/ticket_lock.hpp"
+#include "aios/kernel/sync/irq_lock.hpp"
 
 namespace aios::kernel::ipc {
 
@@ -119,7 +119,7 @@ class Ipc {
 public:
     /// Makes an inactive thread ready.
     std::expected<void, IpcError> start(ThreadId t) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (t >= MaxThreads) {
             return std::unexpected(IpcError::InvalidThread);
         }
@@ -133,7 +133,7 @@ public:
 
     /// Frees the slot of a dead thread so that start() can use it for a new one.
     std::expected<void, IpcError> reclaim(ThreadId t) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (t >= MaxThreads) {
             return std::unexpected(IpcError::InvalidThread);
         }
@@ -146,7 +146,7 @@ public:
 
     /// Removes and returns the first ready thread, or kNoThread.
     ThreadId pick_next() noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (ready_.empty()) {
             return kNoThread;
         }
@@ -154,17 +154,17 @@ public:
     }
 
     std::expected<Outcome, IpcError> send(ThreadId t, EndpointId ep, const Message& m) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return send_impl(t, ep, m, false);
     }
 
     std::expected<Outcome, IpcError> call(ThreadId t, EndpointId ep, const Message& m) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return send_impl(t, ep, m, true);
     }
 
     std::expected<Outcome, IpcError> recv(ThreadId t, EndpointId ep) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (const IpcError e = check(t, ep); e != IpcError::None) {
             return std::unexpected(e);
         }
@@ -191,7 +191,7 @@ public:
     /// recv it never takes a message from a sender, so a server that owes a reply may use it (for
     /// example to wait for its device's interrupt while a client waits for the result).
     std::expected<Outcome, IpcError> wait(ThreadId t, EndpointId ep) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (const IpcError e = check(t, ep); e != IpcError::None) {
             return std::unexpected(e);
         }
@@ -210,7 +210,7 @@ public:
     /// waiting receiver, with them, or keeps them for the next one. Safe to call from an interrupt
     /// handler on this CPU.
     void notify(EndpointId ep, std::uint64_t bits) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (ep >= MaxEndpoints || bits == 0) {
             return;
         }
@@ -226,7 +226,7 @@ public:
     }
 
     std::expected<void, IpcError> reply(ThreadId t, const Message& m) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (t >= MaxThreads) {
             return std::unexpected(IpcError::InvalidThread);
         }
@@ -249,7 +249,7 @@ public:
     /// Ends a thread: takes it off every queue, wakes a caller it owed a reply with PeerDied, and
     /// wakes threads waiting for its reply with PeerDied.
     void exit(ThreadId t) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (t >= MaxThreads || threads_[t].state == ThreadState::Inactive || threads_[t].state == ThreadState::Dead) {
             return;
         }
@@ -277,20 +277,20 @@ public:
     }
 
     [[nodiscard]] ThreadState state(ThreadId t) const noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return t < MaxThreads ? threads_[t].state : ThreadState::Inactive;
     }
     /// True while a thread waits on `ep` in recv or wait (false for an unknown endpoint).
     [[nodiscard]] bool has_receivers(EndpointId ep) const noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return ep < MaxEndpoints && (!endpoints_[ep].receivers.empty() || !endpoints_[ep].waiters.empty());
     }
     [[nodiscard]] Message inbox(ThreadId t) const noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return threads_[t].inbox;
     }
     [[nodiscard]] IpcError result(ThreadId t) const noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return threads_[t].result;
     }
 
