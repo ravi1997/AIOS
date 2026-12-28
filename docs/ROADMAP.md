@@ -338,7 +338,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.245 Shell `kinds empty` lists the declared memory kinds that hold no live record
 - [x] M2.246 Shell `shares expiring before <tick>` lists grants that end before a tick, soonest first
 - [x] M2.247 Shell `history refused <n>` shows only the last n refused entries
-- [ ] M2.248 Shell `shares <principal> expiring before <tick>` limits the expiring list to one principal
+- [x] M2.248 Shell `shares <principal> expiring before <tick>` limits the expiring list to one principal
 - [ ] M2.249 Shell `scopes empty since <tick> under <scope>` combines the tick and subtree filters
 - [ ] M2.250 Shell `audit refused by reason` counts the Denied decisions per denial reason
 - [ ] M2.251 Shell `find <word> since <tick>` searches only records and notes recorded from a tick on

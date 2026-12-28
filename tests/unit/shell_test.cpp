@@ -2813,6 +2813,20 @@ TEST_CASE("audit refused <contract> lists only one contract's Denied decisions (
     CHECK(has(sh.handle("audit refused x y"), "usage: audit refused [since <tick>] [<contract>]"));
 }
 
+TEST_CASE("shares <principal> expiring before <tick> limits the expiring list to one principal (M2.248)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares <principal> expiring before <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7 until 20"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8 until 20"), "shared"));
+    const auto out = sh.handle("shares 7 expiring before 40");
+    CHECK(has(out, "claim#1 with principal#7"));
+    CHECK_FALSE(has(out, "principal#8"));
+    CHECK(has(sh.handle("shares 9 expiring before 40"), "no grant to principal#9 ends before tick 40"));
+    CHECK(has(sh.handle("shares x expiring before 40"), "usage: shares <principal> expiring before <tick>"));
+}
+
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history refused <n>"));
