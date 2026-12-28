@@ -2586,6 +2586,23 @@ TEST_CASE("scopes by size lists open scopes by believed claim count, most first 
     CHECK(big < small);
 }
 
+TEST_CASE("notes <scope> by age lists a scope's believed notes oldest first with their age (M2.286)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> by age"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));     // tick 1
+    REQUIRE(has(sh.handle("note plans beta"), "noted"));   // tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));     // tick 2
+    const auto out = sh.handle("notes plans by age");
+    const auto alpha = out.find("  tick 0 claim#35184372088833: alpha, 2 ticks old\n");
+    const auto beta = out.find("  tick 1 claim#35184372088834: beta, 1 tick old\n");
+    REQUIRE(alpha != std::string::npos);
+    REQUIRE(beta != std::string::npos);
+    CHECK(alpha < beta);
+    CHECK(has(sh.handle("notes nowhere by age"), "no knowledge scope is named"));
+}
+
 TEST_CASE("notes <scope> lists only the believed notes, with the tick each was written (M2.210)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "notes <scope>"));

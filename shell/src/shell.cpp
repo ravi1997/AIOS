@@ -937,7 +937,7 @@ std::string Shell::handle(std::string_view line) {
         return scope ? retractions(*scope, all, tree, since) : scope.error();
     }
     if (cmd == "notes") {  // M2.210; `since <tick>` M2.214
-        constexpr const char* kUsage = "usage: notes <scope> [tree] [since <tick>]\n";
+        constexpr const char* kUsage = "usage: notes <scope> [tree] [since <tick>] | notes <scope> by age\n";
         std::optional<core::Instant> since;
         if (w.size() == 4 && w[2] == "since") {
             const auto tick = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
@@ -945,6 +945,9 @@ std::string Shell::handle(std::string_view line) {
                 return kUsage;
             }
             since = core::Instant{*tick};
+        } else if (w.size() == 4 && w[2] == "by" && w[3] == "age") {  // with each note's age (M2.286)
+            const auto scope = scope_ref(w[1]);
+            return scope ? notes(*scope, std::nullopt, true) : scope.error();
         } else if (w.size() == 3 && w[2] == "tree") {  // the scope and its subtree (M2.226)
             const auto scope = scope_ref(w[1]);
             return scope ? notes_tree(*scope) : scope.error();
@@ -1226,6 +1229,7 @@ std::string Shell::help() {
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  notes <scope> [since <tick>]  the notes believed in a scope (from a tick on), oldest first\n"
+           "  notes <scope> by age   the same, with how many ticks ago each note was written\n"
            "  notes <scope> tree     the notes of a scope and of every scope under it\n"
            "  notes <scope> tree since <tick> the same, only the notes written at or after a tick\n"
            "  ask <scope> [<predicate>] [since <tick>]  list what a scope holds (or only that predicate, or since a "
@@ -3382,7 +3386,7 @@ std::string Shell::ask(core::ObjectId scope, std::optional<std::string> predicat
     return out;
 }
 
-std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> since) const {
+std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> since, bool with_age) const {
     // `notes <scope>` (M2.210): the believed notes only, oldest first, with when each was written.
     // A query is a read of the scope, as `ask` is.
     const auto claims =
@@ -3399,8 +3403,12 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
     std::ranges::stable_sort(order, {}, [](const core::Claim* c) { return std::pair{c->recorded_at, c->id}; });
     std::string out;
     for (const core::Claim* c : order) {
-        out +=
-            "  tick " + std::to_string(c->recorded_at) + " claim#" + std::to_string(c->id.v) + ": " + c->object + "\n";
+        out += "  tick " + std::to_string(c->recorded_at) + " claim#" + std::to_string(c->id.v) + ": " + c->object;
+        if (with_age) {  // `notes <scope> by age` (M2.286): how many ticks ago it was written
+            const core::Instant age = now_ >= c->recorded_at ? now_ - c->recorded_at : 0;
+            out += ", " + std::to_string(age) + " tick" + (age == 1 ? "" : "s") + " old";
+        }
+        out += "\n";
     }
     if (out.empty() && since) {
         return "no notes believed in " + scope_label(scope) + " written since tick " + std::to_string(*since) + "\n";
