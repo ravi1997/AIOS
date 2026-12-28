@@ -105,10 +105,10 @@ TEST_CASE("RetentionReview suggests records their owner has not recalled for the
     CHECK(review.dismiss(ClaimId{3}));
     CHECK(review.reconsider(ClaimId{3}));
     CHECK_FALSE(review.reconsider(ClaimId{3}));
-    queue.run(410);  // sweep at 400: record 1 (since 270) and record 3 again
+    queue.run(410);  // sweep at 400: record 3 again (since 160) and record 1 (since 270), oldest first
     REQUIRE(review.pending().size() == 2);
-    CHECK(review.pending()[0] == RetentionReview::Idle{kSpace, ClaimId{1}, 270});
-    CHECK(review.pending()[1] == RetentionReview::Idle{kSpace, ClaimId{3}, 160});
+    CHECK(review.pending()[0] == RetentionReview::Idle{kSpace, ClaimId{3}, 160});
+    CHECK(review.pending()[1] == RetentionReview::Idle{kSpace, ClaimId{1}, 270});
 
     review.stop();
     queue.run();
@@ -153,4 +153,22 @@ TEST_CASE("a RetentionReview destroyed while a sweep is queued is not touched by
     review.stop();
     queue.run();
     CHECK(queue.empty());
+}
+
+TEST_CASE("RetentionReview lists suggestions and dismissals oldest first, not by record id (review of #661)") {
+    Host h;
+    EventQueue queue;
+    h.record(1, 0);
+    h.record(2, 0);
+    h.recall(1, 20);  // the lower id was used more recently
+    RetentionReview review{queue, h.memory, h.caps(Rights::Read), 100, 50};
+    review.sweep(150);
+    REQUIRE(review.pending().size() == 2);
+    CHECK(review.pending()[0].record == ClaimId{2});
+    CHECK(review.pending()[1].record == ClaimId{1});
+    REQUIRE(review.dismiss(ClaimId{1}));  // dismissed newest first
+    REQUIRE(review.dismiss(ClaimId{2}));
+    REQUIRE(review.dismissed().size() == 2);
+    CHECK(review.dismissed()[0].record == ClaimId{2});
+    CHECK(review.dismissed()[1].record == ClaimId{1});
 }
