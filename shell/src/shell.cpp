@@ -1205,7 +1205,7 @@ std::string Shell::help() {
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
            "  retractions by reason <scope> [since <tick>]  the same counts for one scope (from a tick on)\n"
-           "  retractions by reason <scope> tree  the same counts for a scope and every scope under it\n"
+           "  retractions by reason <scope> tree [since <tick>]  the same counts for a scope and every scope under it\n"
            "  retractions by scope [since <tick>]  count the retractions (from a tick on) in each scope you can read, "
            "most first\n"
            "  restore <claim>        believe a claim you retracted again\n"
@@ -3612,9 +3612,17 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
         if (w.size() == 3) {
             return retractions_by_reason();
         }
-        if (w.size() == 5 && w[4] == "tree") {  // a scope and every scope under it (M2.313)
+        if ((w.size() == 5 || (w.size() == 7 && w[5] == "since")) && w[4] == "tree") {
+            // A scope and every scope under it (M2.313), from a tick on (M2.314).
+            std::optional<std::uint64_t> since{0};
+            if (w.size() == 7) {
+                since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+            }
+            if (!since) {
+                return "usage: retractions by reason [<scope> [tree]] [since <tick>]\n";
+            }
             const auto scope = scope_ref(w[3]);
-            return scope ? retractions_by_reason(0, *scope, true) : scope.error();
+            return scope ? retractions_by_reason(core::Instant{*since}, *scope, true) : scope.error();
         }
         if (w.size() == 4 || (w.size() == 6 && w[3] != "since" && w[4] == "since")) {
             // One scope (M2.307), from a tick on (M2.310).
