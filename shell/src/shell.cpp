@@ -1243,6 +1243,7 @@ std::string Shell::help() {
            "  retract <claim>        stop believing one of your knowledge claims\n"
            "  retractions <scope> [tree] [all] [since <tick>]  what was retracted in a scope (or its tree), newest "
            "first, and why\n"
+           "  retractions count <scope>  only how many claims of a scope are retracted\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
            "  retractions by reason <scope> [since <tick>]  the same counts for one scope (from a tick on)\n"
@@ -3658,6 +3659,17 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
         }
         return since ? retractions_by_scope(core::Instant{*since})
                      : "usage: retractions by scope [since <tick> | under <scope>]\n";
+    }
+    if (w.size() == 3 && w[1] == "count") {  // only how many (M2.321)
+        const auto scope = scope_ref(w[2]);
+        if (!scope) {
+            return scope.error();
+        }
+        const std::size_t n = knowledge_.retractions(caps_, *scope, 0)
+                                  .transform(&std::vector<services::RetractedClaim>::size)
+                                  .value_or(0);
+        return std::to_string(n) + " claim" + (n == 1 ? " is" : "s are") + " retracted in " + scope_label(*scope) +
+               "\n";
     }
     if (w.size() >= 3 && w[1] == "by" && w[2] == "reason") {  // M2.287
         if (w.size() == 3) {
