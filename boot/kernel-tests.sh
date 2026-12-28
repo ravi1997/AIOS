@@ -65,6 +65,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: completer gave the top 2 when asked for 2 and rejected k = 0" \
   "AIOS user: completer refused an unknown tag as malformed" \
   "AIOS user: completer service counted 5 answered, 1 refused, 4 malformed" \
+  "AIOS user: completer service's step total matches its replies" \
   "AIOS kernel: domain 17 exited with code 0" "AIOS kernel: domain 20 exited with code 1703" \
   "AIOS kernel: domain 19 syscall denied: reserved user stack guard page" \
   "AIOS kernel: virtio-blk MSI-X entry 0 notifies endpoint 3" \
@@ -76,7 +77,7 @@ run boot "qemu-exit" 33 \
   "AIOS user: block client: a sector past the end was refused" "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
   "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" \
   "AIOS kernel: domain 12 exited with code 0" "AIOS kernel: domain 13 exited with code 0" \
-  "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: IPC system calls run without the big kernel lock" "AIOS kernel: unlocked IPC wake-ups never look idle to the boot CPU" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
+  "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: IPC system calls run without the big kernel lock" "AIOS kernel: IPC system calls check and copy without the big kernel lock" "AIOS kernel: unlocked IPC wake-ups never look idle to the boot CPU" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \

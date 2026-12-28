@@ -376,7 +376,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M5.72 Freestanding Q4_0: `fs::q4_matvec` and a Q4_0 step bit-identical to the hosted Q4Transformer; score the Q4_0 completer on the held-out lines and record it (serve it only if it holds 20/21)
 - [ ] M5.73 Shell `model use completer <v>` accepts a GGUF Q8_0 file (load_gguf_q8_transformer), scores it with evaluate_completer and activates it only above the floor, like native files (M5.47b)
 - [ ] M5.74 `fs::dot_strided` with SSE2 (the kernel's user programs have no AVX), bit-identical to the scalar canonical 16-lane order, and the completer bench reports the speedup
-- [ ] M5.75 Completer kStatsTag also counts model steps (a running total of Reply/TopReply steps, saturating at UINT32_MAX), so a client sees the service's total work; the kernel client checks it equals the sum of the steps its replies reported
+- [x] M5.75 Completer kStatsTag also counts model steps (a running total of Reply/TopReply steps, a 64-bit counter saturating at UINT64_MAX), so a client sees the service's total work; the kernel client checks it equals the sum of the steps its replies reported
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
@@ -429,6 +429,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
         - [x] M6.16j2c1 Interrupt-safe lock guard (interrupts off on this CPU while held, flag restored after); the IPC engine and the schedulers use it
         - [x] M6.16j2c2 IPC syscalls run their engine operation without the big kernel lock (QEMU: IPC on CPU 1 goes through while CPU 0 holds it)
         - [ ] M6.16j2c3 IPC syscalls also check capabilities, copy user memory and block without the big kernel lock (needs a console lock for denials, and a blocking hand-off to the scheduler)
+          - [x] M6.16j2c3a Capability checks, user copies and denials run outside the big kernel lock (denials take it for their line; QEMU counts copies made while another CPU holds it)
+          - [ ] M6.16j2c3b Blocking hands the CPU to the scheduler without the big kernel lock (per-CPU scheduler entry instead of one lock)
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
   - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)

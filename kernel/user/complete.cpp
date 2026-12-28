@@ -72,7 +72,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             const svc::TopReply t = top ? svc::answer_top(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                           sizeof fs::kCompleterAlphabet - 1, *top, kv, work)
                                         : svc::TopReply{};
-            fs::count(stats, t.status);
+            fs::count(stats, t.status, t.steps);
             (void)user::reply(user::Message::of(svc::kTopTag, t));
             continue;
         }
@@ -80,7 +80,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         const svc::Reply r = req ? svc::answer(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                sizeof fs::kCompleterAlphabet - 1, *req, kv, work)
                                  : svc::Reply{};
-        fs::count(stats, r.status);
+        fs::count(stats, r.status, r.steps);
         // A one-way Send owes no reply, so Reply fails: drop the answer and keep serving.
         (void)user::reply(user::Message::of(svc::kCompleteTag, r));
     }
