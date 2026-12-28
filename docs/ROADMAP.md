@@ -346,7 +346,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.253 Shell `find <word> in memory since <tick>` combines the memory-only and tick filters
 - [x] M2.254 Shell `audit refused by contract` counts the Denied decisions per contract
 - [x] M2.255 Shell `shares by principal` counts the live grants per principal, with the soonest end
-- [ ] M2.256 Shell `scopes by age` lists open scopes oldest first, with their creation tick
+- [x] M2.256 Shell `scopes by age` lists open scopes oldest first, with their creation tick
 - [ ] M2.257 Shell `history by command` counts the typed commands per command name, refused ones apart
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on

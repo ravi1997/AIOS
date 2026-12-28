@@ -1785,8 +1785,9 @@ TEST_CASE("scopes by use lists open scopes, most recently used first (M2.173)") 
     CHECK(plans < trips);
     CHECK(has(listed, "\"plans\": 2 claims, last used at tick 1\n"));
     CHECK(has(sh.handle("scopes by"), "no knowledge scope is named \"by\""));
-    CHECK(has(sh.handle("scopes by use now"),
-              "usage: scopes [<scope> | by use | by size | since <tick> | empty [since <tick> | under <scope>]]"));
+    CHECK(has(
+        sh.handle("scopes by use now"),
+        "usage: scopes [<scope> | by use | by size | by age | since <tick> | empty [since <tick> | under <scope>]]"));
 }
 
 TEST_CASE("records by use lists records least recently recalled first (M2.174)") {
@@ -2945,6 +2946,21 @@ TEST_CASE("shares by principal counts the live grants per principal, with the so
     const auto out = sh.handle("shares by principal");
     CHECK(has(out, "  principal#7: 2 grants, the first ends at tick 30\n"));
     CHECK(has(out, "  principal#8: 1 grant, none ends\n"));
+}
+
+TEST_CASE("scopes by age lists open scopes oldest first, with their creation tick (M2.256)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by age"));
+    CHECK(has(sh.handle("scopes by age"), "no knowledge scopes"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope work"), "created"));   // scope#2001 at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("scope home"), "created"));   // scope#2002 at tick 2
+    const auto out = sh.handle("scopes by age");
+    CHECK(has(out, "  scope#2001 \"work\", created at tick 1\n"));
+    CHECK(has(out, "  scope#2002 \"home\", created at tick 2\n"));
+    CHECK(out.find("\"work\"") < out.find("\"home\""));
+    CHECK(has(sh.handle("scopes by name"), "usage: scopes"));
 }
 
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
