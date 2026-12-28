@@ -11,14 +11,15 @@
 // make_ready and block while it holds its own lock, so the lock order is IPC engine, then
 // scheduler; nothing here calls out while holding this lock. One lock for all CPUs keeps a thread's
 // home and its run queue consistent when configure moves it; per-CPU locks can come later if it
-// shows up in profiles. TODO(roadmap M6.16j2c): keep interrupts off while it is held.
+// shows up in profiles. The lock is held with this CPU's interrupts off (sync::IrqLockGuard, roadmap
+// M6.16j2c1), since interrupt handlers wake threads through the IPC engine.
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 
 #include "aios/kernel/sched/sched.hpp"
-#include "aios/kernel/sync/ticket_lock.hpp"
+#include "aios/kernel/sync/irq_lock.hpp"
 
 namespace aios::kernel::sched {
 
@@ -33,7 +34,7 @@ public:
     /// Homes thread `t` on `cpu` with a priority and budget (a fresh period starting at `now`).
     /// Refused for an unknown CPU or thread, a zero period, or a thread that is ready elsewhere.
     bool configure(ThreadId t, CpuId cpu, Priority priority, Budget budget, Tick now = 0) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (t >= MaxThreads || cpu >= MaxCpus || budget.period == 0) {
             return false;
         }
@@ -47,7 +48,7 @@ public:
 
     /// Queues `t` on its home CPU and returns that CPU, or kNoCpu for an unconfigured thread.
     CpuId make_ready(ThreadId t) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         const CpuId cpu = home_of(t);
         if (cpu != kNoCpu) {
             ready_[t] = true;
@@ -57,7 +58,7 @@ public:
     }
 
     void block(ThreadId t) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         const CpuId cpu = home_of(t);
         if (cpu != kNoCpu) {
             ready_[t] = false;
@@ -67,29 +68,29 @@ public:
 
     /// The thread `cpu` should run at `now`, or kIdle.
     ThreadId pick(CpuId cpu, Tick now) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return cpu < MaxCpus ? cpus_[cpu].pick(now) : kIdle;
     }
 
     void charge(ThreadId t, Tick ticks, Tick now) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         if (const CpuId cpu = home_of(t); cpu != kNoCpu) {
             cpus_[cpu].charge(t, ticks, now);
         }
     }
 
     bool should_preempt(CpuId cpu, ThreadId current, Tick now) noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return cpu < MaxCpus && cpus_[cpu].should_preempt(current, now);
     }
 
     [[nodiscard]] CpuId home(ThreadId t) const noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         return home_of(t);
     }
 
     [[nodiscard]] Tick remaining(ThreadId t) const noexcept {
-        const sync::LockGuard guard{lock_};
+        const sync::IrqLockGuard guard{lock_};
         const CpuId cpu = home_of(t);
         return cpu != kNoCpu ? cpus_[cpu].remaining(t) : 0;
     }
