@@ -1634,7 +1634,27 @@ TEST_CASE("retractions by scope since <tick> counts per scope only the retractio
     CHECK(sh.handle("retractions by scope since 1") == "  scope#2001 \"plans\": 1 retracted\n");
     CHECK(sh.handle("retractions by scope since 9") ==
           "nothing was retracted in the knowledge scopes you can read since tick 9\n");
-    CHECK(has(sh.handle("retractions by scope since x"), "usage: retractions by scope [since <tick>]"));
+    CHECK(has(sh.handle("retractions by scope since x"), "usage: retractions by scope [since <tick> | under <scope>]"));
+}
+
+TEST_CASE("retractions by scope under <scope> counts per scope in one subtree only (M2.315)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions by scope under <scope>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    CHECK(sh.handle("retractions by scope under home") == "nothing was retracted in scope#2001 \"home\" or under it\n");
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note home lights"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note kitchen sink"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note kitchen tap"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note work standup"))), "retracted"));
+    CHECK(sh.handle("retractions by scope under home") ==
+          "  scope#2002 \"kitchen\": 2 retracted\n  scope#2001 \"home\": 1 retracted\n");
+    CHECK(sh.handle("retractions by scope under kitchen") == "  scope#2002 \"kitchen\": 2 retracted\n");
+    CHECK(has(sh.handle("retractions by scope under nowhere"), "no knowledge scope is named"));
 }
 
 TEST_CASE("retractions by scope counts the retractions per readable scope, most first (M2.289)") {

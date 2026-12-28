@@ -1208,6 +1208,7 @@ std::string Shell::help() {
            "  retractions by reason <scope> tree [since <tick>]  the same counts for a scope and every scope under it\n"
            "  retractions by scope [since <tick>]  count the retractions (from a tick on) in each scope you can read, "
            "most first\n"
+           "  retractions by scope under <scope>  the same counts for one subtree only\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
@@ -3598,6 +3599,10 @@ std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
     // Parsed apart from handle(), which is at its size limit.
+    if (w.size() == 5 && w[1] == "by" && w[2] == "scope" && w[3] == "under") {  // one subtree (M2.315)
+        const auto under = scope_ref(w[4]);
+        return under ? retractions_by_scope(0, *under) : under.error();
+    }
     if (w.size() >= 3 && w[1] == "by" && w[2] == "scope") {  // M2.289; `since <tick>` M2.292
         std::optional<std::uint64_t> since{0};
         if (w.size() != 3) {
@@ -3606,7 +3611,8 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
                 since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
             }
         }
-        return since ? retractions_by_scope(core::Instant{*since}) : "usage: retractions by scope [since <tick>]\n";
+        return since ? retractions_by_scope(core::Instant{*since})
+                     : "usage: retractions by scope [since <tick> | under <scope>]\n";
     }
     if (w.size() >= 3 && w[1] == "by" && w[2] == "reason") {  // M2.287
         if (w.size() == 3) {
@@ -3673,11 +3679,19 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
     return scope ? retractions(*scope, all, tree, since) : scope.error();
 }
 
-std::string Shell::retractions_by_scope(core::Instant since) const {
+std::string Shell::retractions_by_scope(core::Instant since, std::optional<core::ObjectId> under) const {
     // `retractions by scope` (M2.289): how many retractions each open scope the user can read
     // holds, most first (ties by id). Reading retractions is not a use of a scope.
+    // `under <scope>` (M2.315) counts only that scope and the open scopes below it.
+    std::set<core::ObjectId> keep;
+    if (under) {
+        std::ranges::copy(subtree(*under), std::inserter(keep, keep.end()));
+    }
     std::vector<std::pair<std::size_t, core::ObjectId>> counts;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        if (under && !keep.contains(e.scope)) {
+            continue;
+        }
         const std::size_t n = knowledge_.retractions(caps_, e.scope, since)
                                   .transform(&std::vector<services::RetractedClaim>::size)
                                   .value_or(0);
@@ -3691,6 +3705,9 @@ std::string Shell::retractions_by_scope(core::Instant since) const {
     std::string out;
     for (const auto& [n, scope] : counts) {
         out += "  " + scope_label(scope) + ": " + std::to_string(n) + " retracted\n";
+    }
+    if (out.empty() && under) {
+        return "nothing was retracted in " + scope_label(*under) + " or under it\n";
     }
     if (out.empty()) {
         return "nothing was retracted in the knowledge scopes you can read" +
