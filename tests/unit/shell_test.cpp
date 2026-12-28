@@ -2963,6 +2963,20 @@ TEST_CASE("scopes by age lists open scopes oldest first, with their creation tic
     CHECK(has(sh.handle("scopes by name"), "usage: scopes"));
 }
 
+TEST_CASE("history by command since <tick> counts only the typed commands from a tick on (M2.258)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history by command since <tick>"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));  // tick 0
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("note chores dust"), "noted"));
+    const auto out = sh.handle("history by command since 1");
+    CHECK(has(out, "  note: 1 command, none refused\n"));
+    CHECK_FALSE(has(out, "scope:"));
+    CHECK(has(sh.handle("history by command since 9"), "no typed commands reached the Governor since tick 9"));
+    CHECK(has(sh.handle("history by command since x"), "usage: history by command [since <tick>]"));
+}
+
 TEST_CASE("history by command counts the typed commands per command name, refused ones apart (M2.257)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history by command"));
