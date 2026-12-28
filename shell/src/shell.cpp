@@ -856,9 +856,8 @@ std::string Shell::handle(std::string_view line) {
             const auto scope = scope_ref(w[4]);
             return scope ? scopes_by_age(*scope) : scope.error();
         }
-        if (w.size() == 2 && w[1] == "count") {  // only how many (M2.332); listing is not use
-            const std::size_t n = knowledge_.list_scopes(caps_).size();
-            return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + " you can read\n";
+        if (w.size() >= 2 && w[1] == "count") {
+            return scopes_count(w);  // M2.332, M2.335
         }
         if ((w.size() == 3 || (w.size() == 5 && w[3] == "under")) && w[1] == "empty" && w[2] == "count") {
             // M2.318; `under <scope>` M2.319
@@ -1263,6 +1262,7 @@ std::string Shell::help() {
            "  scopes by age since <tick>  the same, only the scopes created at or after a tick\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  scopes count           only how many open knowledge scopes you can read\n"
+           "  scopes count under <scope>  only how many open scopes are in one subtree, its root included\n"
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
            "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
            "  scopes empty under <scope> list only the empty knowledge scopes in one subtree\n"
@@ -3809,6 +3809,24 @@ std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
     }
     const auto scope = scope_ref(w[1]);
     return scope ? notes(*scope, since) : scope.error();
+}
+
+std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
+    // Only how many open scopes (M2.332), in one subtree (M2.335); listing is not use.
+    if (w.size() != 2 && (w.size() != 4 || w[2] != "under")) {
+        return "usage: scopes count [under <scope>]\n";
+    }
+    if (w.size() == 4) {
+        const auto under = scope_ref(w[3]);
+        if (!under) {
+            return under.error();
+        }
+        const std::size_t n = subtree(*under).size();
+        return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + " at or under " +
+               scope_label(*under) + "\n";
+    }
+    const std::size_t n = knowledge_.list_scopes(caps_).size();
+    return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + " you can read\n";
 }
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
