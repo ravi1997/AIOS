@@ -85,3 +85,47 @@ TEST_CASE("judge cost measurement reports every judge against its declared kCost
     CHECK(json.find("\"within_budget\":") != std::string::npos);
     CHECK_THROWS_AS((void)measure_judge_costs(0), std::invalid_argument);
 }
+
+TEST_CASE("the completion bench counts the steps complete_k saves by reading the prompt once (M5.59)") {
+    const std::vector<CompletionCost> costs = measure_completion_steps("hist", 1);
+    REQUIRE(costs.size() == 4);
+    CHECK(costs[0].workload == "complete");
+    CHECK(costs[0].k == 1);
+    const std::size_t one = costs[0].steps;
+    CHECK(one > 4);  // the prompt and its continuation
+    for (std::size_t k = 1; k <= 3; ++k) {
+        const CompletionCost& c = costs[k];
+        CAPTURE(k);
+        CHECK(c.workload == "complete_k");
+        CHECK(c.k == k);
+        CHECK(c.naive_steps == k * one);  // k separate complete() calls
+        CHECK(c.steps <= c.naive_steps);
+        CHECK(c.ns > 0);
+    }
+    CHECK(costs[1].steps == one);                  // one alternative is one completion
+    CHECK(costs[3].steps < costs[3].naive_steps);  // the prompt is read once, not three times
+    const std::string json = to_json(costs);
+    CHECK(json.find("\"workload\":\"complete_k\"") != std::string::npos);
+    CHECK(json.find("\"naive_steps\":") != std::string::npos);
+    CHECK_THROWS_AS((void)measure_completion_steps("hist", 0), std::invalid_argument);
+    CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1), std::invalid_argument);  // outside the alphabet
+}
+
+TEST_CASE("the completion bench takes any prefix and flags a complete_k that costs more than k completions (M5.65)") {
+    for (const std::string_view prefix : {"hist", "s", "rem"}) {
+        CAPTURE(prefix);
+        const std::vector<CompletionCost> costs = measure_completion_steps(prefix, 1);
+        REQUIRE(costs.size() == 4);
+        CHECK(all_save(costs));
+        CHECK(costs[3].saves());
+    }
+    CompletionCost worse{.workload = "complete_k", .k = 2, .steps = 11, .naive_steps = 10, .ns = 1};
+    CHECK_FALSE(worse.saves());
+    CompletionCost even = worse;
+    even.steps = 10;
+    CHECK(even.saves());  // equal cost is not a regression
+    CHECK_FALSE(all_save({even, worse}));
+    CHECK(all_save({}));
+    CHECK(to_json(std::vector{worse}).find("\"saves\":false") != std::string::npos);
+    CHECK(to_json(std::vector{even}).find("\"saves\":true") != std::string::npos);
+}
