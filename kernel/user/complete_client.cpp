@@ -109,8 +109,9 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         (void)user::print(console, "'");
     }
     (void)user::print(console, "\n");
-    // M5.63: the top 3 read the prompt once, so they cost fewer steps than three completions.
-    if (one_steps == 0 || top->steps == 0 || top->steps >= svc::kTop * one_steps) {
+    // M5.63: the top 3 read the prompt once, so they cost fewer steps than three completions. The
+    // counts come from the peer: bounded by the window and compared in 64 bits (M5.69).
+    if (!svc::top_saves(*info, one_steps, top->steps, svc::kTop)) {
         return 25;
     }
     (void)user::print(console, "AIOS user: completer's top 3 for 'hist' took fewer model steps than 3 completions\n");

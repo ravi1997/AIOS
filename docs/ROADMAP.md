@@ -355,7 +355,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.66 Intent service kInfoTag also names the slot tagger's confidence rule (min over span tokens) as a version number, so a client can tell replies with and without slot confidences apart
 - [x] M5.67 Q8 matvec edge tests: a width above 4096 (several fold blocks), non-finite and signed-zero scales, and the output left untouched on an invalid width
 - [x] M5.68 Intent `valid()` refuses a reply whose has_goal is neither 0 nor 1, and whose goal is nonzero without has_goal
-- [ ] M5.69 The completer client bounds a reply's `steps` by what the request could cost (at most k times max_seq) in 64-bit arithmetic before comparing, so a fabricated count cannot wrap
+- [x] M5.69 The completer client bounds a reply's `steps` by what the request could cost (at most k times max_seq) in 64-bit arithmetic before comparing, so a fabricated count cannot wrap
 - [ ] M5.70 `aios-nn-bench --intent` reports time per classify and per slot extraction on the held-out lines, and exits 1 above the judges' declared cost
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set

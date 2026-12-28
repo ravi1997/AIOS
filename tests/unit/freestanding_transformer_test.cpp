@@ -558,3 +558,39 @@ TEST_CASE("completer replies carry the model steps they took (M5.63)") {
                           work.data())
               .steps == 0);
 }
+
+TEST_CASE("a completer client bounds the step counts a peer reports before comparing them (M5.69)") {
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    const svc::Info info = svc::info(baked);
+    // One completion runs at most the whole window; k of them at most k windows.
+    CHECK(svc::max_steps(info, 1) == baked.max_seq);
+    CHECK(svc::max_steps(info, svc::kTop) == svc::kTop * baked.max_seq);
+    CHECK(svc::max_steps(svc::Info{}, 1) == 2);
+    // Real counts: what the M5.63 kernel client sees for "hist".
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    const char* alphabet = static_cast<const char*>(fs::kCompleterAlphabet);
+    const std::size_t alen = sizeof fs::kCompleterAlphabet - 1;
+    svc::Request req;
+    for (std::size_t i = 0; i < 4; ++i) {
+        req.prefix[i] = "hist"[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+    }
+    req.length = 4;
+    const svc::Reply one = svc::answer(baked, alphabet, alen, req, kv.data(), work.data());
+    const svc::TopReply top =
+        svc::answer_top(baked, alphabet, alen, svc::TopRequest{.k = svc::kTop, .request = req}, kv.data(), work.data());
+    REQUIRE(one.status == svc::kOk);
+    REQUIRE(top.status == svc::kOk);
+    CHECK(svc::top_saves(info, one.steps, top.steps, svc::kTop));
+    // Fabricated counts: zero, past the window, or large enough that k * one wraps in 32 bits.
+    CHECK_FALSE(svc::top_saves(info, 0, top.steps, svc::kTop));
+    CHECK_FALSE(svc::top_saves(info, one.steps, 0, svc::kTop));
+    CHECK_FALSE(svc::top_saves(info, baked.max_seq + 1, top.steps, svc::kTop));
+    CHECK_FALSE(svc::top_saves(info, one.steps, (svc::kTop * baked.max_seq) + 1, svc::kTop));
+    constexpr std::uint32_t kWraps = 0x5555'5556U;  // 3 * kWraps wraps to 2 in uint32
+    CHECK_FALSE(svc::top_saves(info, kWraps, 1, svc::kTop));
+    CHECK_FALSE(svc::top_saves(info, one.steps, svc::kTop * one.steps, svc::kTop));  // no saving
+    CHECK_FALSE(svc::top_saves(info, one.steps, top.steps, 0));                      // k outside 1..kTop
+    CHECK_FALSE(svc::top_saves(info, one.steps, top.steps, svc::kTop + 1));
+}
