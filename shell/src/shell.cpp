@@ -531,6 +531,15 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 6 && w[2] == "in" && w[3] == "memory" && w[4] == "as") {  // one kind (M2.237)
             return find_word(std::string(w[1]), std::nullopt, false, true, std::string(w[5]));
         }
+        // `... in memory [as <kind>] since <tick>` (M2.253).
+        if ((w.size() == 6 || (w.size() == 8 && w[4] == "as")) && w[2] == "in" && w[3] == "memory" &&
+            w[w.size() - 2] == "since") {
+            const std::string_view tick = w.back();
+            const auto since = tick == "0" ? std::optional<std::uint64_t>{0} : number(tick);
+            const auto kind = w.size() == 8 ? std::optional<std::string>(w[5]) : std::nullopt;
+            return since ? find_word(std::string(w[1]), std::nullopt, false, true, kind, core::Instant{*since})
+                         : "usage: find <word> in memory [as <kind>] [since <tick>]\n";
+        }
         if (w.size() == 4 && (w[2] == "in" || w[2] == "under")) {  // one scope (M2.221) or subtree (M2.225)
             const auto scope = scope_ref(w[3]);
             return scope ? find_word(std::string(w[1]), *scope, w[2] == "under") : scope.error();
@@ -1010,6 +1019,7 @@ std::string Shell::help() {
            "  find <word> in memory  your memory records only, not knowledge notes (a scope named memory needs its "
            "  find <word> in memory as <kind> the same, one kind of memory record only\n"
            "  find <word> since <tick> the same, only records and notes recorded at or after a tick\n"
+           "  find <word> in memory [as <kind>] since <tick> memory records only, recorded at or after a tick\n"
            "id)\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
@@ -3626,7 +3636,9 @@ std::string Shell::find_word(const std::string& word, std::optional<core::Object
         out += "(recalled at tick " + std::to_string(now_) + ": these count as used)\n";
     }
     if (memory_only) {
-        return out.empty() ? "no " + (kind ? *kind + " " : std::string{}) + "memory record mentions \"" + word + "\"\n"
+        const std::string when = since ? " recorded since tick " + std::to_string(*since) : std::string{};
+        return out.empty() ? "no " + (kind ? *kind + " " : std::string{}) + "memory record" + when + " mentions \"" +
+                                 word + "\"\n"
                            : out;
     }
     // Then the believed knowledge notes that mention it (M2.192), scope by scope; a query is a
