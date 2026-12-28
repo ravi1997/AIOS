@@ -1058,9 +1058,25 @@ TEST_CASE("kinds by age since <tick> ages only the records recorded from a tick 
     CHECK(has(sh.handle("kinds by age since x"), "usage: kinds"));
 }
 
+TEST_CASE("records by age since <tick> lists only records recorded from a tick on (M2.270)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records by age [as <kind>] [since <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1 at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // claim#2 at tick 2
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // claim#3 at tick 3
+    const auto out = sh.handle("records by age since 2");
+    CHECK_FALSE(has(out, "claim#1 "));
+    CHECK(has(out, "  claim#2 intent, recorded at tick 2, 1 tick old\n"));
+    CHECK(out.find("claim#2 ") < out.find("claim#3 "));
+    CHECK(has(sh.handle("records by age as intent since 3"), "claim#3 "));
+    CHECK_FALSE(has(sh.handle("records by age as intent since 3"), "claim#2 "));
+    CHECK(sh.handle("records by age since 9") == "no memory records\n");
+    CHECK(has(sh.handle("records by age since x"), "usage: records by age [as <kind>] [since <tick>]"));
+}
+
 TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records by age [as <kind>]"));
+    CHECK(has(sh.handle("help"), "records by age [as <kind>] [since <tick>]"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));           // claim#1 intent at tick 1
     REQUIRE(has(sh.handle("remember pay rent"), "remembered"));  // a note at tick 1
     REQUIRE(has(sh.handle("do read 2"), "completed"));           // tick 2
@@ -1068,7 +1084,7 @@ TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
     CHECK(has(notes, " note, recorded at tick 1, 1 tick old\n"));
     CHECK_FALSE(has(notes, "intent"));
     CHECK(sh.handle("records by age as nothing") == "no memory records of kind \"nothing\"\n");
-    CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>]"));
+    CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>] [since <tick>]"));
 }
 
 TEST_CASE("records by age lists memory records oldest first with their age in ticks (M2.267)") {

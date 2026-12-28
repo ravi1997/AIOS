@@ -592,12 +592,22 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[2] == "by" && w[3] == "size") {
             return records(std::string(w[1]), false, std::nullopt, false, true);  // one kind, by size (M2.219)
         }
-        if (w.size() >= 3 && w[1] == "by" && w[2] == "age") {  // M2.267; `as <kind>` M2.268
-            if (w.size() == 3) {
-                return records_by_age();
+        if (w.size() >= 3 && w[1] == "by" && w[2] == "age") {  // M2.267; `as <kind>` M2.268; `since` M2.270
+            std::size_t i = 3;
+            std::optional<std::string> kind;
+            if (i + 1 < w.size() && w[i] == "as") {
+                kind = std::string(w[i + 1]);
+                i += 2;
             }
-            return w.size() == 5 && w[3] == "as" ? records_by_age(std::string(w[4]))
-                                                 : "usage: records by age [as <kind>]\n";
+            std::optional<core::Instant> since;
+            if (i + 1 < w.size() && w[i] == "since") {
+                const auto tick = w[i + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[i + 1]);
+                if (tick) {
+                    since = core::Instant{*tick};
+                    i += 2;
+                }
+            }
+            return i == w.size() ? records_by_age(kind, since) : "usage: records by age [as <kind>] [since <tick>]\n";
         }
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {  // largest first (M2.199)
             return records(std::nullopt, false, std::nullopt, false, true);
@@ -1072,8 +1082,8 @@ std::string Shell::help() {
            "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
-           "  records by age [as <kind>]  list your memory records (or one kind) oldest first, with their age in "
-           "ticks\n"
+           "  records by age [as <kind>] [since <tick>]  list your memory records (or one kind, or from a tick on) "
+           "oldest first, with their age in ticks\n"
            "  records expiring before <tick>  list the memory records retention erases before a tick, soonest first\n"
            "  records expiring before <tick> as <kind>  the same, one kind only\n"
            "  usage                  what your memory and scopes hold against their limits\n"
@@ -3648,13 +3658,16 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
     return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
 }
 
-std::string Shell::records_by_age(const std::optional<std::string>& kind) const {
+std::string Shell::records_by_age(const std::optional<std::string>& kind, std::optional<core::Instant> since) const {
     // `records by age [as <kind>]` (M2.267, M2.268): the user's live records (or one kind's),
     // oldest first (ties by id), each with how many ticks ago it was recorded. memory.list notes
     // no recall, so this is not use.
     auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
     if (kind) {
         std::erase_if(listed, [&kind](const services::RecordEntry& r) { return r.kind != *kind; });
+    }
+    if (since) {  // M2.270
+        std::erase_if(listed, [since](const services::RecordEntry& r) { return r.recorded_at < *since; });
     }
     std::ranges::sort(listed, {}, [](const services::RecordEntry& r) { return std::pair{r.recorded_at, r.id}; });
     std::string out;
