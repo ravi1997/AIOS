@@ -51,7 +51,9 @@ public:
     /// Authorises the next Step with `approval` and closes its scope at `now`. The approval must
     /// name exactly this Step (no Goal), even when a standing grant would let the Governor allow
     /// the close without one; the Governor then audits the close as Allowed under that grant. A denied Step can be
-    /// approved again; a refused one stops the run.
+    /// approved again; a refused one stops the run. An exception from the Step (allocation, or
+    /// close_scope throwing) also ends the run, since a close may have committed part-way: it is
+    /// rethrown, and `approve` then returns NothingToRun (review of #639).
     std::expected<void, RunError> approve(core::UserApproval approval, core::Instant now);
 
     /// True once every Step has closed its scope.

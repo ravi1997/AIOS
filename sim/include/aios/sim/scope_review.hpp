@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,8 @@ struct IdleScope {
     core::Instant since{0};
 
     friend bool operator==(const IdleScope&, const IdleScope&) = default;
+    /// Oldest first, then scope id (review of #661): the documented order of pending() and dismissed().
+    friend auto order_key(const IdleScope& i) noexcept { return std::tuple{i.since, i.scope.v}; }
 };
 
 /// Finds Knowledge scopes nobody uses (roadmap M2.91): every `period` it looks at each scope
