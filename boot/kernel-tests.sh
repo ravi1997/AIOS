@@ -37,6 +37,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: booted by Limine" "AIOS kernel: hhdm offset 0x" "AIOS kernel: usable memory" \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
   "AIOS kernel: paging on, kernel page tables at 0x" \
+  "AIOS kernel: ACPI S5: PM1a control at port 0x0604, sleep type 0" \
   "AIOS kernel: ACPI MADT: 2 CPUs, 1 I/O APICs, first at 0x00000000fec00000, local APIC at 0x00000000fee00000" \
   "AIOS kernel: PCI 0000:00:00.0 8086:29c0 class 06.00.00" "AIOS kernel: PCI 0000:00:1f.2 8086:2922 class 01.06.01" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" "AIOS kernel: SMP: 2 of 2 CPUs online" \
@@ -100,6 +101,11 @@ if [ "$(sha256sum "${AIOS_DISK}")" != "${before}" ]; then
   echo "kernel-tests: the read-only disk image changed" >&2
   exit 1
 fi
+
+# ACPI soft power-off: the kernel writes the DSDT's \_S5 sleep type to PM1a control and QEMU
+# powers off (status 0) instead of leaving through isa-debug-exit.
+run acpi-poweroff "qemu-exit acpi-poweroff" 0 \
+  "AIOS kernel: ACPI S5: PM1a control at port 0x0604" "AIOS kernel: powering off through ACPI S5"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
