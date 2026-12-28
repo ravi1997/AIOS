@@ -16,12 +16,14 @@ namespace aios::sim {
 /// (scope_activity). It only suggests; closing a scope stays `close_tree_plan` run through
 /// CloseTreeRunner, one approved Step at a time.
 ///
-/// A scope is unused since its latest assert or read, whichever is later; reads count only when
-/// Knowledge has a read clock. A scope never written nor read has nothing to measure from and is
-/// not suggested. The user can dismiss a suggestion to keep the scope: it is not suggested again
-/// while the scope stays unused from the same time. Using the scope drops its suggestion or
-/// dismissal at the next sweep. It may be destroyed with a sweep still queued: that sweep then does
-/// nothing.
+/// A scope is unused since the latest assert or read anywhere in its subtree (the scopes under it
+/// that `caps` can read, M2.99), whichever is later; reads count only when Knowledge has a read
+/// clock. A whole unused subtree is suggested once, by its root, and dismissing that root keeps the
+/// whole subtree; a scope is suggested on its own only while its parent's tree is in use. A scope
+/// never written nor read has nothing to measure from and is not suggested. The user can dismiss a
+/// suggestion to keep the scope: it is not suggested again while the scope stays unused from the
+/// same time. Using the scope drops its suggestion or dismissal at the next sweep. It may be
+/// destroyed with a sweep still queued: that sweep then does nothing.
 class ScopeReview {
 public:
     /// One unused scope, unused since `since`.
