@@ -1768,6 +1768,21 @@ TEST_CASE("retractions by reason <scope> counts one scope's retractions per reas
     CHECK(has(sh.handle("retractions by reason nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("retractions count <scope> prints only how many claims of a scope are retracted (M2.321)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions count <scope>"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    CHECK(sh.handle("retractions count plans") == "0 claims are retracted in scope#2001 \"plans\"\n");
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note plans call the bank"))), "retracted"));
+    CHECK(sh.handle("retractions count plans") == "1 claim is retracted in scope#2001 \"plans\"\n");
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note plans pay rent"))), "retracted"));
+    CHECK(sh.handle("retractions count plans") == "2 claims are retracted in scope#2001 \"plans\"\n");
+    CHECK(has(sh.handle("retractions count nowhere"), "no knowledge scope is named"));
+}
+
 TEST_CASE("retractions by reason counts the retractions in every readable scope per reason (M2.287)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "retractions by reason ["));
