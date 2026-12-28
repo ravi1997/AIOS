@@ -635,16 +635,33 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
             return scopes_by_use(true);  // M2.209
         }
-        if (w.size() == 2 && w[1] == "empty") {
-            return scopes_empty();  // M2.231
-        }
-        if (w.size() == 4 && w[1] == "empty" && w[2] == "under") {  // M2.244
-            const auto scope = scope_ref(w[3]);
-            return scope ? scopes_empty(std::nullopt, *scope) : scope.error();
-        }
-        if (w.size() == 4 && w[1] == "empty" && w[2] == "since") {  // M2.240
-            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
-            return since ? scopes_empty(core::Instant{*since}) : "usage: scopes empty since <tick>\n";
+        if (w.size() >= 2 && w[1] == "empty") {
+            // `since <tick>` (M2.240) and `under <scope>` (M2.244), alone or together in either
+            // order (M2.249).
+            constexpr const char* kUsage = "usage: scopes empty [since <tick>] [under <scope>]\n";
+            std::optional<core::Instant> since;
+            std::optional<core::ObjectId> under;
+            for (std::size_t i = 2; i < w.size(); i += 2) {
+                if (i + 1 >= w.size()) {
+                    return kUsage;
+                }
+                if (w[i] == "since" && !since) {
+                    const auto tick = w[i + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[i + 1]);
+                    if (!tick) {
+                        return kUsage;
+                    }
+                    since = core::Instant{*tick};
+                } else if (w[i] == "under" && !under) {
+                    const auto scope = scope_ref(w[i + 1]);
+                    if (!scope) {
+                        return scope.error();
+                    }
+                    under = *scope;
+                } else {
+                    return kUsage;
+                }
+            }
+            return scopes_empty(since, under);
         }
         if (w.size() == 3 && w[1] == "since") {  // M2.203
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
@@ -1012,6 +1029,7 @@ std::string Shell::help() {
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
            "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
            "  scopes empty under <scope> list only the empty knowledge scopes in one subtree\n"
+           "  scopes empty since <tick> under <scope>  both filters at once\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -2339,6 +2357,10 @@ std::string Shell::scopes_empty(std::optional<core::Instant> since, std::optiona
             (!under || in_tree.contains(e.scope))) {
             out += "  " + scope_label(e.scope) + "\n";
         }
+    }
+    if (out.empty() && under && since) {
+        return "no empty knowledge scope under " + scope_label(*under) + " created since tick " +
+               std::to_string(*since) + "\n";
     }
     if (out.empty() && under) {
         return "every open knowledge scope under " + scope_label(*under) + " holds a claim besides its name\n";
