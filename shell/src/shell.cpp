@@ -587,12 +587,20 @@ std::string Shell::handle(std::string_view line) {
                          "[by size]]\n";
         }
         constexpr const char* kUsage =
-            "usage: kinds [by size | by use | by age | empty [by age | since <tick>] | since <tick> [by size]]\n";
+            "usage: kinds [by size | by use | by age | empty [by age] [since <tick>] | since <tick> [by size]]\n";
         if (w.size() == 2 && w[1] == "empty") {
             return kinds_empty();  // M2.245
         }
-        if (w.size() == 4 && w[1] == "empty" && w[2] == "by" && w[3] == "age") {
-            return kinds_empty(std::nullopt, true);  // M2.304
+        if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "empty" && w[2] == "by" &&
+            w[3] == "age") {  // M2.304; `since <tick>` M2.311
+            std::optional<std::uint64_t> since;
+            if (w.size() == 6) {
+                since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+                if (!since) {
+                    return kUsage;
+                }
+            }
+            return kinds_empty(since, true);
         }
         if (w.size() == 4 && w[1] == "empty" && w[2] == "since") {  // M2.252
             const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
@@ -1138,6 +1146,7 @@ std::string Shell::help() {
            "  kinds empty            the declared memory kinds that hold no live record\n"
            "  kinds empty since <tick>  the declared kinds with no record recorded at or after a tick\n"
            "  kinds empty by age     the same, the earliest declared first, with the tick each was declared\n"
+           "  kinds empty by age since <tick>  the same, counting only records recorded at or after a tick\n"
            "  declare <kind> [max <bytes>] [predicates <p>...]  declare a memory kind and its rules\n"
            "  unshare <claim>        stop sharing one memory record with everyone, in one Step\n"
            "  shared                 what other principals share with you (never the content)\n"

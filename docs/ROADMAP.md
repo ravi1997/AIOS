@@ -401,7 +401,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.308 Shell `audit refused by reason <contract>` counts one contract's Denied decisions per denial reason
 - [x] M2.309 Shell `audit refused by reason <contract> since <tick>` counts one contract's Denied decisions per reason from a tick on
 - [x] M2.310 Shell `retractions by reason <scope> since <tick>` counts one scope's retractions per reason from a tick on
-- [ ] M2.311 Shell `kinds empty by age since <tick>` combines the declared-empty age listing with the `since` filter
+- [x] M2.311 Shell `kinds empty by age since <tick>` combines the declared-empty age listing with the `since` filter
 - [ ] M2.312 Shell `notes <scope> tree by age since <tick>` keeps only a subtree's notes written at or after a tick, with their ages
 - [ ] M2.313 Shell `retractions by reason <scope> tree` counts the retractions of a scope and every scope under it per reason
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
