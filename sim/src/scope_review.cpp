@@ -4,6 +4,8 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 namespace aios::sim {
 
@@ -45,6 +47,15 @@ void ScopeReview::tick() {
     start();
 }
 
+namespace {
+
+// Oldest first, then lowest scope id: the documented order of pending() and dismissed().
+void oldest_first(std::vector<ScopeReview::Idle>& list) {
+    std::ranges::sort(list, {}, [](const ScopeReview::Idle& i) { return std::pair{i.since, i.scope.v}; });
+}
+
+}  // namespace
+
 void ScopeReview::sweep(core::Instant now) {
     std::map<core::ObjectId, core::Instant> unused;
     for (const services::ScopeEntry& entry : knowledge_->list_scopes(caps_)) {
@@ -71,6 +82,7 @@ void ScopeReview::sweep(core::Instant now) {
         }
         pending_.push_back(idle);
     }
+    oldest_first(pending_);  // review of #661: not scope id order
 }
 
 bool ScopeReview::dismiss(core::ObjectId scope) {
@@ -80,6 +92,7 @@ bool ScopeReview::dismiss(core::ObjectId scope) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    oldest_first(dismissed_);
     return true;
 }
 
