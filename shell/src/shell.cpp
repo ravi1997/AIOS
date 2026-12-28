@@ -1194,7 +1194,7 @@ std::string Shell::help() {
            "first, and why\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
-           "  retractions by reason <scope>  the same counts for one scope\n"
+           "  retractions by reason <scope> [since <tick>]  the same counts for one scope (from a tick on)\n"
            "  retractions by scope [since <tick>]  count the retractions (from a tick on) in each scope you can read, "
            "most first\n"
            "  restore <claim>        believe a claim you retracted again\n"
@@ -3594,9 +3594,17 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
         if (w.size() == 3) {
             return retractions_by_reason();
         }
-        if (w.size() == 4) {  // one scope (M2.307)
+        if (w.size() == 4 || (w.size() == 6 && w[3] != "since" && w[4] == "since")) {
+            // One scope (M2.307), from a tick on (M2.310).
+            std::optional<std::uint64_t> since{0};
+            if (w.size() == 6) {
+                since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+            }
+            if (!since) {
+                return "usage: retractions by reason [<scope>] [since <tick>]\n";
+            }
             const auto scope = scope_ref(w[3]);
-            return scope ? retractions_by_reason(0, *scope) : scope.error();
+            return scope ? retractions_by_reason(core::Instant{*since}, *scope) : scope.error();
         }
         // `since <tick>` (M2.288)
         std::optional<std::uint64_t> since;
@@ -3604,7 +3612,7 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
             since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
         }
         return since ? retractions_by_reason(core::Instant{*since})
-                     : "usage: retractions by reason [<scope> | since <tick>]\n";
+                     : "usage: retractions by reason [<scope>] [since <tick>]\n";
     }
     // retractions <scope> [tree] [all] [since <tick>]: `tree` takes in the scopes under it too
     // (M2.163); `since` keeps only retractions made at or after that tick (M2.205).
@@ -3686,7 +3694,8 @@ std::string Shell::retractions_by_reason(core::Instant since, std::optional<core
         }
     }
     if (by_user + by_forgetting + by_closing == 0 && scope) {
-        return "nothing was retracted in " + scope_label(*scope) + "\n";
+        return "nothing was retracted in " + scope_label(*scope) +
+               (since > 0 ? " since tick " + std::to_string(since) : std::string{}) + "\n";
     }
     if (by_user + by_forgetting + by_closing == 0) {
         return "nothing was retracted in the knowledge scopes you can read" +
