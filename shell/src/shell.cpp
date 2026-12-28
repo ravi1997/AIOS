@@ -772,6 +772,11 @@ std::string Shell::handle(std::string_view line) {
             const auto scope = scope_ref(w[4]);
             return scope ? scopes_by_use(true, *scope) : scope.error();
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "size" && w[3] == "since") {  // M2.282
+            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            return since ? scopes_by_use(true, std::nullopt, core::Instant{*since})
+                         : "usage: scopes by size [under <scope> | since <tick>]\n";
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return scopes_by_age();  // M2.256
         }
@@ -1190,6 +1195,7 @@ std::string Shell::help() {
            "first\n"
            "  scopes by size [under <scope>]  list your open knowledge scopes (or one subtree), most believed claims "
            "first\n"
+           "  scopes by size since <tick>  the same, only the scopes created at or after a tick\n"
            "  scopes by age          list your open knowledge scopes, oldest first, with when each was made\n"
            "  scopes by age under <scope>  the same, for one scope and the scopes under it\n"
            "  scopes by age since <tick>  the same, only the scopes created at or after a tick\n"
@@ -2663,7 +2669,8 @@ std::string Shell::scopes_by_age(std::optional<core::ObjectId> under, std::optio
     return out.empty() ? "no knowledge scopes\n" : out;
 }
 
-std::string Shell::scopes_by_use(bool by_size, std::optional<core::ObjectId> under) const {
+std::string Shell::scopes_by_use(bool by_size, std::optional<core::ObjectId> under,
+                                 std::optional<core::Instant> since) const {
     // Open scopes, most recently used first; never-used ones last; ties by id (M2.173).
     // Each line also gives the scope's claims and limit, as `scopes` does (M2.184).
     // `under <scope>` keeps only that scope and the open scopes below it (M2.274).
@@ -2673,7 +2680,8 @@ std::string Shell::scopes_by_use(bool by_size, std::optional<core::ObjectId> und
     }
     std::vector<std::pair<std::optional<core::Instant>, services::ScopeEntry>> used;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-        if (!under || keep.contains(e.scope)) {
+        // `since <tick>` keeps only the scopes created at or after it (M2.282).
+        if ((!under || keep.contains(e.scope)) && (!since || created_at(e.scope).value_or(0) >= *since)) {
             used.emplace_back(last_use(e.scope), e);
         }
     }
@@ -2697,6 +2705,9 @@ std::string Shell::scopes_by_use(bool by_size, std::optional<core::ObjectId> und
         }
         out += "  " + scope_label(e.scope) + ": " + count +
                (last ? ", last used at tick " + std::to_string(*last) : ", never used") + "\n";
+    }
+    if (out.empty() && since) {
+        return "no knowledge scopes created since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no knowledge scopes\n" : out;
 }

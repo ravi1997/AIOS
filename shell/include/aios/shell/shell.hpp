@@ -156,8 +156,8 @@ private:
     std::string scopes(std::optional<core::ObjectId> under = std::nullopt,
                        std::optional<core::Instant> since = std::nullopt) const;
     /// `scopes by use` (M2.173): open scopes, most recently used first.
-    [[nodiscard]] std::string scopes_by_use(bool by_size = false,
-                                            std::optional<core::ObjectId> under = std::nullopt) const;
+    [[nodiscard]] std::string scopes_by_use(bool by_size = false, std::optional<core::ObjectId> under = std::nullopt,
+                                            std::optional<core::Instant> since = std::nullopt) const;
     /// `scopes empty` (M2.231): open scopes with no believed Claim besides their name.
     [[nodiscard]] std::string scopes_by_age(std::optional<core::ObjectId> under = std::nullopt,
                                             std::optional<core::Instant> since = std::nullopt) const;
