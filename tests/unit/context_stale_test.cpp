@@ -311,3 +311,44 @@ TEST_CASE("refresh_goal keeps a view whose rebuild fails and reports the error f
     REQUIRE(refreshed[1].to.has_value());
     CHECK(*refreshed[1].to == *b);
 }
+
+TEST_CASE("Context notes which scopes and spaces each view read, and which live views read a source (M2.95)") {
+    Harness h;
+    h.know(claim(1, "kitchen is red", 1));
+    h.remember(claim(11, "said tea", 3));
+    CapSet caps = held(kSpace, Rights::Read);
+    caps.add(held(kScope, Rights::Read).caps().front());
+    ContextQuery both;
+    both.knowledge_scopes = {kScope, kScope};  // listed twice: read once
+    both.memory_spaces = {kSpace};
+    both.now = 10;
+    both.budget = kPlenty;
+    ContextQuery memory_only = both;
+    memory_only.knowledge_scopes.clear();
+
+    const auto a = h.context.assemble(caps, GoalId{1}, StepId{1}, both);
+    const auto b = h.context.assemble(caps, GoalId{2}, StepId{5}, memory_only);
+    REQUIRE(a.has_value());
+    REQUIRE(b.has_value());
+
+    const auto src = h.context.sources(*a);
+    REQUIRE(src.has_value());
+    CHECK(src->goal == GoalId{1});
+    CHECK(src->step == StepId{1});
+    CHECK(src->knowledge_scopes == std::vector{kScope});
+    CHECK(src->memory_spaces == std::vector{kSpace});
+    CHECK(h.context.sources(*b)->knowledge_scopes.empty());
+
+    CHECK(h.context.readers(kScope) == std::vector{*a});
+    CHECK(h.context.readers(kSpace) == std::vector{*a, *b});  // by view id
+    CHECK(h.context.readers(ObjectId{999}).empty());
+
+    // A failed assemble makes no view and so no reader; a released view is no longer one.
+    ContextQuery unreadable = both;
+    unreadable.knowledge_scopes = {ObjectId{999}};
+    CHECK_FALSE(h.context.assemble(caps, GoalId{3}, StepId{1}, unreadable).has_value());
+    REQUIRE(h.context.release(*a));
+    CHECK_FALSE(h.context.sources(*a).has_value());
+    CHECK(h.context.readers(kScope).empty());
+    CHECK(h.context.readers(kSpace) == std::vector{*b});
+}
