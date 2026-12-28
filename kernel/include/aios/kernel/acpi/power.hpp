@@ -127,7 +127,9 @@ std::expected<Fadt, AcpiError> read_fadt(Tables<Env>& tables) {
 /// never match. NotFound when there is none; BadTable when the package is cut off, its first two
 /// elements are not integers from 0 to 7, the AML declares \_S5 twice, or the walk meets a
 /// top-level term it cannot step over before finding it. A term it cannot step over inside a
-/// Scope or Device ends the walk of that body only. OperationRegion offsets and lengths may be
+/// Scope or Device ends the walk of that body only. Wherever the walk stops early, the bytes it
+/// leaves unexamined must not spell `_S5_`: otherwise a second declaration may hide there and the
+/// result is BadTable. OperationRegion offsets and lengths may be
 /// constants or object names; expressions and method calls with arguments are not stepped over.
 /// The \_S5 package must end inside the scope that declares it.
 inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, std::size_t len) {
@@ -319,6 +321,17 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
         }
         return data(k, limit);
     };
+    // Where the walk stops early at k, the bytes up to `limit` are unexamined: if any of them
+    // spell `_S5_`, a declaration may hide there, so \_S5 cannot be called unique (BadTable).
+    auto stop = [&](std::size_t k, std::size_t limit) {
+        for (std::size_t i = k; i + 4 <= limit; ++i) {
+            if (at(i) == '_' && at(i + 1) == 'S' && at(i + 2) == '5' && at(i + 3) == '_') {
+                bad = true;
+                break;
+            }
+        }
+        return false;
+    };
     // The terms in [k, limit). Returns false when it met a term it cannot step over; the caller
     // then skips the rest of that scope (at the root, the walk ends there).
     auto walk = [&](auto& self, std::size_t k, std::size_t limit, int level, int depth) -> bool {
@@ -328,7 +341,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
             if (op == kNameOp) {
                 const auto n = name(k + 1, limit);
                 if (!n) {
-                    return false;
+                    return stop(k, limit);
                 }
                 if (is_s5(*n, level)) {
                     ++found;
@@ -349,7 +362,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
                 std::size_t body = k + 2 + (at(k + 1) >> 6U);
                 const auto n = name(body, *end);
                 if (!n) {
-                    return false;
+                    return stop(k, limit);
                 }
                 self(self, n->end, *end, resolve(*n, level), depth + 1);
                 next = end;
@@ -392,7 +405,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
                 }
             }
             if (!next || *next > limit) {
-                return false;
+                return stop(k, limit);
             }
             k = *next;
         }

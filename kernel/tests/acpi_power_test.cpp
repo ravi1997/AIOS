@@ -285,6 +285,22 @@ TEST_CASE("an \\_S5 package that runs past its enclosing Scope is refused") {
     CHECK(s5_sleep_type(aml.data(), aml.size()).error() == AcpiError::BadTable);
 }
 
+TEST_CASE("an \\_S5 the walk could not reach makes the one it found ambiguous") {
+    // Name (\_S5, ...); Store (One, Local0); Name (\_S5, ...): the walk stops at Store.
+    const auto split = bytes({0x08, 0x5C, '_',  'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x01, 0x00, 0x70, 0x01,
+                              0x60, 0x08, 0x5C, '_', 'S', '5', '_',  0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(split.data(), split.size()).error() == AcpiError::BadTable);
+    // Name (\_S5, ...); Scope (\_SB) { Store (One, Local0); Name (\_S5, ...) }: a nested stop.
+    const auto nested =
+        bytes({0x08, 0x5C, '_',  'S',  '5',  '_',  0x12, 0x05, 0x02, 0x0A, 0x01, 0x00, 0x10, 0x15, 0x5C, '_',  'S',
+               'B',  '_',  0x70, 0x01, 0x60, 0x08, 0x5C, '_',  'S',  '5',  '_',  0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(nested.data(), nested.size()).error() == AcpiError::BadTable);
+    // A nested stop over bytes that cannot hide an \_S5 leaves the one found standing.
+    const auto harmless = bytes({0x08, 0x5C, '_',  'S',  '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x01,
+                                 0x00, 0x10, 0x09, 0x5C, '_', 'S', 'B',  '_',  0x70, 0x01, 0x60});
+    CHECK(s5_sleep_type(harmless.data(), harmless.size()).value().a == 1);
+}
+
 TEST_CASE("AML the walk cannot step over, or a scope that runs past the table, is refused") {
     // An opcode the walk does not know (StoreOp) before \_S5: it cannot tell where the term ends.
     const auto unknown = bytes({0x70, 0x01, 0x60, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
