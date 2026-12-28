@@ -3401,6 +3401,18 @@ TEST_CASE("scopes empty count under <scope> counts the empty scopes of one subtr
     CHECK(has(sh.handle("scopes empty count since 1"), "usage: scopes empty"));
 }
 
+TEST_CASE("scopes count under <scope> counts the open scopes of one subtree (M2.335)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count under <scope>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    CHECK(sh.handle("scopes count under home") == "2 open knowledge scopes at or under scope#2001 \"home\"\n");
+    CHECK(sh.handle("scopes count under kitchen") == "1 open knowledge scope at or under scope#2002 \"kitchen\"\n");
+    CHECK(has(sh.handle("scopes count under nowhere"), "no knowledge scope is named"));
+    CHECK(has(sh.handle("scopes count extra"), "usage: scopes count [under <scope>]"));
+}
+
 TEST_CASE("scopes count prints only how many open scopes you can read (M2.332)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes count"));
