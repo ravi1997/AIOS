@@ -408,7 +408,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.315 Shell `retractions by scope under <scope>` counts the retractions per scope in one subtree only
 - [x] M2.316 Shell `audit <contract|prefix.> since <tick>` lists one contract's (or prefix's) decisions from a tick on; extra words get the usage line instead of being ignored (reworded: per-contract denial counts most first already exist as `audit by verdict denied`, M2.297)
 - [x] M2.317 Shell `kinds empty count` prints only how many declared kinds hold no live record
-- [ ] M2.318 Shell `scopes empty count` prints only how many open scopes hold nothing but their name
+- [x] M2.318 Shell `scopes empty count` prints only how many open scopes hold nothing but their name
+- [ ] M2.319 Shell `scopes empty count under <scope>` counts the empty scopes of one subtree only
+- [ ] M2.320 Shell `kinds empty count since <tick>` counts the declared kinds with no record recorded at or after a tick
+- [ ] M2.321 Shell `retractions count <scope>` prints only how many claims of a scope are retracted
+- [ ] M2.322 Shell `shares count` prints only how many live grants you made, and to how many principals
+- [ ] M2.323 Shell `records count [as <kind>]` prints only how many live records you hold (of one kind)
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
