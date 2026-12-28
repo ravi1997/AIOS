@@ -744,6 +744,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return scopes_by_use();
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "use" && w[3] == "under") {  // M2.277
+            const auto scope = scope_ref(w[4]);
+            return scope ? scopes_by_use(false, *scope) : scope.error();
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {
             return scopes_by_use(true);  // M2.209
         }
@@ -1164,7 +1168,8 @@ std::string Shell::help() {
            "  forget since <tick>    show, then on approve forget every record recorded from that tick on\n"
            "knowledge:\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
-           "  scopes by use          list your open knowledge scopes, most recently used first\n"
+           "  scopes by use [under <scope>]  list your open knowledge scopes (or one subtree), most recently used "
+           "first\n"
            "  scopes by size [under <scope>]  list your open knowledge scopes (or one subtree), most believed claims "
            "first\n"
            "  scopes by age          list your open knowledge scopes, oldest first, with when each was made\n"

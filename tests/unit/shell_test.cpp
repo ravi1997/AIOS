@@ -2461,6 +2461,24 @@ TEST_CASE("help groups its commands under headings, and help <command> still fin
     CHECK(has(sh.handle("help memory"), "no command memory"));
 }
 
+TEST_CASE("scopes by use under <scope> lists one subtree's open scopes, most recently used first (M2.277)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by use [under <scope>]"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("note kitchen sink"), "noted"));
+    const auto out = sh.handle("scopes by use under home");
+    const auto kitchen = out.find("\"kitchen\"");
+    const auto home = out.find("\"home\"");
+    REQUIRE(kitchen != std::string::npos);
+    REQUIRE(home != std::string::npos);
+    CHECK(kitchen < home);
+    CHECK_FALSE(has(out, "\"work\""));
+    CHECK(has(sh.handle("scopes by use under nowhere"), "no knowledge scope is named"));
+}
+
 TEST_CASE("scopes by size under <scope> lists one subtree's open scopes, most claims first (M2.274)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes by size [under <scope>]"));
