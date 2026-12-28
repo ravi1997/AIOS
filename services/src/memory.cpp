@@ -606,8 +606,11 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
         }
         throw;
     }
-    granted->second = auth.audit();
-    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
+    // This effect's own audit record, not the Step's last: one Step may share with several
+    // principals (review of #653). authorized_record found the effect, so it is there.
+    const core::AuditId decision = effect_audit(auth, *find_effect(auth, kShare, share_payload(id, with, until)));
+    granted->second = decision;
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, decision, {}});
     return {};
 }
 
@@ -626,7 +629,12 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
     (*r)->granted_by.erase(with);
     last_recall_.erase({id, with});
     (*r)->shared_with.erase(with);
-    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared,
+                                       id,
+                                       with,
+                                       {},
+                                       effect_audit(auth, *find_effect(auth, kUnshare, share_payload(id, with))),
+                                       {}});
     return {};
 }
 

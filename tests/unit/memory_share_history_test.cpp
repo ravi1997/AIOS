@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -370,4 +371,48 @@ TEST_CASE("Memory notes when a grantee last recalled each shared record (M2.84)"
     REQUIRE(grants.has_value());
     CHECK_FALSE((*grants)[0].last_recall.has_value());
     CHECK((*grants)[1].last_recall == Instant{15});
+}
+
+TEST_CASE("one Step sharing with two principals names each grant's own audit record (review of #653)") {
+    Harness h;
+    constexpr PrincipalId kCarol{3};
+    constexpr ObjectId kCarolSpace{300};
+    REQUIRE(h.memory.open_space(kCarolSpace, kCarol));
+    h.record(episode(1, "tea"));
+    StepSpec spec{StepId{1}, StepName{"memory.share"}, {}, Budget{1, 0, 0}};
+    for (const PrincipalId with : {kBob, kCarol}) {
+        spec.effects.push_back(Effect{Operation::Write, kAliceSpace,
+                                      ContentRef::of(MemoryService::share_payload(ClaimId{1}, with)),
+                                      Reversibility::Reversible, kTrusted, "memory.share"});
+    }
+    auto auth = h.gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
+                                caps(kAliceSpace, Rights::Write | Rights::Delegate, kAlice), kPlenty, std::nullopt);
+    REQUIRE(auth.has_value());
+    const AuditId carols = auth->audit();  // the Step's last effect
+    const AuditId bobs{carols.v - 1};      // one record per effect, in order, in one batch
+    REQUIRE(h.memory.share(*auth, ClaimId{1}, kBob, std::nullopt));
+    REQUIRE(h.memory.share(*auth, ClaimId{1}, kCarol, std::nullopt));
+
+    const auto bob = h.memory.shared_into(caps(kBobSpace, Rights::Read, kBob), kBobSpace, 10);
+    REQUIRE(bob.has_value());
+    REQUIRE(bob->size() == 1);
+    CHECK(bob->front().granted == bobs);
+    const auto carol = h.memory.shared_into(caps(kCarolSpace, Rights::Read, kCarol), kCarolSpace, 10);
+    REQUIRE(carol.has_value());
+    REQUIRE(carol->size() == 1);
+    CHECK(carol->front().granted == carols);
+    // Each named record is the decision for that very effect.
+    const auto args_of = [&](AuditId id) {
+        const auto& entries = h.audit.entries();
+        const auto it = std::ranges::find(entries, id.v, &AuditRecord::seq);
+        REQUIRE(it != entries.end());
+        return it->args;
+    };
+    CHECK(args_of(bobs) == ContentRef::of(MemoryService::share_payload(ClaimId{1}, kBob)).digest);
+    CHECK(args_of(carols) == ContentRef::of(MemoryService::share_payload(ClaimId{1}, kCarol)).digest);
+    const auto history = h.memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+    REQUIRE(history.has_value());
+    REQUIRE(history->size() == 2);
+    CHECK((*history)[0].audit == bobs);
+    CHECK((*history)[1].audit == carols);
 }
