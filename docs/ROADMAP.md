@@ -362,7 +362,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.269 Shell `audit by contract since <tick>` counts only decisions from a tick on
 - [x] M2.270 Shell `records by age since <tick>` lists only records recorded from a tick on, oldest first
 - [x] M2.271 Shell `shares by age` lists live grants oldest first with the tick each was made
-- [ ] M2.272 Shell `shares <principal> by age` lists one principal's live grants oldest first
+- [x] M2.272 Shell `shares <principal> by age` lists one principal's live grants oldest first
 - [ ] M2.273 Shell `kinds by size` lists record kinds by total bytes stored, largest first
 - [ ] M2.274 Shell `audit by contract refused` counts only Denied decisions per contract, most first
 - [ ] M2.275 Shell `scopes by size` lists Knowledge scopes by believed claim count, largest first

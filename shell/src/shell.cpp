@@ -692,6 +692,11 @@ std::string Shell::handle(std::string_view line) {
             return with && before ? shares(core::PrincipalId{*with}, false, std::nullopt, core::Instant{*before})
                                   : "usage: shares <principal> expiring before <tick>\n";
         }
+        if (w.size() == 4 && w[2] == "by" && w[3] == "age") {  // one principal, by age (M2.272)
+            const auto with = number(w[1]);
+            return with ? shares(core::PrincipalId{*with}, false, std::nullopt, std::nullopt, true)
+                        : "usage: shares <principal> by age\n";
+        }
         if (w.size() == 4 && w[2] == "by" && w[3] == "use") {  // one principal, by use (M2.217)
             const auto with = number(w[1]);
             return with ? shares(core::PrincipalId{*with}, true) : "usage: shares <principal> by use\n";
@@ -1125,7 +1130,8 @@ std::string Shell::help() {
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares [<principal>] by use  list what you share (or with one principal), least recently recalled first\n"
            "  shares since <tick>    list only the grants you made at or after a tick\n"
-           "  shares by age          list your live grants oldest first, with the tick each was made\n"
+           "  shares [<principal>] by age  list your live grants (or one principal's) oldest first, with the tick each "
+           "was made\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares expiring before <tick>  list only the grants that end before a tick, soonest first\n"
