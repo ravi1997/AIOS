@@ -579,8 +579,12 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
         const ipc::ThreadId t = g_sched.pick(this_cpu_index(), arch::lapic::ticks());
         if (t == ipc::kNoThread) {
             // Wait while a thread is runnable (on its next period, or on another CPU) or a thread
-            // waits on an endpoint a device interrupt notifies; otherwise nothing can happen.
-            bool can_progress = false;
+            // waits on an endpoint a device interrupt notifies; otherwise nothing can happen. A
+            // thread running on another CPU counts as progress even if the scan sees it blocked: its
+            // IPC runs without the kernel lock (without_kernel_lock), so it can block itself and wake
+            // another thread between two reads of the scan. While this CPU holds the kernel lock no
+            // CPU starts or stops running a thread, so with every other CPU idle the scan is exact.
+            bool can_progress = other_cpu_busy();
             for (ipc::ThreadId i = 0; i < kMaxThreads; ++i) {
                 can_progress = can_progress || g_ipc.state(i) == ipc::ThreadState::Ready;
             }

@@ -656,6 +656,41 @@ bool run_ipc_beside_kernel_lock() noexcept {
     return true;
 }
 
+// Domains 46 (server, CPU 0, spawned first so it has the lower thread slot) and 47 (client, CPU 1)
+// play IPC ping-pong (roadmap M6.16j2c2). The client's unlocked Call blocks it and wakes the server
+// while CPU 0 may be deciding whether anything can still run; both must finish normally.
+bool run_reverse_cross_cpu_ipc() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 2};  // idle after run_cross_cpu_ipc
+    auto& t = cap::tables();
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 46, cap::KRights::Receive) : ep;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 47, cap::KRights::Send) : ep;
+    const auto size = image_size(aios_pingpong_image_start, aios_pingpong_image_end);
+    auto server = aios::kernel::create_domain(46, 46, aios_pingpong_image_start, size);
+    auto client = aios::kernel::create_domain(47, 47, aios_pingpong_image_start, size);
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    if (!server_ep || !client_ep || !server || !client || !server_sc || !client_sc ||
+        !aios::kernel::spawn(*server, *server_ep, 0, *server_sc) ||
+        !aios::kernel::spawn(*client, *client_ep, 1, *client_sc)) {
+        serial::write("AIOS kernel: could not create the reverse ping-pong domains\n");
+        return false;
+    }
+    const std::uint32_t blocked = aios::kernel::run_until_idle();
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    const auto s = aios::kernel::exit_of(46);
+    const auto c = aios::kernel::exit_of(47);
+    if (blocked != 0 || s.faulted || s.status != 0 || c.faulted || c.status != 0 || aios::kernel::cpu_of(46) != 0 ||
+        aios::kernel::cpu_of(47) != 1) {
+        return false;
+    }
+    serial::write("AIOS kernel: unlocked IPC wake-ups never look idle to the boot CPU\n");
+    return true;
+}
+
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t g_virtio_blk_config = 0;
@@ -1154,7 +1189,8 @@ extern "C" [[noreturn]] void kmain() {
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
         !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
-        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock()) {
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() ||
+        !run_reverse_cross_cpu_ipc()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
