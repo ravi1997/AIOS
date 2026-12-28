@@ -514,7 +514,12 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? export_memory() : "usage: export [<kind>] [since <tick>]\n";
     }
     if (cmd == "find") {
-        constexpr const char* kUsage = "usage: find <word> [in | under <scope>]\n";
+        constexpr const char* kUsage = "usage: find <word> [in | under <scope> | since <tick>]\n";
+        if (w.size() == 4 && w[2] == "since") {  // M2.251
+            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            return since ? find_word(std::string(w[1]), std::nullopt, false, false, std::nullopt, core::Instant{*since})
+                         : kUsage;
+        }
         if (w.size() == 4 && w[2] == "in" && w[3] == "memory") {  // memory records only (M2.230)
             return find_word(std::string(w[1]), std::nullopt, false, true);
         }
@@ -999,6 +1004,7 @@ std::string Shell::help() {
            "  find <word> under <scope> the same, with the notes of a scope and every scope under it\n"
            "  find <word> in memory  your memory records only, not knowledge notes (a scope named memory needs its "
            "  find <word> in memory as <kind> the same, one kind of memory record only\n"
+           "  find <word> since <tick> the same, only records and notes recorded at or after a tick\n"
            "id)\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
@@ -3581,7 +3587,7 @@ std::string Shell::export_memory(std::optional<core::Instant> since, std::option
 }
 
 std::string Shell::find_word(const std::string& word, std::optional<core::ObjectId> in, bool under, bool memory_only,
-                             const std::optional<std::string>& kind) const {
+                             const std::optional<std::string>& kind, std::optional<core::Instant> since) const {
     // The user's records whose content has the word (M2.155). Matching reads with list + read_own,
     // which note no recall; then only the matches are recalled, so only they count as used.
     const std::string want = lower(word);
@@ -3590,6 +3596,9 @@ std::string Shell::find_word(const std::string& word, std::optional<core::Object
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
         if (kind && r.kind != *kind) {
             continue;  // `in memory as <kind>` (M2.237)
+        }
+        if (since && r.recorded_at < *since) {
+            continue;  // `since <tick>` (M2.251)
         }
         if (const auto own = memory_.read_own(caps_, kMemorySpace, r.id);
             own && lower(own->object).find(want) != std::string::npos) {
@@ -3633,13 +3642,16 @@ std::string Shell::find_word(const std::string& word, std::optional<core::Object
         const auto claims =
             knowledge_.query(caps_, e.scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_});
         for (const core::Claim& c : claims.value_or(std::vector<core::Claim>{})) {
-            if (lower(c.object).find(want) != std::string::npos) {
+            if (lower(c.object).find(want) != std::string::npos && (!since || c.recorded_at >= *since)) {
                 notes += "  claim#" + std::to_string(c.id.v) + " in " + scope_label(e.scope) + ": " + c.object + "\n";
             }
         }
     }
     if (!notes.empty()) {
         out += "knowledge notes:\n" + notes;
+    }
+    if (out.empty() && since) {
+        return "nothing recorded since tick " + std::to_string(*since) + " mentions \"" + word + "\"\n";
     }
     if (out.empty()) {
         return "no memory record or knowledge note mentions \"" + word + "\"\n";
