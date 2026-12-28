@@ -316,6 +316,7 @@ private:
                               std::optional<std::string> kind = std::nullopt);
     /// `kinds` (M2.157): the kinds the user's records use, with counts and declared rules.
     /// `kinds since <tick>` (M2.228) counts only the records recorded at or after it.
+    [[nodiscard]] std::string kinds_by_age() const;
     [[nodiscard]] std::string kinds_empty(std::optional<core::Instant> since = std::nullopt) const;
     std::string kinds(bool by_size = false, bool by_use = false,
                       std::optional<core::Instant> since = std::nullopt) const;
