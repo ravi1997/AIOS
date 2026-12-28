@@ -7,6 +7,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "aios/core/judge.hpp"
 #include "aios/nn/model_registry.hpp"
@@ -40,6 +41,11 @@ public:
     /// Completes `prefix` until the model ends the line or the context is full. nullopt when the prefix
     /// has a '\n' or a character outside kCommandAlphabet, or is longer than max_prefix().
     [[nodiscard]] std::optional<Completion> complete(std::string_view prefix) const;
+
+    /// The k best first characters, best first (lowest token on ties), each continued greedily like
+    /// complete(); the first is complete()'s answer. An empty text ends the line at once. Fewer than k
+    /// only when k exceeds the vocabulary. nullopt exactly when complete() refuses (M5.52).
+    [[nodiscard]] std::optional<std::vector<Completion>> complete_k(std::string_view prefix, std::size_t k) const;
 
     /// Reads the first UserAsserted Claim with predicate "command_prefix" and proposes its completion.
     /// OverBudget if the budget does not cover kCost or the prefix is longer than max_prefix(); NoAnswer
