@@ -68,6 +68,15 @@ struct ContextCost {
     constexpr bool operator==(const ContextCost&) const = default;
 };
 
+/// What a view was built from (`ContextService::sources`, M2.95): its Goal and Step, and the
+/// Knowledge scopes and Memory spaces `assemble` read for it, each once, ascending.
+struct ViewSources {
+    GoalId goal;
+    core::StepId step;
+    std::vector<ObjectId> knowledge_scopes;
+    std::vector<ObjectId> memory_spaces;
+};
+
 /// Why one candidate Claim is in a view, or was left out: the ranking keys `assemble` used and
 /// whether it fit the budget. Ids and ranking keys only, never content.
 struct ContextReason {
@@ -184,6 +193,12 @@ public:
     [[nodiscard]] std::optional<std::vector<ClaimId>> stale(const core::CapSet& caps, ViewId id) const;
     /// The same stale sources as `stale`, in the same order, each with why it went (M2.67).
     [[nodiscard]] std::optional<std::vector<StaleSource>> stale_sources(const core::CapSet& caps, ViewId id) const;
+    /// What a live view was built from (M2.95), so a scope's or space's reads can be traced to
+    /// the Goal that caused them; nullopt once the view is released.
+    [[nodiscard]] std::optional<ViewSources> sources(ViewId id) const;
+    /// The live views that read `source` (a Knowledge scope or a Memory space), by view id (M2.95).
+    [[nodiscard]] std::vector<ViewId> readers(ObjectId source) const;
+
     /// Every candidate the requester could read, in rank order, with why it was kept or cut.
     /// Nullptr once the view is released.
     [[nodiscard]] const std::vector<ContextReason>* explain(ViewId id) const;
@@ -248,6 +263,7 @@ private:
         core::ContextView view;
         std::vector<ContextReason> reasons;
         core::Digest digest{};
+        ViewSources sources;  ///< M2.95.
     };
 
     const KnowledgeService* knowledge_;

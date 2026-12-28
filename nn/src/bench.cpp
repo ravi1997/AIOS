@@ -14,6 +14,7 @@
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
@@ -229,12 +230,12 @@ std::string to_json(const std::vector<JudgeCost>& costs) {
     return s + "]}";
 }
 
-std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats) {
-    if (repeats == 0) {
-        throw std::invalid_argument("measure_completion_steps: repeats must be at least 1");
-    }
+namespace {
+
+template <typename Model>
+std::vector<CompletionCost> completion_steps(const Model& m, std::string_view weights, std::string_view prefix,
+                                             std::size_t repeats) {
     namespace fs = aios::nn::fs;
-    constexpr fs::TransformerRef m = fs::completer_model();
     const char* alphabet = static_cast<const char*>(fs::kCompleterAlphabet);
     const std::size_t alen = sizeof fs::kCompleterAlphabet - 1;
     std::vector<float> kv(fs::kv_floats(m));
@@ -264,15 +265,39 @@ std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, st
         return fs::complete(m, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), out.data(), kSlot,
                             &confidence, &steps) >= 0;
     });
-    costs.push_back({.workload = "complete", .k = 1, .steps = one, .naive_steps = one, .ns = one_ns});
+    costs.push_back({.workload = "complete",
+                     .weights = std::string(weights),
+                     .k = 1,
+                     .steps = one,
+                     .naive_steps = one,
+                     .ns = one_ns});
     for (std::size_t k = 1; k <= 3; ++k) {
         const auto [steps, ns] = timed([&](std::size_t& counted) {
             return fs::complete_k(m, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), k,
                                   out.data(), kSlot, lengths.data(), confidences.data(), &counted) >= 0;
         });
-        costs.push_back({.workload = "complete_k", .k = k, .steps = steps, .naive_steps = k * one, .ns = ns});
+        costs.push_back({.workload = "complete_k",
+                         .weights = std::string(weights),
+                         .k = k,
+                         .steps = steps,
+                         .naive_steps = k * one,
+                         .ns = ns});
     }
     return costs;
+}
+
+}  // namespace
+
+std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats,
+                                                     CompleterWeights weights) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_completion_steps: repeats must be at least 1");
+    }
+    namespace fs = aios::nn::fs;
+    if (weights == CompleterWeights::Q8_0) {
+        return completion_steps(fs::completer_q8_model(), "q8_0", prefix, repeats);
+    }
+    return completion_steps(fs::completer_model(), "f32", prefix, repeats);
 }
 
 bool all_save(const std::vector<CompletionCost>& costs) noexcept {
@@ -283,8 +308,9 @@ std::string to_json(const std::vector<CompletionCost>& costs) {
     std::string s = R"({"completions":[)";
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const CompletionCost& c = costs[i];
-        s += std::format(R"({}{{"workload":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"saves":{}}})",
-                         i == 0 ? "" : ",", c.workload, c.k, c.steps, c.naive_steps, c.ns, c.saves());
+        s +=
+            std::format(R"({}{{"workload":"{}","weights":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"saves":{}}})",
+                        i == 0 ? "" : ",", c.workload, c.weights, c.k, c.steps, c.naive_steps, c.ns, c.saves());
     }
     return s + "]}";
 }
