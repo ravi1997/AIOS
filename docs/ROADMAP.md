@@ -356,7 +356,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.263 Shell `kinds by age since <tick>` ages only the records recorded from a tick on
 - [x] M2.264 Shell `scopes by age since <tick>` lists only scopes created from a tick on, oldest first
 - [ ] M2.265 Shell `history by command <name>` lists one command's entries with their decisions, newest first
-- [ ] M2.266 Shell `audit by contract` counts every decision per contract, by verdict
+- [x] M2.266 Shell `audit by contract` counts every decision per contract, by verdict
 - [ ] M2.267 Shell `records by age` lists memory records oldest first with their age in ticks
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
