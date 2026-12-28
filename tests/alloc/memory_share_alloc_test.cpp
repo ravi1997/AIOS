@@ -145,3 +145,50 @@ TEST_CASE("a failed allocation in share or unshare never leaves a grant without 
     CHECK_FALSE(h.bob_has_grant());
     CHECK(h.events() == 2);
 }
+
+TEST_CASE("a failed allocation in recall notes no recall of any shared record (review of #655)") {
+    Harness h;
+    Claim c{};
+    c.id = ClaimId{2};
+    c.subject = ObjectId{1};
+    c.predicate = "said";
+    c.object = "coffee";
+    c.valid_from = 10;
+    c.recorded_at = 10;
+    c.status = EpistemicStatus::UserAsserted;
+    REQUIRE(
+        h.memory
+            .record(h.authorize("memory.record", Operation::Create, MemoryService::payload_for(c.id), Rights::Create),
+                    c, "episode")
+            .has_value());
+    for (const std::uint64_t id : {1U, 2U}) {
+        REQUIRE(h.memory.share(
+            h.authorize("memory.share", Operation::Write, MemoryService::share_payload(ClaimId{id}, kBob),
+                        Rights::Write | Rights::Delegate),
+            ClaimId{id}, kBob, std::nullopt));
+    }
+    const CapSet bob = caps(kBobSpace, Rights::Read, kBob);
+    const CapSet alice = caps(kAliceSpace, Rights::Read, kAlice);
+    const auto recalled = [&] {
+        auto grants = h.memory.shared_with(alice, kAliceSpace, kBob);
+        REQUIRE(grants.has_value());
+        return std::ranges::count_if(*grants, [](const GrantEntry& g) { return g.last_recall.has_value(); });
+    };
+    for (std::size_t n = 0;; ++n) {
+        bool threw = false;
+        {
+            FailAllocation fail{n};
+            try {
+                (void)h.memory.recall(bob, kBobSpace, {}, 15);
+            } catch (const std::bad_alloc&) {
+                threw = true;
+            }
+        }
+        if (!threw) {
+            break;
+        }
+        CAPTURE(n);
+        CHECK(recalled() == 0);  // all or nothing: a failed recall noted no record
+    }
+    CHECK(recalled() == 2);
+}
