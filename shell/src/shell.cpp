@@ -700,6 +700,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return scopes_by_age();  // M2.256
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "age" && w[3] == "since") {  // M2.264
+            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            return since ? scopes_by_age(std::nullopt, core::Instant{*since})
+                         : "usage: scopes by age [since <tick> | under <scope>]\n";
+        }
         if (w.size() == 5 && w[1] == "by" && w[2] == "age" && w[3] == "under") {  // M2.261
             const auto scope = scope_ref(w[4]);
             return scope ? scopes_by_age(*scope) : scope.error();
@@ -1104,6 +1109,7 @@ std::string Shell::help() {
            "  scopes by size         list your open knowledge scopes, most believed claims first\n"
            "  scopes by age          list your open knowledge scopes, oldest first, with when each was made\n"
            "  scopes by age under <scope>  the same, for one scope and the scopes under it\n"
+           "  scopes by age since <tick>  the same, only the scopes created at or after a tick\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
            "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
@@ -2475,7 +2481,7 @@ std::optional<core::Instant> Shell::last_use(core::ObjectId scope) const {
     return last;
 }
 
-std::string Shell::scopes_by_age(std::optional<core::ObjectId> under) const {
+std::string Shell::scopes_by_age(std::optional<core::ObjectId> under, std::optional<core::Instant> since) const {
     // `scopes by age` (M2.256): the open scopes, oldest first by the tick their create_scope Step
     // was decided (ties by id); a scope the shell did not create has no known age and comes last.
     // Listing is not use.
@@ -2486,8 +2492,9 @@ std::string Shell::scopes_by_age(std::optional<core::ObjectId> under) const {
     }
     std::vector<std::pair<std::optional<core::Instant>, core::ObjectId>> order;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-        if (!under || keep.contains(e.scope)) {
-            order.emplace_back(created_at(e.scope), e.scope);
+        const std::optional<core::Instant> made = created_at(e.scope);
+        if ((!under || keep.contains(e.scope)) && (!since || made.value_or(0) >= *since)) {  // M2.264
+            order.emplace_back(made, e.scope);
         }
     }
     std::ranges::stable_sort(order, [](const auto& a, const auto& b) {
@@ -2500,6 +2507,9 @@ std::string Shell::scopes_by_age(std::optional<core::ObjectId> under) const {
     for (const auto& [at, scope] : order) {
         out += "  " + scope_label(scope) +
                (at ? ", created at tick " + std::to_string(*at) : std::string(", created at an unknown time")) + "\n";
+    }
+    if (out.empty() && since) {
+        return "no knowledge scopes created since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no knowledge scopes\n" : out;
 }

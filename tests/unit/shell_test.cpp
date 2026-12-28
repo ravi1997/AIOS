@@ -3066,6 +3066,19 @@ TEST_CASE("shares by principal since <tick> counts only the grants made from a t
     CHECK(has(sh.handle("shares by principal since x"), "usage: shares by principal [since <tick>]"));
 }
 
+TEST_CASE("scopes by age since <tick> lists only scopes created from a tick on, oldest first (M2.264)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by age since <tick>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));   // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope work"), "created"));   // tick 1
+    const auto out = sh.handle("scopes by age since 1");
+    CHECK(has(out, "  scope#2002 \"work\", created at tick 1\n"));
+    CHECK_FALSE(has(out, "\"home\""));
+    CHECK(has(sh.handle("scopes by age since 9"), "no knowledge scopes created since tick 9"));
+    CHECK(has(sh.handle("scopes by age since x"), "usage: scopes by age [since <tick> | under <scope>]"));
+}
+
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history refused <n>"));
