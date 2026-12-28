@@ -127,35 +127,38 @@ std::expected<Fadt, AcpiError> read_fadt(Tables<Env>& tables) {
 /// never match. NotFound when there is none; BadTable when the package is cut off, its first two
 /// elements are not integers from 0 to 7, the AML declares \_S5 twice, or the walk meets a
 /// top-level term it cannot step over before finding it. A term it cannot step over inside a
-/// Scope or Device ends the walk of that body only.
+/// Scope or Device ends the walk of that body only. OperationRegion offsets and lengths may be
+/// constants or object names; expressions and method calls with arguments are not stepped over.
+/// The \_S5 package must end inside the scope that declares it.
 inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, std::size_t len) {
     auto at = [&](std::size_t i) { return std::to_integer<std::uint8_t>(aml[i]); };
     constexpr std::uint8_t kNameOp = 0x08;
     constexpr std::uint8_t kRootChar = 0x5C;
     constexpr std::uint8_t kPackageOp = 0x12;
-    // The package after a NameOp `_S5_` at i, read only within its own PkgLength.
-    auto parse = [&](std::size_t i) -> std::expected<SleepType, AcpiError> {
+    // The package after a NameOp `_S5_` at i, read only within its own PkgLength and before
+    // `limit`, the end of the scope that holds it.
+    auto parse = [&](std::size_t i, std::size_t limit) -> std::expected<SleepType, AcpiError> {
         std::size_t k = i + 4;
-        if (k >= len || at(k) != kPackageOp) {
+        if (k >= limit || at(k) != kPackageOp) {
             return std::unexpected(AcpiError::BadTable);
         }
         ++k;
         // PkgLength counts from its own first byte: bits 7..6 of the lead byte say how many more
         // bytes follow; with none, bits 5..0 are the length, else bits 3..0 are its low nibble.
         const std::size_t package = k;
-        if (k >= len) {
+        if (k >= limit) {
             return std::unexpected(AcpiError::BadTable);
         }
         const std::uint8_t lead = at(k++);
         const std::size_t extra = lead >> 6U;
         std::size_t length = extra == 0 ? (lead & 0x3FU) : (lead & 0x0FU);
         for (std::size_t b = 0; b < extra; ++b) {
-            if (k >= len) {
+            if (k >= limit) {
                 return std::unexpected(AcpiError::BadTable);
             }
             length |= static_cast<std::size_t>(at(k++)) << (4U + 8U * b);
         }
-        if (length > len - package) {
+        if (length > limit - package) {
             return std::unexpected(AcpiError::BadTable);
         }
         const std::size_t end = package + length;
@@ -291,6 +294,20 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
         }
         return std::nullopt;
     };
+    // A TermArg that is a constant or names an object (a NameString: '\\', '^', a lead name
+    // character, DualNamePrefix or MultiNamePrefix). A name is taken as a reference with no
+    // arguments: a method call with arguments, or an expression such as Add, is not stepped over.
+    auto operand = [&](std::size_t k, std::size_t limit) -> std::optional<std::size_t> {
+        if (k >= limit) {
+            return std::nullopt;
+        }
+        const std::uint8_t c = at(k);
+        if (c == kRootChar || c == '^' || c == '_' || (c >= 'A' && c <= 'Z') || c == 0x2E || c == 0x2F) {
+            const auto n = name(k, limit);
+            return n ? std::optional<std::size_t>{n->end} : std::nullopt;
+        }
+        return data(k, limit);
+    };
     // The terms in [k, limit). Returns false when it met a term it cannot step over; the caller
     // then skips the rest of that scope (at the root, the walk ends there).
     auto walk = [&](auto& self, std::size_t k, std::size_t limit, bool root, int depth) -> bool {
@@ -304,7 +321,7 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
                 }
                 if (is_s5(*n, root)) {
                     ++found;
-                    auto parsed = parse(n->end - 4);
+                    auto parsed = parse(n->end - 4, limit);
                     if (!parsed) {
                         bad = true;
                         return false;
@@ -353,8 +370,8 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
                     next = pkg_end(k + 2);
                 } else if (ext == 0x80) {  // OperationRegion: NameString RegionSpace Offset Length
                     const auto n = name(k + 2, limit);
-                    const auto offset = n ? data(n->end + 1, limit) : std::nullopt;
-                    next = offset ? data(*offset, limit) : std::nullopt;
+                    const auto offset = n ? operand(n->end + 1, limit) : std::nullopt;
+                    next = offset ? operand(*offset, limit) : std::nullopt;
                 } else if (ext == 0x01) {  // Mutex: NameString SyncFlags
                     const auto n = name(k + 2, limit);
                     next = n ? std::optional<std::size_t>{n->end + 1} : std::nullopt;

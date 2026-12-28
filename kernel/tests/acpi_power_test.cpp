@@ -257,6 +257,20 @@ TEST_CASE("Methods, Devices, regions, mutexes and externals before \\_S5 are ste
     CHECK(s.b == 3);
 }
 
+TEST_CASE("an OperationRegion whose offset or length names an object is stepped over") {
+    // Name (BASE, 0x60); OperationRegion (REG_, SystemIO, BASE, \LEN_); Name (\_S5, Package { 5, 0 })
+    const auto aml =
+        bytes({0x08, 'B', 'A', 'S', 'E', 0x0A, 0x60, 0x5B, 0x80, 'R', 'E', 'G',  '_',  0x01, 'B',  'A',  'S', 'E',
+               0x5C, 'L', 'E', 'N', '_', 0x08, 0x5C, '_',  'S',  '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(aml.data(), aml.size()).value().a == 5);
+}
+
+TEST_CASE("an \\_S5 package that runs past its enclosing Scope is refused") {
+    // Scope (\) { Name (_S5, Package ...) } where the Scope ends two bytes before the package does.
+    const auto aml = bytes({0x10, 0x0C, 0x5C, 0x00, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(aml.data(), aml.size()).error() == AcpiError::BadTable);
+}
+
 TEST_CASE("AML the walk cannot step over, or a scope that runs past the table, is refused") {
     // An opcode the walk does not know (StoreOp) before \_S5: it cannot tell where the term ends.
     const auto unknown = bytes({0x70, 0x01, 0x60, 0x08, '_', 'S', '5', '_', 0x12, 0x04, 0x02, 0x0A, 0x05, 0x00});
