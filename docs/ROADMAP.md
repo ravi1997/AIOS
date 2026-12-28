@@ -403,7 +403,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.310 Shell `retractions by reason <scope> since <tick>` counts one scope's retractions per reason from a tick on
 - [x] M2.311 Shell `kinds empty by age since <tick>` combines the declared-empty age listing with the `since` filter
 - [x] M2.312 Shell `notes <scope> tree by age since <tick>` keeps only a subtree's notes written at or after a tick, with their ages
-- [ ] M2.313 Shell `retractions by reason <scope> tree` counts the retractions of a scope and every scope under it per reason
+- [x] M2.313 Shell `retractions by reason <scope> tree` counts the retractions of a scope and every scope under it per reason
+- [ ] M2.314 Shell `retractions by reason <scope> tree since <tick>` counts a subtree's retractions per reason from a tick on
+- [ ] M2.315 Shell `retractions by scope under <scope>` counts the retractions per scope in one subtree only
+- [ ] M2.316 Shell `audit refused by contract since <tick>` names the contract with the most denials first (counts, most first)
+- [ ] M2.317 Shell `kinds empty count` prints only how many declared kinds hold no live record
+- [ ] M2.318 Shell `scopes empty count` prints only how many open scopes hold nothing but their name
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

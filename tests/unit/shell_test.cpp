@@ -1615,7 +1615,8 @@ TEST_CASE("retractions by reason since <tick> counts only the retractions made f
     CHECK(sh.handle("retractions by reason since 1") == "  1 retracted by you\n");
     CHECK(sh.handle("retractions by reason since 9") ==
           "nothing was retracted in the knowledge scopes you can read since tick 9\n");
-    CHECK(has(sh.handle("retractions by reason since x"), "usage: retractions by reason [<scope>] [since <tick>]"));
+    CHECK(has(sh.handle("retractions by reason since x"),
+              "usage: retractions by reason [<scope> [tree]] [since <tick>]"));
 }
 
 TEST_CASE("retractions by scope since <tick> counts per scope only the retractions from a tick on (M2.292)") {
@@ -1668,7 +1669,25 @@ TEST_CASE("retractions by reason <scope> since <tick> counts one scope's retract
     CHECK(sh.handle("retractions by reason chores since 9") ==
           "nothing was retracted in scope#2002 \"chores\" since tick 9\n");
     CHECK(has(sh.handle("retractions by reason chores since x"),
-              "usage: retractions by reason [<scope>] [since <tick>]"));
+              "usage: retractions by reason [<scope> [tree]] [since <tick>]"));
+}
+
+TEST_CASE("retractions by reason <scope> tree counts a subtree's retractions per reason (M2.313)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions by reason <scope> tree"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("scope work"), "created"));
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    CHECK(sh.handle("retractions by reason home tree") == "nothing was retracted in scope#2001 \"home\" or under it\n");
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note home lights"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note kitchen sink"))), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(sh.handle("note work standup"))), "retracted"));
+    CHECK(sh.handle("retractions by reason home tree") == "  2 retracted by you\n");
+    CHECK(sh.handle("retractions by reason home") == "  1 retracted by you\n");
+    CHECK(has(sh.handle("retractions by reason nowhere tree"), "no knowledge scope is named"));
 }
 
 TEST_CASE("retractions by reason <scope> counts one scope's retractions per reason (M2.307)") {
