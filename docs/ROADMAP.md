@@ -222,7 +222,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.92 sim::RetentionReview: Memory records their owner has not recalled for an idle time (recall_stats), suggested for forgetting and dismissable; forgetting stays an approved memory.forget Step
 - [x] M2.93 Memory `recall_stats_page(caps, space, limit, after)`: recall_stats in pages by record id, for large spaces
 - [x] M2.94 The review sweeps (ShareReviewSweep, ScopeReview, RetentionReview) keep the user's dismissals across a restart: export and import their pending and dismissed lists
-- [ ] M2.95 Context notes which Knowledge scopes and Memory spaces each view read, so a scope's last read can be traced to the Goal that caused it
+- [x] M2.95 Context notes which Knowledge scopes and Memory spaces each view read, so a scope's last read can be traced to the Goal that caused it
 - [ ] M2.96 sim::ReviewInbox: one list of the share, scope and retention reviews' suggestions, oldest first, with dismiss and reconsider routed back to the review that made each
 - [ ] M2.97 RetentionReview does not suggest a record that live records cite (forgetting it would cascade into them) unless every record citing it is idle too
 - [ ] M2.98 Knowledge `scope_activity_tree(caps, scope)`: the latest activity over a scope and the scopes under it it can read, so ScopeReview can suggest whole unused subtrees for close_tree_plan
@@ -429,6 +429,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
         - [x] M6.16j2c1 Interrupt-safe lock guard (interrupts off on this CPU while held, flag restored after); the IPC engine and the schedulers use it
         - [x] M6.16j2c2 IPC syscalls run their engine operation without the big kernel lock (QEMU: IPC on CPU 1 goes through while CPU 0 holds it)
         - [ ] M6.16j2c3 IPC syscalls also check capabilities, copy user memory and block without the big kernel lock (needs a console lock for denials, and a blocking hand-off to the scheduler)
+          - [x] M6.16j2c3a Capability checks, user copies and denials run outside the big kernel lock (denials take it for their line; QEMU counts copies made while another CPU holds it)
+          - [ ] M6.16j2c3b Blocking hands the CPU to the scheduler without the big kernel lock (per-CPU scheduler entry instead of one lock)
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
   - [x] M6.18a Thread slots: spawn reuses the slot of a torn-down domain (kMaxThreads back to 16)
