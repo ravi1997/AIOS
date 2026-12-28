@@ -204,7 +204,43 @@ std::expected<Claim, KnowledgeError> KnowledgeService::find(const core::CapSet& 
     if (c == nullptr || !grants_live(*caps_, caps, scope_of_.at(id), Rights::Read)) {
         return fail(Code::UnknownClaim);
     }
+    note_read(scope_of_.at(id));
     return *c;
+}
+
+void KnowledgeService::note_read(ObjectId scope) const {
+    if (!read_clock_) {
+        return;
+    }
+    const Instant now = read_clock_();
+    auto [at, fresh] = last_read_.try_emplace(scope, now);
+    if (!fresh) {
+        at->second = std::max(at->second, now);
+    }
+}
+
+std::expected<ScopeActivity, KnowledgeError> KnowledgeService::scope_activity(const core::CapSet& caps,
+                                                                              ObjectId scope) const {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::set<ClaimId> retractions;
+    for (const auto& [target, note] : retracted_) {
+        retractions.insert(note.retraction);
+    }
+    ScopeActivity out;
+    const auto later = [](std::optional<Instant>& slot, Instant t) { slot = std::max(slot.value_or(t), t); };
+    for (const auto& [id, in] : scope_of_) {
+        if (in != scope) {
+            continue;
+        }
+        const Instant at = log_.find(id)->recorded_at;
+        later(retractions.contains(id) ? out.last_retraction : out.last_assert, at);
+    }
+    if (const auto read = last_read_.find(scope); read != last_read_.end()) {
+        out.last_read = read->second;
+    }
+    return out;
 }
 
 std::expected<const core::Effect*, KnowledgeError> KnowledgeService::authorized(const Authorized<StepSpec>& auth,
@@ -232,6 +268,7 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const 
     }
     std::vector<Claim> out = log_.query(pattern, t);
     std::erase_if(out, [&](const Claim& c) { return scope_of_.at(c.id) != scope; });
+    note_read(scope);
     return out;
 }
 
@@ -298,6 +335,7 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::semantic_que
     for (const VectorHit& hit : index_->search(text, k, visible)) {
         out.push_back(*log_.find(hit.id));
     }
+    note_read(scope);
     return out;
 }
 
