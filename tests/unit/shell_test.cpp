@@ -1087,6 +1087,18 @@ TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
     CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>] [since <tick>]"));
 }
 
+TEST_CASE("kinds by use since <tick> ranks kinds by last recall, counting only records from a tick on (M2.284)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds by use since <tick>"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));  // a note at tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // an intent at tick 1
+    const auto out = sh.handle("kinds by use since 1");
+    CHECK(has(out, "  intent: 1 record"));
+    CHECK_FALSE(has(out, "note"));
+    CHECK(sh.handle("kinds by use since 9") == "no memory records recorded since tick 9\n");
+    CHECK(has(sh.handle("kinds by use since x"), "usage: kinds by use [since <tick>]"));
+}
+
 TEST_CASE("records by use as <kind> since <tick> lists one kind's records from a tick on (M2.283)") {
     Shell sh;
     REQUIRE(has(sh.handle("do read 1"), "completed"));               // claim#1 intent at tick 1

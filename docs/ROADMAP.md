@@ -374,7 +374,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.281 Shell `audit by verdict <contract> since <tick>` counts one contract's decisions per verdict from a tick on
 - [x] M2.282 Shell `scopes by size since <tick>` lists only the scopes created from a tick on, most believed claims first
 - [x] M2.283 Shell `records by use as <kind> since <tick>` lists one kind's records from a tick on, least recently recalled first
-- [ ] M2.284 Shell `kinds by use since <tick>` ranks kinds by least recent recall, counting only records from a tick on
+- [x] M2.284 Shell `kinds by use since <tick>` ranks kinds by least recent recall, counting only records from a tick on
 - [ ] M2.285 Shell `shares <principal> since <tick>` lists one principal's grants made from a tick on
 - [ ] M2.286 Shell `notes <scope> by age` lists a scope's believed notes oldest first with their age in ticks
 - [ ] M2.287 Shell `retractions by reason` counts the retractions in every readable scope per reason
