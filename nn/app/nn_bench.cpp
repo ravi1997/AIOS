@@ -103,10 +103,19 @@ int main(int argc, char** argv) {
             return aios::nn::all_save(costs) ? 0 : 1;
         }
         if (args.size() == 2 && std::string_view(args[0]) == "--eval") {
+            // Loading or scoring that throws (say bad_alloc on a hostile file) is a load failure, exit 2,
+            // never the below-floor exit 1 (M5.77 review).
+            using Score = std::expected<aios::nn::EvalScore, aios::nn::ModelFileRegistration>;
             const auto file = read_candidate(args[1]);
-            const auto score = file ? aios::nn::evaluate_completer_file(*file)
-                                    : std::expected<aios::nn::EvalScore, aios::nn::ModelFileRegistration>(
-                                          std::unexpected(aios::nn::ModelFileRegistration::Malformed));
+            const Score score = [&]() noexcept -> Score {
+                try {
+                    if (file) {
+                        return aios::nn::evaluate_completer_file(*file);
+                    }
+                } catch (...) {  // NOLINT(bugprone-empty-catch): reported as Malformed below
+                }
+                return std::unexpected(aios::nn::ModelFileRegistration::Malformed);
+            }();
             if (!score) {
                 std::cerr << "aios-nn-bench: " << args[1] << " is not a readable completer model file\n";
                 return 2;
