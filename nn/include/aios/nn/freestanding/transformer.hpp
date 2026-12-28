@@ -90,6 +90,12 @@ inline constexpr float kNormEps = 1e-5F;  // must equal detail::kNormEps in tran
 /// n % 4 columns take dot_strided.
 inline void matvec(const float* x, std::size_t k, const float* w, std::size_t n, float* out) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
+    if (k == 0) {  // empty dots are +0; w may be null then, so no pointer arithmetic on it
+        for (std::size_t j = 0; j < n; ++j) {
+            out[j] = 0.0F;
+        }
+        return;
+    }
     std::size_t j = 0;
     for (; j + 4 <= n; j += 4) {
         detail::F4 total = {};

@@ -76,8 +76,8 @@ namespace {
 
 // out[j] = x . w[:, j] one column at a time in the scalar canonical order: the reference for fs::matvec.
 std::vector<float> matvec_reference(const std::vector<float>& x, const std::vector<float>& w, std::size_t n) {
-    std::vector<float> out(n);
-    for (std::size_t j = 0; j < n; ++j) {
+    std::vector<float> out(n);  // k == 0: every dot is +0 (w is empty, so no column pointers)
+    for (std::size_t j = 0; j < n && !x.empty(); ++j) {
         out[j] = fs::dot_strided_scalar(x.data(), 1, w.data() + j, n, x.size());
     }
     return out;
