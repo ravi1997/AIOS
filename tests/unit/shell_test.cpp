@@ -1087,9 +1087,22 @@ TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
     CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>] [since <tick>]"));
 }
 
+TEST_CASE("records by use as <kind> since <tick> lists one kind's records from a tick on (M2.283)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));               // claim#1 intent at tick 1
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));      // a note at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));               // tick 2
+    REQUIRE(has(sh.handle("remember water plants"), "remembered"));  // a note at tick 2
+    const auto out = sh.handle("records by use as note since 2");
+    CHECK(has(out, " note, recorded at tick 2"));
+    CHECK_FALSE(has(out, "recorded at tick 1"));
+    CHECK_FALSE(has(out, "intent"));
+    CHECK(has(sh.handle("records by use as note since x"), "usage: records by use [as <kind>] since <tick>"));
+}
+
 TEST_CASE("records by use since <tick> lists records from a tick on, least recently recalled first (M2.278)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records by use since <tick>"));
+    CHECK(has(sh.handle("help"), "records by use [as <kind>] since <tick>"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1 at tick 1
     REQUIRE(has(sh.handle("do read 2"), "completed"));  // claim#2 at tick 2
     REQUIRE(has(sh.handle("do read 3"), "completed"));  // claim#3 at tick 3
@@ -1098,7 +1111,7 @@ TEST_CASE("records by use since <tick> lists records from a tick on, least recen
     CHECK_FALSE(has(out, "claim#1 "));
     REQUIRE(has(out, "claim#2 "));
     REQUIRE(has(out, "claim#3 "));
-    CHECK(has(sh.handle("records by use since x"), "usage: records by use since <tick>"));
+    CHECK(has(sh.handle("records by use since x"), "usage: records by use [as <kind>] since <tick>"));
 }
 
 TEST_CASE("records by age lists memory records oldest first with their age in ticks (M2.267)") {
