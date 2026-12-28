@@ -308,6 +308,24 @@ TEST_CASE("the completer service answers with the Q8_0 completer and names its f
         REQUIRE(top.status == svc::kOk);
         CHECK(top.count == svc::kTop);
         CHECK(top.alternatives[0].length == r.length);
+        // Every alternative, its confidence and the step count are fs::complete_k's over the Q8 model.
+        std::array<char, std::size_t{svc::kTop} * svc::kTopText> alts{};
+        std::array<long, svc::kTop> lengths{};
+        std::array<float, svc::kTop> confidences{};
+        std::size_t top_steps = 0;
+        REQUIRE(fs::complete_k(q8, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), svc::kTop,
+                               alts.data(), svc::kTopText, lengths.data(), confidences.data(),
+                               &top_steps) == static_cast<long>(svc::kTop));
+        CHECK(top.steps == top_steps);
+        for (std::size_t i = 0; i < svc::kTop; ++i) {
+            CAPTURE(i);
+            const svc::Alternative& alt =
+                top.alternatives[i];  // NOLINT(cppcoreguidelines-pro-bounds-constant-array-index)
+            REQUIRE(alt.length == static_cast<std::uint32_t>(lengths.at(i)));
+            CHECK(std::string_view(static_cast<const char*>(alt.rest), alt.length) ==
+                  std::string_view(alts.data() + (i * svc::kTopText), alt.length));
+            CHECK(alt.confidence_bits == std::bit_cast<std::uint32_t>(confidences.at(i)));
+        }
     }
 }
 

@@ -72,6 +72,10 @@ struct SharedEntry {
     std::string kind;
     Instant recorded_at{0};
     std::optional<Instant> until;  ///< When the share ends; nullopt if it lasts until unshare.
+    /// The Governor's decision for the memory.share that made it visible (M2.83). Its audit
+    /// record's time is when the share was authorized, which can be before it was applied.
+    /// Sharing again replaces it.
+    std::optional<core::AuditId> granted = std::nullopt;
 };
 
 /// What a memory space holds against its quota (`MemoryService::usage`).
@@ -134,6 +138,43 @@ struct ShareHistoryPage {
 struct GrantEntry {
     ClaimId record;
     std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
+    /// The latest `now` at which the grantee recalled it under this grant (M2.84); nullopt if never.
+    std::optional<Instant> last_recall = std::nullopt;
+    /// When the grant was made (M2.87): the time of the memory.share's audit record. Sharing
+    /// again replaces it. nullopt if that record had already left the audit log's window.
+    std::optional<Instant> granted_at = std::nullopt;
+};
+
+/// One line of `MemoryService::exposure` (M2.85): how much of a space one principal can see.
+struct Exposure {
+    PrincipalId with;
+    std::size_t records{0};        ///< Records shared with them and visible now.
+    std::optional<Instant> until;  ///< When the last of those grants ends; nullopt if one never does.
+    /// The latest recall by them of any of those records (M2.84); nullopt if they never recalled one.
+    std::optional<Instant> last_recall = std::nullopt;
+    /// When the newest of those grants was made (M2.87, see GrantEntry::granted_at); nullopt if
+    /// any of their times is unknown, since that one may be the newest.
+    std::optional<Instant> granted_at = std::nullopt;
+};
+
+/// One record of `MemoryService::recall_stats` (M2.89).
+struct RecallStat {
+    ClaimId record;
+    /// The latest `now` at which the owner recalled it; nullopt if never.
+    std::optional<Instant> last_recall;
+    Instant recorded_at{0};  ///< When it was recorded (M2.92), to count unused time from.
+    /// The records of the space that cite it as evidence (M2.97), ascending: forgetting it
+    /// forgets them too, and so on transitively.
+    std::vector<ClaimId> cited_by;
+};
+
+/// One page of `MemoryService::recall_stats_page` (M2.93).
+struct RecallStatsPage {
+    std::vector<RecallStat> stats;
+    /// Where to resume: the last record id on this page; nullopt on the last page. With limit 0 it
+    /// is the `after` the page was asked with, so nullopt then means "from the start": read `more`.
+    std::optional<ClaimId> next;
+    bool more{false};  ///< Whether records remain after this page.
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
@@ -226,6 +267,25 @@ public:
     /// space's total `record_bytes` past it (M2.37).
     bool open_space(ObjectId space, PrincipalId owner, std::optional<std::uint64_t> quota_bytes = std::nullopt);
 
+    /// When the space's owner last recalled each record of the space (M2.89), by record id, with
+    /// the records citing each (M2.97), so
+    /// retention review can keep records still in use. Grantees' recalls are not counted here
+    /// (see `shared_with`). Needs Read on the space.
+    [[nodiscard]] std::expected<std::vector<RecallStat>, MemoryError> recall_stats(const core::CapSet& caps,
+                                                                                   ObjectId space) const;
+
+    /// recall_stats in pages (M2.93): at most `limit` records with ids after `after`, by id. The
+    /// cursor names a position, so forgetting or adding records does not shift later pages.
+    /// `limit` 0 returns an empty page whose `next` repeats `after` and whose `more` says whether
+    /// any records remain.
+    [[nodiscard]] std::expected<RecallStatsPage, MemoryError> recall_stats_page(const core::CapSet& caps,
+                                                                                ObjectId space, std::size_t limit,
+                                                                                std::optional<ClaimId> after) const;
+
+    /// The open spaces some live capability in `caps` can read, ascending (M2.88). Closed spaces
+    /// are left out.
+    [[nodiscard]] std::vector<ObjectId> open_spaces(const core::CapSet& caps) const;
+
     /// What one record counts against a quota: a fixed 64 bytes plus its predicate, object and kind.
     [[nodiscard]] static std::uint64_t record_bytes(const Claim& claim, std::string_view kind);
 
@@ -257,13 +317,16 @@ public:
     /// memory.recall: the space owner's records plus records shared to the owner, matching
     /// `pattern` and valid at `now`, in record order.
     /// When `only` is non-empty, just those records; when `kinds` is non-empty, just records of
-    /// those kinds (M2.52). Both filter before anything is copied.
+    /// those kinds (M2.52). Both filter before anything is copied. Each shared record returned
+    /// counts as a use of its grant at `now` (M2.84; see GrantEntry::last_recall), and each of
+    /// the owner's own as a use by the owner (M2.89; see `recall_stats`).
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall(const core::CapSet& caps, ObjectId space,
                                                                         const Pattern& pattern, Instant now,
                                                                         std::span<const ClaimId> only = {},
                                                                         std::span<const std::string> kinds = {}) const;
 
-    /// memory.recall in pages (M2.44): the same records as `recall`, in (record time, id) order,
+    /// memory.recall in pages (M2.44; only the page's shared records count as used, M2.84): the
+    /// same records as `recall`, in (record time, id) order,
     /// at most `limit` of them, starting after `after`. The cursor names a position, not a record,
     /// so it stays valid when records are forgotten or added, or when a share into the space ends
     /// (M2.55): the grantee keeps paging and the record just drops out. `kinds` filters as in
@@ -276,8 +339,9 @@ public:
 
     /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
     /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
-    /// `now`. Most similar first, ties by id. Embeddings are computed per call and never kept, so
-    /// nothing of a forgotten record lingers in an index.
+    /// `now`. Most similar first, ties by id. The records returned count as recalled at `now` in
+    /// `recall_stats` (review of #659); the ones only scored do not. Embeddings are computed per
+    /// call and never kept, so nothing of a forgotten record lingers in an index.
     /// TODO(roadmap M10.4): a per-space index, purged on erase, once this is too slow.
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall_by_meaning(const core::CapSet& caps,
                                                                                    ObjectId space,
@@ -346,6 +410,12 @@ public:
                                                                                   ObjectId space,
                                                                                   PrincipalId with) const;
 
+    /// "Who can see my memory" (M2.85): for each principal that can see records of `space` at
+    /// `now`, by principal, how many and until when. Grants past their end count as gone even
+    /// before `expire` drops them. Needs Read on the space.
+    [[nodiscard]] std::expected<std::vector<Exposure>, MemoryError> exposure(const core::CapSet& caps, ObjectId space,
+                                                                             Instant now) const;
+
     /// memory.unshare for a whole principal (M2.70): a Plan for `goal` whose Steps (ids from
     /// `first`, no edges: they are independent) carry one memory.unshare effect per record of
     /// `space` shared with `with`, EffectSet::kCapacity to a Step, by record id. Each effect is
@@ -379,6 +449,8 @@ public:
     /// Erases every record past its kind's retention at `now` and drops every share whose end
     /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
+    /// How many timed grants `expire` has dropped so far (M2.80).
+    [[nodiscard]] std::uint64_t expired_grants() const noexcept { return expired_grants_; }
 
     /// The earliest instant at which `expire` would erase a live record (recorded time plus its
     /// kind's retention, saturating) or drop a timed share, or nullopt when there is neither.
@@ -388,16 +460,27 @@ public:
     /// True once record `id` was erased (forgotten, expired, or its space closed). Erased ids
     /// are never reused, so this stays true (M2.48).
     [[nodiscard]] bool erased(ClaimId id) const { return retired_.contains(id); }
+    /// The audit id of record `id`'s tombstone once it was erased (M2.81); nullopt otherwise.
+    [[nodiscard]] std::optional<core::AuditId> tombstone_of(ClaimId id) const;
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
 
 private:
+    /// The memory.share behind a grant: the Governor's decision and when it was made (M2.87).
+    struct Grant {
+        core::AuditId audit;
+        std::optional<Instant> at;
+    };
+    /// The time of audit record `id`, if it is still in the log's window.
+    [[nodiscard]] std::optional<Instant> audit_time(core::AuditId id) const;
+
     struct Record {
         Claim claim;  ///< Its object is empty: the content lives in `content_` (M2.71).
         ObjectId space;
         std::string kind;
         std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
-        core::ContentRef content;  ///< The Claim's object, held once in `content_`.
+        core::ContentRef content;                 ///< The Claim's object, held once in `content_`.
+        std::map<PrincipalId, Grant> granted_by;  ///< Grantee -> the share's decision (M2.83).
     };
 
     /// share_history per space (M2.75), oldest first.
@@ -407,6 +490,19 @@ private:
     };
     std::map<ObjectId, ShareHistory> share_history_;
     std::size_t share_window_{kShareHistoryWindow};
+    std::uint64_t expired_grants_{0};
+    /// When each grantee last recalled each shared record (M2.84), keyed by (record, grantee).
+    /// Recall is a read, so this is bookkeeping kept from const methods; a grant that ends or
+    /// whose record is erased drops its entry.
+    mutable std::map<std::pair<ClaimId, PrincipalId>, Instant> last_recall_;
+    /// When the owner last recalled each of their own records (M2.89); erasing a record drops it.
+    mutable std::map<ClaimId, Instant> owner_recall_;
+    /// The records `recall` returns, in its order (M2.84 split it so a page notes only its own).
+    [[nodiscard]] std::expected<std::vector<const Record*>, MemoryError> recalled(
+        const core::CapSet& caps, ObjectId space, const Pattern& pattern, Instant now, std::span<const ClaimId> only,
+        std::span<const std::string> kinds) const;
+    /// Notes that `space`'s owner recalled `hits` at `now`, for the ones shared into the space.
+    void note_recall(ObjectId space, std::span<const Record* const> hits, Instant now) const;
     /// Appends to `space`'s history, dropping its oldest event first when the window is full.
     /// Does not allocate when the history already has room (see `erase`).
     void note_share(ObjectId space, const ShareEvent& event);
@@ -459,7 +555,9 @@ private:
     std::map<ClaimId, Record> records_;
     core::ContentStore content_;  ///< Record contents, one hold per record (M2.71).
     AppliedEffects applied_;
-    std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
+    /// Erased ids, with their tombstone once written (M2.81): never reused, so stale
+    /// authorizations stay dead.
+    std::map<ClaimId, std::optional<core::AuditId>> retired_;
     std::map<std::string, Instant, std::less<>> retention_;
     /// Declared kinds per space (M2.50, M2.51).
     std::map<ObjectId, std::map<std::string, MemoryKind, std::less<>>> kinds_;
