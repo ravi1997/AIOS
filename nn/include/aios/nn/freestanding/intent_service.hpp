@@ -116,10 +116,11 @@ inline constexpr std::uint32_t kSlotConfidenceRule = 1;
 
 /// Whether a client may use a reply to a request of `size` bytes that came over IPC: an answer
 /// (kOk) with a known kind, both spans inside the request and each slot confidence fitting its slot
-/// (M5.64). Message::as checks only the tag and the size, so a peer controls every field.
+/// (M5.64), has_goal 0 or 1 and a goal only with has_goal (M5.68). Message::as checks only the tag and the size, so a
+/// peer controls every field.
 [[nodiscard]] constexpr bool valid(const Reply& r, std::uint32_t size) noexcept {
-    return r.status == kOk && r.kind < kIntentKinds && span_ok(r.object_begin, r.object_len, size) &&
-           span_ok(r.destination_begin, r.destination_len, size) &&
+    return r.status == kOk && r.kind < kIntentKinds && r.has_goal <= 1 && (r.has_goal == 1 || r.goal == 0) &&
+           span_ok(r.object_begin, r.object_len, size) && span_ok(r.destination_begin, r.destination_len, size) &&
            slot_confidence_ok(r.object_len != 0, r.object_confidence_bits) &&
            slot_confidence_ok(r.destination_len != 0, r.destination_confidence_bits) &&
            slot_confidence_ok(r.has_goal != 0, r.goal_confidence_bits);
