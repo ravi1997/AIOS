@@ -366,7 +366,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.273 Shell `audit by verdict [since <tick>]` counts decisions per verdict across every contract (the first M2.273-275 wording duplicated `kinds by size`, `audit refused by contract` and `scopes by size`)
 - [x] M2.274 Shell `scopes by size under <scope>` lists one subtree's open scopes, most believed claims first
 - [x] M2.275 Shell `shares by age since <tick>` lists only the live grants made from a tick on, oldest first
-- [ ] M2.276 Shell `audit by verdict <contract>` counts one contract's decisions per verdict
+- [x] M2.276 Shell `audit by verdict <contract>` counts one contract's decisions per verdict
 - [ ] M2.277 Shell `scopes by use under <scope>` lists one subtree's open scopes, most recently used first
 - [ ] M2.278 Shell `records by use since <tick>` lists records recorded from a tick on, least recently recalled first
 - [ ] M2.279 Shell `history by command <command>` counts one command's entries and refusals only
