@@ -636,6 +636,7 @@ bool run_ipc_beside_kernel_lock() noexcept {
     auto ipc_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
     auto locked_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
     const std::uint64_t before = aios::kernel::ipc_ops_beside_kernel_lock();
+    const std::uint64_t copies_before = aios::kernel::ipc_copies_beside_kernel_lock();
     if (!mine || !ipc_side || !locked_side || !ipc_sc || !locked_sc || !aios::kernel::spawn(*ipc_side, 0, 0, *ipc_sc) ||
         !aios::kernel::spawn(*locked_side, *mine, 1, *locked_sc) || aios::kernel::run_until_idle() != 0) {
         serial::write("AIOS kernel: could not run the IPC-beside-the-lock domains\n");
@@ -643,16 +644,23 @@ bool run_ipc_beside_kernel_lock() noexcept {
     }
     (void)t.remove(cap::kBootRootSpace, *console);
     const std::uint64_t beside = aios::kernel::ipc_ops_beside_kernel_lock() - before;
+    const std::uint64_t copies = aios::kernel::ipc_copies_beside_kernel_lock() - copies_before;
     const auto a = aios::kernel::exit_of(44);
     const auto b = aios::kernel::exit_of(45);
     serial::write("AIOS kernel: ");
     serial::write_dec(beside);
-    serial::write(" IPC calls ran while another CPU held the kernel lock\n");
+    serial::write(" IPC calls ran while another CPU held the kernel lock; ");
+    serial::write_dec(copies);
+    serial::write(" copied their message in meanwhile\n");
     if (a.faulted || a.status != 0 || b.faulted || b.status != 0 || aios::kernel::cpu_of(44) != 1 ||
         aios::kernel::cpu_of(45) != 0 || beside == 0) {
         return false;
     }
     serial::write("AIOS kernel: IPC system calls run without the big kernel lock\n");
+    if (copies == 0) {
+        return false;
+    }
+    serial::write("AIOS kernel: IPC system calls check and copy without the big kernel lock\n");
     return true;
 }
 

@@ -60,7 +60,8 @@ struct SchedContext {
 struct CpuState {
     arch::KernelContext scheduler;
     ipc::ThreadId current = ipc::kNoThread;
-    bool preempting = false;  // set by the timer, acted on as the interrupt returns
+    bool preempting = false;           // set by the timer, acted on as the interrupt returns
+    bool outside_kernel_lock = false;  // an IPC system call on this CPU dropped the big kernel lock
 };
 
 // NOLINTBEGIN(cppcoreguidelines-avoid-non-const-global-variables)
@@ -99,7 +100,8 @@ struct InterruptBinding {
 InterruptBinding g_interrupts[kDeviceVectors];
 bool g_running = false;  // run_until_idle is running: application processors may pick
 sync::TicketLock g_kernel_lock;
-std::atomic<std::uint64_t> g_ipc_ops_beside_lock{0};  // see ipc_ops_beside_kernel_lock
+std::atomic<std::uint64_t> g_ipc_ops_beside_lock{0};     // see ipc_ops_beside_kernel_lock
+std::atomic<std::uint64_t> g_ipc_copies_beside_lock{0};  // see ipc_copies_beside_kernel_lock
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// The calling processor's index, from its per-CPU block (installed before any domain runs).
@@ -221,11 +223,19 @@ extern "C" [[noreturn]] void aios_thread_start() noexcept {
 }
 
 void deny(const char* why) noexcept {
+    // Kernel output is written under the big kernel lock, so lines from different CPUs never mix.
+    const bool take_lock = this_cpu().outside_kernel_lock;
+    if (take_lock) {
+        g_kernel_lock.lock();
+    }
     serial::write("AIOS kernel: domain ");
     serial::write_dec(current().domain.id);
     serial::write(" syscall denied: ");
     serial::write(why);
     serial::write("\n");
+    if (take_lock) {
+        g_kernel_lock.unlock();
+    }
 }
 
 /// The capability behind `handle` in the current domain's space, of type `type`, with `need`.
@@ -364,7 +374,13 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
         return to_sys(outcome.error());
     }
     if (*outcome == ipc::Outcome::Blocked) {
+        // The scheduler runs under the big kernel lock: take it to give the CPU away, and drop it
+        // again once this thread is picked (possibly on another CPU, so look this_cpu() up again).
+        this_cpu().outside_kernel_lock = false;
+        g_kernel_lock.lock();
         yield_to_scheduler();
+        g_kernel_lock.unlock();
+        this_cpu().outside_kernel_lock = true;
     }
     if (const auto r = g_ipc.result(this_cpu().current); r != ipc::IpcError::None) {
         return to_sys(r);
@@ -377,30 +393,59 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
     return sys::SysError::Ok;
 }
 
-/// Runs one IPC engine operation without the big kernel lock (roadmap M6.16j2c2). System calls
-/// enter with it held and interrupts off (SFMASK clears IF), and the engine and schedulers lock
-/// themselves with interrupts off, so other CPUs can enter the kernel meanwhile. Capability checks,
-/// user copies, denials and blocking still run under the kernel lock: `op` touches only the engine,
-/// and the lock is held again on return. TODO(roadmap M6.16j2c3): checks and copies without it.
+/// Drops the big kernel lock for the rest of an IPC system call (roadmap M6.16j2c2, c3a). System
+/// calls enter with it held and interrupts off (SFMASK clears IF). The IPC engine, the schedulers
+/// and the capability tables lock themselves with interrupts off; user copies touch only the
+/// caller's own address space, which nothing else changes while its one thread runs; deny() takes
+/// the lock for its line. The lock is held again when the scope ends, as the dispatcher expects.
+class OutsideKernelLock {
+public:
+    OutsideKernelLock() noexcept {
+        this_cpu().outside_kernel_lock = true;
+        g_kernel_lock.unlock();
+    }
+    ~OutsideKernelLock() {
+        g_kernel_lock.lock();
+        this_cpu().outside_kernel_lock = false;
+    }
+    OutsideKernelLock(const OutsideKernelLock&) = delete;
+    OutsideKernelLock& operator=(const OutsideKernelLock&) = delete;
+    OutsideKernelLock(OutsideKernelLock&&) = delete;
+    OutsideKernelLock& operator=(OutsideKernelLock&&) = delete;
+};
+
+/// True while another CPU holds or waits for the big kernel lock (this CPU does not hold it here).
+bool other_cpu_in_kernel() noexcept {
+    return g_kernel_lock.is_locked();
+}
+
+/// Runs one IPC engine operation, counting it when another CPU held the kernel lock throughout.
 template <class Op>
-auto without_kernel_lock(Op op) noexcept {
-    g_kernel_lock.unlock();
-    const bool other_cpu_in_kernel = g_kernel_lock.is_locked();
+auto engine_op(Op op) noexcept {
+    const bool before = other_cpu_in_kernel();
     auto result = op();
-    if (other_cpu_in_kernel && g_kernel_lock.is_locked()) {
+    if (before && other_cpu_in_kernel()) {
         g_ipc_ops_beside_lock.fetch_add(1, std::memory_order_relaxed);
     }
-    g_kernel_lock.lock();
     return result;
+}
+
+/// The message at user address `ptr`, counting the copy when another CPU held the kernel lock.
+std::expected<ipc::Message, sys::SysError> ipc_message_from_user(std::uint64_t ptr) noexcept {
+    const bool before = other_cpu_in_kernel();
+    auto m = message_from_user(ptr);
+    if (m && before && other_cpu_in_kernel()) {
+        g_ipc_copies_beside_lock.fetch_add(1, std::memory_order_relaxed);
+    }
+    return m;
 }
 
 sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2) noexcept {
     using sys::Number;
+    const OutsideKernelLock unlocked;
     if (nr == Number::Reply) {
-        auto m = message_from_user(a0);
-        return m ? to_sys(without_kernel_lock([&] {
-                              return g_ipc.reply(this_cpu().current, *m);
-                          }).error_or(ipc::IpcError::None))
+        auto m = ipc_message_from_user(a0);
+        return m ? to_sys(engine_op([&] { return g_ipc.reply(this_cpu().current, *m); }).error_or(ipc::IpcError::None))
                  : m.error();
     }
     const bool receive = nr == Number::Recv || nr == Number::Wait;
@@ -419,19 +464,19 @@ sys::SysError ipc_call(sys::Number nr, std::uint64_t a0, std::uint64_t a1, std::
         return sys::SysError::BadUserPointer;
     }
     if (nr == Number::Wait) {
-        return finish_ipc(without_kernel_lock([&] { return g_ipc.wait(this_cpu().current, id); }), a1);
+        return finish_ipc(engine_op([&] { return g_ipc.wait(this_cpu().current, id); }), a1);
     }
     if (receive) {
-        return finish_ipc(without_kernel_lock([&] { return g_ipc.recv(this_cpu().current, id); }), a1);
+        return finish_ipc(engine_op([&] { return g_ipc.recv(this_cpu().current, id); }), a1);
     }
-    auto m = message_from_user(a1);
+    auto m = ipc_message_from_user(a1);
     if (!m) {
         return m.error();
     }
     if (nr == Number::Send) {
-        return finish_ipc(without_kernel_lock([&] { return g_ipc.send(this_cpu().current, id, *m); }), 0);
+        return finish_ipc(engine_op([&] { return g_ipc.send(this_cpu().current, id, *m); }), 0);
     }
-    return finish_ipc(without_kernel_lock([&] { return g_ipc.call(this_cpu().current, id, *m); }), a2);
+    return finish_ipc(engine_op([&] { return g_ipc.call(this_cpu().current, id, *m); }), a2);
 }
 
 }  // namespace
@@ -581,7 +626,7 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             // Wait while a thread is runnable (on its next period, or on another CPU) or a thread
             // waits on an endpoint a device interrupt notifies; otherwise nothing can happen. A
             // thread running on another CPU counts as progress even if the scan sees it blocked: its
-            // IPC runs without the kernel lock (without_kernel_lock), so it can block itself and wake
+            // IPC runs without the kernel lock (OutsideKernelLock), so it can block itself and wake
             // another thread between two reads of the scan. While this CPU holds the kernel lock no
             // CPU starts or stops running a thread, so with every other CPU idle the scan is exact.
             bool can_progress = other_cpu_busy();
@@ -704,6 +749,10 @@ std::uint64_t ipc_ops_beside_kernel_lock() noexcept {
     return g_ipc_ops_beside_lock.load(std::memory_order_relaxed);
 }
 
+std::uint64_t ipc_copies_beside_kernel_lock() noexcept {
+    return g_ipc_copies_beside_lock.load(std::memory_order_relaxed);
+}
+
 std::uint32_t cpu_of(std::uint32_t id) noexcept {
     const Thread* t = latest(id);
     return t != nullptr ? t->cpu : 0xFFFFFFFF;
@@ -778,7 +827,7 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
 }  // namespace
 
 /// Every system call enters under the kernel lock (interrupts are off: SFMASK clears IF); IPC calls
-/// drop it around their engine operation (without_kernel_lock).
+/// drop it for their whole run except blocking (OutsideKernelLock).
 extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
                                                std::uint64_t /*a3*/, std::uint64_t /*a4*/) noexcept {
     aios::kernel::lock_kernel();
