@@ -663,6 +663,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return shares(std::nullopt, true);
         }
+        if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
+            return shares(std::nullopt, false, std::nullopt, std::nullopt, true);  // M2.271
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "principal") {
             return shares_by_principal();  // M2.255
         }
@@ -1122,6 +1125,7 @@ std::string Shell::help() {
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares [<principal>] by use  list what you share (or with one principal), least recently recalled first\n"
            "  shares since <tick>    list only the grants you made at or after a tick\n"
+           "  shares by age          list your live grants oldest first, with the tick each was made\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares expiring before <tick>  list only the grants that end before a tick, soonest first\n"
@@ -2360,7 +2364,7 @@ std::string Shell::shares_by_principal(std::optional<core::Instant> since) const
 }
 
 std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use, std::optional<core::Instant> since,
-                          std::optional<core::Instant> expiring_before) const {
+                          std::optional<core::Instant> expiring_before, bool by_age) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     // With `by_use` (M2.179): least recently recalled first, never-recalled before all.
     std::vector<std::pair<std::optional<core::Instant>, std::string>> lines;
@@ -2380,8 +2384,14 @@ std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use, st
             if (expiring_before && (!g.until || *g.until >= *expiring_before)) {
                 continue;  // never ends, or ends at or after the tick asked for (M2.246)
             }
+            std::optional<core::Instant> key = g.last_recall;
+            if (by_age) {
+                key = g.granted_at;
+            } else if (expiring_before) {
+                key = g.until;
+            }
             lines.emplace_back(
-                expiring_before ? g.until : g.last_recall,
+                key,
                 "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
                     ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
                     (g.until ? ", until tick " + std::to_string(*g.until) : std::string{}) +
@@ -2389,7 +2399,9 @@ std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use, st
                     "\n");
         }
     }
-    if (by_use || expiring_before) {  // by last recall (M2.179), or soonest end first (M2.246)
+    // By last recall (M2.179), soonest end first (M2.246), or oldest grant first (M2.271; an
+    // unknown grant time sorts first, as the oldest possible).
+    if (by_use || expiring_before || by_age) {
         std::ranges::stable_sort(lines, {}, [](const auto& l) { return l.first; });
     }
     std::string out;
