@@ -1058,6 +1058,26 @@ void acpi_power_off() noexcept {
     serial::write("AIOS kernel: the machine is still on after ACPI S5\n");
 }
 
+/// The FADT's reset register, from report_acpi(); unset when there is none.
+std::optional<acpi::ResetRegister> g_reset;
+
+/// Resets the machine: the ACPI reset register, then the keyboard controller. Returns only if the
+/// machine is still running afterwards.
+void acpi_reboot() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    serial::write(g_reset ? "AIOS kernel: rebooting through the ACPI reset register\n"
+                          : "AIOS kernel: rebooting through the keyboard controller\n");
+    asm volatile("cli");
+    acpi::reboot(g_reset, ports);
+    serial::write("AIOS kernel: the machine is still running after the reset\n");
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -1084,6 +1104,17 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
         serial::write("AIOS kernel: no ACPI S5 power-off, error ");
         serial::write_dec(static_cast<std::uint64_t>(plan.error()));
         serial::write("\n");
+    }
+    if (auto reset = acpi::read_reset_register(*tables); reset && *reset) {
+        g_reset = **reset;
+        serial::write(g_reset->space == acpi::kSystemIo ? "AIOS kernel: ACPI reset register: I/O port 0x"
+                                                        : "AIOS kernel: ACPI reset register: memory at 0x");
+        write_hex_digits(g_reset->address, g_reset->space == acpi::kSystemIo ? 4 : 16);
+        serial::write(", value 0x");
+        write_hex_digits(g_reset->value, 2);
+        serial::write("\n");
+    } else {
+        serial::write("AIOS kernel: no ACPI reset register\n");
     }
     serial::write("AIOS kernel: ACPI MADT: ");
     serial::write_dec(madt->cpu_count);
@@ -1256,6 +1287,11 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
+    if (aios::kernel::cmdline::has_flag(info.cmdline, "reboot")) {
+        acpi_reboot();
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
     if (aios::kernel::cmdline::has_flag(info.cmdline, "acpi-poweroff")) {
         acpi_power_off();
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);

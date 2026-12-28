@@ -1,0 +1,89 @@
+#include <cstdint>
+#include <utility>
+#include <vector>
+
+#include <doctest/doctest.h>
+
+#include "aios/kernel/acpi/power.hpp"
+#include "fake_firmware.hpp"
+
+using namespace aios::kernel::acpi;
+using aios::kernel::testing::Firmware;
+
+namespace {
+
+// A FADT at 0x3000 whose RESET_REG is the generic address (space, width, address) with `value`.
+Tables<Firmware::Env> tables_with_reset(Firmware& fw, bool supported, std::uint8_t space, std::uint8_t width,
+                                        std::uint64_t address, std::uint8_t value) {
+    fw.table(0x3000, "FACP", 244 - 36);
+    fw.put<std::uint32_t>(0x3000 + 112, supported ? (1U << 10) : 0U);  // Flags: RESET_REG_SUP
+    fw.memory[0x3000 + 116] = std::byte{space};
+    fw.memory[0x3000 + 117] = std::byte{width};
+    fw.put<std::uint64_t>(0x3000 + 120, address);
+    fw.memory[0x3000 + 128] = std::byte{value};
+    fw.seal(0x3000);
+    fw.rsdp_v2({0x3000});
+    return Tables<Firmware::Env>::open(fw.env(), 0x100).value();
+}
+
+struct FakePorts {
+    std::vector<std::pair<std::uint16_t, std::uint8_t>> writes;
+    std::uint8_t controller_status = 0;  // bit 1: the keyboard controller's input buffer is full
+    std::uint8_t inb(std::uint16_t) const { return controller_status; }
+    void outb(std::uint16_t port, std::uint8_t v) { writes.emplace_back(port, v); }
+    void pause() {}
+};
+
+}  // namespace
+
+TEST_CASE("the FADT reset register is read only when the firmware says it is supported") {
+    Firmware fw;
+    auto t = tables_with_reset(fw, true, 1, 8, 0xCF9, 0x06);
+    const auto reset = read_reset_register(t).value();
+    REQUIRE(reset.has_value());
+    CHECK(reset->space == kSystemIo);
+    CHECK(reset->address == 0xCF9);
+    CHECK(reset->value == 0x06);
+
+    Firmware off;
+    auto t2 = tables_with_reset(off, false, 1, 8, 0xCF9, 0x06);
+    CHECK_FALSE(read_reset_register(t2).value().has_value());
+}
+
+TEST_CASE("a reset register that is not an 8-bit register is not used") {
+    Firmware fw;
+    auto t = tables_with_reset(fw, true, 1, 16, 0xCF9, 0x06);
+    CHECK_FALSE(read_reset_register(t).value().has_value());
+}
+
+TEST_CASE("reboot writes the reset value to an I/O reset register, then tries the keyboard controller") {
+    FakePorts ports;
+    reboot(ResetRegister{.space = kSystemIo, .address = 0xCF9, .value = 0x06}, ports);
+    REQUIRE(ports.writes.size() == 2);
+    CHECK(ports.writes[0] == std::pair<std::uint16_t, std::uint8_t>{0xCF9, 0x06});
+    CHECK(ports.writes[1] == std::pair<std::uint16_t, std::uint8_t>{0x64, 0xFE});
+}
+
+TEST_CASE("without a usable reset register reboot goes straight to the keyboard controller") {
+    FakePorts none;
+    reboot(std::nullopt, none);
+    REQUIRE(none.writes.size() == 1);
+    CHECK(none.writes[0] == std::pair<std::uint16_t, std::uint8_t>{0x64, 0xFE});
+
+    FakePorts memory;  // TODO(roadmap M14.3): memory-space reset registers need a mapping
+    reboot(ResetRegister{.space = 0, .address = 0xFED00000, .value = 1}, memory);
+    REQUIRE(memory.writes.size() == 1);
+    CHECK(memory.writes[0].first == 0x64);
+
+    FakePorts wide;  // an I/O address past 16 bits is not a port
+    reboot(ResetRegister{.space = kSystemIo, .address = 0x1'0000, .value = 1}, wide);
+    REQUIRE(wide.writes.size() == 1);
+    CHECK(wide.writes[0].first == 0x64);
+}
+
+TEST_CASE("the keyboard controller is not written while its input buffer stays full") {
+    FakePorts busy;
+    busy.controller_status = 2;
+    reboot(std::nullopt, busy);
+    CHECK(busy.writes.empty());
+}

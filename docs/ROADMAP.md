@@ -566,7 +566,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
 - [ ] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
   - [x] M14.3a ACPI power-off: FADT PM1 control ports and the DSDT's \_S5 sleep type (hosted-tested); the `acpi-poweroff` boot flag powers QEMU off
-  - [ ] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback
+  - [x] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback
+  - [ ] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
 - [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
