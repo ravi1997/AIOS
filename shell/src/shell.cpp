@@ -544,6 +544,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return kinds_by_age();  // M2.259
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "age" && w[3] == "as") {
+            return kind_age(std::string(w[4]));  // M2.294
+        }
         if (w.size() == 5 && w[1] == "by" && w[2] == "age" && w[3] == "since") {  // M2.263
             const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
             return since
@@ -1172,6 +1175,7 @@ std::string Shell::help() {
            "  kinds by use since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds by age           the kinds of memory record you hold, by their oldest record, oldest first\n"
            "  kinds by age since <tick>  the same, counting only records recorded at or after a tick\n"
+           "  kinds by age as <kind>  one kind's record count and the ticks of its oldest and newest record\n"
            "  kinds since <tick>     the kinds of the memory records recorded at or after a tick\n"
            "  kinds since <tick> by size  the same, the largest in bytes first\n"
            "  kinds empty            the declared memory kinds that hold no live record\n"
@@ -3980,6 +3984,27 @@ std::string Shell::kinds_by_age(std::optional<core::Instant> since) const {
         return "no memory records recorded since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no memory records, so no kinds in use\n" : out;
+}
+
+std::string Shell::kind_age(const std::string& kind) const {
+    // `kinds by age as <kind>` (M2.294): one kind's live records, the tick of the oldest and of the
+    // newest. memory.list notes no recall, so this is not use.
+    std::optional<std::pair<core::Instant, core::Instant>> span;
+    std::size_t n = 0;
+    for (const services::RecordEntry& r :
+         memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        if (r.kind != kind) {
+            continue;
+        }
+        ++n;
+        span = span ? std::pair{std::min(span->first, r.recorded_at), std::max(span->second, r.recorded_at)}
+                    : std::pair{r.recorded_at, r.recorded_at};
+    }
+    if (!span) {
+        return "no memory records of kind \"" + kind + "\"\n";
+    }
+    return "  " + kind + ": " + std::to_string(n) + " record" + (n == 1 ? "" : "s") + ", oldest from tick " +
+           std::to_string(span->first) + ", newest from tick " + std::to_string(span->second) + "\n";
 }
 
 std::string Shell::kinds_empty(std::optional<core::Instant> since) const {
