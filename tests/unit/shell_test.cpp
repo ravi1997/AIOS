@@ -1087,6 +1087,17 @@ TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
     CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>] [since <tick>]"));
 }
 
+TEST_CASE("kinds by age as <kind> gives one kind's oldest and newest record ticks (M2.294)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds by age as <kind>"));
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));      // a note at tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));               // an intent at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));               // tick 2
+    REQUIRE(has(sh.handle("remember water plants"), "remembered"));  // a note at tick 2
+    CHECK(sh.handle("kinds by age as note") == "  note: 2 records, oldest from tick 0, newest from tick 2\n");
+    CHECK(sh.handle("kinds by age as nothing") == "no memory records of kind \"nothing\"\n");
+}
+
 TEST_CASE("kinds by use since <tick> ranks kinds by last recall, counting only records from a tick on (M2.284)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "kinds by use since <tick>"));
