@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <ranges>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string_view>
@@ -283,7 +285,7 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     const core::ContentRef content = content_.put(claim.object);
     claim.object = std::string{};  // the content lives in content_ only
     try {
-        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content});
+        records_.emplace(id, Record{std::move(claim), e->target, std::move(kind), {}, next_salt(), content, {}});
     } catch (...) {
         // No record owns the hold put just took: give it back so the bytes cannot outlive it.
         [[maybe_unused]] const auto released = content_.release(content);
@@ -293,10 +295,9 @@ std::expected<void, MemoryError> MemoryService::record(const Authorized<StepSpec
     return {};
 }
 
-std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
-                                                                     const Pattern& pattern, Instant now,
-                                                                     std::span<const ClaimId> only,
-                                                                     std::span<const std::string> kinds) const {
+std::expected<std::vector<const MemoryService::Record*>, MemoryError> MemoryService::recalled(
+    const core::CapSet& caps, ObjectId space, const Pattern& pattern, Instant now, std::span<const ClaimId> only,
+    std::span<const std::string> kinds) const {
     const auto it = owner_of_space_.find(space);
     if (it == owner_of_space_.end()) {
         return fail(Code::UnknownSpace);
@@ -326,11 +327,52 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core:
     std::ranges::sort(hits, [](const Record* a, const Record* b) {
         return std::pair{a->claim.recorded_at, a->claim.id} < std::pair{b->claim.recorded_at, b->claim.id};
     });
-    std::vector<Claim> out;
-    out.reserve(hits.size());
+    return hits;
+}
+
+void MemoryService::note_recall(ObjectId space, std::span<const Record* const> hits, Instant now) const {
+    // All or nothing (review of #655): new entries are inserted first, and taken out again if
+    // one insert throws; only then do existing entries move forward, which cannot throw.
+    const PrincipalId who = owner_of_space_.at(space);
+    std::vector<decltype(last_recall_)::iterator> added;
+    added.reserve(hits.size());
+    try {
+        for (const Record* r : hits) {
+            if (r->space == space) {
+                continue;  // the owner's own record: no grant was used
+            }
+            if (auto [at, fresh] = last_recall_.try_emplace({r->claim.id, who}, now); fresh) {
+                added.push_back(at);
+            }
+        }
+    } catch (...) {
+        for (const auto at : added) {
+            last_recall_.erase(at);
+        }
+        throw;
+    }
     for (const Record* r : hits) {
+        if (r->space != space) {
+            Instant& at = last_recall_.find({r->claim.id, who})->second;
+            at = std::max(at, now);
+        }
+    }
+}
+
+std::expected<std::vector<Claim>, MemoryError> MemoryService::recall(const core::CapSet& caps, ObjectId space,
+                                                                     const Pattern& pattern, Instant now,
+                                                                     std::span<const ClaimId> only,
+                                                                     std::span<const std::string> kinds) const {
+    auto hits = recalled(caps, space, pattern, now, only, kinds);
+    if (!hits) {
+        return std::unexpected(hits.error());
+    }
+    std::vector<Claim> out;
+    out.reserve(hits->size());
+    for (const Record* r : *hits) {
         out.push_back(full(*r));
     }
+    note_recall(space, *hits, now);
     return out;
 }
 
@@ -572,9 +614,48 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     }
     // Room for the event first (review of #644): once the grant changes, listing it cannot fail.
     make_room_for_share((*r)->space);
-    (*r)->shared_with.insert_or_assign(with, until);
-    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, auth.audit(), {}});
+    // A grant that had already ended when this share was decided is replaced by a new one, not
+    // renewed: the grantee's recalls under the old grant are dropped, whether or not the expiry
+    // sweep ran in between (review of #655). The decision's audit time stands in for `now`.
+    const core::AuditId decision = effect_audit(auth, *find_effect(auth, kShare, share_payload(id, with, until)));
+    bool lapsed = false;
+    if (const auto old = (*r)->shared_with.find(with); old != (*r)->shared_with.end()) {
+        const std::optional<Instant>& ended = old->second;
+        const std::optional<Instant> decided = audit_time(decision);
+        lapsed = ended.has_value() && decided.has_value() && *ended <= *decided;
+    }
+    // Both grant maps change or neither does: a node the second insert fails after is undone.
+    auto [granted, fresh] = (*r)->granted_by.try_emplace(with);
+    try {
+        (*r)->shared_with.insert_or_assign(with, until);
+    } catch (...) {
+        if (fresh) {
+            (*r)->granted_by.erase(granted);
+        }
+        throw;
+    }
+    // This effect's own audit record, not the Step's last: one Step may share with several
+    // principals (review of #653).
+    granted->second = Grant{decision, audit_time(decision)};
+    if (lapsed) {
+        last_recall_.erase({id, with});  // only once the new grant is in place
+    }
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, decision, {}});
     return {};
+}
+
+std::optional<Instant> MemoryService::audit_time(core::AuditId id) const {
+    const auto& entries = audit_->entries();
+    // The share's decision is among the newest records, so look from the end.
+    for (const core::AuditRecord& rec : std::views::reverse(entries)) {
+        if (rec.seq == id.v) {
+            return rec.at;
+        }
+        if (rec.seq < id.v) {
+            break;
+        }
+    }
+    return std::nullopt;
 }
 
 std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpec>& auth, ClaimId id,
@@ -584,11 +665,20 @@ std::expected<void, MemoryError> MemoryService::unshare(const Authorized<StepSpe
         return std::unexpected(r.error());
     }
     if (!(*r)->shared_with.contains(with)) {
+        (*r)->granted_by.erase(with);
+        last_recall_.erase({id, with});
         return {};
     }
     make_room_for_share((*r)->space);
+    (*r)->granted_by.erase(with);
+    last_recall_.erase({id, with});
     (*r)->shared_with.erase(with);
-    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared, id, with, {}, auth.audit(), {}});
+    note_share((*r)->space, ShareEvent{ShareEvent::Kind::Unshared,
+                                       id,
+                                       with,
+                                       {},
+                                       effect_audit(auth, *find_effect(auth, kUnshare, share_payload(id, with))),
+                                       {}});
     return {};
 }
 
@@ -655,6 +745,11 @@ void MemoryService::note_share(ObjectId space, const ShareEvent& event) {
     events.back().seq = ++history.last_seq;
 }
 
+std::optional<core::AuditId> MemoryService::tombstone_of(ClaimId id) const {
+    const auto it = retired_.find(id);
+    return it == retired_.end() ? std::nullopt : it->second;
+}
+
 std::size_t MemoryService::expire(Instant now) {
     // Ended shares first (M2.38): dropping a grant erases nothing, so it needs no tombstone.
     for (auto& [id, r] : records_) {
@@ -662,7 +757,10 @@ std::size_t MemoryService::expire(Instant now) {
             const std::optional<Instant> until = grant->second;
             if (until && *until <= now) {
                 note_share(r.space, ShareEvent{ShareEvent::Kind::Expired, id, grant->first, {}, {}, until});
+                r.granted_by.erase(grant->first);
+                last_recall_.erase({id, grant->first});
                 grant = r.shared_with.erase(grant);
+                ++expired_grants_;
             } else {
                 ++grant;
             }
@@ -719,22 +817,25 @@ std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::Ca
                                                                   const Pattern& pattern, Instant now,
                                                                   std::size_t limit, std::optional<RecallCursor> after,
                                                                   std::span<const std::string> kinds) const {
-    auto all = recall(caps, space, pattern, now, {}, kinds);
+    auto all = recalled(caps, space, pattern, now, {}, kinds);
     if (!all) {
         return std::unexpected(all.error());
     }
-    // recall already orders by (record time, id), so a page is a contiguous run.
+    // recalled already orders by (record time, id), so a page is a contiguous run.
     auto first = all->begin();
     if (after) {
-        first = std::ranges::find_if(*all, [&](const Claim& c) {
-            return std::pair{c.recorded_at, c.id} > std::pair{after->recorded_at, after->id};
+        first = std::ranges::find_if(*all, [&](const Record* r) {
+            return std::pair{r->claim.recorded_at, r->claim.id} > std::pair{after->recorded_at, after->id};
         });
     }
     RecallPage page;
     const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
     const std::size_t take = std::min(limit, remaining);
-    page.claims.assign(std::make_move_iterator(first),
-                       std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
+    const std::span<const Record* const> taken{first, take};
+    page.claims.reserve(take);
+    for (const Record* r : taken) {
+        page.claims.push_back(full(*r));
+    }
     if (take < remaining) {
         if (take > 0) {
             page.next = RecallCursor{page.claims.back().recorded_at, page.claims.back().id};
@@ -744,6 +845,7 @@ std::expected<RecallPage, MemoryError> MemoryService::recall_page(const core::Ca
             page.next = RecallCursor{0, ClaimId{0}};  // before every record
         }
     }
+    note_recall(space, taken, now);  // only the page counts as used
     return page;
 }
 
@@ -767,7 +869,10 @@ std::expected<std::vector<SharedEntry>, MemoryError> MemoryService::shared_into(
         if (until && now >= *until) {
             continue;
         }
-        out.push_back(SharedEntry{id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until});
+        const auto granted = r.granted_by.find(who);
+        out.push_back(SharedEntry{
+            id, owner_of_space_.at(r.space), r.kind, r.claim.recorded_at, until,
+            granted == r.granted_by.end() ? std::nullopt : std::optional<core::AuditId>{granted->second.audit}});
     }
     return out;
 }
@@ -787,7 +892,59 @@ std::expected<std::vector<GrantEntry>, MemoryError> MemoryService::shared_with(c
         }
         if (const auto grant = r.shared_with.find(with); grant != r.shared_with.end()) {
             const std::optional<Instant> until = grant->second;
-            out.push_back(GrantEntry{id, until});
+            const auto used = last_recall_.find({id, with});
+            const auto granted = r.granted_by.find(with);
+            out.push_back(GrantEntry{id, until,
+                                     used == last_recall_.end() ? std::nullopt : std::optional<Instant>{used->second},
+                                     granted == r.granted_by.end() ? std::nullopt : granted->second.at});
+        }
+    }
+    return out;
+}
+
+std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const core::CapSet& caps, ObjectId space,
+                                                                          Instant now) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::map<PrincipalId, Exposure> by;
+    std::set<PrincipalId> undated;
+    for (const auto& [id, r] : records_) {
+        if (r.space != space) {
+            continue;
+        }
+        for (const auto& [with, until] : r.shared_with) {
+            if (until && *until <= now) {
+                continue;  // ended: invisible already
+            }
+            auto [it, fresh] = by.try_emplace(with, Exposure{with, 0, until});
+            Exposure& e = it->second;
+            ++e.records;
+            if (const auto used = last_recall_.find({id, with}); used != last_recall_.end()) {
+                e.last_recall = std::max(e.last_recall.value_or(used->second), used->second);
+            }
+            // One grant of unknown time makes theirs unknown: it may be the newest (review of #657).
+            const auto granted = r.granted_by.find(with);
+            const std::optional<Instant> made = granted == r.granted_by.end() ? std::nullopt : granted->second.at;
+            if (!made) {
+                undated.insert(with);
+            } else {
+                e.granted_at = std::max(e.granted_at.value_or(*made), *made);
+            }
+            if (!fresh && e.until) {
+                e.until = until ? std::optional<Instant>{std::max(*e.until, *until)} : std::nullopt;
+            }
+        }
+    }
+    std::vector<Exposure> out;
+    out.reserve(by.size());
+    for (const auto& [with, e] : by) {
+        out.push_back(e);
+        if (undated.contains(with)) {
+            out.back().granted_at = std::nullopt;
         }
     }
     return out;
@@ -868,12 +1025,15 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
     // Room for the grants this drops (M2.76), before the tombstone: nothing after it may throw.
     auto& history = share_history_[r.space].events;
     history.reserve(std::min(history.size() + r.shared_with.size(), share_window_));
-    retired_.insert(it->first);  // first, so nothing after the tombstone can throw
+    // First, so nothing after the tombstone can throw; the id is filled in once it is written.
+    auto& retired = retired_[it->first];
     const auto written = audit_->append(tombstone);
     if (!written) {
         return false;
     }
+    retired = *written;
     for (const auto& [with, until] : r.shared_with) {
+        last_recall_.erase({it->first, with});
         note_share(r.space, ShareEvent{ShareEvent::Kind::Erased, it->first, with, {}, *written, {}});
     }
     used_[r.space] -= record_bytes(r.claim, object.size(), r.kind);
