@@ -2969,6 +2969,21 @@ TEST_CASE("notes <scope> by age since <tick> keeps only the notes written from a
     CHECK(has(sh.handle("notes nowhere by age since 1"), "no knowledge scope is named"));
 }
 
+TEST_CASE("notes <scope> count prints only how many notes a scope believes (M2.327)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> count"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    CHECK(sh.handle("notes plans count") == "0 notes are believed in scope#2001 \"plans\"\n");
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));
+    CHECK(sh.handle("notes plans count") == "1 note is believed in scope#2001 \"plans\"\n");
+    const auto noted = sh.handle("note plans beta");
+    CHECK(sh.handle("notes plans count") == "2 notes are believed in scope#2001 \"plans\"\n");
+    const auto id = noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    REQUIRE(has(sh.handle("retract " + id), "retracted"));
+    CHECK(sh.handle("notes plans count") == "1 note is believed in scope#2001 \"plans\"\n");
+    CHECK(has(sh.handle("notes nowhere count"), "no knowledge scope is named"));
+}
+
 TEST_CASE("notes <scope> by age lists a scope's believed notes oldest first with their age (M2.286)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "notes <scope> by age"));

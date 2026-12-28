@@ -1244,6 +1244,7 @@ std::string Shell::help() {
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  notes <scope> [since <tick>]  the notes believed in a scope (from a tick on), oldest first\n"
+           "  notes <scope> count   only how many notes a scope believes\n"
            "  notes <scope> by age   the same, with how many ticks ago each note was written\n"
            "  notes <scope> by age since <tick>  the same, only the notes written at or after a tick\n"
            "  notes <scope> tree by age  the same for the scope and every scope under it\n"
@@ -3672,6 +3673,19 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
 
 // `notes ...` parsing (M2.210; `since <tick>` M2.214), kept out of handle() for its size (M2.305).
 std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
+    if (w.size() == 3 && w[2] == "count") {  // only how many (M2.327); a read of the scope, as `notes` is
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        const auto claims =
+            knowledge_.query(caps_, *scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_});
+        if (!claims) {
+            return "reading knowledge scope#" + std::to_string(scope->v) + " was refused\n";
+        }
+        const std::size_t n = claims->size();
+        return std::to_string(n) + " note" + (n == 1 ? " is" : "s are") + " believed in " + scope_label(*scope) + "\n";
+    }
     constexpr const char* kUsage =
         "usage: notes <scope> [tree] [since <tick>] | notes <scope> [tree] by age | notes <scope> by age since "
         "<tick>\n";
