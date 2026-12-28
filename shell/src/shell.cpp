@@ -537,6 +537,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return kinds(false, true);  // M2.220
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "use" && w[3] == "since") {  // M2.284
+            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            return since ? kinds(false, true, core::Instant{*since}) : "usage: kinds by use [since <tick>]\n";
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return kinds_by_age();  // M2.259
         }
@@ -1171,6 +1175,7 @@ std::string Shell::help() {
            "  kinds                  the kinds of memory record you hold, and their rules\n"
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
+           "  kinds by use since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds by age           the kinds of memory record you hold, by their oldest record, oldest first\n"
            "  kinds by age since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds since <tick>     the kinds of the memory records recorded at or after a tick\n"
