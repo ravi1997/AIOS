@@ -468,7 +468,14 @@ std::string Shell::handle(std::string_view line) {
             }
             return audit_refused(since, contract);
         }
-        return audit(w.size() > 1 ? w[1] : std::string_view{});
+        if (w.size() == 4 && w[2] == "since") {  // one contract or prefix from a tick on (M2.316)
+            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+            return since && w[1].find('.') != std::string_view::npos
+                       ? audit(w[1], core::Instant{*since})
+                       : "usage: audit [<contract> | <prefix>.] [since <tick>]\n";
+        }
+        return w.size() > 2 ? "usage: audit [<contract> | <prefix>.] [since <tick>]\n"
+                            : audit(w.size() > 1 ? w[1] : std::string_view{});
     }
     if (cmd == "outbox") {
         return outbox();
@@ -1232,6 +1239,7 @@ std::string Shell::help() {
            "  history by command refused [since <tick>]  only the command names with refusals (from a tick on), most "
            "refused first\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
+           "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "  audit refused [since <tick>] [<contract>] list only the decisions the Governor Denied\n"
            "                         (from a tick on, for one contract, or both)\n"
@@ -2019,16 +2027,19 @@ std::string Shell::audit_refused(std::optional<core::Instant> since, std::string
     return out.empty() ? "no decision in the audit log was Denied\n" : out;
 }
 
-std::string Shell::audit(std::string_view arg) const {
+std::string Shell::audit(std::string_view arg, std::optional<core::Instant> since) const {
+    // `since <tick>` (M2.316) keeps only the decisions recorded at or after that tick.
+    const auto from = [since](const core::AuditRecord& r) { return !since || r.at >= *since; };
+    const std::string after = since ? " since tick " + std::to_string(*since) : std::string{};
     if (arg.size() > 1 && arg.ends_with('.')) {
         // `audit <prefix>.` (M2.162): every contract under the prefix, e.g. `audit memory.`.
         std::string out;
         for (const core::AuditRecord& r : log_.entries()) {
-            if (r.contract.view().starts_with(arg)) {
+            if (r.contract.view().starts_with(arg) && from(r)) {
                 out += record_line(r);
             }
         }
-        return out.empty() ? "no decisions recorded for contracts under " + std::string(arg) + "\n" : out;
+        return out.empty() ? "no decisions recorded for contracts under " + std::string(arg) + after + "\n" : out;
     }
     if (!arg.empty() && arg.find('.') != std::string_view::npos) {
         // `audit <contract>` (M2.128): that contract's decisions, read from the log, never changed.
@@ -2037,11 +2048,11 @@ std::string Shell::audit(std::string_view arg) const {
         }
         std::string out;
         for (const core::AuditRecord& r : log_.entries()) {
-            if (r.contract == arg) {
+            if (r.contract == arg && from(r)) {
                 out += record_line(r);
             }
         }
-        return out.empty() ? "no " + std::string(arg) + " decisions recorded\n" : out;
+        return out.empty() ? "no " + std::string(arg) + " decisions recorded" + after + "\n" : out;
     }
     if (!arg.empty()) {
         return "the audit log cannot be changed by anyone, including you\n";

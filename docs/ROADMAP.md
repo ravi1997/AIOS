@@ -406,7 +406,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.313 Shell `retractions by reason <scope> tree` counts the retractions of a scope and every scope under it per reason
 - [x] M2.314 Shell `retractions by reason <scope> tree since <tick>` counts a subtree's retractions per reason from a tick on
 - [x] M2.315 Shell `retractions by scope under <scope>` counts the retractions per scope in one subtree only
-- [ ] M2.316 Shell `audit refused by contract since <tick>` names the contract with the most denials first (counts, most first)
+- [x] M2.316 Shell `audit <contract|prefix.> since <tick>` lists one contract's (or prefix's) decisions from a tick on; extra words get the usage line instead of being ignored (reworded: per-contract denial counts most first already exist as `audit by verdict denied`, M2.297)
 - [ ] M2.317 Shell `kinds empty count` prints only how many declared kinds hold no live record
 - [ ] M2.318 Shell `scopes empty count` prints only how many open scopes hold nothing but their name
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

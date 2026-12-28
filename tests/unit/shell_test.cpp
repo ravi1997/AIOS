@@ -3771,6 +3771,23 @@ TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisi
               "usage: audit by verdict [<contract> | denied] [since <tick>]"));
 }
 
+TEST_CASE("audit <contract> since <tick> lists one contract's decisions from a tick on (M2.316)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit <contract|prefix.> since <tick>"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                        // tick 1
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));                    // tick 1
+    const auto all = sh.handle("audit knowledge.assert");
+    const auto recent = sh.handle("audit knowledge.assert since 1");
+    CHECK(has(recent, "knowledge.assert"));
+    CHECK(std::ranges::count(recent, '\n') < std::ranges::count(all, '\n'));
+    CHECK(sh.handle("audit knowledge.assert since 9") == "no knowledge.assert decisions recorded since tick 9\n");
+    CHECK(sh.handle("audit memory. since 9") == "no decisions recorded for contracts under memory. since tick 9\n");
+    CHECK(has(sh.handle("audit memory. since 1"), "memory.record"));
+    CHECK(has(sh.handle("audit knowledge.assert since x"), "usage: audit [<contract> | <prefix>.] [since <tick>]"));
+    CHECK(has(sh.handle("audit knowledge.assert extra"), "usage: audit [<contract> | <prefix>.] [since <tick>]"));
+}
+
 TEST_CASE("audit by verdict denied since <tick> lists the contracts with denials from a tick on (M2.301)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit by verdict denied [since <tick>]"));
