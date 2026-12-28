@@ -168,6 +168,16 @@ bool RetentionReview::dismiss(core::ClaimId record) {
     pending_.erase(it);
     oldest_first(dismissed_);
     takes_.erase(record);  // only pending records take anything (review of #672)
+    // A suggestion whose forgetting would take the kept record along is withdrawn now, not at
+    // the next sweep (review of #673): the next sweep would not suggest it either.
+    std::erase_if(pending_, [&](const Idle& i) {
+        const auto t = takes_.find(i.record);
+        if (t == takes_.end() || !std::ranges::contains(t->second, record)) {
+            return false;
+        }
+        takes_.erase(t);
+        return true;
+    });
     return true;
 }
 
