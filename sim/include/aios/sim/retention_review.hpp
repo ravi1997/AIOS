@@ -2,6 +2,7 @@
 
 #include <map>
 #include <memory>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -19,6 +20,8 @@ struct IdleRecord {
     core::Instant since{0};
 
     friend bool operator==(const IdleRecord&, const IdleRecord&) = default;
+    /// Oldest first, then space and record id: the documented order of pending() and dismissed().
+    friend auto order_key(const IdleRecord& i) noexcept { return std::tuple{i.since, i.space.v, i.record.v}; }
 };
 
 /// Finds Memory records their owner no longer uses (roadmap M2.92): every `period` it looks at

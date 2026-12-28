@@ -3,6 +3,7 @@
 #include <map>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -17,6 +18,7 @@ struct Unused {
     Instant since{0};
 
     friend bool operator==(const Unused&, const Unused&) = default;
+    friend auto order_key(const Unused& u) noexcept { return std::pair{u.since, u.thing}; }
 };
 
 /// The smallest review: `last_use` says since when each thing is unused; odd things are eligible.
@@ -72,7 +74,7 @@ TEST_CASE("Review keeps suggestions and dismissals in step with what is unused (
 
     r.even_ok = true;  // eligibility is checked on every sweep, for new and standing suggestions
     r.sweep(35);
-    CHECK(r.pending() == std::vector{Unused{1, 25}, Unused{2, 0}});
+    CHECK(r.pending() == std::vector{Unused{2, 0}, Unused{1, 25}});  // oldest first (order_key)
     r.even_ok = false;
     r.sweep(35);
     CHECK(r.pending() == std::vector{Unused{1, 25}});

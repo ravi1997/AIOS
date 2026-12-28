@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -14,7 +15,9 @@ namespace aios::sim {
 /// What the review sweeps share (roadmap M2.105): a sweep every `period` on the simulator clock,
 /// the suggestions (`pending`) and the user's dismissals of them, and the state saved across a
 /// restart. `Derived` supplies `sweep(now)`, which finds what is unused now and passes it to
-/// `update`; `Idle` names one unused thing and when it became unused (`since`), compared whole.
+/// `update`; `Idle` names one unused thing and when it became unused (`since`), compared whole,
+/// and `order_key(idle)` (found by ADL) gives the order of `pending()` and `dismissed()`: oldest
+/// first, then by id (reviews of #661 and #664).
 ///
 /// A suggestion is something unused for at least `idle`. The user can dismiss it to keep the
 /// thing: it is not suggested again while it stays unused from the same time. Once it is used (a
@@ -44,16 +47,22 @@ public:
         running_ = true;
         if (!scheduled_) {
             scheduled_ = true;
-            queue_->schedule_after(period_, [self = std::weak_ptr<Review*>{self_}] {
+            // A tick queued before a stop carries an older generation and does nothing, so a
+            // restart sweeps a full period after it (review of #658).
+            queue_->schedule_after(period_, [self = std::weak_ptr<Review*>{self_}, generation = generation_] {
                 if (const auto alive = self.lock()) {
-                    (*alive)->tick();
+                    (*alive)->tick(generation);
                 }
             });
         }
     }
     /// No further sweeps; the one already scheduled does nothing when it runs, even if this
-    /// review has been destroyed by then.
-    void stop() noexcept { running_ = false; }
+    /// review has been destroyed or started again by then.
+    void stop() noexcept {
+        running_ = false;
+        scheduled_ = false;
+        ++generation_;
+    }
 
     /// The suggestions, oldest first.
     [[nodiscard]] const std::vector<Idle>& pending() const noexcept { return pending_; }
@@ -64,13 +73,21 @@ public:
     /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
     /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
     /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
+    /// Strong guarantee: if the checking sweep throws, the lists are as before.
     void restore(State state, core::Instant now) {
         dedupe(state.dismissed);
         dedupe(state.pending);
         std::erase_if(state.pending, [&](const Idle& i) { return std::ranges::contains(state.dismissed, i); });
-        pending_ = std::move(state.pending);
-        dismissed_ = std::move(state.dismissed);
-        static_cast<Derived*>(this)->sweep(now);
+        oldest_first(state.dismissed);  // saved in any order; the sweep sorts pending
+        auto previous_pending = std::exchange(pending_, std::move(state.pending));
+        auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+        try {
+            static_cast<Derived*>(this)->sweep(now);
+        } catch (...) {
+            pending_ = std::move(previous_pending);
+            dismissed_ = std::move(previous_dismissed);
+            throw;
+        }
     }
 
 protected:
@@ -82,17 +99,34 @@ protected:
     /// One sweep's result: `unused` is everything unused at `now`, in the order new suggestions
     /// are added. Dismissals not in it lapse; suggestions lapse unless in it, idle long enough and
     /// `eligible`; then whatever in it is idle long enough, eligible, and neither suggested nor
-    /// dismissed is suggested. `eligible` may read `dismissed()`, which is already pruned.
+    /// dismissed is suggested. `eligible` may read `dismissed()`, which is already pruned. All or
+    /// nothing: if anything throws, the lists are as before.
     template <typename Eligible>
     void update(core::Instant now, const std::vector<Idle>& unused, Eligible eligible) {
-        const auto holds = [&](const Idle& i) { return std::ranges::contains(unused, i); };
-        std::erase_if(dismissed_, [&](const Idle& i) { return !holds(i); });
-        std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
-        for (const Idle& i : unused) {
-            if (idle_at(i.since, now) && !std::ranges::contains(pending_, i) && !std::ranges::contains(dismissed_, i) &&
-                eligible(i)) {
-                pending_.push_back(i);
+        all_or_nothing([&] {
+            const auto holds = [&](const Idle& i) { return std::ranges::contains(unused, i); };
+            std::erase_if(dismissed_, [&](const Idle& i) { return !holds(i); });
+            std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
+            for (const Idle& i : unused) {
+                if (idle_at(i.since, now) && !std::ranges::contains(pending_, i) &&
+                    !std::ranges::contains(dismissed_, i) && eligible(i)) {
+                    pending_.push_back(i);
+                }
             }
+            oldest_first(pending_);
+        });
+    }
+
+    /// Runs `change`; if it throws, the suggestions and dismissals are put back as they were.
+    template <typename Change>
+    void all_or_nothing(Change change) {
+        State saved = state();
+        try {
+            change();
+        } catch (...) {
+            pending_ = std::move(saved.pending);
+            dismissed_ = std::move(saved.dismissed);
+            throw;
         }
     }
 
@@ -105,6 +139,7 @@ protected:
         }
         dismissed_.push_back(*it);
         pending_.erase(it);
+        oldest_first(dismissed_);
         return true;
     }
 
@@ -130,6 +165,10 @@ private:
         }
     }
 
+    static void oldest_first(std::vector<Idle>& v) {
+        std::ranges::sort(v, {}, [](const Idle& i) { return order_key(i); });
+    }
+
     static void dedupe(std::vector<Idle>& v) {
         std::vector<Idle> kept;
         kept.reserve(v.size());
@@ -141,7 +180,10 @@ private:
         v = std::move(kept);
     }
 
-    void tick() {
+    void tick(std::uint64_t generation) {
+        if (generation != generation_) {
+            return;  // queued before a stop
+        }
         scheduled_ = false;
         if (!running_) {
             return;
@@ -155,6 +197,7 @@ private:
     core::Instant period_;
     bool running_{false};
     bool scheduled_{false};
+    std::uint64_t generation_{0};  ///< Bumped by stop, so ticks queued before it do nothing.
     std::shared_ptr<Review*> self_ = std::make_shared<Review*>(this);
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;

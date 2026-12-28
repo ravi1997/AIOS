@@ -757,6 +757,11 @@ std::string Shell::keep(std::size_t n) {
         return "the reviews listing is out of date (from tick " + std::to_string(reviewed_at_) + ", now " +
                std::to_string(now_) + "); run reviews again\n";
     }
+    // Sweep first, so a suggestion that lapsed since `reviews` listed it (the record was recalled,
+    // say) is refused, not kept (review of #670). The numbering stays that of the last listing.
+    share_review_->sweep(now_);
+    scope_review_->sweep(now_);
+    retention_review_->sweep(now_);
     if (!inbox_->dismiss(last_reviews_[n - 1])) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
@@ -764,11 +769,12 @@ std::string Shell::keep(std::size_t n) {
 }
 
 std::string Shell::outbox() const {
-    if (outbox_.sent.empty()) {
+    if (outbox_.sent().empty()) {
         return "outbox empty\n";
     }
     std::string out;
-    for (const auto& e : outbox_.sent) {
+    for (const auto& entry : outbox_.sent()) {
+        const auto& e = entry.effect;
         out += "  " + e.contract + " object#" + std::to_string(e.target.v) + " \"" +
                std::string(store_.content().get(e.payload).value_or("<content missing>")) + "\"\n";
     }
