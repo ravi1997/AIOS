@@ -200,3 +200,35 @@ TEST_CASE("a scope with open child scopes cannot be closed until they are closed
     REQUIRE(h.close({}, true, kChild, child).has_value());
     CHECK(h.close({1, 2}).has_value());
 }
+
+TEST_CASE("retractions_tree skips a closed child under revoked caps and lists it under a Read minted later") {
+    Harness h;
+    const Cap child = h.create(kChild, h.mine(h.root), kScope);
+    auto assert3 = h.authorize(
+        {Harness::effect("knowledge.assert", Operation::Create, kChild, KnowledgeService::payload_for(ClaimId{3}))},
+        h.mine(child));
+    REQUIRE(assert3.has_value());
+    REQUIRE(h.knowledge.assert_claim(*assert3, claim(3)).has_value());
+    const auto scope_reader = h.table.derive(h.root, Rights::Read);
+    const auto child_reader = h.table.derive(child, Rights::Read);
+    REQUIRE(scope_reader.has_value());
+    REQUIRE(child_reader.has_value());
+
+    REQUIRE(h.close({3}, true, kChild, child).has_value());
+    // Closing revoked the child's root and every delegation of it, so the old reader no longer counts.
+    CapSet reader;
+    reader.add(*scope_reader);
+    reader.add(*child_reader);
+    const auto revoked = h.knowledge.retractions_tree(reader, kScope, 0);
+    REQUIRE(revoked.has_value());
+    CHECK(revoked->empty());
+
+    // The closed scope's history is listed again for a Read the capability table mints afterwards.
+    reader.add(*h.table.mint_root(kUser, kChild, Rights::Read));
+    const auto listed = h.knowledge.retractions_tree(reader, kScope, 0);
+    REQUIRE(listed.has_value());
+    REQUIRE(listed->size() == 1);
+    CHECK(listed->front().claim.id == ClaimId{3});
+    CHECK(listed->front().scope == kChild);
+    CHECK(listed->front().note.reason == RetractionReason::scope_closed());
+}
