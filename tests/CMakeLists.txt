@@ -41,6 +41,7 @@ aios_add_test(unit_tests
   unit/scope_review_test.cpp
   unit/retention_review_test.cpp
   unit/review_inbox_test.cpp
+  unit/review_test.cpp
   unit/goal_context_test.cpp
   unit/object_store_test.cpp
   unit/judge_test.cpp
@@ -215,6 +216,8 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/sched_test.cpp
   ../kernel/tests/msix_test.cpp
   ../kernel/tests/acpi_test.cpp
+  ../kernel/tests/acpi_power_test.cpp
+  ../kernel/tests/acpi_reset_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
