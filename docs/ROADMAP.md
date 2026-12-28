@@ -218,7 +218,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M2.88a ShareReviewSweep dismissals lapse on any re-grant, even one whose decision is as old as the dismissed idleness (key them by the grant decision as well as its time)
 - [x] M2.89 Memory `recall_stats(caps, space)`: when the owner last recalled each of their own records, so retention review can keep records still in use
 - [x] M2.90 Knowledge `scope_activity(caps, scope)`: last assert, last retraction and last read per scope, for the same "unused" review on Knowledge scopes
-- [ ] M2.91 sim::ScopeReview: a periodic sweep over the Knowledge scopes it can read (list_scopes), suggesting scopes with no assert and no read for an idle time (scope_activity), dismissable like ShareReviewSweep; closing stays close_tree_plan through CloseTreeRunner
+- [x] M2.91 sim::ScopeReview: a periodic sweep over the Knowledge scopes it can read (list_scopes), suggesting scopes with no assert and no read for an idle time (scope_activity), dismissable like ShareReviewSweep; closing stays close_tree_plan through CloseTreeRunner
 - [ ] M2.92 sim::RetentionReview: Memory records their owner has not recalled for an idle time (recall_stats), suggested for forgetting and dismissable; forgetting stays an approved memory.forget Step
 - [ ] M2.93 Memory `recall_stats_page(caps, space, limit, after)`: recall_stats in pages by record id, for large spaces
 - [ ] M2.94 ShareReviewSweep keeps the user's dismissals across a restart: export and import its pending and dismissed lists
@@ -413,7 +413,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
       - [x] M6.16j2a The IPC engine locks itself: every public call holds its own TicketLock, tested from several host threads
-      - [ ] M6.16j2b The per-CPU schedulers lock themselves (lock order: IPC engine, then scheduler)
+      - [x] M6.16j2b The per-CPU schedulers lock themselves (lock order: IPC engine, then scheduler)
       - [ ] M6.16j2c Interrupt-safe locks (interrupts off while held); IPC syscalls run without the big kernel lock
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
