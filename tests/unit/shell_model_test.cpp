@@ -176,3 +176,20 @@ TEST_CASE("a GGUF completer too big for the judge's budget is refused at load (M
     CHECK(completer_working_set_bytes(huge) > CommandCompleter::kCost.memory_bytes);
     CHECK(completer_macs(huge) > kMaxCompleterMacs);
 }
+
+TEST_CASE("a native completer file over the judge's budget is refused at load like a GGUF one (M5.81)") {
+    using namespace aios::nn;
+    const TransformerConfig big{
+        .vocab = kCommandAlphabet.size(), .d_model = 512, .n_heads = 8, .d_ff = 512, .n_layers = 4, .max_seq = 64};
+    const TransformerConfig slow{
+        .vocab = kCommandAlphabet.size(), .d_model = 32, .n_heads = 4, .d_ff = 2048, .n_layers = 8, .max_seq = 64};
+    Shell sh;
+    const auto too_big = sh.add_completer_file(2, save_model(TinyTransformer(big, 3)));
+    REQUIRE_FALSE(too_big.has_value());
+    CHECK(too_big.error() == ModelFileRegistration::NotACompleter);
+    const auto too_slow = sh.add_completer_file(3, save_model(TinyTransformer(slow, 3)));
+    REQUIRE_FALSE(too_slow.has_value());
+    CHECK(too_slow.error() == ModelFileRegistration::NotACompleter);
+    // The shipped completer still loads from its native file.
+    CHECK(load_completer_file(save_model(CommandCompleter::train_default().model())).has_value());
+}
