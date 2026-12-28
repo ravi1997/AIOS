@@ -51,7 +51,7 @@ struct BenchReport {
 /// scheduler charges kCost before running a judge, so kCost must bound what is measured. Each input's
 /// time is the fastest of the repeats (noise from preemption removed); worst_ns is the slowest input.
 struct JudgeCost {
-    std::string judge;         ///< "intent_classifier" or "command_completer"
+    std::string judge;         ///< "intent_classifier", "command_completer", "intent_parser" or "intent_service"
     std::size_t judgments{0};  ///< distinct inputs timed
     std::uint64_t worst_ns{0};
     std::uint64_t budget_ns{0};
@@ -70,17 +70,28 @@ struct JudgeCost {
 /// would take, so naive_steps - steps is what reading the prompt once saves (M5.57). ns is the fastest
 /// of the repeats.
 struct CompletionCost {
-    std::string workload;  ///< "complete" or "complete_k"
+    std::string workload;        ///< "complete" or "complete_k"
+    std::string weights{"f32"};  ///< "f32" (completer_model.hpp) or "q8_0" (completer_q8_model.hpp, M5.71)
     std::size_t k{1};
     std::size_t steps{0};
     std::size_t naive_steps{0};
     std::uint64_t ns{0};
+    /// complete_k may never cost more model steps than k separate completions (M5.65).
+    [[nodiscard]] bool saves() const noexcept { return steps <= naive_steps; }
 };
+
+/// True when every measured completion saves() (M5.65); `aios-nn-bench --completer` exits 1 otherwise.
+[[nodiscard]] bool all_save(const std::vector<CompletionCost>& costs) noexcept;
+
+/// Which baked completer the bench runs (M5.71): the F32 weights or their Q8_0 quantisation, which
+/// the kernel completer serves since M5.46c3.
+enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
 
 /// Completes `prefix` with complete() and complete_k(k = 1..3), `repeats` times each. Throws
 /// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
-[[nodiscard]] std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats);
-/// One JSON object: {"completions":[{workload, k, steps, naive_steps, ns}...]}.
+[[nodiscard]] std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats,
+                                                                   CompleterWeights weights = CompleterWeights::F32);
+/// One JSON object: {"completions":[{workload, weights, k, steps, naive_steps, ns, saves}...]}.
 [[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
 
 }  // namespace aios::nn

@@ -4,14 +4,17 @@
 // sends kStopTag. rdi is the console, rsi the service endpoint (Receive). A one-way Send gets no answer and does not
 // stop it. Exits 0 after a stop (the tag alone; its payload is ignored), 1 if Recv failed, or 3 if the baked weights do
 // not hash to the trained model's hash (M5.48), before it answers anything. Built -mno-avx -ffp-contract=off like
-// aios-user-intent, so every answer is bit-identical to the hosted CommandCompleter.
+// aios-user-intent. Since M5.46c3 it serves the Q8_0 completer (completer_q8_model.hpp, 20/21 held out like the
+// F32 one): every answer is fs::complete/complete_k over it, which match the hosted Q8Transformer bit for bit, and
+// Info names its GGUF Q8_0 file; only the F32 embeddings and gains are linked in.
 
 #include <cstddef>
 #include <cstdint>
 
 #include "aios/nn/freestanding/complete_service.hpp"
-#include "aios/nn/freestanding/completer_model.hpp"
-#include "aios/nn/freestanding/transformer.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
+#include "aios/nn/freestanding/gguf_hash.hpp"
+#include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/user/sys.hpp"
 
 namespace {
@@ -21,7 +24,8 @@ namespace svc = aios::nn::fs::completion;
 
 // User programs have four 4 KiB stack pages above a guard page (M6.17), so the full 24-position
 // window fits: the KV cache is 4.5 KiB and the step buffers under 2 KiB.
-constexpr fs::TransformerRef kModel = fs::completer_model();
+constexpr fs::Q8TransformerRef kModel = fs::completer_q8_model();
+static_assert(fs::q8_shapes_ok(kModel));
 constexpr std::size_t kStackBytes = (fs::kv_floats(kModel) + fs::complete_floats(kModel)) * sizeof(float);
 static_assert(kStackBytes <= 12 * 1024, "the completer's buffers must leave room for calls on the stack");
 
@@ -30,7 +34,8 @@ static_assert(kStackBytes <= 12 * 1024, "the completer's buffers must leave room
 extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     namespace user = aios::user;
-    if (fs::model_file_hash(kModel) != fs::kCompleterModelHash) {
+    // M5.46d: the weights must be the GGUF Q8_0 file Info names, as M5.48 checked the F32 file.
+    if (fs::gguf_q8_file_hash(kModel) != fs::kCompleterQ8FileHash) {
         (void)user::print(console, "AIOS user: completer weights do not match their hash\n");
         return 3;
     }
@@ -67,7 +72,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             const svc::TopReply t = top ? svc::answer_top(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                           sizeof fs::kCompleterAlphabet - 1, *top, kv, work)
                                         : svc::TopReply{};
-            fs::count(stats, t.status);
+            fs::count(stats, t.status, t.steps);
             (void)user::reply(user::Message::of(svc::kTopTag, t));
             continue;
         }
@@ -75,7 +80,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         const svc::Reply r = req ? svc::answer(kModel, static_cast<const char*>(fs::kCompleterAlphabet),
                                                sizeof fs::kCompleterAlphabet - 1, *req, kv, work)
                                  : svc::Reply{};
-        fs::count(stats, r.status);
+        fs::count(stats, r.status, r.steps);
         // A one-way Send owes no reply, so Reply fails: drop the answer and keep serving.
         (void)user::reply(user::Message::of(svc::kCompleteTag, r));
     }

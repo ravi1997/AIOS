@@ -3,11 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <variant>
+#include <vector>
 
 #include "aios/core/audit.hpp"
 #include "aios/core/cap_table.hpp"
@@ -25,8 +27,13 @@
 #include "aios/services/context.hpp"
 #include "aios/services/knowledge.hpp"
 #include "aios/services/memory.hpp"
+#include "aios/sim/event_queue.hpp"
 #include "aios/sim/executor.hpp"
 #include "aios/sim/object_store.hpp"
+#include "aios/sim/retention_review.hpp"
+#include "aios/sim/review_inbox.hpp"
+#include "aios/sim/scope_review.hpp"
+#include "aios/sim/share_review.hpp"
 
 namespace aios::shell {
 
@@ -35,10 +42,12 @@ namespace aios::shell {
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
-/// approve, cancel, history, explain, audit, outbox, quit. `say` lets the nn IntentParser propose a reading of free
-/// text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records the intent or runs the
-/// command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate
-/// completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b).
+/// approve, cancel, history, explain, audit, outbox, reviews, keep <n>, quit. `say` lets the nn IntentParser propose a
+/// reading of free text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records the intent
+/// or runs the command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never runs it;
+/// candidate completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b). `reviews` lists what
+/// the review sweeps suggest (idle grants, unused scopes, intents not used for a while) and `keep <n>` dismisses one
+/// (M2.100); nothing there is ever done without its own approved Step.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -90,6 +99,10 @@ private:
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;
+    /// `reviews`: sweeps the reviews at the shell's clock and lists the inbox, numbered (M2.100).
+    std::string reviews();
+    /// `keep <n>`: dismisses item n of the last `reviews` listing.
+    std::string keep(std::size_t n);
     /// Records a typed intent into the user's Memory space (an authorized memory.record).
     bool remember(const core::Claim& intent);
     /// The view a Judge sees for one intent: assembled by the Context service from Memory.
@@ -140,6 +153,14 @@ private:
     std::vector<services::ContextReason> last_context_;
     /// What the model proposed for the last goal and that the user confirmed it (M5.37); empty for `do`.
     std::string last_proposal_;
+    /// The review sweeps (M2.96-M2.100), made once caps_ is filled. `reviews` sweeps them at the
+    /// shell's own clock, so their queue never runs.
+    sim::EventQueue review_queue_;
+    std::unique_ptr<sim::ShareReviewSweep> share_review_;
+    std::unique_ptr<sim::ScopeReview> scope_review_;
+    std::unique_ptr<sim::RetentionReview> retention_review_;
+    std::unique_ptr<sim::ReviewInbox> inbox_;
+    std::vector<sim::ReviewInbox::Item> last_reviews_;  ///< What `keep <n>` numbers.
     bool done_{false};
 };
 

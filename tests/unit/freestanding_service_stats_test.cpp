@@ -6,6 +6,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/freestanding/complete_service.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/freestanding/service_stats.hpp"
 
@@ -81,4 +82,42 @@ TEST_CASE("each NN service knows exactly its own tags (M5.62)") {
     fs::count(s, completion::Reply{}.status);
     fs::count(s, intent::Reply{}.status);
     CHECK(s.malformed == 2);
+}
+
+TEST_CASE("ServiceStats also totals the model steps the replies report, saturating (M5.75)") {
+    fs::ServiceStats s;
+    CHECK(s.model_steps == 0);
+    fs::count(s, fs::kServiceOk, 8);
+    fs::count(s, fs::kServiceRefused, 1);  // a refusal still cost its steps
+    fs::count(s, fs::kServiceBadRequest, 0);
+    fs::count(s, fs::kServiceOk);  // a service without steps (intent) adds none
+    CHECK(s.answered == 2);
+    CHECK(s.refused == 1);
+    CHECK(s.malformed == 1);
+    CHECK(s.model_steps == 9);
+    s.model_steps = UINT64_MAX - 3;
+    fs::count(s, fs::kServiceOk, 10);
+    CHECK(s.model_steps == UINT64_MAX);  // saturates instead of wrapping
+    // The completer's replies carry what each cost: counting them gives the service's total.
+    namespace svc = fs::completion;
+    constexpr fs::TransformerRef m = fs::completer_model();
+    std::vector<float> kv(fs::kv_floats(m));
+    std::vector<float> work(fs::complete_floats(m));
+    svc::Request req;
+    req.prefix[0] = 'h';
+    req.length = 1;
+    fs::ServiceStats total;
+    std::uint64_t sum = 0;
+    for (std::uint32_t k = 1; k <= svc::kTop; ++k) {
+        const svc::Reply r = svc::answer(m, static_cast<const char*>(fs::kCompleterAlphabet),
+                                         sizeof fs::kCompleterAlphabet - 1, req, kv.data(), work.data());
+        const svc::TopReply t =
+            svc::answer_top(m, static_cast<const char*>(fs::kCompleterAlphabet), sizeof fs::kCompleterAlphabet - 1,
+                            svc::TopRequest{.k = k, .request = req}, kv.data(), work.data());
+        fs::count(total, r.status, r.steps);
+        fs::count(total, t.status, t.steps);
+        sum += std::uint64_t{r.steps} + t.steps;
+    }
+    CHECK(total.model_steps == sum);
+    CHECK(sum > 0);
 }

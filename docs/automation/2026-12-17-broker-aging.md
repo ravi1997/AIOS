@@ -19,3 +19,7 @@ Recovery: re-fetch main and the draft head, verify fresh CI and check independen
 ## 2026-12-27 current-main reconciliation
 
 Fast-forward candidate from b25599e047662cddf0ddb013af315f88c464973c to include main c804560d6e366af776d0f1eb70a78273e7e273ac. Verified exact inputs for the ROADMAP three-way merge, reviewed the current-main delta, and kept all existing C++ and regression-test blobs. Re-executed the prior strict-GCC broker binaries, including UBSan (7 cases, 372 assertions each); this is focused verification, with fresh integrated CI required. Prior exact head passed all seven jobs. Keep this draft subject to eligible independent approval and re-fetch its head and base before any follow-up.
+
+## 2026-12-28 detached reconciliation
+
+Prepared on main 87a266971bd78f03be6fcdcd1582216beb03f0b6 with this existing draft bd48b1483252f61d892c0a503ea45f0627a62ed8 as first parent. Verified all three ROADMAP blob IDs and reviewed the exact delta: only the existing two M8.2b entries, keeping capability-backed grants open. The tested broker header, implementation, and regression test blobs remain unchanged. Previous [exact-head CI](https://github.com/ravi1997/AIOS/actions/runs/52131901020) passed 7/7 on the older base; new full-integrated CI is unverified. Hold branch publication while #240 uses the CI runners, then re-fetch the current head/base and verify no competing work. Eligible independent approval remains required.

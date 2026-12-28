@@ -120,11 +120,15 @@ inline void softmax(const float* in, std::size_t n, float* out) noexcept {
     }
 }
 
-/// Decodes `token` at position `pos` (0 <= pos < max_seq, token < vocab, positions 0..pos-1 already
-/// decoded into kv), writes this position's keys and values and the logits [vocab]. `work` holds
-/// step_floats(m) floats; `kv` holds kv_floats(m). Bit-identical to TinyTransformer::step.
-inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint32_t token, float* work,
-                 float* logits) noexcept {
+namespace detail {
+
+/// The step itself, over any weight layout: Model has TransformerRef's configuration fields,
+/// embeddings and gains, and its layers' and output matrices are whatever `mv(x, k, w, n, out)`
+/// multiplies (out[j] = x . column j of a [k, n] matrix), so the F32 and Q8_0 steps share every
+/// other operation and its order.
+template <typename Model, typename MatVec>
+inline void step_with(const Model& m, float* kv, std::size_t pos, std::uint32_t token, float* work, float* logits,
+                      const MatVec& mv) noexcept {
     const std::size_t d = m.d_model;
     const std::size_t dh = d / m.n_heads;
     float* x = work;
@@ -140,13 +144,13 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     }
     const float scale = 1.0F / sqrt_f(static_cast<float>(dh));
     for (std::size_t l = 0; l < m.n_layers; ++l) {
-        const LayerRef& layer = m.layers[l];
+        const auto& layer = m.layers[l];
         float* keys = kv + (2 * l * m.max_seq * d);
         float* values = keys + (m.max_seq * d);
         rms_norm(x, layer.attn_gain, d, h);
-        matvec(h, d, layer.wq, d, q);
-        matvec(h, d, layer.wk, d, keys + (pos * d));
-        matvec(h, d, layer.wv, d, values + (pos * d));
+        mv(h, d, layer.wq, d, q);
+        mv(h, d, layer.wk, d, keys + (pos * d));
+        mv(h, d, layer.wv, d, values + (pos * d));
         for (std::size_t head = 0; head < m.n_heads; ++head) {
             const std::size_t first = head * dh;
             for (std::size_t j = 0; j <= pos; ++j) {
@@ -157,22 +161,34 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
                 heads[first + c] = dot_strided(p, 1, values + first + c, d, pos + 1);
             }
         }
-        matvec(heads, d, layer.wo, d, t);
+        mv(heads, d, layer.wo, d, t);
         for (std::size_t c = 0; c < d; ++c) {
             x[c] = x[c] + t[c];
         }
         rms_norm(x, layer.mlp_gain, d, h);
-        matvec(h, d, layer.w1, m.d_ff, a);
+        mv(h, d, layer.w1, m.d_ff, a);
         for (std::size_t i = 0; i < m.d_ff; ++i) {
             a[i] = a[i] * math::sigmoid(a[i]);  // SiLU
         }
-        matvec(a, m.d_ff, layer.w2, d, t);
+        mv(a, m.d_ff, layer.w2, d, t);
         for (std::size_t c = 0; c < d; ++c) {
             x[c] = x[c] + t[c];
         }
     }
     rms_norm(x, m.final_gain, d, h);
-    matvec(h, d, m.w_out, m.vocab, logits);
+    mv(h, d, m.w_out, m.vocab, logits);
+}
+
+}  // namespace detail
+
+/// Decodes `token` at position `pos` (0 <= pos < max_seq, token < vocab, positions 0..pos-1 already
+/// decoded into kv), writes this position's keys and values and the logits [vocab]. `work` holds
+/// step_floats(m) floats; `kv` holds kv_floats(m). Bit-identical to TinyTransformer::step.
+inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint32_t token, float* work,
+                 float* logits) noexcept {
+    detail::step_with(
+        m, kv, pos, token, work, logits,
+        [](const float* x, std::size_t k, const float* w, std::size_t n, float* out) { matvec(x, k, w, n, out); });
 }
 
 /// Floats of working memory complete() and complete_k() need, besides kv: one step plus the logits,
@@ -244,14 +260,22 @@ inline void step(const TransformerRef& m, float* kv, std::size_t pos, std::uint3
     return h;
 }
 
+/// Whether a model's weights are usable as they are: always for F32 (shapes are implied by the
+/// configuration); q8_transformer.hpp's overload checks every Q8_0 matrix shape. complete() and
+/// complete_k() refuse, before any step, a model that fails it.
+[[nodiscard]] constexpr bool weights_ok(const TransformerRef& /*m*/) noexcept {
+    return true;
+}
+
 namespace detail {
 
 /// What complete() checks before it runs the model: the shape fits, the prefix leaves room for one
 /// more token, and every prefix character is in the alphabet (and is not '\n').
-[[nodiscard]] inline bool prefix_ok(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                    const char* prefix, std::size_t prefix_len) noexcept {
+template <typename Model>
+[[nodiscard]] inline bool prefix_ok(const Model& m, const char* alphabet, std::size_t alphabet_len, const char* prefix,
+                                    std::size_t prefix_len) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
-    if (m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
+    if (!weights_ok(m) || m.max_seq < 3 || prefix_len > m.max_seq - 2 || alphabet_len != m.vocab) {
         return false;
     }
     for (std::size_t i = 0; i < prefix_len; ++i) {
@@ -270,7 +294,8 @@ namespace detail {
 /// The prompt pass: decodes '\n' and then the prefix into kv from position 0, leaving the logits for
 /// the next token in `logits`. Returns the next free position, or 0 for a character outside the
 /// alphabet. Counts each model step in *steps.
-[[nodiscard]] inline std::size_t read_prefix(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+template <typename Model>
+[[nodiscard]] inline std::size_t read_prefix(const Model& m, const char* alphabet, std::size_t alphabet_len,
                                              const char* prefix, std::size_t prefix_len, float* kv, float* work,
                                              float* logits, std::size_t& steps) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
@@ -316,9 +341,10 @@ namespace detail {
 /// Greedy continuation from position `pos`, whose logits are in `logits`, starting with token
 /// `next`. Writes only kv positions >= pos, so the prompt's entries below pos stay valid for
 /// another continuation. Returns the length written to out, or -1 when out is too small.
-[[nodiscard]] inline long continue_greedy(const TransformerRef& m, const char* alphabet, float* kv, float* work,
-                                          float* logits, std::size_t pos, std::size_t next, char* out,
-                                          std::size_t out_cap, float* confidence, std::size_t& steps) noexcept {
+template <typename Model>
+[[nodiscard]] inline long continue_greedy(const Model& m, const char* alphabet, float* kv, float* work, float* logits,
+                                          std::size_t pos, std::size_t next, char* out, std::size_t out_cap,
+                                          float* confidence, std::size_t& steps) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic)
     float* probs = logits + m.vocab;
     float conf = 1.0F;
@@ -353,12 +379,13 @@ namespace detail {
 /// the prefix has a '\n' or a character outside the alphabet, is longer than max_seq - 2, or out is
 /// too small. kv holds kv_floats(m) floats and work complete_floats(m). Writes the model steps it ran
 /// to *steps if given (M5.59), on every return: a refusal reports the steps taken before it.
-[[nodiscard]] inline long complete(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                   const char* prefix, std::size_t prefix_len, float* kv, float* work, char* out,
-                                   std::size_t out_cap, float* confidence, std::size_t* steps = nullptr) noexcept {
+template <typename Model>
+[[nodiscard]] inline long complete(const Model& m, const char* alphabet, std::size_t alphabet_len, const char* prefix,
+                                   std::size_t prefix_len, float* kv, float* work, char* out, std::size_t out_cap,
+                                   float* confidence, std::size_t* steps = nullptr) noexcept {
     std::size_t counted = 0;
     long n = -1;
-    if (m.max_seq >= 3 && prefix_len <= m.max_seq - 2 && alphabet_len == m.vocab) {
+    if (weights_ok(m) && m.max_seq >= 3 && prefix_len <= m.max_seq - 2 && alphabet_len == m.vocab) {
         float* logits = work + step_floats(m);  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
         const std::size_t pos =
             detail::read_prefix(m, alphabet, alphabet_len, prefix, prefix_len, kv, work, logits, counted);
@@ -368,7 +395,7 @@ namespace detail {
         }
     }
     if (steps != nullptr) {
-        *steps = counted;
+        *steps = counted;  // refusals included: what this call cost (M5.63)
     }
     return n;
 }
@@ -382,9 +409,10 @@ inline constexpr std::size_t kMaxTop = 8;
 /// would refuse the prefix, an alternative does not fit its slot, or k > min(kMaxTop, vocab).
 /// Reads the prefix once (M5.57): a continuation writes only kv positions after the prompt, so each
 /// alternative restarts from the prompt's saved logits. Counts the model steps in *steps if given.
-[[nodiscard]] inline long complete_k(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                     const char* prefix, std::size_t prefix_len, float* kv, float* work, std::size_t k,
-                                     char* out, std::size_t out_stride, long* lengths, float* confidences,
+template <typename Model>
+[[nodiscard]] inline long complete_k(const Model& m, const char* alphabet, std::size_t alphabet_len, const char* prefix,
+                                     std::size_t prefix_len, float* kv, float* work, std::size_t k, char* out,
+                                     std::size_t out_stride, long* lengths, float* confidences,
                                      std::size_t* steps = nullptr) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     if (steps != nullptr) {

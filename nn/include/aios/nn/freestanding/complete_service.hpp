@@ -8,6 +8,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/nn/freestanding/gguf_hash.hpp"
+#include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/nn/freestanding/service_stats.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 
@@ -49,6 +51,7 @@ struct Reply {
     std::uint32_t length = 0;
     std::uint32_t confidence_bits = 0;  ///< the float confidence, bit for bit
     char rest[kMaxText] = {};
+    std::uint32_t steps = 0;  ///< model steps this request took, refused ones included (M5.63)
 };
 
 /// Alternatives in a TopReply, and the room each has: three fit one message.
@@ -66,6 +69,7 @@ struct Alternative {
 struct TopReply {
     std::uint32_t status = kBadRequest;
     std::uint32_t count = 0;
+    std::uint32_t steps = 0;  ///< model steps all alternatives took together (M5.63)
     Alternative alternatives[kTop] = {};
 };
 
@@ -76,33 +80,70 @@ struct TopRequest {
 };
 // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 
-/// What answers: the model file hash (fs::model_file_hash), the held-out set and floor it is
-/// scored against, and the longest prefix it accepts.
+/// What answers: the model file hash (fs::model_file_hash of the native file, or the fnv1a64 of the
+/// GGUF Q8_0 file a Q8_0 model was baked from, M5.46c3), the held-out set and floor it is scored
+/// against, and the longest prefix it accepts.
+/// Info::weights: the weight format the server runs, named by its GGUF tensor type id (M5.76).
+inline constexpr std::uint32_t kWeightsF32 = 0;
+inline constexpr std::uint32_t kWeightsQ8_0 = 8;
+
 struct Info {
     std::uint64_t model_hash = 0;
     std::uint64_t eval_set_hash = 0;
     std::uint32_t eval_floor = 0;
     std::uint32_t max_prefix = 0;
+    std::uint32_t weights = kWeightsF32;  ///< kWeightsF32 or kWeightsQ8_0 (M5.76)
+    std::uint32_t reserved = 0;           ///< always 0
 };
 
 [[nodiscard]] inline Info info(const TransformerRef& m) noexcept {
     return Info{.model_hash = model_file_hash(m),
                 .eval_set_hash = kCompleterEvalSetHash,
                 .eval_floor = kCompleterEvalFloor,
-                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
+                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2),
+                .weights = kWeightsF32};
+}
+
+/// The same for a Q8_0 model, named by the hash of the GGUF Q8_0 file it is (gguf_q8_file_hash,
+/// recomputed from the weights, M5.46d), so altered weights name a different file.
+[[nodiscard]] inline Info info(const Q8TransformerRef& m) noexcept {
+    return Info{.model_hash = gguf_q8_file_hash(m),
+                .eval_set_hash = kCompleterEvalSetHash,
+                .eval_floor = kCompleterEvalFloor,
+                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2),
+                .weights = kWeightsQ8_0};
+}
+
+/// The most model steps k completions can take on the server `info` names (M5.69): each runs at
+/// most one whole window of max_prefix + 2 positions. 64-bit, so no peer value can wrap it.
+[[nodiscard]] constexpr std::uint64_t max_steps(const Info& info, std::uint32_t k) noexcept {
+    return std::uint64_t{k} * (std::uint64_t{info.max_prefix} + 2);
+}
+
+/// Whether a top-k reply's `top` steps saved work against one completion's `one` steps (M5.69):
+/// both counts nonzero and within max_steps, k in 1..kTop, and top < k * one in 64 bits, so a
+/// fabricated count cannot wrap the comparison.
+[[nodiscard]] constexpr bool top_saves(const Info& info, std::uint32_t one, std::uint32_t top,
+                                       std::uint32_t k) noexcept {
+    return k >= 1 && k <= kTop && one != 0 && top != 0 && one <= max_steps(info, 1) && top <= max_steps(info, k) &&
+           std::uint64_t{top} < std::uint64_t{k} * one;
 }
 
 /// Completes `req` with `m` (greedy, as fs::complete). kv holds kv_floats(m) floats and work
-/// complete_floats(m). Never reads past req.prefix, whatever req.length says.
-[[nodiscard]] inline Reply answer(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
-                                  const Request& req, float* kv, float* work) noexcept {
+/// complete_floats(m). Never reads past req.prefix, whatever req.length says. Model is a
+/// TransformerRef or a Q8TransformerRef (M5.46c3).
+template <typename Model>
+[[nodiscard]] inline Reply answer(const Model& m, const char* alphabet, std::size_t alphabet_len, const Request& req,
+                                  float* kv, float* work) noexcept {
     Reply r;
     if (req.length > kMaxText) {
         return r;
     }
     float confidence = 0.0F;
+    std::size_t steps = 0;
     const long n = complete(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work,
-                            static_cast<char*>(r.rest), kMaxText, &confidence);
+                            static_cast<char*>(r.rest), kMaxText, &confidence, &steps);
+    r.steps = static_cast<std::uint32_t>(steps);  // at most max_seq
     if (n < 0) {
         r.status = kRefused;
         return r;
@@ -136,7 +177,8 @@ struct Info {
 /// The top.k best completions of top.request (fs::complete_k), in alternatives[0..k); the rest stay
 /// empty. kBadRequest when k is outside 1..kTop or the length is past the buffer; kRefused also when
 /// an alternative is longer than kTopText, which a model with max_seq <= kTopText + 1 never produces.
-[[nodiscard]] inline TopReply answer_top(const TransformerRef& m, const char* alphabet, std::size_t alphabet_len,
+template <typename Model>
+[[nodiscard]] inline TopReply answer_top(const Model& m, const char* alphabet, std::size_t alphabet_len,
                                          const TopRequest& top, float* kv, float* work) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
     TopReply r;
@@ -147,9 +189,11 @@ struct Info {
     char text[kTop * kTopText];
     long lengths[kTop];
     float confidences[kTop];
-    const long n =
-        complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work, top.k,
-                   static_cast<char*>(text), kTopText, static_cast<long*>(lengths), static_cast<float*>(confidences));
+    std::size_t steps = 0;
+    const long n = complete_k(m, alphabet, alphabet_len, static_cast<const char*>(req.prefix), req.length, kv, work,
+                              top.k, static_cast<char*>(text), kTopText, static_cast<long*>(lengths),
+                              static_cast<float*>(confidences), &steps);
+    r.steps = static_cast<std::uint32_t>(steps);  // at most kTop * max_seq
     if (n < 0) {
         r.status = kRefused;
         return r;

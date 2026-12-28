@@ -10,7 +10,7 @@
 #include <cstdint>
 
 #include "aios/nn/freestanding/complete_service.hpp"
-#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/user/sys.hpp"
 
 namespace user = aios::user;
@@ -63,12 +63,12 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 16;
     }
     const auto info = named.as<svc::Info>(svc::kInfoTag);
-    if (!info || info->model_hash != aios::nn::fs::kCompleterModelHash ||
+    if (!info || info->model_hash != aios::nn::fs::kCompleterQ8FileHash ||
         info->eval_set_hash != svc::kCompleterEvalSetHash || info->eval_floor != svc::kCompleterEvalFloor ||
-        info->max_prefix != 22) {
+        info->max_prefix != 22 || info->weights != svc::kWeightsQ8_0 || info->reserved != 0) {
         return 17;
     }
-    (void)user::print(console, "AIOS user: completer service runs the trained model (eval floor 20)\n");
+    (void)user::print(console, "AIOS user: completer service runs the trained Q8_0 model (eval floor 20)\n");
     svc::Reply r;
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("hist", 4)), r) || r.status != svc::kOk ||
         r.length != 3 || r.rest[0] != 'o' || r.rest[1] != 'r' || r.rest[2] != 'y') {
@@ -83,11 +83,16 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     line[at++] = '\n';
     (void)user::debug_write(console, line, at);
     const std::uint32_t added = r.length;
+    const std::uint32_t one_steps = r.steps;  // M5.63: what one completion of "hist" cost
+    // M5.75: every model step a reply reported; the one-way "hist" above cost the same as this one,
+    // and the malformed one-way send none.
+    std::uint64_t steps_seen = std::uint64_t{one_steps} * 2;
 
     // A 12-character prefix needs the full 24-position window: a 9-position one (M5.43) refuses it.
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("say cancel g", 12)), r) || r.status != svc::kOk) {
         return 14;
     }
+    steps_seen += r.steps;
     (void)user::print(console, "AIOS user: completer answered a 12-character prefix\n");
     // M5.52b: the 3 best completions of "hist"; the first is the one above.
     user::Message top_answer;
@@ -100,6 +105,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     if (!top || !svc::valid(*top) || top->count != svc::kTop || top->alternatives[0].length != added) {
         return 19;
     }
+    steps_seen += top->steps;
     (void)user::print(console, "AIOS user: completer's top 3 for 'hist':");
     for (std::uint32_t i = 0; i < top->count; ++i) {
         const svc::Alternative& a = top->alternatives[i];
@@ -108,12 +114,20 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         (void)user::print(console, "'");
     }
     (void)user::print(console, "\n");
+    // M5.63: the top 3 read the prompt once, so they cost fewer steps than three completions. The
+    // counts come from the peer: bounded by the window and compared in 64 bits (M5.69).
+    if (!svc::top_saves(*info, one_steps, top->steps, svc::kTop)) {
+        return 25;
+    }
+    (void)user::print(console, "AIOS user: completer's top 3 for 'hist' took fewer model steps than 3 completions\n");
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("DO", 2)), r) || r.status != svc::kRefused) {
         return 11;
     }
+    steps_seen += r.steps;  // a refusal reports the steps it ran before refusing
     if (!ask(service, user::Message::of(svc::kCompleteTag, std::uint64_t{4}), r) || r.status != svc::kBadRequest) {
         return 12;
     }
+    steps_seen += r.steps;
     (void)user::print(console, "AIOS user: completer refused 'DO' and rejected a malformed request\n");
     // M5.58: a request names k; k = 2 gets two alternatives, k = 0 is malformed.
     if (user::call(service, user::Message::of(svc::kTopTag, top_request(2, "hist", 4)), top_answer) !=
@@ -124,6 +138,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     if (!two || !svc::valid(*two) || two->count != 2 || two->alternatives[0].length != added) {
         return 22;
     }
+    steps_seen += two->steps;
     if (user::call(service, user::Message::of(svc::kTopTag, top_request(0, "hist", 4)), top_answer) !=
         user::SysError::Ok) {
         return 23;
@@ -132,6 +147,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     if (!none || none->status != svc::kBadRequest) {
         return 23;
     }
+    steps_seen += none->steps;
     (void)user::print(console, "AIOS user: completer gave the top 2 when asked for 2 and rejected k = 0\n");
 
     // M5.62: a tag the server does not know is refused under that same tag and counted as malformed.
@@ -144,6 +160,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     if (!unknown_reply || unknown_reply->status != svc::kBadRequest) {
         return 24;
     }
+    steps_seen += unknown_reply->steps;
     (void)user::print(console, "AIOS user: completer refused an unknown tag as malformed\n");
 
     // M5.56: the server counted exactly the requests above: both one-way sends (one answered, one
@@ -157,6 +174,11 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
         return 21;
     }
     (void)user::print(console, "AIOS user: completer service counted 5 answered, 1 refused, 4 malformed\n");
+    // M5.75: and the model steps its replies reported, in total.
+    if (stats->model_steps != steps_seen || steps_seen == 0) {
+        return 26;
+    }
+    (void)user::print(console, "AIOS user: completer service's step total matches its replies\n");
 
     user::Message done;
     if (user::call(service, user::Message::of(svc::kStopTag, std::uint64_t{0}), done) != user::SysError::Ok) {

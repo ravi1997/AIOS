@@ -205,12 +205,36 @@ std::expected<ViewId, ContextError> ContextService::assemble(const core::CapSet&
     total.bytes += used.bytes;
     total.tokens += used.tokens;
 
+    const auto once = [](std::vector<ObjectId> ids) {
+        std::ranges::sort(ids);
+        const auto dup = std::ranges::unique(ids);
+        ids.erase(dup.begin(), dup.end());
+        return ids;
+    };
+    ViewSources sources{goal, step, once(query.knowledge_scopes), once(query.memory_spaces)};
+
     const ViewId id{next_view_++};
     views_.emplace(id, Entry{goal, step,
                              core::ContextView{std::move(chosen), core::Budget{0, used.bytes, used.tokens},
                                                core::AssemblyKey{}, id},
-                             std::move(reasons), digest});
+                             std::move(reasons), digest, std::move(sources)});
     return id;
+}
+
+std::optional<ViewSources> ContextService::sources(ViewId id) const {
+    const auto it = views_.find(id);
+    return it == views_.end() ? std::nullopt : std::optional<ViewSources>{it->second.sources};
+}
+
+std::vector<ViewId> ContextService::readers(ObjectId source) const {
+    std::vector<ViewId> out;
+    for (const auto& [id, e] : views_) {
+        if (std::ranges::binary_search(e.sources.knowledge_scopes, source) ||
+            std::ranges::binary_search(e.sources.memory_spaces, source)) {
+            out.push_back(id);
+        }
+    }
+    return out;
 }
 
 core::Digest ContextService::digest_of(std::span<const Claim> claims, std::span<const ContextCost> costs) {
@@ -254,10 +278,10 @@ std::optional<std::vector<StaleSource>> ContextService::stale_sources(const core
     for (const Claim& c : live->claims()) {
         // A Memory record is stale once erased; any other source is a Knowledge Claim.
         if (memory_->erased(c.id)) {
-            out.push_back(StaleSource{c.id, StaleSource::Why::Forgotten});
+            out.push_back(StaleSource{c.id, StaleSource::Why::Forgotten, std::nullopt, memory_->tombstone_of(c.id)});
         } else if (!memory_->owner_of(c.id) && !knowledge_->believed(caps, c.id)) {
             const auto note = knowledge_->retraction(caps, c.id);
-            out.push_back(note ? StaleSource{c.id, StaleSource::Why::Retracted, note->reason}
+            out.push_back(note ? StaleSource{c.id, StaleSource::Why::Retracted, note->reason, note->audit}
                                : StaleSource{c.id, StaleSource::Why::Unavailable});
         }
     }
