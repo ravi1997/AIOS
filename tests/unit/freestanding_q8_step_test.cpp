@@ -8,10 +8,12 @@
 
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/freestanding/q8.hpp"
 #include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
+#include "aios/nn/model_file.hpp"
 #include "aios/nn/q8.hpp"
 #include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/reference_ops.hpp"
@@ -126,4 +128,54 @@ TEST_CASE("freestanding step_q8 refuses mismatched shapes before writing anythin
     CHECK_FALSE(fs::step_q8(q8.ref, kv.data(), 0, static_cast<std::uint32_t>(baked.vocab), work.data(),
                             logits.data()));  // token outside the vocabulary
     CHECK(untouched());
+}
+
+TEST_CASE("the baked Q8_0 completer is save_gguf's Q8_0 quantisation of the baked completer (M5.46c1)") {
+    constexpr fs::TransformerRef baked = fs::completer_model();
+    constexpr fs::Q8TransformerRef q8 = fs::completer_q8_model();
+    static_assert(fs::q8_shapes_ok(q8));
+    const Q8Completer want(baked);
+    const auto same = [](const fs::Q8Ref& got, const fs::Q8Ref& w) {
+        if (got.rows != w.rows || got.cols != w.cols) {
+            return false;
+        }
+        for (std::size_t i = 0; i < w.rows * w.cols / fs::kQ8Block; ++i) {
+            if (got.scales[i] != w.scales[i]) {  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+                return false;
+            }
+        }
+        for (std::size_t i = 0; i < w.rows * w.cols; ++i) {
+            if (got.values[i] != w.values[i]) {  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+                return false;
+            }
+        }
+        return true;
+    };
+    CHECK(q8.vocab == baked.vocab);
+    CHECK(q8.d_model == baked.d_model);
+    CHECK(q8.n_heads == baked.n_heads);
+    CHECK(q8.d_ff == baked.d_ff);
+    CHECK(q8.n_layers == baked.n_layers);
+    CHECK(q8.max_seq == baked.max_seq);
+    CHECK(q8.tok_emb == baked.tok_emb);  // embeddings and gains are shared with the F32 blob
+    CHECK(q8.pos_emb == baked.pos_emb);
+    CHECK(q8.final_gain == baked.final_gain);
+    CHECK(same(q8.w_out, want.ref.w_out));
+    for (std::size_t l = 0; l < q8.n_layers; ++l) {
+        CAPTURE(l);
+        const fs::Q8LayerRef& got = q8.layers[l];  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+        const fs::Q8LayerRef& w = want.layers[l];
+        CHECK(got.attn_gain == w.attn_gain);
+        CHECK(got.mlp_gain == w.mlp_gain);
+        CHECK(same(got.wq, w.wq));
+        CHECK(same(got.wk, w.wk));
+        CHECK(same(got.wv, w.wv));
+        CHECK(same(got.wo, w.wo));
+        CHECK(same(got.w1, w.w1));
+        CHECK(same(got.w2, w.w2));
+    }
+    // It names the GGUF Q8_0 file it came from.
+    CHECK(fs::kCompleterQ8FileHash ==
+          nn::fnv1a64(nn::save_gguf(nn::CommandCompleter::train_default().model(), nn::GgufWeights::Q8_0)));
+    CHECK(fs::kCompleterQ8FileHash != fs::kCompleterModelHash);
 }
