@@ -1182,6 +1182,7 @@ std::string Shell::help() {
            "first, and why\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
+           "  retractions by reason <scope>  the same counts for one scope\n"
            "  retractions by scope [since <tick>]  count the retractions (from a tick on) in each scope you can read, "
            "most first\n"
            "  restore <claim>        believe a claim you retracted again\n"
@@ -3570,12 +3571,17 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
         if (w.size() == 3) {
             return retractions_by_reason();
         }
+        if (w.size() == 4) {  // one scope (M2.307)
+            const auto scope = scope_ref(w[3]);
+            return scope ? retractions_by_reason(0, *scope) : scope.error();
+        }
         // `since <tick>` (M2.288)
         std::optional<std::uint64_t> since;
         if (w.size() == 5 && w[3] == "since") {
             since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
         }
-        return since ? retractions_by_reason(core::Instant{*since}) : "usage: retractions by reason [since <tick>]\n";
+        return since ? retractions_by_reason(core::Instant{*since})
+                     : "usage: retractions by reason [<scope> | since <tick>]\n";
     }
     // retractions <scope> [tree] [all] [since <tick>]: `tree` takes in the scopes under it too
     // (M2.163); `since` keeps only retractions made at or after that tick (M2.205).
@@ -3632,21 +3638,32 @@ std::string Shell::retractions_by_scope(core::Instant since) const {
     return out;
 }
 
-std::string Shell::retractions_by_reason(core::Instant since) const {
+std::string Shell::retractions_by_reason(core::Instant since, std::optional<core::ObjectId> scope) const {
     // `retractions by reason` (M2.287): how many retractions every open scope the user can read
     // holds, per reason. Reading retractions is not a use of a scope, so the reviews are not moved.
     std::size_t by_user = 0;
     std::size_t by_forgetting = 0;
     std::size_t by_closing = 0;
-    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+    // `<scope>` (M2.307) counts that one scope only.
+    std::vector<core::ObjectId> scopes;
+    if (scope) {
+        scopes.push_back(*scope);
+    } else {
+        std::ranges::copy(knowledge_.list_scopes(caps_) | std::views::transform(&services::ScopeEntry::scope),
+                          std::back_inserter(scopes));
+    }
+    for (const core::ObjectId s : scopes) {
         for (const services::RetractedClaim& r :
-             knowledge_.retractions(caps_, e.scope, since).value_or(std::vector<services::RetractedClaim>{})) {
+             knowledge_.retractions(caps_, s, since).value_or(std::vector<services::RetractedClaim>{})) {
             switch (r.note.reason.kind()) {
                 case services::RetractionReason::Kind::User: ++by_user; break;
                 case services::RetractionReason::Kind::SourceForgotten: ++by_forgetting; break;
                 case services::RetractionReason::Kind::ScopeClosed: ++by_closing; break;
             }
         }
+    }
+    if (by_user + by_forgetting + by_closing == 0 && scope) {
+        return "nothing was retracted in " + scope_label(*scope) + "\n";
     }
     if (by_user + by_forgetting + by_closing == 0) {
         return "nothing was retracted in the knowledge scopes you can read" +
