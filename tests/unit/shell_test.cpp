@@ -1087,6 +1087,20 @@ TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
     CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>] [since <tick>]"));
 }
 
+TEST_CASE("records by use since <tick> lists records from a tick on, least recently recalled first (M2.278)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records by use since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1 at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // claim#2 at tick 2
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // claim#3 at tick 3
+    REQUIRE(has(sh.handle("recall 2"), "claim#2"));     // claim#2 now used at tick 3
+    const auto out = sh.handle("records by use since 2");
+    CHECK_FALSE(has(out, "claim#1 "));
+    REQUIRE(has(out, "claim#2 "));
+    REQUIRE(has(out, "claim#3 "));
+    CHECK(has(sh.handle("records by use since x"), "usage: records by use since <tick>"));
+}
+
 TEST_CASE("records by age lists memory records oldest first with their age in ticks (M2.267)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "records by age"));
