@@ -3248,9 +3248,23 @@ TEST_CASE("scopes by age since <tick> lists only scopes created from a tick on, 
     CHECK(has(sh.handle("scopes by age since x"), "usage: scopes by age [since <tick> | under <scope>]"));
 }
 
+TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisions from a tick on (M2.281)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit by verdict <contract> [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));  // tick 0
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));                    // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));                        // tick 1
+    REQUIRE(has(sh.handle("note chores dust"), "noted"));                     // tick 1
+    CHECK(sh.handle("audit by verdict knowledge.assert since 1") == "  Allowed: 1\n");
+    CHECK(sh.handle("audit by verdict knowledge.create_scope since 1") ==
+          "no decisions recorded for knowledge.create_scope\n");
+    CHECK(has(sh.handle("audit by verdict knowledge.assert since x"),
+              "usage: audit by verdict [<contract>] [since <tick>]"));
+}
+
 TEST_CASE("audit by verdict <contract> counts one contract's decisions per verdict (M2.276)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "audit by verdict <contract>"));
+    CHECK(has(sh.handle("help"), "audit by verdict <contract> ["));
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("note chores sweep"), "noted"));
     REQUIRE(has(sh.handle("close chores"), "approve"));

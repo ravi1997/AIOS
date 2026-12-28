@@ -371,7 +371,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.278 Shell `records by use since <tick>` lists records recorded from a tick on, least recently recalled first
 - [x] M2.279 Shell `history by command <command>` counts one command's entries and refusals only
 - [x] M2.280 Shell `history by command <command> since <tick>` counts one command's entries from a tick on
-- [ ] M2.281 Shell `audit by verdict <contract> since <tick>` counts one contract's decisions per verdict from a tick on
+- [x] M2.281 Shell `audit by verdict <contract> since <tick>` counts one contract's decisions per verdict from a tick on
 - [ ] M2.282 Shell `scopes by size since <tick>` lists only the scopes created from a tick on, most believed claims first
 - [ ] M2.283 Shell `records by use as <kind> since <tick>` lists one kind's records from a tick on, least recently recalled first
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

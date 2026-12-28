@@ -392,6 +392,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 4 && w[1] == "by" && w[2] == "verdict") {  // one contract (M2.276)
             return audit_by_verdict(std::nullopt, std::string(w[3]));
         }
+        if (w.size() == 6 && w[1] == "by" && w[2] == "verdict" && w[4] == "since") {  // M2.281
+            const auto since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+            return since ? audit_by_verdict(core::Instant{*since}, std::string(w[3]))
+                         : "usage: audit by verdict [<contract>] [since <tick>]\n";
+        }
         if (w.size() == 5 && w[1] == "by" && w[2] == "contract" && w[3] == "since") {  // M2.269
             const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
             return since ? audit_by_contract(core::Instant{*since}) : "usage: audit by contract [since <tick>]\n";
@@ -1236,7 +1241,8 @@ std::string Shell::help() {
            "verdict\n"
            "  audit refused by reason|contract since <tick>  the same counts, only from a tick on\n"
            "  audit by verdict [since <tick>]  count every decision (or those from a tick on) per verdict\n"
-           "  audit by verdict <contract>  the same, for one contract's decisions only\n"
+           "  audit by verdict <contract> [since <tick>]  the same, for one contract's decisions only (from a tick "
+           "on)\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  quit                   leave\n";
