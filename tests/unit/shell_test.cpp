@@ -1158,9 +1158,26 @@ TEST_CASE("records by use since <tick> lists records from a tick on, least recen
     CHECK(has(sh.handle("records by use since x"), "usage: records by use [as <kind>] since <tick>"));
 }
 
+TEST_CASE("records by size as <kind> since <tick> lists one kind's records from a tick on (M2.302)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("remember a"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));    // tick 1
+    REQUIRE(has(sh.handle("remember b"), "remembered"));
+    REQUIRE(has(sh.handle("remember a much longer note to keep"), "remembered"));
+    const auto out = sh.handle("records by size as note since 1");
+    CHECK_FALSE(has(out, "intent"));
+    CHECK_FALSE(has(out, "recorded at tick 0"));
+    const auto big = out.find("98 bytes");
+    const auto small = out.find("73 bytes");
+    REQUIRE(big != std::string::npos);
+    REQUIRE(small != std::string::npos);
+    CHECK(big < small);
+    CHECK(has(sh.handle("records by size as note since x"), "usage: records by size [as <kind>] since <tick>"));
+}
+
 TEST_CASE("records by size since <tick> lists records from a tick on, largest first (M2.298)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records by size since <tick>"));
+    CHECK(has(sh.handle("help"), "records by size [as <kind>] since <tick>"));
     REQUIRE(has(sh.handle("remember a"), "remembered"));  // tick 0
     REQUIRE(has(sh.handle("do read 1"), "completed"));    // tick 1
     REQUIRE(has(sh.handle("remember a much longer note to keep"), "remembered"));
@@ -1175,7 +1192,7 @@ TEST_CASE("records by size since <tick> lists records from a tick on, largest fi
     REQUIRE(small != std::string::npos);
     CHECK(big < intent);
     CHECK(intent < small);
-    CHECK(has(sh.handle("records by size since x"), "usage: records by size [since <tick>]"));
+    CHECK(has(sh.handle("records by size since x"), "usage: records by size [as <kind>] since <tick>"));
 }
 
 TEST_CASE("records by age lists memory records oldest first with their age in ticks (M2.267)") {

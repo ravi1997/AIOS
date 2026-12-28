@@ -637,73 +637,7 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
     }
     if (cmd == "records") {
-        if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
-            return records(std::nullopt, true);
-        }
-        if (w.size() == 7 && w[1] == "by" && w[2] == "use" && w[3] == "as" && w[5] == "since") {  // M2.283
-            const auto since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
-            return since ? records(std::string(w[4]), true, core::Instant{*since})
-                         : "usage: records by use [as <kind>] since <tick>\n";
-        }
-        if (w.size() == 5 && w[1] == "by" && w[2] == "use" && w[3] == "since") {  // M2.278
-            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
-            return since ? records(std::nullopt, true, core::Instant{*since})
-                         : "usage: records by use [as <kind>] since <tick>\n";
-        }
-        if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
-            return records(std::string(w[1]), true);  // one kind, by use (M2.182)
-        }
-        if (w.size() == 4 && w[2] == "by" && w[3] == "size") {
-            return records(std::string(w[1]), false, std::nullopt, false, true);  // one kind, by size (M2.219)
-        }
-        if (w.size() >= 3 && w[1] == "by" && w[2] == "age") {  // M2.267; `as <kind>` M2.268; `since` M2.270
-            std::size_t i = 3;
-            std::optional<std::string> kind;
-            if (i + 1 < w.size() && w[i] == "as") {
-                kind = std::string(w[i + 1]);
-                i += 2;
-            }
-            std::optional<core::Instant> since;
-            if (i + 1 < w.size() && w[i] == "since") {
-                const auto tick = w[i + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[i + 1]);
-                if (tick) {
-                    since = core::Instant{*tick};
-                    i += 2;
-                }
-            }
-            return i == w.size() ? records_by_age(kind, since) : "usage: records by age [as <kind>] [since <tick>]\n";
-        }
-        if (w.size() == 5 && w[1] == "by" && w[2] == "size" && w[3] == "since") {  // M2.298
-            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
-            return since ? records(std::nullopt, false, core::Instant{*since}, false, true)
-                         : "usage: records by size [since <tick>]\n";
-        }
-        if (w.size() == 3 && w[1] == "by" && w[2] == "size") {  // largest first (M2.199)
-            return records(std::nullopt, false, std::nullopt, false, true);
-        }
-        if (w.size() == 2 && w[1] == "shared") {  // only those shared with someone now (M2.198)
-            return records(std::nullopt, false, std::nullopt, true);
-        }
-        if (w.size() >= 2 && w[1] == "expiring") {  // M2.233; `as <kind>` M2.239
-            const bool as = w.size() == 6 && w[4] == "as";
-            const auto before = (w.size() == 4 || as) && w[2] == "before" ? number(w[3]) : std::nullopt;
-            return before ? records(as ? std::optional<std::string>(w[5]) : std::nullopt, false, std::nullopt, false,
-                                    false, core::Instant{*before})
-                          : "usage: records expiring before <tick> [as <kind>]\n";
-        }
-        if (w.size() == 3 && w[1] == "since") {  // M2.189
-            const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
-            return since ? records(std::nullopt, false, core::Instant{*since}) : "usage: records since <tick>\n";
-        }
-        if (w.size() == 4 && w[2] == "since") {  // one kind, since a tick (M2.216)
-            const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
-            return since ? records(std::string(w[1]), false, core::Instant{*since})
-                         : "usage: records <kind> since <tick>\n";
-        }
-        if (w.size() > 2) {
-            return "usage: records [<kind>] [by use] | records since <tick> | records by size\n";
-        }
-        return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
+        return records_command(w);
     }
     if (cmd == "shared") {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
@@ -1176,7 +1110,8 @@ std::string Shell::help() {
            "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
-           "  records by size since <tick>  the same, only the records recorded at or after a tick\n"
+           "  records by size [as <kind>] since <tick>  the same (or one kind), only the records recorded at or after "
+           "a tick\n"
            "  records by age [as <kind>] [since <tick>]  list your memory records (or one kind, or from a tick on) "
            "oldest first, with their age in ticks\n"
            "  records expiring before <tick>  list the memory records retention erases before a tick, soonest first\n"
@@ -3494,6 +3429,82 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
         return "no notes believed in " + scope_label(scope) + " written since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no notes believed in " + scope_label(scope) + "\n" : out;
+}
+
+// `records ...` parsing, kept out of handle() for its size (M2.302).
+std::string Shell::records_command(const std::vector<std::string_view>& w) const {
+    if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
+        return records(std::nullopt, true);
+    }
+    if (w.size() == 7 && w[1] == "by" && w[2] == "use" && w[3] == "as" && w[5] == "since") {  // M2.283
+        const auto since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+        return since ? records(std::string(w[4]), true, core::Instant{*since})
+                     : "usage: records by use [as <kind>] since <tick>\n";
+    }
+    if (w.size() == 5 && w[1] == "by" && w[2] == "use" && w[3] == "since") {  // M2.278
+        const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+        return since ? records(std::nullopt, true, core::Instant{*since})
+                     : "usage: records by use [as <kind>] since <tick>\n";
+    }
+    if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
+        return records(std::string(w[1]), true);  // one kind, by use (M2.182)
+    }
+    if (w.size() == 4 && w[2] == "by" && w[3] == "size") {
+        return records(std::string(w[1]), false, std::nullopt, false, true);  // one kind, by size (M2.219)
+    }
+    if (w.size() >= 3 && w[1] == "by" && w[2] == "age") {  // M2.267; `as <kind>` M2.268; `since` M2.270
+        std::size_t i = 3;
+        std::optional<std::string> kind;
+        if (i + 1 < w.size() && w[i] == "as") {
+            kind = std::string(w[i + 1]);
+            i += 2;
+        }
+        std::optional<core::Instant> since;
+        if (i + 1 < w.size() && w[i] == "since") {
+            const auto tick = w[i + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[i + 1]);
+            if (tick) {
+                since = core::Instant{*tick};
+                i += 2;
+            }
+        }
+        return i == w.size() ? records_by_age(kind, since) : "usage: records by age [as <kind>] [since <tick>]\n";
+    }
+    if (w.size() == 7 && w[1] == "by" && w[2] == "size" && w[3] == "as" && w[5] == "since") {  // M2.302
+        const auto since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+        return since ? records(std::string(w[4]), false, core::Instant{*since}, false, true)
+                     : "usage: records by size [as <kind>] since <tick>\n";
+    }
+    if (w.size() == 5 && w[1] == "by" && w[2] == "size" && w[3] == "since") {  // M2.298
+        const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+        return since ? records(std::nullopt, false, core::Instant{*since}, false, true)
+                     : "usage: records by size [as <kind>] since <tick>\n";
+    }
+    if (w.size() == 3 && w[1] == "by" && w[2] == "size") {  // largest first (M2.199)
+        return records(std::nullopt, false, std::nullopt, false, true);
+    }
+    if (w.size() == 2 && w[1] == "shared") {  // only those shared with someone now (M2.198)
+        return records(std::nullopt, false, std::nullopt, true);
+    }
+    if (w.size() >= 2 && w[1] == "expiring") {  // M2.233; `as <kind>` M2.239
+        const bool as = w.size() == 6 && w[4] == "as";
+        const auto before = (w.size() == 4 || as) && w[2] == "before" ? number(w[3]) : std::nullopt;
+        return before ? records(as ? std::optional<std::string>(w[5]) : std::nullopt, false, std::nullopt, false, false,
+                                core::Instant{*before})
+                      : "usage: records expiring before <tick> [as <kind>]\n";
+    }
+    if (w.size() == 3 && w[1] == "since") {  // M2.189
+        const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
+        return since ? records(std::nullopt, false, core::Instant{*since}) : "usage: records since <tick>\n";
+    }
+    if (w.size() == 4 && w[2] == "since") {  // one kind, since a tick (M2.216)
+        const auto since = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+        return since ? records(std::string(w[1]), false, core::Instant{*since})
+                     : "usage: records <kind> since <tick>\n";
+    }
+    if (w.size() > 2) {
+        return "usage: records [<kind>] [by use] | records since <tick> | records by size\n";
+    }
+    return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
 }
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
