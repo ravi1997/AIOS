@@ -8,8 +8,11 @@ kernel="$1"
 out="$2"
 limit="${3:-60}"
 mkdir -p "${out}"
-# A 1 MiB disk: the virtio-blk driver domain prints sector 0 and serves sector 1 to a client.
+# A 1 MiB disk: the virtio-blk driver domain prints sector 0 and serves sector 1 to a client, which
+# writes sector 2 through it (checked in the image after the boot scenario). This fresh image is the
+# only disk the tests attach writable.
 export AIOS_DISK="${out}/disk.img"
+export AIOS_DISK_WRITABLE=1
 printf 'AIOS disk: sector 0 read by an unprivileged driver\n' >"${AIOS_DISK}"
 truncate -s 1M "${AIOS_DISK}"
 printf 'AIOS disk: sector 1 served over IPC\n' | dd of="${AIOS_DISK}" bs=512 seek=1 conv=notrunc status=none
@@ -34,6 +37,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: booted by Limine" "AIOS kernel: hhdm offset 0x" "AIOS kernel: usable memory" \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
   "AIOS kernel: paging on, kernel page tables at 0x" \
+  "AIOS kernel: ACPI S5: PM1a control at port 0x0604, sleep type 0" \
   "AIOS kernel: ACPI MADT: 2 CPUs, 1 I/O APICs, first at 0x00000000fec00000, local APIC at 0x00000000fee00000" \
   "AIOS kernel: PCI 0000:00:00.0 8086:29c0 class 06.00.00" "AIOS kernel: PCI 0000:00:1f.2 8086:2922 class 01.06.01" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" "AIOS kernel: SMP: 2 of 2 CPUs online" \
@@ -74,11 +78,34 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: domain 10 exited with code 0" \
   "AIOS user: block client got sector 1: AIOS disk: sector 1 served over IPC" \
   "AIOS user: block client checksum: 7fe485168f3879d4" \
-  "AIOS user: block client: a sector past the end was refused" "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
+  "AIOS user: block client: a sector past the end was refused" \
+  "AIOS user: block client wrote sector 2, flushed it and read it back" "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: a SchedContext for an offline CPU was refused" \
   "AIOS kernel: domain 11 ran on CPU 1" "AIOS kernel: domain 11 exited with code 1777" \
   "AIOS kernel: domain 12 exited with code 0" "AIOS kernel: domain 13 exited with code 0" \
   "AIOS kernel: IPC across CPUs wakes the other CPU at once" "AIOS kernel: IPC system calls run without the big kernel lock" "AIOS kernel: IPC system calls check and copy without the big kernel lock" "AIOS kernel: unlocked IPC wake-ups never look idle to the boot CPU" "AIOS kernel: blocking IPC hands the CPU over without the big kernel lock" "AIOS kernel: SchedContext slots survive failed creations" "AIOS kernel: domain 5 exited with code 0" \
   "AIOS kernel: domain 4 stopped at its deadline" "AIOS kernel: ready"
+
+if ! dd if="${AIOS_DISK}" bs=512 skip=2 count=1 status=none | grep -qF "AIOS disk: sector 2 written over IPC"; then
+  echo "kernel-tests: sector 2 of ${AIOS_DISK} does not hold the block client's write" >&2
+  exit 1
+fi
+echo "kernel-tests: the block client's write reached the disk image"
+
+# Without AIOS_DISK_WRITABLE the disk is read-only: the driver refuses the write and the image
+# stays byte-identical.
+before="$(sha256sum "${AIOS_DISK}")"
+AIOS_DISK_WRITABLE=0 run read-only-disk "qemu-exit" 33 \
+  "AIOS user: block client: the disk is read-only, so its write was refused" \
+  "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: ready"
+if [ "$(sha256sum "${AIOS_DISK}")" != "${before}" ]; then
+  echo "kernel-tests: the read-only disk image changed" >&2
+  exit 1
+fi
+
+# ACPI soft power-off: the kernel writes the DSDT's \_S5 sleep type to PM1a control and QEMU
+# powers off (status 0) instead of leaving through isa-debug-exit.
+run acpi-poweroff "qemu-exit acpi-poweroff" 0 \
+  "AIOS kernel: ACPI S5: PM1a control at port 0x0604" "AIOS kernel: powering off through ACPI S5"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
