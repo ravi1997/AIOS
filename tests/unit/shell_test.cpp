@@ -1058,6 +1058,20 @@ TEST_CASE("kinds by age since <tick> ages only the records recorded from a tick 
     CHECK(has(sh.handle("kinds by age since x"), "usage: kinds"));
 }
 
+TEST_CASE("records by age lists memory records oldest first with their age in ticks (M2.267)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records by age"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // claim#1 at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));           // claim#2 at tick 2
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));  // a note at tick 2
+    REQUIRE(has(sh.handle("do read 3"), "completed"));           // tick 3
+    const auto out = sh.handle("records by age");
+    CHECK(has(out, "  claim#1 intent, recorded at tick 1, 2 ticks old\n"));
+    CHECK(has(out, "  claim#2 intent, recorded at tick 2, 1 tick old\n"));
+    CHECK(out.find("claim#1 ") < out.find("claim#2 "));
+    CHECK(out.find("claim#2 ") < out.find("note,"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
