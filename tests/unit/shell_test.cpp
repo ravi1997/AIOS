@@ -3623,6 +3623,21 @@ TEST_CASE("audit refused by contract counts the Denied decisions per contract (M
               "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
+TEST_CASE("shares count prints only how many live grants you made, and to how many principals (M2.322)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count"));
+    CHECK(sh.handle("shares count") == "0 live grants to 0 principals\n");
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7 until 3"), "shared"));
+    CHECK(sh.handle("shares count") == "1 live grant to 1 principal\n");
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    CHECK(sh.handle("shares count") == "3 live grants to 2 principals\n");
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 3: the first grant has ended
+    CHECK(sh.handle("shares count") == "2 live grants to 2 principals\n");
+}
+
 TEST_CASE("shares by principal counts the live grants per principal, with the soonest end (M2.255)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares by principal"));
