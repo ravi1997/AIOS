@@ -300,6 +300,59 @@ std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, st
     return completion_steps(fs::completer_model(), "f32", prefix, repeats);
 }
 
+namespace {
+
+template <typename Completer>
+std::vector<CompletionCost> hosted_completion(const Completer& c, std::string_view weights, std::string_view prefix,
+                                              std::size_t repeats) {
+    const auto timed = [repeats](const auto& once) {
+        std::uint64_t best = UINT64_MAX;
+        for (std::size_t r = 0; r < repeats; ++r) {
+            const auto start = std::chrono::steady_clock::now();
+            if (!once()) {
+                throw std::invalid_argument("measure_hosted_completion: the completer refused the prefix");
+            }
+            const auto ns =
+                std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+            best = std::min(best, static_cast<std::uint64_t>(std::max<std::int64_t>(ns.count(), 1)));
+        }
+        return best;
+    };
+    std::vector<CompletionCost> costs;
+    costs.push_back({.workload = "complete",
+                     .weights = std::string(weights),
+                     .engine = "hosted",
+                     .k = 1,
+                     .ns = timed([&] { return c.complete(prefix).has_value(); })});
+    for (std::size_t k = 1; k <= 3; ++k) {
+        costs.push_back({.workload = "complete_k",
+                         .weights = std::string(weights),
+                         .engine = "hosted",
+                         .k = k,
+                         .ns = timed([&] { return c.complete_k(prefix, k).has_value(); })});
+    }
+    return costs;
+}
+
+}  // namespace
+
+std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, std::size_t repeats,
+                                                      CompleterWeights weights) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_hosted_completion: repeats must be at least 1");
+    }
+    const CommandCompleter f32 = CommandCompleter::train_default();
+    if (weights == CompleterWeights::Q8_0) {
+        auto q8 = load_gguf_q8_transformer(save_gguf(f32.model(), GgufWeights::Q8_0));
+        if (!q8) {
+            throw std::logic_error("measure_hosted_completion: the default completer did not round-trip as Q8_0");
+        }
+        const Q8CommandCompleter c(std::move(*q8), fs::kCompleterQ8FileHash);
+        return hosted_completion(c, "q8_0", prefix, repeats);
+    }
+    return hosted_completion(f32, "f32", prefix, repeats);
+}
+
 bool all_save(const std::vector<CompletionCost>& costs) noexcept {
     return std::ranges::all_of(costs, [](const CompletionCost& c) { return c.saves(); });
 }
@@ -308,9 +361,9 @@ std::string to_json(const std::vector<CompletionCost>& costs) {
     std::string s = R"({"completions":[)";
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const CompletionCost& c = costs[i];
-        s +=
-            std::format(R"({}{{"workload":"{}","weights":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"saves":{}}})",
-                        i == 0 ? "" : ",", c.workload, c.weights, c.k, c.steps, c.naive_steps, c.ns, c.saves());
+        s += std::format(
+            R"({}{{"workload":"{}","weights":"{}","engine":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"saves":{}}})",
+            i == 0 ? "" : ",", c.workload, c.weights, c.engine, c.k, c.steps, c.naive_steps, c.ns, c.saves());
     }
     return s + "]}";
 }

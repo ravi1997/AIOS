@@ -397,7 +397,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.81 Native completer files meet the same working-set and CPU bounds as GGUF ones (completer_working_set_bytes, completer_macs) at load, not only at judge time
 - [x] M5.82 ~~`fs::q8_matvec` computes four output rows at a time~~ Measured and dropped: dequantising in registers (four rows or one, F4 accumulators, int8 to float with __builtin_convertvector) ran 1.5 to 3 times slower than the current dequantise-a-row-then-F4-dot path on x86-64 SSE2 (no pmovsxbd), so q8_matvec keeps that path; a new test pins it to hosted q8_matmul for 4 to 13 rows, widths across a reduction block and inf/NaN block scales
 - [x] M5.83 Window-edge parity: hosted Q8CommandCompleter and fs::complete_k agree on prefixes that reach max_seq, F32 and Q8_0 (no divergence found: the test pins answers at the edge and refusals past it)
-- [ ] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
+- [x] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
 - [ ] M5.85 `aios-nn-export-intent completer-q4` bakes a Q4_0 completer blob; record its eval score and kernel image size, and serve it only if it passes the floor
 - [ ] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
 - [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
@@ -568,7 +568,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
 - [ ] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
   - [x] M14.3a ACPI power-off: FADT PM1 control ports and the DSDT's \_S5 sleep type (hosted-tested); the `acpi-poweroff` boot flag powers QEMU off
-  - [ ] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback
+  - [x] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback
+  - [ ] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
 - [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
