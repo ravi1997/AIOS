@@ -836,6 +836,10 @@ std::string Shell::handle(std::string_view line) {
             const auto scope = scope_ref(w[4]);
             return scope ? scopes_by_age(*scope) : scope.error();
         }
+        if (w.size() == 2 && w[1] == "count") {  // only how many (M2.332); listing is not use
+            const std::size_t n = knowledge_.list_scopes(caps_).size();
+            return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + " you can read\n";
+        }
         if ((w.size() == 3 || (w.size() == 5 && w[3] == "under")) && w[1] == "empty" && w[2] == "count") {
             // M2.318; `under <scope>` M2.319
             std::optional<core::ObjectId> under;
@@ -1236,6 +1240,7 @@ std::string Shell::help() {
            "  scopes by age under <scope>  the same, for one scope and the scopes under it\n"
            "  scopes by age since <tick>  the same, only the scopes created at or after a tick\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
+           "  scopes count           only how many open knowledge scopes you can read\n"
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
            "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
            "  scopes empty under <scope> list only the empty knowledge scopes in one subtree\n"
