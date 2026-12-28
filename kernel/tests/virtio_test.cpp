@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -281,6 +282,15 @@ TEST_CASE("staging is refused while the device may still own the staged sector")
     CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kBadRequest);
     r = aios::user::block::StageRequest{.offset = 0, .length = 97};
     CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kBadRequest);
+}
+
+TEST_CASE("any write the device no longer owns clears the staged sector, refused or failed too") {
+    std::array<char, 512> sector{};
+    sector.fill('t');
+    aios::user::block::end_write(sector.data(), false);  // the device may still read it
+    CHECK(sector[511] == 't');
+    aios::user::block::end_write(sector.data(), true);  // done, refused or failed: never reused
+    CHECK(std::all_of(sector.begin(), sector.end(), [](char c) { return c == 0; }));
 }
 
 TEST_CASE("block protocol checksum uses the standard 64-bit FNV-1a offset basis") {

@@ -3,8 +3,9 @@
 // The block protocol the virtio-blk driver domain serves over IPC (roadmap M7.3d, M13.2). A client
 // calls with kReadTag and a ReadRequest; the reply carries a ReadReply. A sector does not fit in one
 // message, so a write is staged: kStageTag calls copy bytes into the driver's one staged sector,
-// then kWriteTag writes it to a sector and clears it. kFlushTag asks the device to make every
-// completed write durable. Stage, write and flush reply with a Status. kStopTag ends the server.
+// then kWriteTag writes it to a sector and clears it, also when the write is refused or fails.
+// kFlushTag asks the device to make every completed write durable. Stage, write and flush reply
+// with a Status. kStopTag ends the server.
 
 #include <cstdint>
 
@@ -64,6 +65,18 @@ constexpr std::uint64_t stage(char* sector, const StageRequest& r, bool device_i
         sector[r.offset + i] = r.bytes[i];
     }
     return kOk;
+}
+
+/// The driver's side after kWriteTag, whatever its status: once the device no longer owns the staged
+/// sector (`device_idle`), it is cleared, so a refused or failed write never leaves bytes behind for
+/// the next one. While the device may still read it, it is left alone.
+constexpr void end_write(char* sector, bool device_idle) noexcept {
+    if (!device_idle) {
+        return;
+    }
+    for (std::uint32_t i = 0; i < 512; ++i) {
+        sector[i] = 0;
+    }
 }
 
 struct WriteRequest {

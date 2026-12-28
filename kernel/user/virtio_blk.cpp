@@ -193,12 +193,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
         return sector >= capacity ? block::kOutOfRange : run_request(virtio::kBlockRead, sector);
     };
     auto* staged = reinterpret_cast<char*>(kDma + kStageOff);
-    auto clear_stage = [&] {
-        for (std::size_t i = 0; i < 512; ++i) {
-            staged[i] = 0;
-        }
-    };
-    clear_stage();
+    block::end_write(staged, true);
 
     if (read_sector(0) != block::kOk) {
         return 19;
@@ -232,9 +227,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
                 out.status = features.read_only      ? block::kReadOnly
                              : w->sector >= capacity ? block::kOutOfRange
                                                      : run_request(virtio::kBlockWrite, w->sector);
-                if (out.status == block::kOk) {
-                    clear_stage();
-                }
+                block::end_write(staged, pending.ready());
             } else if (request.tag == block::kFlushTag) {
                 out.status = features.flush ? run_request(virtio::kBlockFlush, 0) : block::kUnsupported;
             }
