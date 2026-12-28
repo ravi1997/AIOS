@@ -2,8 +2,13 @@
 
 #include <algorithm>
 #include <map>
+#include <memory>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
+#include <vector>
+
+#include "aios/sim/review_state.hpp"
 
 namespace aios::sim {
 
@@ -71,6 +76,32 @@ void ShareReviewSweep::tick(std::uint64_t generation) {
     start();
 }
 
+namespace {
+
+// Oldest first, then space and grantee id: the documented order of pending() and dismissed()
+// (review of #664).
+void oldest_first(std::vector<ShareReviewSweep::Idle>& list) {
+    std::ranges::sort(list, {},
+                      [](const ShareReviewSweep::Idle& i) { return std::tuple{i.since, i.space.v, i.with.v}; });
+}
+
+}  // namespace
+
+void ShareReviewSweep::restore(State state, core::Instant now) {
+    detail::normalize_review_state(state.pending, state.dismissed);
+    oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
+}
+
 void ShareReviewSweep::sweep(core::Instant now) {
     // Since when each grantee of each readable space has been unused, idle or not.
     std::map<std::pair<core::ObjectId, core::PrincipalId>, core::Instant> unused;
@@ -91,7 +122,8 @@ void ShareReviewSweep::sweep(core::Instant now) {
     };
     // A suggestion or dismissal lapses once the grantee used the grant, was granted again, or
     // lost it.
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    // A suggestion must also still be idle long enough (a restored one may not be).
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};
@@ -101,6 +133,7 @@ void ShareReviewSweep::sweep(core::Instant now) {
         }
         pending_.push_back(idle);
     }
+    oldest_first(pending_);
 }
 
 bool ShareReviewSweep::dismiss(core::ObjectId space, core::PrincipalId with) {
@@ -110,6 +143,7 @@ bool ShareReviewSweep::dismiss(core::ObjectId space, core::PrincipalId with) {
     }
     dismissed_.push_back(*it);
     pending_.erase(it);
+    oldest_first(dismissed_);
     return true;
 }
 

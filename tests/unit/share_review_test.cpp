@@ -201,6 +201,37 @@ TEST_CASE("ShareReviewSweep suggests idle grants periodically and the user can d
     CHECK(queue.empty());
 }
 
+TEST_CASE("ShareReviewSweep keeps the user's dismissals across a restart (M2.94)") {
+    Host h;
+    EventQueue queue;
+    h.audit.set_clock([&queue] { return queue.now(); });
+    h.record(1);
+    h.record(2);
+    h.share(1, kBob);
+    h.share(2, kCarol);
+    const CapSet read = h.caps(kSpace, kAlice, Rights::Read);
+    ShareReviewSweep::State saved;
+    {
+        ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
+        sweep.sweep(100);
+        REQUIRE(sweep.pending().size() == 2);
+        REQUIRE(sweep.dismiss(kSpace, kBob));
+        saved = sweep.state();
+    }
+    CHECK(saved.pending == std::vector<ShareReviewSweep::Idle>{{kSpace, kCarol, 0}});
+    CHECK(saved.dismissed == std::vector<ShareReviewSweep::Idle>{{kSpace, kBob, 0}});
+
+    // A fresh sweep with the saved state does not suggest Bob again.
+    ShareReviewSweep again{queue, h.memory, read, 100, 50};
+    again.restore(saved, 150);
+    CHECK(again.state() == saved);
+    // A restored entry that no longer holds is dropped by the next sweep.
+    REQUIRE(h.memory.recall(h.caps(kCarolSpace, kCarol, Rights::Read), kCarolSpace, {}, 160).has_value());
+    again.sweep(170);
+    CHECK(again.pending().empty());
+    CHECK(again.dismissed().size() == 1);
+}
+
 TEST_CASE("a ShareReviewSweep destroyed while a sweep is queued is not touched by it (review of #658)") {
     Host h;
     EventQueue queue;
@@ -247,4 +278,61 @@ TEST_CASE("a ShareReviewSweep restarted after a stop sweeps a full period after 
     CHECK(sweep.pending().size() == 1);
     sweep.stop();
     queue.run();
+}
+
+TEST_CASE("restored review state is checked before it shows (review of #664)") {
+    Host h;
+    EventQueue queue;
+    h.audit.set_clock([&queue] { return queue.now(); });
+    h.record(1);
+    h.record(2);
+    h.share(1, kBob);    // granted at 0
+    h.share(2, kCarol);  // granted at 0
+    const CapSet read = h.caps(kSpace, kAlice, Rights::Read);
+    REQUIRE(h.memory.recall(h.caps(kCarolSpace, kCarol, Rights::Read), kCarolSpace, {}, 90).has_value());
+    using Idle = ShareReviewSweep::Idle;
+
+    // Forged or stale: Carol has been idle only since 90, so at 100 she is not idle for 100 yet,
+    // even though the saved entry names her real `since`. Repeats and a suggestion that is also
+    // dismissed are folded.
+    ShareReviewSweep::State forged;
+    forged.pending = {Idle{kSpace, kCarol, 90}, Idle{kSpace, kBob, 0}, Idle{kSpace, kBob, 0}};
+    forged.dismissed = {Idle{kSpace, kBob, 0}, Idle{kSpace, kBob, 0}};
+    ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
+    sweep.restore(forged, 100);
+    CHECK(sweep.pending().empty());
+    CHECK(sweep.dismissed() == std::vector<Idle>{{kSpace, kBob, 0}});
+
+    // A different idle time also applies to what was saved under the old one.
+    ShareReviewSweep longer{queue, h.memory, read, 500, 50};
+    longer.restore(ShareReviewSweep::State{{Idle{kSpace, kBob, 0}}, {}}, 200);
+    CHECK(longer.pending().empty());
+}
+
+TEST_CASE("ShareReviewSweep lists suggestions and dismissals oldest first, also when restored (review of #664)") {
+    Host h;
+    EventQueue queue;
+    h.audit.set_clock([&queue] { return queue.now(); });
+    h.record(1);
+    h.record(2);
+    h.share(1, kBob);    // granted at 0
+    h.share(2, kCarol);  // granted at 0
+    // Bob, the lower id, used his grant more recently than Carol.
+    REQUIRE(h.memory.recall(h.caps(kBobSpace, kBob, Rights::Read), kBobSpace, {}, 70).has_value());
+    const CapSet read = h.caps(kSpace, kAlice, Rights::Read);
+    using Idle = ShareReviewSweep::Idle;
+
+    ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
+    sweep.sweep(200);
+    CHECK(sweep.pending() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    REQUIRE(sweep.dismiss(kSpace, kBob));  // dismissed newest first
+    REQUIRE(sweep.dismiss(kSpace, kCarol));
+    CHECK(sweep.dismissed() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+
+    ShareReviewSweep restored{queue, h.memory, read, 100, 50};
+    restored.restore(ShareReviewSweep::State{{}, {Idle{kSpace, kBob, 70}, Idle{kSpace, kCarol, 0}}}, 200);
+    CHECK(restored.dismissed() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    ShareReviewSweep again{queue, h.memory, read, 100, 50};
+    again.restore(ShareReviewSweep::State{{Idle{kSpace, kBob, 70}, Idle{kSpace, kCarol, 0}}, {}}, 200);
+    CHECK(again.pending() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
 }

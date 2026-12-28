@@ -115,6 +115,20 @@ TEST_CASE("RetentionReview suggests records their owner has not recalled for the
     CHECK(queue.empty());
 }
 
+TEST_CASE("RetentionReview state round-trips (M2.94)") {
+    Host h;
+    EventQueue queue;
+    h.record(1, 0);
+    RetentionReview review{queue, h.memory, h.caps(Rights::Read), 100, 50};
+    review.sweep(100);
+    REQUIRE(review.dismiss(ClaimId{1}));
+    const RetentionReview::State saved = review.state();
+    RetentionReview again{queue, h.memory, h.caps(Rights::Read), 100, 50};
+    again.restore(saved, 150);
+    CHECK(again.pending().empty());  // still dismissed
+    CHECK(again.state() == saved);
+}
+
 TEST_CASE("a RetentionReview destroyed while a sweep is queued is not touched by it (review of #662)") {
     Host h;
     EventQueue queue;

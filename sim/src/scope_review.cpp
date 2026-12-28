@@ -7,6 +7,8 @@
 #include <utility>
 #include <vector>
 
+#include "aios/sim/review_state.hpp"
+
 namespace aios::sim {
 
 ScopeReview::ScopeReview(EventQueue& queue, const services::KnowledgeService& knowledge, const core::CapSet& caps,
@@ -56,6 +58,21 @@ void oldest_first(std::vector<ScopeReview::Idle>& list) {
 
 }  // namespace
 
+void ScopeReview::restore(State state, core::Instant now) {
+    detail::normalize_review_state(state.pending, state.dismissed);
+    oldest_first(state.dismissed);  // saved in any order; sweep() sorts pending
+    // Strong guarantee (review of #664): if the checking sweep throws, the lists are as before.
+    auto previous_pending = std::exchange(pending_, std::move(state.pending));
+    auto previous_dismissed = std::exchange(dismissed_, std::move(state.dismissed));
+    try {
+        sweep(now);
+    } catch (...) {
+        pending_ = std::move(previous_pending);
+        dismissed_ = std::move(previous_dismissed);
+        throw;
+    }
+}
+
 void ScopeReview::sweep(core::Instant now) {
     std::map<core::ObjectId, core::Instant> unused;
     for (const services::ScopeEntry& entry : knowledge_->list_scopes(caps_)) {
@@ -72,7 +89,8 @@ void ScopeReview::sweep(core::Instant now) {
         return it != unused.end() && it->second == i.since;
     };
     // A suggestion or dismissal lapses once the scope is used again or can no longer be read.
-    std::erase_if(pending_, [&](const Idle& i) { return !same(i); });
+    // A suggestion must also still be idle long enough (a restored one may not be).
+    std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
     for (const auto& [scope, since] : unused) {
         const Idle idle{scope, since};
