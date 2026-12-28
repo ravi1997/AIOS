@@ -2396,9 +2396,24 @@ TEST_CASE("shares by age lists live grants oldest first with the tick each was m
     CHECK(out.find("claim#1 ") < out.find("claim#2 "));
 }
 
+TEST_CASE("shares <principal> since <tick> lists one principal's grants made from a tick on (M2.285)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));     // granted at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));     // granted at tick 2
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));     // another principal
+    const auto out = sh.handle("shares 7 since 2");
+    CHECK(has(out, "claim#2 with principal#7, granted at tick 2"));
+    CHECK_FALSE(has(out, "claim#1 "));
+    CHECK_FALSE(has(out, "principal#8"));
+    CHECK(has(sh.handle("shares 7 since 9"), "nothing shared since tick 9"));
+    CHECK(has(sh.handle("shares 7 since x"), "usage: shares <principal> since <tick>"));
+}
+
 TEST_CASE("shares since <tick> lists only grants made at or after that tick (M2.204)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares since <tick>"));
+    CHECK(has(sh.handle("help"), "shares [<principal>] since <tick>"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
     REQUIRE(has(sh.handle("share 1 7"), "shared"));     // granted at tick 1
     REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
