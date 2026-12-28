@@ -213,7 +213,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.84 Memory records when a grantee last recalled each shared record (per grant, on the simulator clock), so unused grants can be found; prerequisite for M2.86
 - [x] M2.85 `memory.exposure(caps, space, now)`: per grantee, how many records they can see now and until when (one space per principal, so this is the "who can see my memory" view)
 - [x] M2.86 sim::ShareReview: names the grantees of a space who have recalled nothing shared with them (M2.84) for a configured time, counting from when it first saw them; dropping their grants stays unshare_all_plan through UnshareAllRunner, approved per Step
-- [ ] M2.87 Memory records when each grant was made (the share's `now`), so ShareReview can count from the grant instead of from first sight
+- [x] M2.87 Memory records when each grant was made (the time of its memory.share audit record), so ShareReview can count from the grant instead of from first sight
 - [ ] M2.88 sim::ShareReview on the simulator clock: a periodic sweep over every open space, keeping its suggestions as a list the user can dismiss (like ForgetPropagation's pending/declined)
 - [ ] M2.89 Memory `recall_stats(caps, space)`: when the owner last recalled each of their own records, so retention review can keep records still in use
 - [ ] M2.90 Knowledge `scope_activity(caps, scope)`: last assert, last retraction and last read per scope, for the same "unused" review on Knowledge scopes
