@@ -11,7 +11,8 @@
 // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 namespace aios::nn::fs {
 
-/// fnv1a64 over every byte of save_gguf(CommandCompleter::train_default().model(), GgufWeights::Q8_0).
+/// fnv1a64 over the canonical GGUF Q8_0 file of these weights (fs::gguf_q8_file_hash, which the
+/// kernel recomputes; by default save_gguf(CommandCompleter::train_default().model(), GgufWeights::Q8_0)).
 inline constexpr std::uint64_t kCompleterQ8FileHash = 0xceb6fb54f300bf1bULL;
 
 inline constexpr std::uint16_t kCompleterQ8L0WqScales[32] = {
@@ -299,7 +300,7 @@ inline constexpr Q8LayerRef kCompleterQ8Layers[1] = {
     {kCompleterL0AttnGain, Q8Ref{kCompleterQ8L0WqScales, kCompleterQ8L0WqValues, 32, 32}, Q8Ref{kCompleterQ8L0WkScales, kCompleterQ8L0WkValues, 32, 32}, Q8Ref{kCompleterQ8L0WvScales, kCompleterQ8L0WvValues, 32, 32}, Q8Ref{kCompleterQ8L0WoScales, kCompleterQ8L0WoValues, 32, 32}, kCompleterL0MlpGain, Q8Ref{kCompleterQ8L0W1Scales, kCompleterQ8L0W1Values, 32, 32}, Q8Ref{kCompleterQ8L0W2Scales, kCompleterQ8L0W2Values, 32, 32}},
 };
 
-/// The baked default completer with Q8_0 matrices (M5.46c1).
+/// The baked completer with Q8_0 matrices (M5.46c1; M5.78: any GGUF Q8_0 completer that passes).
 [[nodiscard]] constexpr Q8TransformerRef completer_q8_model() noexcept {
     return Q8TransformerRef{42, 32, 4, 32, 1, 24, kCompleterTokEmb, kCompleterPosEmb,
                             kCompleterQ8Layers, kCompleterFinalGain, Q8Ref{kCompleterQ8WOutScales, kCompleterQ8WOutValues, 42, 32}};

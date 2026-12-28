@@ -384,10 +384,16 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.75 Completer kStatsTag also counts model steps (a running total of Reply/TopReply steps, a 64-bit counter saturating at UINT64_MAX), so a client sees the service's total work; the kernel client checks it equals the sum of the steps its replies reported
 - [x] M5.76 Completer Info names the weight format (F32 or Q8_0) in a field of its own, and the kernel client checks it says Q8_0
 - [x] M5.77 `aios-nn-bench --eval <file>` scores a candidate completer file (native or GGUF) on the held-out lines and exits 1 below the floor, the same gate `model use` applies
-- [ ] M5.78 `aios-nn-export-intent completer-q8 <file.gguf>` bakes any GGUF Q8_0 completer that passes the floor, so a better candidate can replace the built-in blob without retraining
+- [x] M5.78 `aios-nn-export-intent completer-q8 <file.gguf>` bakes any GGUF Q8_0 completer that passes the floor, so a better candidate can replace the built-in blob without retraining
 - [x] M5.79 `fs::matvec` (F32, [in, out] column walk) computes four output columns at a time with F4 accumulators, each column in the canonical 16-lane order, bit-identical to the scalar path
 - [ ] M5.80 Q8_0 for the freestanding intent classifier and slot tagger where their widths are whole blocks; record each eval score and keep F32 where Q8_0 drops below its floor
 - [x] M5.81 Native completer files meet the same working-set and CPU bounds as GGUF ones (completer_working_set_bytes, completer_macs) at load, not only at judge time
+- [ ] M5.82 `fs::q8_matvec` computes four output rows at a time (rows are contiguous in [out, in] Q8_0), each row in the canonical 16-lane order, bit-identical to the one-row path
+- [ ] M5.83 Window-edge parity: hosted Q8CommandCompleter and fs::complete_k agree on prefixes that reach max_seq, F32 and Q8_0
+- [ ] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
+- [ ] M5.85 `aios-nn-export-intent completer-q4` bakes a Q4_0 completer blob; record its eval score and kernel image size, and serve it only if it passes the floor
+- [ ] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
+- [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
