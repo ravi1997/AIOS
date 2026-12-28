@@ -1,5 +1,6 @@
 #pragma once
 
+#include <map>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -59,6 +60,10 @@ public:
     /// Takes back a dismissal: the next sweep suggests the record again if it is still unused.
     /// False if not dismissed.
     bool reconsider(core::ClaimId record);
+    /// The records forgetting a pending `record` would erase with it (M2.102): every record
+    /// citing it, transitively, by id, as of the last sweep; empty if it stands alone or is not
+    /// pending. Shown with the suggestion so the user sees the whole cascade before approving.
+    [[nodiscard]] std::vector<core::ClaimId> takes(core::ClaimId record) const;
 
     /// What the user decided, to keep across a restart (M2.94): the suggestions and dismissals.
     struct State {
@@ -85,6 +90,7 @@ private:
     bool scheduled_{false};
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
+    std::map<core::ClaimId, std::vector<core::ClaimId>> takes_;  ///< Per pending record (M2.102).
     /// Queued ticks hold a weak reference to this, so one that runs after destruction does
     /// nothing instead of touching a dead object (review of #662).
     std::shared_ptr<RetentionReview*> self_ = std::make_shared<RetentionReview*>(this);

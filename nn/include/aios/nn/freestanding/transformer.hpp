@@ -82,11 +82,45 @@ inline constexpr float kNormEps = 1e-5F;  // must equal detail::kNormEps in tran
     return canonical_nan(total);
 }
 
-/// out[j] = x . w[:, j] for w row-major [k, n] (ref::matmul of a [1, k] row).
+/// out[j] = x . w[:, j] for w row-major [k, n] (ref::matmul of a [1, k] row). Four columns at a time
+/// (M5.79): w[i, j..j+3] is contiguous, so one F4 product x[i] * w[i, j..j+3] feeds four columns, and
+/// each of the 16 lane accumulators holds that lane for the four columns. Every column sees the same
+/// adds in the same order as dot_strided_scalar (term i into lane (i - begin) % 16, the 8-4-2-1 fold,
+/// block totals in order), so each out[j] is bit-identical to the scalar canonical dot. The last
+/// n % 4 columns take dot_strided.
 inline void matvec(const float* x, std::size_t k, const float* w, std::size_t n, float* out) noexcept {
-    for (std::size_t j = 0; j < n; ++j) {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
+    if (k == 0) {  // empty dots are +0; w may be null then, so no pointer arithmetic on it
+        for (std::size_t j = 0; j < n; ++j) {
+            out[j] = 0.0F;
+        }
+        return;
+    }
+    std::size_t j = 0;
+    for (; j + 4 <= n; j += 4) {
+        detail::F4 total = {};
+        for (std::size_t begin = 0; begin < k; begin += kBlock) {
+            const std::size_t end = k - begin < kBlock ? k : begin + kBlock;
+            detail::F4 lane[kLanes] = {};  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+            for (std::size_t i = begin; i < end; ++i) {
+                const detail::F4 xi = {x[i], x[i], x[i], x[i]};
+                lane[(i - begin) % kLanes] = lane[(i - begin) % kLanes] + (xi * detail::load4(w + (i * n) + j));
+            }
+            for (std::size_t h = kLanes / 2; h >= 1; h /= 2) {
+                for (std::size_t l = 0; l < h; ++l) {
+                    lane[l] = lane[l] + lane[l + h];
+                }
+            }
+            total = total + lane[0];
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            out[j + c] = canonical_nan(total[c]);
+        }
+    }
+    for (; j < n; ++j) {
         out[j] = dot_strided(x, 1, w + j, n, k);
     }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
 }
 
 /// ref::rms_norm_rows for one row.
