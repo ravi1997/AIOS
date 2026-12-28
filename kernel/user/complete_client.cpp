@@ -65,7 +65,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     const auto info = named.as<svc::Info>(svc::kInfoTag);
     if (!info || info->model_hash != aios::nn::fs::kCompleterQ8FileHash ||
         info->eval_set_hash != svc::kCompleterEvalSetHash || info->eval_floor != svc::kCompleterEvalFloor ||
-        info->max_prefix != 22) {
+        info->max_prefix != 22 || info->weights != svc::kWeightsQ8_0 || info->reserved != 0) {
         return 17;
     }
     (void)user::print(console, "AIOS user: completer service runs the trained Q8_0 model (eval floor 20)\n");

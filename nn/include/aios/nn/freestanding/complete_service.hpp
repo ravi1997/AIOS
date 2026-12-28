@@ -83,18 +83,25 @@ struct TopRequest {
 /// What answers: the model file hash (fs::model_file_hash of the native file, or the fnv1a64 of the
 /// GGUF Q8_0 file a Q8_0 model was baked from, M5.46c3), the held-out set and floor it is scored
 /// against, and the longest prefix it accepts.
+/// Info::weights: the weight format the server runs, named by its GGUF tensor type id (M5.76).
+inline constexpr std::uint32_t kWeightsF32 = 0;
+inline constexpr std::uint32_t kWeightsQ8_0 = 8;
+
 struct Info {
     std::uint64_t model_hash = 0;
     std::uint64_t eval_set_hash = 0;
     std::uint32_t eval_floor = 0;
     std::uint32_t max_prefix = 0;
+    std::uint32_t weights = kWeightsF32;  ///< kWeightsF32 or kWeightsQ8_0 (M5.76)
+    std::uint32_t reserved = 0;           ///< always 0
 };
 
 [[nodiscard]] inline Info info(const TransformerRef& m) noexcept {
     return Info{.model_hash = model_file_hash(m),
                 .eval_set_hash = kCompleterEvalSetHash,
                 .eval_floor = kCompleterEvalFloor,
-                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
+                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2),
+                .weights = kWeightsF32};
 }
 
 /// The same for a Q8_0 model, named by the hash of the GGUF Q8_0 file it is (gguf_q8_file_hash,
@@ -103,7 +110,8 @@ struct Info {
     return Info{.model_hash = gguf_q8_file_hash(m),
                 .eval_set_hash = kCompleterEvalSetHash,
                 .eval_floor = kCompleterEvalFloor,
-                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
+                .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2),
+                .weights = kWeightsQ8_0};
 }
 
 /// The most model steps k completions can take on the server `info` names (M5.69): each runs at
