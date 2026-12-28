@@ -174,7 +174,8 @@ private:
     /// `why scope <scope>`: who created it, when, and its parent (M2.191).
     [[nodiscard]] std::string why_scope(std::string_view word) const;
     /// `notes <scope>`: the believed notes, oldest first (M2.210).
-    [[nodiscard]] std::string notes(core::ObjectId scope, std::optional<core::Instant> since = std::nullopt) const;
+    [[nodiscard]] std::string notes(core::ObjectId scope, std::optional<core::Instant> since = std::nullopt,
+                                    bool with_age = false) const;
     /// `notes <scope> tree` (M2.226): the notes of the scope and of every open scope under it.
     /// With `since` (M2.229), only the notes written at or after it.
     [[nodiscard]] std::string notes_tree(core::ObjectId root, std::optional<core::Instant> since = std::nullopt) const;
