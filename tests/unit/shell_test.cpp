@@ -1087,6 +1087,16 @@ TEST_CASE("records by age as <kind> ages one kind's records only (M2.268)") {
     CHECK(has(sh.handle("records by age as"), "usage: records by age [as <kind>] [since <tick>]"));
 }
 
+TEST_CASE("kinds by size as <kind> gives one kind's record count and bytes (M2.299)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds by size as <kind>"));
+    REQUIRE(has(sh.handle("remember a"), "remembered"));
+    REQUIRE(has(sh.handle("remember b"), "remembered"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(sh.handle("kinds by size as note") == "  note: 2 records, 146 bytes\n");
+    CHECK(sh.handle("kinds by size as nothing") == "no memory records of kind \"nothing\"\n");
+}
+
 TEST_CASE("kinds by age as <kind> gives one kind's oldest and newest record ticks (M2.294)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "kinds by age as <kind>"));
