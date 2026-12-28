@@ -386,7 +386,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.293 Shell `scopes by use since <tick>` lists only the scopes created from a tick on, most recently used first
 - [x] M2.294 Shell `kinds by age as <kind>` gives one kind's oldest and newest record ticks
 - [x] M2.295 Shell `history by command refused` lists only the command names with refusals, most refused first
-- [ ] M2.296 Shell `history by command refused since <tick>` counts refusals per command from a tick on
+- [x] M2.296 Shell `history by command refused since <tick>` counts refusals per command from a tick on
 - [ ] M2.297 Shell `audit by verdict denied` lists only the contracts with Denied decisions, most first
 - [ ] M2.298 Shell `records by size since <tick>` lists records recorded from a tick on, largest first
 - [ ] M2.299 Shell `kinds by size as <kind>` gives one kind's record count and bytes
