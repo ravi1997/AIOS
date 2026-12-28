@@ -1508,6 +1508,23 @@ TEST_CASE("why <claim> shows a Knowledge Claim's chain and why it was retracted 
     CHECK(sh.handle("audit") == before);  // read-only
 }
 
+TEST_CASE("retractions by reason counts the retractions in every readable scope per reason (M2.287)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions by reason"));
+    CHECK(sh.handle("retractions by reason") == "nothing was retracted in the knowledge scopes you can read\n");
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2002"));
+    const auto a = sh.handle("note plans call the bank");
+    const auto b = sh.handle("note chores sweep");
+    const auto id = [](const std::string& noted) {
+        return noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(b)), "retracted"));
+    CHECK(sh.handle("retractions by reason") == "  2 retracted by you\n");
+    CHECK(has(sh.handle("retractions by x"), "usage: retractions"));
+}
+
 TEST_CASE("retract <claim> and restore <claim> undo a note, each as the user's own Step (M2.130)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "retract <claim>"));
