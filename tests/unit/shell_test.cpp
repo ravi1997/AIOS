@@ -2882,6 +2882,22 @@ TEST_CASE("find <word> since <tick> searches only records and notes recorded fro
     CHECK(has(sh.handle("find milk since x"), "usage: find <word> [in | under <scope> | since <tick>]"));
 }
 
+TEST_CASE("find <word> in memory since <tick> combines the memory-only and tick filters (M2.253)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "find <word> in memory [as <kind>] since <tick>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("remember milk for tea"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));               // tick 1
+    REQUIRE(has(sh.handle("remember milk is out"), "remembered"));
+    REQUIRE(has(sh.handle("note home milk on shelf"), "noted"));
+    const auto out = sh.handle("find milk in memory since 1");
+    CHECK(has(out, "milk is out"));
+    CHECK_FALSE(has(out, "milk for tea"));
+    CHECK_FALSE(has(out, "milk on shelf"));  // a knowledge note, not memory
+    CHECK(has(sh.handle("find milk in memory since 9"), "no memory record recorded since tick 9 mentions \"milk\""));
+    CHECK(has(sh.handle("find milk in memory since x"), "usage: find <word> in memory [as <kind>] [since <tick>]"));
+}
+
 TEST_CASE("audit refused by reason counts the Denied decisions per denial reason (M2.250)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit refused by reason"));
