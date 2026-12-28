@@ -278,9 +278,10 @@ std::expected<std::optional<ResetRegister>, AcpiError> read_reset_register(Table
                                                       .value = std::to_integer<std::uint8_t>(p[128])}};
 }
 
-/// Resets the machine through `ports` (inb, outb, pause): the ACPI reset register when it is an
-/// I/O port, then, if the machine is still running, the keyboard controller's reset line (0xFE to
-/// port 0x64, once its input buffer is empty). Returns only if neither took.
+/// Resets the machine through `ports` (inb, outb, pause, falling_back): the ACPI reset register
+/// when it is an I/O port, then, if the machine is still running, the keyboard controller's reset
+/// line (0xFE to port 0x64, once its input buffer is empty). `falling_back()` is called between the
+/// two, so a caller can tell which one reset the machine. Returns only if neither took.
 template <class Ports>
 void reboot(const std::optional<ResetRegister>& reset, Ports& ports) {
     auto settle = [&] {
@@ -292,6 +293,7 @@ void reboot(const std::optional<ResetRegister>& reset, Ports& ports) {
     if (reset && reset->space == kSystemIo && reset->address <= 0xFFFF) {
         ports.outb(static_cast<std::uint16_t>(reset->address), reset->value);
         settle();
+        ports.falling_back();
     }
     constexpr std::uint16_t kControllerStatus = 0x64;
     constexpr std::uint8_t kInputFull = 1U << 1;

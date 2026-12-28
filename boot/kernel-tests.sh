@@ -108,9 +108,18 @@ run acpi-poweroff "qemu-exit acpi-poweroff" 0 \
   "AIOS kernel: ACPI S5: PM1a control at port 0x0604" "AIOS kernel: powering off through ACPI S5"
 
 # Reboot through the FADT reset register; QEMU runs with -no-reboot, so a reset ends it (status 0).
+# The kernel announces the keyboard-controller fallback before trying it, so its absence shows the
+# FADT write itself reset the machine.
 run reboot "qemu-exit reboot" 0 \
   "AIOS kernel: ACPI reset register: I/O port 0x0cf9, value 0x0f" \
-  "AIOS kernel: rebooting through the ACPI reset register"
+  "AIOS kernel: rebooting through the ACPI reset register" \
+  "!AIOS kernel: the ACPI reset register did not reset the machine" \
+  "!AIOS kernel: the machine is still running after the reset"
+
+# The fallback on its own: the keyboard controller's reset line, without the reset register.
+run reboot-kbc "qemu-exit reboot-kbc" 0 \
+  "AIOS kernel: rebooting through the keyboard controller" \
+  "!AIOS kernel: the machine is still running after the reset"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"

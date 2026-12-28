@@ -32,6 +32,8 @@ struct FakePorts {
     std::uint8_t inb(std::uint16_t) const { return controller_status; }
     void outb(std::uint16_t port, std::uint8_t v) { writes.emplace_back(port, v); }
     void pause() {}
+    int fallbacks = 0;  // times reboot said the reset register did not take
+    void falling_back() { ++fallbacks; }
 };
 
 }  // namespace
@@ -62,6 +64,7 @@ TEST_CASE("reboot writes the reset value to an I/O reset register, then tries th
     REQUIRE(ports.writes.size() == 2);
     CHECK(ports.writes[0] == std::pair<std::uint16_t, std::uint8_t>{0xCF9, 0x06});
     CHECK(ports.writes[1] == std::pair<std::uint16_t, std::uint8_t>{0x64, 0xFE});
+    CHECK(ports.fallbacks == 1);  // announced between the reset register and the controller
 }
 
 TEST_CASE("without a usable reset register reboot goes straight to the keyboard controller") {
@@ -69,6 +72,7 @@ TEST_CASE("without a usable reset register reboot goes straight to the keyboard 
     reboot(std::nullopt, none);
     REQUIRE(none.writes.size() == 1);
     CHECK(none.writes[0] == std::pair<std::uint16_t, std::uint8_t>{0x64, 0xFE});
+    CHECK(none.fallbacks == 0);  // nothing was tried before the controller
 
     FakePorts memory;  // TODO(roadmap M14.3): memory-space reset registers need a mapping
     reboot(ResetRegister{.space = 0, .address = 0xFED00000, .value = 1}, memory);

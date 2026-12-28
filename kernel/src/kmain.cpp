@@ -1061,20 +1061,25 @@ void acpi_power_off() noexcept {
 /// The FADT's reset register, from report_acpi(); unset when there is none.
 std::optional<acpi::ResetRegister> g_reset;
 
-/// Resets the machine: the ACPI reset register, then the keyboard controller. Returns only if the
-/// machine is still running afterwards.
-void acpi_reboot() noexcept {
+/// Resets the machine: the ACPI reset register, then the keyboard controller (only the controller
+/// when `controller_only`). Returns only if the machine is still running afterwards.
+void acpi_reboot(bool controller_only) noexcept {
     namespace serial = aios::kernel::serial;
     namespace arch = aios::kernel::arch;
     struct Ports {
         std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
         void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
         void pause() noexcept { asm volatile("pause"); }
+        void falling_back() noexcept {
+            serial::write(
+                "AIOS kernel: the ACPI reset register did not reset the machine, trying the "
+                "keyboard controller\n");
+        }
     } ports;
-    serial::write(g_reset ? "AIOS kernel: rebooting through the ACPI reset register\n"
-                          : "AIOS kernel: rebooting through the keyboard controller\n");
+    serial::write(g_reset && !controller_only ? "AIOS kernel: rebooting through the ACPI reset register\n"
+                                              : "AIOS kernel: rebooting through the keyboard controller\n");
     asm volatile("cli");
-    acpi::reboot(g_reset, ports);
+    acpi::reboot(controller_only ? std::nullopt : g_reset, ports);
     serial::write("AIOS kernel: the machine is still running after the reset\n");
 }
 
@@ -1287,8 +1292,9 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
-    if (aios::kernel::cmdline::has_flag(info.cmdline, "reboot")) {
-        acpi_reboot();
+    const bool reboot_kbc = aios::kernel::cmdline::has_flag(info.cmdline, "reboot-kbc");
+    if (reboot_kbc || aios::kernel::cmdline::has_flag(info.cmdline, "reboot")) {
+        acpi_reboot(reboot_kbc);
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
