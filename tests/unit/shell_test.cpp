@@ -1045,6 +1045,19 @@ TEST_CASE("kinds by age lists the kinds in use by their oldest live record, olde
     CHECK(out.find("note:") < out.find("task:"));
 }
 
+TEST_CASE("kinds by age since <tick> ages only the records recorded from a tick on (M2.263)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds by age since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));           // an intent at tick 1
+    REQUIRE(has(sh.handle("remember pay rent"), "remembered"));  // a note at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));           // an intent at tick 2
+    const auto out = sh.handle("kinds by age since 2");
+    CHECK(has(out, "  intent: oldest record from tick 2\n"));
+    CHECK_FALSE(has(out, "note"));
+    CHECK(has(sh.handle("kinds by age since 9"), "no memory records recorded since tick 9"));
+    CHECK(has(sh.handle("kinds by age since x"), "usage: kinds"));
+}
+
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));

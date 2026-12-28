@@ -510,6 +510,13 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "age") {
             return kinds_by_age();  // M2.259
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "age" && w[3] == "since") {  // M2.263
+            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            return since
+                       ? kinds_by_age(core::Instant{*since})
+                       : "usage: kinds [by size | by use | by age [since <tick>] | empty [since <tick>] | since <tick> "
+                         "[by size]]\n";
+        }
         constexpr const char* kUsage =
             "usage: kinds [by size | by use | by age | empty [since <tick>] | since <tick> [by size]]\n";
         if (w.size() == 2 && w[1] == "empty") {
@@ -1070,6 +1077,7 @@ std::string Shell::help() {
            "  kinds by size          the kinds of memory record you hold, the largest in bytes first\n"
            "  kinds by use           the kinds of memory record you hold, least recently recalled first\n"
            "  kinds by age           the kinds of memory record you hold, by their oldest record, oldest first\n"
+           "  kinds by age since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds since <tick>     the kinds of the memory records recorded at or after a tick\n"
            "  kinds since <tick> by size  the same, the largest in bytes first\n"
            "  kinds empty            the declared memory kinds that hold no live record\n"
@@ -3597,12 +3605,15 @@ std::string Shell::declare(const std::string& kind, const services::MemoryKind& 
     return out + "declared memory kind \"" + kind + "\"; records of kinds not declared are refused from now on\n";
 }
 
-std::string Shell::kinds_by_age() const {
+std::string Shell::kinds_by_age(std::optional<core::Instant> since) const {
     // `kinds by age` (M2.259): the kinds in use, by their oldest live record's tick, oldest first
     // (ties by name). memory.list notes no recall, so this is not use.
     std::map<std::string, core::Instant> oldest;
     for (const services::RecordEntry& r :
          memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+        if (since && r.recorded_at < *since) {
+            continue;  // `since <tick>` (M2.263)
+        }
         const auto [it, fresh] = oldest.try_emplace(r.kind, r.recorded_at);
         if (!fresh) {
             it->second = std::min(it->second, r.recorded_at);
@@ -3617,6 +3628,9 @@ std::string Shell::kinds_by_age() const {
     std::string out;
     for (const auto& [at, kind] : order) {
         out += "  " + kind + ": oldest record from tick " + std::to_string(at) + "\n";
+    }
+    if (out.empty() && since) {
+        return "no memory records recorded since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no memory records, so no kinds in use\n" : out;
 }
