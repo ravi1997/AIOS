@@ -415,7 +415,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.322 Shell `shares count` prints only how many live grants you made, and to how many principals
 - [x] M2.323 Shell `records count [as <kind>]` prints only how many live records you hold (of one kind)
 - [x] M2.324 Shell `records count since <tick>` counts only the live records recorded at or after a tick
-- [ ] M2.325 Shell `shares count <principal>` counts the live grants made to one principal
+- [x] M2.325 Shell `shares count <principal>` counts the live grants made to one principal
 - [ ] M2.326 Shell `history count [refused]` prints only how many typed commands (or refused ones) the history holds
 - [ ] M2.327 Shell `notes count <scope>` prints only how many notes a scope believes
 - [ ] M2.328 Shell `audit count [<contract>]` prints only how many decisions the audit log holds (for one contract)
