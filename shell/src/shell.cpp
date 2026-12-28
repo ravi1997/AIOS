@@ -887,36 +887,8 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "retractions") {
         return retractions_command(w);
     }
-    if (cmd == "notes") {  // M2.210; `since <tick>` M2.214
-        constexpr const char* kUsage = "usage: notes <scope> [tree] [since <tick>] | notes <scope> [tree] by age\n";
-        std::optional<core::Instant> since;
-        if (w.size() == 4 && w[2] == "since") {
-            const auto tick = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
-            if (!tick) {
-                return kUsage;
-            }
-            since = core::Instant{*tick};
-        } else if (w.size() == 4 && w[2] == "by" && w[3] == "age") {  // with each note's age (M2.286)
-            const auto scope = scope_ref(w[1]);
-            return scope ? notes(*scope, std::nullopt, true) : scope.error();
-        } else if (w.size() == 5 && w[2] == "tree" && w[3] == "by" && w[4] == "age") {  // M2.290
-            const auto scope = scope_ref(w[1]);
-            return scope ? notes_tree(*scope, std::nullopt, true) : scope.error();
-        } else if (w.size() == 3 && w[2] == "tree") {  // the scope and its subtree (M2.226)
-            const auto scope = scope_ref(w[1]);
-            return scope ? notes_tree(*scope) : scope.error();
-        } else if (w.size() == 5 && w[2] == "tree" && w[3] == "since") {  // M2.229
-            const auto tick = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
-            if (!tick) {
-                return kUsage;
-            }
-            const auto scope = scope_ref(w[1]);
-            return scope ? notes_tree(*scope, core::Instant{*tick}) : scope.error();
-        } else if (w.size() != 2) {
-            return kUsage;
-        }
-        const auto scope = scope_ref(w[1]);
-        return scope ? notes(*scope, since) : scope.error();
+    if (cmd == "notes") {  // M2.210; parsed in notes_command
+        return notes_command(w);
     }
     if (cmd == "ask") {
         // ask <scope> [<predicate>] [since <tick>] (M2.140, M2.166)
@@ -1193,6 +1165,7 @@ std::string Shell::help() {
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  notes <scope> [since <tick>]  the notes believed in a scope (from a tick on), oldest first\n"
            "  notes <scope> by age   the same, with how many ticks ago each note was written\n"
+           "  notes <scope> by age since <tick>  the same, only the notes written at or after a tick\n"
            "  notes <scope> tree by age  the same for the scope and every scope under it\n"
            "  notes <scope> tree     the notes of a scope and of every scope under it\n"
            "  notes <scope> tree since <tick> the same, only the notes written at or after a tick\n"
@@ -3533,6 +3506,48 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
         return "usage: records [<kind>] [by use] | records since <tick> | records by size\n";
     }
     return records(w.size() == 2 ? std::optional<std::string>(w[1]) : std::nullopt);
+}
+
+// `notes ...` parsing (M2.210; `since <tick>` M2.214), kept out of handle() for its size (M2.305).
+std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
+    constexpr const char* kUsage =
+        "usage: notes <scope> [tree] [since <tick>] | notes <scope> [tree] by age | notes <scope> by age since "
+        "<tick>\n";
+    std::optional<core::Instant> since;
+    if (w.size() == 4 && w[2] == "since") {
+        const auto tick = w[3] == "0" ? std::optional<std::uint64_t>{0} : number(w[3]);
+        if (!tick) {
+            return kUsage;
+        }
+        since = core::Instant{*tick};
+    } else if (w.size() == 6 && w[2] == "by" && w[3] == "age" && w[4] == "since") {  // M2.305
+        const auto tick = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        if (!tick) {
+            return kUsage;
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? notes(*scope, core::Instant{*tick}, true) : scope.error();
+    } else if (w.size() == 4 && w[2] == "by" && w[3] == "age") {  // with each note's age (M2.286)
+        const auto scope = scope_ref(w[1]);
+        return scope ? notes(*scope, std::nullopt, true) : scope.error();
+    } else if (w.size() == 5 && w[2] == "tree" && w[3] == "by" && w[4] == "age") {  // M2.290
+        const auto scope = scope_ref(w[1]);
+        return scope ? notes_tree(*scope, std::nullopt, true) : scope.error();
+    } else if (w.size() == 3 && w[2] == "tree") {  // the scope and its subtree (M2.226)
+        const auto scope = scope_ref(w[1]);
+        return scope ? notes_tree(*scope) : scope.error();
+    } else if (w.size() == 5 && w[2] == "tree" && w[3] == "since") {  // M2.229
+        const auto tick = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+        if (!tick) {
+            return kUsage;
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? notes_tree(*scope, core::Instant{*tick}) : scope.error();
+    } else if (w.size() != 2) {
+        return kUsage;
+    }
+    const auto scope = scope_ref(w[1]);
+    return scope ? notes(*scope, since) : scope.error();
 }
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {

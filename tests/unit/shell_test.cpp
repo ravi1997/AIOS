@@ -2767,6 +2767,22 @@ TEST_CASE("notes <scope> tree by age adds each note's age to the subtree listing
     CHECK(has(sh.handle("notes home tree by"), "usage: notes"));
 }
 
+TEST_CASE("notes <scope> by age since <tick> keeps only the notes written from a tick on, with ages (M2.305)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> by age since <tick>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));     // tick 1
+    REQUIRE(has(sh.handle("note plans beta"), "noted"));   // tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));     // tick 2
+    const auto out = sh.handle("notes plans by age since 1");
+    CHECK(has(out, "  tick 1 claim#35184372088834: beta, 1 tick old\n"));
+    CHECK_FALSE(has(out, "alpha"));
+    CHECK(has(sh.handle("notes plans by age since 0"), "alpha, 2 ticks old"));
+    CHECK(has(sh.handle("notes plans by age since x"), "usage: notes <scope>"));
+    CHECK(has(sh.handle("notes nowhere by age since 1"), "no knowledge scope is named"));
+}
+
 TEST_CASE("notes <scope> by age lists a scope's believed notes oldest first with their age (M2.286)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "notes <scope> by age"));
