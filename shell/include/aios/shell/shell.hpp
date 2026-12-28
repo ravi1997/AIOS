@@ -336,6 +336,7 @@ private:
                                              std::optional<core::Instant> since = std::nullopt) const;
     [[nodiscard]] std::string kinds_by_age(std::optional<core::Instant> since = std::nullopt) const;
     [[nodiscard]] std::string kind_age(const std::string& kind) const;
+    [[nodiscard]] std::string kind_size(const std::string& kind) const;
     [[nodiscard]] std::string kinds_empty(std::optional<core::Instant> since = std::nullopt) const;
     std::string kinds(bool by_size = false, bool by_use = false,
                       std::optional<core::Instant> since = std::nullopt) const;
