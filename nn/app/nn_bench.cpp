@@ -9,20 +9,22 @@
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
 // 64 MiB, unreadable or not a completer.
 #include <algorithm>
+#include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <exception>
 #include <expected>
-#include <filesystem>
-#include <fstream>
 #include <iostream>
 #include <optional>
 #include <span>
 #include <string_view>
-#include <system_error>
 #include <vector>
 
 #include "aios/nn/bench.hpp"
 #include "aios/nn/eval.hpp"
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 namespace {
 
@@ -32,24 +34,54 @@ constexpr std::uintmax_t kMaxCandidateBytes = std::uintmax_t{64} << 20;
 
 /// Reads a candidate completer file: a regular file of at most kMaxCandidateBytes, read in full.
 /// Anything else (missing, a directory, a FIFO or device, too big, a short or failed read) is nullopt,
-/// so the caller reports it as exit 2 and never as a low score.
+/// so the caller reports it as exit 2 and never as a low score. The path is opened once, non-blocking
+/// (so a FIFO swapped in for the file cannot hang the open), and the type and size checks fstat that
+/// same descriptor, so the object that is checked is the object that is read (M5.77 review).
 std::optional<std::vector<std::uint8_t>> read_candidate(const char* path) noexcept {
     try {
-        std::error_code ec;
-        if (!std::filesystem::is_regular_file(path, ec) || ec) {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): POSIX open
+        const int fd = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+        if (fd < 0) {
             return std::nullopt;
         }
-        const std::uintmax_t size = std::filesystem::file_size(path, ec);
-        if (ec || size > kMaxCandidateBytes) {
+        const class Closer {
+        public:
+            explicit Closer(int owned) noexcept : fd_(owned) {}
+            Closer(const Closer&) = delete;
+            Closer& operator=(const Closer&) = delete;
+            Closer(Closer&&) = delete;
+            Closer& operator=(Closer&&) = delete;
+            ~Closer() { ::close(fd_); }
+
+        private:
+            int fd_;
+        } closer(fd);
+        struct stat info{};
+        if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+            static_cast<std::uintmax_t>(info.st_size) > kMaxCandidateBytes) {
             return std::nullopt;
         }
-        std::ifstream in(path, std::ios::binary);
-        std::vector<std::uint8_t> bytes(static_cast<std::size_t>(size));
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): istream reads chars into the byte buffer
-        in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(size));
-        if (!in || static_cast<std::uintmax_t>(in.gcount()) != size || in.peek() != std::ifstream::traits_type::eof()) {
+        const auto size = static_cast<std::size_t>(info.st_size);
+        // One byte more than fstat reported, so a file that grew after the check is refused, not cut short.
+        std::vector<std::uint8_t> bytes(size + 1);
+        std::size_t got = 0;
+        while (got < bytes.size()) {
+            const ::ssize_t n = ::read(fd, bytes.data() + got, bytes.size() - got);
+            if (n < 0 && errno == EINTR) {
+                continue;
+            }
+            if (n < 0) {
+                return std::nullopt;
+            }
+            if (n == 0) {
+                break;
+            }
+            got += static_cast<std::size_t>(n);
+        }
+        if (got != size) {
             return std::nullopt;
         }
+        bytes.resize(size);
         return bytes;
     } catch (...) {
         return std::nullopt;
