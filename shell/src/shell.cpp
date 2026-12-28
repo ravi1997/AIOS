@@ -322,8 +322,10 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "command") {
             return history_by_command();  // M2.257
         }
-        if (w.size() == 4 && w[1] == "by" && w[2] == "command" && w[3] != "since") {  // one command (M2.279)
-            return history_by_command(std::nullopt, std::string(w[3]));
+        if (w.size() == 4 && w[1] == "by" && w[2] == "command" && w[3] != "since") {
+            // `refused` (M2.295), or one command (M2.279)
+            return w[3] == "refused" ? history_by_command(std::nullopt, std::nullopt, true)
+                                     : history_by_command(std::nullopt, std::string(w[3]));
         }
         if (w.size() == 6 && w[1] == "by" && w[2] == "command" && w[3] != "since" && w[4] == "since") {  // M2.280
             const auto since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
@@ -1255,6 +1257,7 @@ std::string Shell::help() {
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
+           "  history by command refused  only the command names with refusals, most refused first\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "  audit refused [since <tick>] [<contract>] list only the decisions the Governor Denied\n"
@@ -1732,8 +1735,8 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
     return "something is waiting for approval; type approve or cancel first\n";
 }
 
-std::string Shell::history_by_command(std::optional<core::Instant> since,
-                                      const std::optional<std::string>& only) const {
+std::string Shell::history_by_command(std::optional<core::Instant> since, const std::optional<std::string>& only,
+                                      bool refused_only) const {
     // `history by command` (M2.257): per command name, how many typed commands reached the
     // Governor and how many of them it refused in whole or part, as `history` counts them.
     // `since` counts only the commands typed from that tick on (M2.258).
@@ -1757,8 +1760,16 @@ std::string Shell::history_by_command(std::optional<core::Instant> since,
         ++all;
         refused += denied ? 1 : 0;
     }
+    std::vector<std::pair<std::string, std::pair<std::size_t, std::size_t>>> order(counts.begin(), counts.end());
+    if (refused_only) {  // `history by command refused` (M2.295): most refused first, ties by name
+        std::erase_if(order, [](const auto& c) { return c.second.second == 0; });
+        std::ranges::stable_sort(order, std::greater<>{}, [](const auto& c) { return c.second.second; });
+        if (order.empty()) {
+            return "no typed command was refused\n";
+        }
+    }
     std::string out;
-    for (const auto& [command, n] : counts) {
+    for (const auto& [command, n] : order) {
         const auto [all, refused] = n;
         out += "  " + command + ": " + std::to_string(all) + " command" + (all == 1 ? "" : "s") + ", " +
                (refused == 0 ? std::string("none") : std::to_string(refused)) + " refused\n";
