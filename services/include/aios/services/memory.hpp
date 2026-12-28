@@ -72,6 +72,10 @@ struct SharedEntry {
     std::string kind;
     Instant recorded_at{0};
     std::optional<Instant> until;  ///< When the share ends; nullopt if it lasts until unshare.
+    /// The Governor's decision for the memory.share that made it visible (M2.83). Its audit
+    /// record's time is when the share was authorized, which can be before it was applied.
+    /// Sharing again replaces it.
+    std::optional<core::AuditId> granted = std::nullopt;
 };
 
 /// What a memory space holds against its quota (`MemoryService::usage`).
@@ -134,6 +138,13 @@ struct ShareHistoryPage {
 struct GrantEntry {
     ClaimId record;
     std::optional<Instant> until;  ///< nullopt if it lasts until unshare.
+};
+
+/// One line of `MemoryService::exposure` (M2.85): how much of a space one principal can see.
+struct Exposure {
+    PrincipalId with;
+    std::size_t records{0};        ///< Records shared with them and visible now.
+    std::optional<Instant> until;  ///< When the last of those grants ends; nullopt if one never does.
 };
 
 /// One grant on an exported record (M2.63): who it is shared with, and until when.
@@ -346,6 +357,12 @@ public:
                                                                                   ObjectId space,
                                                                                   PrincipalId with) const;
 
+    /// "Who can see my memory" (M2.85): for each principal that can see records of `space` at
+    /// `now`, by principal, how many and until when. Grants past their end count as gone even
+    /// before `expire` drops them. Needs Read on the space.
+    [[nodiscard]] std::expected<std::vector<Exposure>, MemoryError> exposure(const core::CapSet& caps, ObjectId space,
+                                                                             Instant now) const;
+
     /// memory.unshare for a whole principal (M2.70): a Plan for `goal` whose Steps (ids from
     /// `first`, no edges: they are independent) carry one memory.unshare effect per record of
     /// `space` shared with `with`, EffectSet::kCapacity to a Step, by record id. Each effect is
@@ -379,6 +396,8 @@ public:
     /// Erases every record past its kind's retention at `now` and drops every share whose end
     /// time is at or before `now`. Returns how many records were erased.
     std::size_t expire(Instant now);
+    /// How many timed grants `expire` has dropped so far (M2.80).
+    [[nodiscard]] std::uint64_t expired_grants() const noexcept { return expired_grants_; }
 
     /// The earliest instant at which `expire` would erase a live record (recorded time plus its
     /// kind's retention, saturating) or drop a timed share, or nullopt when there is neither.
@@ -388,6 +407,8 @@ public:
     /// True once record `id` was erased (forgotten, expired, or its space closed). Erased ids
     /// are never reused, so this stays true (M2.48).
     [[nodiscard]] bool erased(ClaimId id) const { return retired_.contains(id); }
+    /// The audit id of record `id`'s tombstone once it was erased (M2.81); nullopt otherwise.
+    [[nodiscard]] std::optional<core::AuditId> tombstone_of(ClaimId id) const;
     [[nodiscard]] std::size_t size() const noexcept { return records_.size(); }
 
 private:
@@ -397,7 +418,8 @@ private:
         std::string kind;
         std::map<PrincipalId, std::optional<Instant>> shared_with;  ///< Grantee -> end time.
         core::Digest salt{};
-        core::ContentRef content;  ///< The Claim's object, held once in `content_`.
+        core::ContentRef content;                         ///< The Claim's object, held once in `content_`.
+        std::map<PrincipalId, core::AuditId> granted_by;  ///< Grantee -> the share's decision (M2.83).
     };
 
     /// share_history per space (M2.75), oldest first.
@@ -407,6 +429,7 @@ private:
     };
     std::map<ObjectId, ShareHistory> share_history_;
     std::size_t share_window_{kShareHistoryWindow};
+    std::uint64_t expired_grants_{0};
     /// Appends to `space`'s history, dropping its oldest event first when the window is full.
     /// Does not allocate when the history already has room (see `erase`).
     void note_share(ObjectId space, const ShareEvent& event);
@@ -459,7 +482,9 @@ private:
     std::map<ClaimId, Record> records_;
     core::ContentStore content_;  ///< Record contents, one hold per record (M2.71).
     AppliedEffects applied_;
-    std::set<ClaimId> retired_;  ///< Erased ids: never reused, so stale authorizations stay dead.
+    /// Erased ids, with their tombstone once written (M2.81): never reused, so stale
+    /// authorizations stay dead.
+    std::map<ClaimId, std::optional<core::AuditId>> retired_;
     std::map<std::string, Instant, std::less<>> retention_;
     /// Declared kinds per space (M2.50, M2.51).
     std::map<ObjectId, std::map<std::string, MemoryKind, std::less<>>> kinds_;

@@ -157,3 +157,16 @@ TEST_CASE("a moved scope takes its subtree with it") {
     CHECK(h.knowledge.list_scopes(all, kScope).empty());
     CHECK(ids(h.knowledge.list_scopes(all, kOther)) == std::vector<std::uint64_t>{72, 73});
 }
+
+TEST_CASE("create_scope refuses to make an ancestor a scope under its own descendant") {
+    Harness h;
+    const Cap child = h.create(kChild, h.mine(h.root), kScope);  // kParent > kScope > kChild
+    // kParent is only an outside object so far; making it a scope under kChild would close a loop.
+    auto auth = h.authorize({Harness::effect("knowledge.create_scope", Operation::Create, kChild,
+                                             KnowledgeService::scope_payload(kParent))},
+                            h.mine(child));
+    REQUIRE(auth.has_value());
+    CHECK(h.knowledge.create_scope(*auth, h.table, kParent).error().code == Code::ScopeCycle);
+    // The tree walk still ends and lists the tree as it was.
+    CHECK(ids(h.knowledge.list_scopes(h.mine(h.root), kParent)) == std::vector<std::uint64_t>{70});
+}

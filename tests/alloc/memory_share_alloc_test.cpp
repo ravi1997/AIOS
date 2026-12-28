@@ -1,6 +1,7 @@
 // An allocation failure inside share/unshare (M2.75) must never leave a grant changed without
 // its share_history event: the history is reserved before the live grant changes.
 
+#include <algorithm>
 #include <cstddef>
 #include <new>
 #include <optional>
@@ -76,6 +77,13 @@ struct Harness {
         return !seen->empty();
     }
 
+    /// Every grant Bob sees names the decision that gave it (M2.83): none is half-recorded.
+    bool attribution_whole() {
+        auto shared = memory.shared_into(caps(kBobSpace, Rights::Read, kBob), kBobSpace, 20);
+        REQUIRE(shared.has_value());
+        return std::ranges::all_of(*shared, [](const SharedEntry& e) { return e.granted.has_value(); });
+    }
+
     std::size_t events() {
         auto history = memory.share_history(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
         REQUIRE(history.has_value());
@@ -107,6 +115,7 @@ std::size_t fail_each_allocation(Harness& h, Authorize authorize, Call call) {
         CAPTURE(n);
         CHECK(h.bob_has_grant() == had_grant);  // nothing changed...
         CHECK(h.events() == before);            // ...and nothing was listed
+        CHECK(h.attribution_whole());
     }
 }
 

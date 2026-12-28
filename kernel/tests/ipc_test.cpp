@@ -253,3 +253,17 @@ TEST_CASE("pending notifications come before queued senders, and never block any
     e.notify(kEp, 0);  // no bits, nothing to deliver
     CHECK(e.recv(kServer, kEp).value() == Outcome::Blocked);
 }
+
+TEST_CASE("only a dead thread can be reclaimed, and then started again") {
+    Engine e = started({kClient});
+    CHECK(e.reclaim(kClient).error() == IpcError::NotRunnable);  // still live
+    CHECK(e.reclaim(kServer).error() == IpcError::NotRunnable);  // never started
+    CHECK(e.reclaim(8).error() == IpcError::InvalidThread);
+    e.exit(kClient);
+    CHECK(e.state(kClient) == ThreadState::Dead);
+    CHECK(e.start(kClient).error() == IpcError::NotRunnable);  // dead slots stay dead until reclaimed
+    CHECK(e.reclaim(kClient).has_value());
+    CHECK(e.state(kClient) == ThreadState::Inactive);
+    CHECK(e.start(kClient).has_value());
+    CHECK(e.pick_next() == kClient);
+}
