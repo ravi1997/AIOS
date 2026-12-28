@@ -3734,6 +3734,19 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("history count [refused] prints only how many typed commands (or refused ones) there were (M2.326)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history count [refused]"));
+    CHECK(sh.handle("history count") == "0 typed commands in history\n");
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    const auto all = sh.handle("history count");
+    CHECK(sh.handle("history count refused") == "1 typed command refused\n");
+    CHECK_FALSE(has(all, "0 typed"));
+}
+
 TEST_CASE("history by command refused since <tick> counts refusals per command from a tick on (M2.296)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history by command refused [since <tick>]"));
