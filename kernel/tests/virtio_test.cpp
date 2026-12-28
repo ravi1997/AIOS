@@ -266,6 +266,23 @@ TEST_CASE("the driver accepts only the read-only and flush block features it und
     CHECK_FALSE(writable.read_only);
 }
 
+TEST_CASE("staging is refused while the device may still own the staged sector") {
+    std::array<char, 512> sector{};
+    sector[0] = 'w';
+    aios::user::block::StageRequest r{.offset = 0, .length = 2};
+    r.bytes[0] = 'x';
+    r.bytes[1] = 'y';
+    CHECK(aios::user::block::stage(sector.data(), r, false) == aios::user::block::kDeviceError);
+    CHECK(sector[0] == 'w');  // an abandoned write's bytes stay as the device may read them
+    CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kOk);
+    CHECK(sector[0] == 'x');
+    CHECK(sector[1] == 'y');
+    r.offset = 511;
+    CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kBadRequest);
+    r = aios::user::block::StageRequest{.offset = 0, .length = 97};
+    CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kBadRequest);
+}
+
 TEST_CASE("block protocol checksum uses the standard 64-bit FNV-1a offset basis") {
     const std::array<char, 512> zero{};
     CHECK(aios::user::block::checksum(zero.data(), zero.size()) == 0x7da144b97d054b25ULL);

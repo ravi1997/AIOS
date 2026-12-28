@@ -50,6 +50,22 @@ struct StageRequest {
     char bytes[96] = {};
 };
 
+/// The driver's side of kStageTag: copies the request into `sector` (512 bytes). `device_idle` is
+/// false while an abandoned or unfinished request may still let the device read the staged sector;
+/// staging is then refused and the sector left as it is.
+constexpr std::uint64_t stage(char* sector, const StageRequest& r, bool device_idle) noexcept {
+    if (r.length > sizeof r.bytes || r.offset > 512 - r.length) {
+        return kBadRequest;
+    }
+    if (!device_idle) {
+        return kDeviceError;
+    }
+    for (std::uint32_t i = 0; i < r.length; ++i) {
+        sector[r.offset + i] = r.bytes[i];
+    }
+    return kOk;
+}
+
 struct WriteRequest {
     std::uint64_t sector = 0;
 };

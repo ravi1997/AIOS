@@ -9,8 +9,10 @@ out="$2"
 limit="${3:-60}"
 mkdir -p "${out}"
 # A 1 MiB disk: the virtio-blk driver domain prints sector 0 and serves sector 1 to a client, which
-# writes sector 2 through it (checked in the image after the boot scenario).
+# writes sector 2 through it (checked in the image after the boot scenario). This fresh image is the
+# only disk the tests attach writable.
 export AIOS_DISK="${out}/disk.img"
+export AIOS_DISK_WRITABLE=1
 printf 'AIOS disk: sector 0 read by an unprivileged driver\n' >"${AIOS_DISK}"
 truncate -s 1M "${AIOS_DISK}"
 printf 'AIOS disk: sector 1 served over IPC\n' | dd of="${AIOS_DISK}" bs=512 seek=1 conv=notrunc status=none
@@ -87,6 +89,17 @@ if ! dd if="${AIOS_DISK}" bs=512 skip=2 count=1 status=none | grep -qF "AIOS dis
   exit 1
 fi
 echo "kernel-tests: the block client's write reached the disk image"
+
+# Without AIOS_DISK_WRITABLE the disk is read-only: the driver refuses the write and the image
+# stays byte-identical.
+before="$(sha256sum "${AIOS_DISK}")"
+AIOS_DISK_WRITABLE=0 run read-only-disk "qemu-exit" 33 \
+  "AIOS user: block client: the disk is read-only, so its write was refused" \
+  "AIOS kernel: domain 15 exited with code 0" "AIOS kernel: ready"
+if [ "$(sha256sum "${AIOS_DISK}")" != "${before}" ]; then
+  echo "kernel-tests: the read-only disk image changed" >&2
+  exit 1
+fi
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"

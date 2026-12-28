@@ -1,7 +1,8 @@
 // A client of the virtio-blk driver's block protocol (roadmap M7.3d). rdi is the console, rsi the
 // driver's service endpoint (Send). Reads sector 1 and prints its first line, checks that a sector
 // past the end is refused, writes sector 2, flushes it and reads it back (boot/kernel-tests.sh then
-// finds it in the disk image), then stops the server. Exits 0, or the step that failed.
+// finds it in the disk image), then stops the server. On a read-only disk it checks that the write
+// is refused instead. Exits 0, or the step that failed.
 
 #include <cstddef>
 #include <cstdint>
@@ -79,9 +80,19 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     for (std::size_t i = 0; i < stage.length; ++i) {
         stage.bytes[i] = kWritten[i];
     }
-    if (status_of(service, block::kStageTag, stage) != block::kOk ||
-        status_of(service, block::kWriteTag, block::WriteRequest{.sector = 2}) != block::kOk ||
-        status_of(service, block::kFlushTag, std::uint64_t{0}) != block::kOk) {
+    if (status_of(service, block::kStageTag, stage) != block::kOk) {
+        return 15;
+    }
+    const std::uint64_t written = status_of(service, block::kWriteTag, block::WriteRequest{.sector = 2});
+    if (written == block::kReadOnly) {
+        // qemu-run.sh attaches a disk writable only when asked to (AIOS_DISK_WRITABLE=1).
+        (void)user::print(console, "AIOS user: block client: the disk is read-only, so its write was refused\n");
+        user::Message stopped;
+        return user::call(service, user::Message::of(block::kStopTag, std::uint64_t{0}), stopped) == user::SysError::Ok
+                   ? 0
+                   : 12;
+    }
+    if (written != block::kOk || status_of(service, block::kFlushTag, std::uint64_t{0}) != block::kOk) {
         return 15;
     }
     if (read(service, 2, reply) != 0 || reply.status != block::kOk) {

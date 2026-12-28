@@ -227,12 +227,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
         if (request.tag == block::kStageTag || request.tag == block::kWriteTag || request.tag == block::kFlushTag) {
             block::Status out{};
             if (auto r = request.as<block::StageRequest>(block::kStageTag); r) {
-                if (r->length <= sizeof r->bytes && r->offset <= 512 - r->length) {
-                    for (std::uint32_t i = 0; i < r->length; ++i) {
-                        staged[r->offset + i] = r->bytes[i];
-                    }
-                    out.status = block::kOk;
-                }
+                out.status = block::stage(staged, *r, pending.ready());
             } else if (auto w = request.as<block::WriteRequest>(block::kWriteTag); w) {
                 out.status = features.read_only      ? block::kReadOnly
                              : w->sector >= capacity ? block::kOutOfRange

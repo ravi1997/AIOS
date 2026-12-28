@@ -9,10 +9,15 @@ limit="$2"
 expected_status="$3"
 shift 3
 log="${iso%.iso}.serial.log"
-# AIOS_DISK names a raw disk image to attach, writable, as a modern (virtio 1.x) virtio-blk device.
+# AIOS_DISK names a raw disk image to attach as a modern (virtio 1.x) virtio-blk device. It is
+# read-only unless AIOS_DISK_WRITABLE=1: the boot client writes sector 2 of a writable disk.
 extra=()
 if [ -n "${AIOS_DISK:-}" ]; then
-  extra=(-drive "file=${AIOS_DISK},if=none,id=disk0,format=raw"
+  mode=",readonly=on"
+  if [ "${AIOS_DISK_WRITABLE:-0}" = 1 ]; then
+    mode=""
+  fi
+  extra=(-drive "file=${AIOS_DISK},if=none,id=disk0,format=raw${mode}"
          -device virtio-blk-pci,drive=disk0,disable-legacy=on)
 fi
 
