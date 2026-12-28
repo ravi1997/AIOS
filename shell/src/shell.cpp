@@ -422,8 +422,17 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 2 && w[1] == "refused") {
             return audit_refused();  // M2.232
         }
-        if (w.size() == 5 && w[1] == "refused" && w[2] == "by" && w[3] == "reason") {
-            return audit_refused_by(false, std::nullopt, w[4]);  // one contract's reasons (M2.308)
+        if ((w.size() == 5 || (w.size() == 7 && w[5] == "since")) && w[1] == "refused" && w[2] == "by" &&
+            w[3] == "reason" && w[4] != "since") {
+            // One contract's reasons (M2.308), from a tick on (M2.309).
+            std::optional<core::Instant> since;
+            if (w.size() == 7) {
+                since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+                if (!since) {
+                    return "usage: audit refused by reason <contract> [since <tick>]\n";
+                }
+            }
+            return audit_refused_by(false, since, w[4]);
         }
         if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "refused" && w[2] == "by" &&
             (w[3] == "reason" || w[3] == "contract")) {
@@ -1215,7 +1224,7 @@ std::string Shell::help() {
            "  audit refused [since <tick>] [<contract>] list only the decisions the Governor Denied\n"
            "                         (from a tick on, for one contract, or both)\n"
            "  audit refused by reason  count the Denied decisions per denial reason\n"
-           "  audit refused by reason <contract>  the same, for one contract's Denied decisions only\n"
+           "  audit refused by reason <contract> [since <tick>]  the same, for one contract's Denied decisions only\n"
            "  audit refused by contract  count the Denied decisions per contract\n"
            "  audit by contract [since <tick>]  count every decision (or those from a tick on) per contract, by "
            "verdict\n"
@@ -1965,7 +1974,8 @@ std::string Shell::audit_refused_by(bool by_contract, std::optional<core::Instan
         out += "  " + reason + ": " + std::to_string(n) + " decision" + (n == 1 ? "" : "s") + "\n";
     }
     if (out.empty() && !contract.empty()) {
-        return "no " + std::string(contract) + " decision was Denied\n";
+        return "no " + std::string(contract) + " decision" +
+               (since ? " recorded since tick " + std::to_string(*since) : std::string{}) + " was Denied\n";
     }
     if (out.empty() && since) {
         return "no decision recorded since tick " + std::to_string(*since) + " was Denied\n";
