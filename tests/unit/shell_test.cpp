@@ -2636,6 +2636,21 @@ TEST_CASE("scopes by size lists open scopes by believed claim count, most first 
     CHECK(big < small);
 }
 
+TEST_CASE("notes <scope> tree by age adds each note's age to the subtree listing (M2.290)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> tree by age"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("scope kitchen under home"), "created"));
+    REQUIRE(has(sh.handle("note home lights"), "noted"));   // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));      // tick 1
+    REQUIRE(has(sh.handle("note kitchen sink"), "noted"));  // tick 1
+    const auto out = sh.handle("notes home tree by age");
+    CHECK(has(out, ": lights, 1 tick old\n"));
+    CHECK(has(out, ": sink, 0 ticks old\n"));
+    CHECK(out.find("lights") < out.find("\"kitchen\""));
+    CHECK(has(sh.handle("notes home tree by"), "usage: notes"));
+}
+
 TEST_CASE("notes <scope> by age lists a scope's believed notes oldest first with their age (M2.286)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "notes <scope> by age"));
