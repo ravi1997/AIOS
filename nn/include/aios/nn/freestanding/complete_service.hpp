@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "aios/nn/freestanding/gguf_hash.hpp"
 #include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/nn/freestanding/service_stats.hpp"
 #include "aios/nn/freestanding/transformer.hpp"
@@ -96,10 +97,10 @@ struct Info {
                 .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
 }
 
-/// The same for a Q8_0 model, named by its GGUF file's hash (kCompleterQ8FileHash for the baked one).
-/// TODO(roadmap M5.46d): recompute that hash from the baked arrays, as model_file_hash does for F32.
-[[nodiscard]] inline Info info(const Q8TransformerRef& m, std::uint64_t file_hash) noexcept {
-    return Info{.model_hash = file_hash,
+/// The same for a Q8_0 model, named by the hash of the GGUF Q8_0 file it is (gguf_q8_file_hash,
+/// recomputed from the weights, M5.46d), so altered weights name a different file.
+[[nodiscard]] inline Info info(const Q8TransformerRef& m) noexcept {
+    return Info{.model_hash = gguf_q8_file_hash(m),
                 .eval_set_hash = kCompleterEvalSetHash,
                 .eval_floor = kCompleterEvalFloor,
                 .max_prefix = static_cast<std::uint32_t>(m.max_seq < 2 ? 0 : m.max_seq - 2)};
