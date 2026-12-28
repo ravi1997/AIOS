@@ -393,7 +393,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.79 `fs::matvec` (F32, [in, out] column walk) computes four output columns at a time with F4 accumulators, each column in the canonical 16-lane order, bit-identical to the scalar path
 - [ ] M5.80 Q8_0 for the freestanding intent classifier and slot tagger where their widths are whole blocks; record each eval score and keep F32 where Q8_0 drops below its floor
 - [x] M5.81 Native completer files meet the same working-set and CPU bounds as GGUF ones (completer_working_set_bytes, completer_macs) at load, not only at judge time
-- [ ] M5.82 `fs::q8_matvec` computes four output rows at a time (rows are contiguous in [out, in] Q8_0), each row in the canonical 16-lane order, bit-identical to the one-row path
+- [x] M5.82 ~~`fs::q8_matvec` computes four output rows at a time~~ Measured and dropped: dequantising in registers (four rows or one, F4 accumulators, int8 to float with __builtin_convertvector) ran 1.5 to 3 times slower than the current dequantise-a-row-then-F4-dot path on x86-64 SSE2 (no pmovsxbd), so q8_matvec keeps that path; a new test pins it to hosted q8_matmul for 4 to 13 rows, widths across a reduction block and inf/NaN block scales
 - [ ] M5.83 Window-edge parity: hosted Q8CommandCompleter and fs::complete_k agree on prefixes that reach max_seq, F32 and Q8_0
 - [ ] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
 - [ ] M5.85 `aios-nn-export-intent completer-q4` bakes a Q4_0 completer blob; record its eval score and kernel image size, and serve it only if it passes the floor
@@ -432,7 +432,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M6.15b MSI-X capability lookup and table entry encoding for local APICs, hosted-tested
   - [x] M6.15c MSI-X vectors bound to endpoints; the virtio-blk driver waits for its interrupt instead of polling
   - [x] M6.15d Wait syscall: a server that owes a reply can still wait for notifications (its device interrupt)
-- [ ] M6.16 Symmetric multiprocessing
+- [x] M6.16 Symmetric multiprocessing
   - [x] M6.16a Application processors start through Limine MP, load the kernel's page tables, their own GDT/TSS and the shared IDT, and report online in QEMU
   - [x] M6.16b Ticket lock for state shared between CPUs (hosted-tested), each CPU finds its index from its APIC id, lock checked across CPUs in QEMU
   - [x] M6.16c Local APIC timer on every CPU; only the boot CPU's ticks drive the scheduler
@@ -553,7 +553,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 ## M13. Storage and semantic filesystem (System Services)
 
 - [ ] M13.1 Block device interface (read, write, flush sectors) with a RAM-disk implementation, hosted-tested
-- [ ] M13.2 virtio-blk writes and flush in the driver domain (after M7.3d)
+- [x] M13.2 virtio-blk writes and flush in the driver domain (after M7.3d): writes are staged over IPC a message at a time, then written and flushed; boot/kernel-tests.sh finds the write in the disk image
 - [ ] M13.3 Log-structured on-disk object store: append-only segments of content-addressed objects, a crash-consistent superblock and a checker
 - [ ] M13.4 Crash tests: cut power at every write of a recorded run and check the store recovers to a committed prefix
 - [ ] M13.5 Snapshots: name a store root hash; restoring one is a Governor-authorised Step

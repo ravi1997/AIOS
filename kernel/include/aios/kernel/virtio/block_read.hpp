@@ -10,7 +10,35 @@ namespace aios::kernel::virtio {
 
 enum class ReadResult : std::uint8_t { Pending, Ok, DeviceError };
 
-/// One outstanding sector read using shared DMA request, data and status buffers. When the
+// virtio-blk request types (virtio 1.x, 5.2.6).
+inline constexpr std::uint32_t kBlockRead = 0;
+inline constexpr std::uint32_t kBlockWrite = 1;
+inline constexpr std::uint32_t kBlockFlush = 4;
+
+/// Bytes the device writes for a request: a read fills the sector and the status byte; a write or
+/// flush writes only the status byte.
+inline constexpr std::uint32_t kSectorAndStatus = 512 + 1;
+inline constexpr std::uint32_t kStatusOnly = 1;
+
+// Device feature bits in the first 32 (virtio 1.x, 5.2.3).
+inline constexpr std::uint32_t kBlockFeatureReadOnly = 1U << 5;
+inline constexpr std::uint32_t kBlockFeatureFlush = 1U << 9;
+
+struct BlockFeatures {
+    std::uint32_t driver = 0;  ///< the bits the driver writes back
+    bool read_only = false;    ///< the driver must not write
+    bool flush = false;        ///< flush requests reach stable storage
+};
+
+/// The low feature word the driver accepts: read-only and flush, when offered, and nothing else.
+constexpr BlockFeatures negotiate_block_features(std::uint32_t device) noexcept {
+    const std::uint32_t driver = device & (kBlockFeatureReadOnly | kBlockFeatureFlush);
+    return {.driver = driver,
+            .read_only = (driver & kBlockFeatureReadOnly) != 0,
+            .flush = (driver & kBlockFeatureFlush) != 0};
+}
+
+/// One outstanding sector request (read, write or flush) using shared DMA request, data and status buffers. When the
 /// device completion is untrustworthy or a request is abandoned, do not allow another submit
 /// until a future device reset/drain implementation can recover the queue.
 template <std::uint16_t N>
@@ -20,7 +48,9 @@ public:
 
     [[nodiscard]] bool ready() const noexcept { return !poisoned_ && !head_.has_value(); }
 
-    bool submit(std::span<const Buffer> buffers) noexcept {
+    /// `device_bytes` is what a complete success writes: kSectorAndStatus for a read, kStatusOnly for
+    /// a write or flush.
+    bool submit(std::span<const Buffer> buffers, std::uint32_t device_bytes = kSectorAndStatus) noexcept {
         if (!ready()) {
             return false;
         }
@@ -30,6 +60,7 @@ public:
             return false;
         }
         head_ = *submitted;
+        expected_ = device_bytes;
         return true;
     }
 
@@ -57,15 +88,14 @@ public:
             return ReadResult::DeviceError;
         }
         head_.reset();
-        constexpr std::uint32_t kFullRead = 512 + 1;  // data and status
-        if (completion->len == 0 || completion->len > kFullRead) {
+        if (completion->len == 0 || completion->len > expected_) {
             abandon();
             return ReadResult::DeviceError;
         }
         if (status() != 0) {
             return ReadResult::DeviceError;  // completed error: no data published, may retry
         }
-        if (completion->len != kFullRead) {
+        if (completion->len != expected_) {
             abandon();  // success without all sector bytes is not trustworthy
             return ReadResult::DeviceError;
         }
@@ -75,6 +105,7 @@ public:
 private:
     SplitQueue<N>* queue_;
     std::optional<std::uint16_t> head_;
+    std::uint32_t expected_ = kSectorAndStatus;
     bool poisoned_ = false;
 };
 
