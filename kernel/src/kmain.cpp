@@ -699,10 +699,11 @@ bool run_reverse_cross_cpu_ipc() noexcept {
     return true;
 }
 
-// Domains 48 (server) and 49 (client) play IPC ping-pong on CPU 1 while domain 50 on CPU 0 makes
-// system calls that take the big kernel lock (roadmap M6.16j2c3b). Every round blocks both ends,
-// and blocking hands the CPU to CPU 1's scheduler without the big kernel lock, so some of those
-// hand-offs happen while CPU 0 holds it.
+// Domains 48 (server) and 49 (client) play 5000 rounds of IPC ping-pong on CPU 1 while domain 50 on
+// CPU 0 makes system calls (roadmap M6.16j2c3b). Every round blocks both ends. Once, from a timer
+// tick, CPU 0 holds the big kernel lock for a bounded time: blocking hands the CPU over without that
+// lock, so CPU 1's scheduler keeps taking the CPU back meanwhile (until CPU 1's own next tick, which
+// still takes the lock). A hand-off that needed the lock would leave the count at zero.
 bool run_blocking_beside_kernel_lock() noexcept {
     namespace cap = aios::kernel::cap;
     namespace serial = aios::kernel::serial;
@@ -723,7 +724,7 @@ bool run_blocking_beside_kernel_lock() noexcept {
     auto server_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
     auto client_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
     auto locked_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
-    const std::uint64_t before = aios::kernel::ipc_blocks_beside_kernel_lock();
+    aios::kernel::hold_kernel_lock_once();
     if (!server_ep || !client_ep || !mine || !server || !client || !locked_side || !server_sc || !client_sc ||
         !locked_sc || !aios::kernel::spawn(*server, *server_ep, 0, *server_sc) ||
         !aios::kernel::spawn(*client, *client_ep, 1, *client_sc) ||
@@ -733,10 +734,10 @@ bool run_blocking_beside_kernel_lock() noexcept {
     }
     (void)t.remove(cap::kBootRootSpace, *ep);
     (void)t.remove(cap::kBootRootSpace, *console);
-    const std::uint64_t blocks = aios::kernel::ipc_blocks_beside_kernel_lock() - before;
-    serial::write("AIOS kernel: ");
+    const std::uint64_t blocks = aios::kernel::handoffs_while_kernel_lock_held();
+    serial::write("AIOS kernel: CPU 1 gave its CPU back ");
     serial::write_dec(blocks);
-    serial::write(" IPC calls blocked while another CPU held the kernel lock\n");
+    serial::write(" times while CPU 0 held the kernel lock\n");
     for (const std::uint32_t id : {48U, 49U, 50U}) {
         const auto e = aios::kernel::exit_of(id);
         if (e.faulted || e.status != 0) {
@@ -744,7 +745,7 @@ bool run_blocking_beside_kernel_lock() noexcept {
         }
     }
     if (aios::kernel::cpu_of(48) != 1 || aios::kernel::cpu_of(49) != 1 || aios::kernel::cpu_of(50) != 0 ||
-        blocks == 0) {
+        blocks < 64) {
         return false;
     }
     serial::write("AIOS kernel: blocking IPC hands the CPU over without the big kernel lock\n");

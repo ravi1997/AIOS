@@ -79,9 +79,12 @@ std::uint64_t ipc_ops_beside_kernel_lock() noexcept;
 /// for the big kernel lock (roadmap M6.16j2c3a): checks and copies no longer take it either.
 std::uint64_t ipc_copies_beside_kernel_lock() noexcept;
 
-/// IPC system calls that blocked, and gave their CPU to its scheduler, while another CPU held or
-/// waited for the big kernel lock (roadmap M6.16j2c3b): blocking no longer takes it.
-std::uint64_t ipc_blocks_beside_kernel_lock() noexcept;
+/// Asks the boot CPU to hold the big kernel lock once, from its next timer tick while another CPU
+/// runs a thread, until other CPUs' schedulers have taken their CPU back 64 times or about 10^8 TSC
+/// cycles pass (roadmap M6.16j2c3b test probe). handoffs_while_kernel_lock_held() counts those hand-offs:
+/// a thread that needed the big kernel lock to block or be switched away from would add none.
+void hold_kernel_lock_once() noexcept;
+std::uint64_t handoffs_while_kernel_lock_held() noexcept;
 
 /// The big kernel lock: held by a CPU whenever it touches shared kernel state. Ring 3 runs without
 /// it, and so does a CPU waiting for an interrupt. The interrupt path takes it for every hardware

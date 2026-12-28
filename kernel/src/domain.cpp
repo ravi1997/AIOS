@@ -108,7 +108,11 @@ sync::TicketLock g_kernel_lock;
 sync::TicketLock g_handoff[arch::kMaxCpus];
 std::atomic<std::uint64_t> g_ipc_ops_beside_lock{0};     // see ipc_ops_beside_kernel_lock
 std::atomic<std::uint64_t> g_ipc_copies_beside_lock{0};  // see ipc_copies_beside_kernel_lock
-std::atomic<std::uint64_t> g_ipc_blocks_beside_lock{0};  // see ipc_blocks_beside_kernel_lock
+// The hold probe (see hold_kernel_lock_once): the boot CPU holds the big kernel lock while other
+// CPUs' schedulers count the threads that gave their CPU back meanwhile.
+std::atomic<bool> g_hold_requested{false};
+std::atomic<bool> g_holding{false};
+std::atomic<std::uint64_t> g_handoffs_while_held{0};
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
 /// The calling processor's index, from its per-CPU block (installed before any domain runs).
@@ -122,7 +126,29 @@ CpuState& this_cpu() noexcept {
 }
 
 /// Timer tick: charge the running ring-3 thread and decide whether it must give up the CPU.
+/// The hold probe: called from the boot CPU's timer tick. Takes the big kernel lock and holds it until
+/// other CPUs' schedulers have taken back the CPU kHandoffs times, or about 10^8 TSC cycles pass. A
+/// hand-off (blocking IPC, or preemption by a tick) that needed the big kernel lock could not happen
+/// meanwhile.
+void hold_kernel_lock_probe() noexcept {
+    constexpr std::uint64_t kHandoffs = 64;
+    constexpr std::uint64_t kCycles = 100'000'000;
+    const sync::LockGuard hold{g_kernel_lock};  // timer ticks run without it (interrupt_takes_kernel_lock)
+    g_holding.store(true, std::memory_order_release);
+    const std::uint64_t start = __builtin_ia32_rdtsc();
+    while (g_handoffs_while_held.load(std::memory_order_acquire) < kHandoffs &&
+           __builtin_ia32_rdtsc() - start < kCycles) {
+        __builtin_ia32_pause();
+    }
+    g_holding.store(false, std::memory_order_release);
+}
+
+bool other_cpu_busy() noexcept;
+
 void on_tick(arch::InterruptFrame& frame) noexcept {
+    if (this_cpu_index() == 0 && other_cpu_busy() && g_hold_requested.exchange(false, std::memory_order_acq_rel)) {
+        hold_kernel_lock_probe();
+    }
     CpuState& cpu = this_cpu();
     if (cpu.current == ipc::kNoThread || (frame.cs & 3U) != 3U) {
         return;  // idle or in the kernel: kernel paths never get preempted
@@ -183,6 +209,9 @@ void run_thread(ipc::ThreadId t) noexcept {
     arch::set_ring0_stack(stack_top(t));
     arch::switch_context(cpu.scheduler, g_threads[t].context);
     arch::disable_interrupts();
+    if (g_holding.load(std::memory_order_acquire)) {
+        g_handoffs_while_held.fetch_add(1, std::memory_order_release);  // the thread gave the CPU back
+    }
     cpu.current = ipc::kNoThread;
     mm::activate_kernel();  // the boot CPU may tear the space down once it holds this CPU's hand-off lock
 }
@@ -424,9 +453,6 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
     if (*outcome == ipc::Outcome::Blocked) {
         // Give the CPU to its scheduler under this CPU's hand-off lock, not the big kernel lock, and
         // drop the hand-off lock once picked again (possibly on another CPU: handoff() looks again).
-        if (other_cpu_in_kernel()) {
-            g_ipc_blocks_beside_lock.fetch_add(1, std::memory_order_relaxed);
-        }
         this_cpu().outside_kernel_lock = false;  // the flag is per CPU; other threads run here now
         handoff().lock();
         yield_to_scheduler();
@@ -444,21 +470,15 @@ sys::SysError finish_ipc(std::expected<ipc::Outcome, ipc::IpcError> outcome, std
     return sys::SysError::Ok;
 }
 
-/// Drops the big kernel lock for the rest of an IPC system call (roadmap M6.16j2c2, c3a). System
-/// calls enter with it held and interrupts off (SFMASK clears IF). The IPC engine, the schedulers
-/// and the capability tables lock themselves with interrupts off; user copies touch only the
-/// caller's own address space, which nothing else changes while its one thread runs; deny() takes
-/// the lock for its line. The lock is held again when the scope ends, as the dispatcher expects.
+/// Marks this CPU as running an IPC system call without the big kernel lock (roadmap M6.16j2c2,
+/// c3a, c3b): the dispatcher never takes it for IPC, and interrupts are off (SFMASK clears IF). The
+/// IPC engine, the schedulers and the capability tables lock themselves with interrupts off; user
+/// copies touch only the caller's own address space, which nothing else changes while its one thread
+/// runs; deny() takes the lock for its line; blocking uses this CPU's hand-off lock.
 class OutsideKernelLock {
 public:
-    OutsideKernelLock() noexcept {
-        this_cpu().outside_kernel_lock = true;
-        g_kernel_lock.unlock();
-    }
-    ~OutsideKernelLock() {
-        g_kernel_lock.lock();
-        this_cpu().outside_kernel_lock = false;
-    }
+    OutsideKernelLock() noexcept { this_cpu().outside_kernel_lock = true; }
+    ~OutsideKernelLock() { this_cpu().outside_kernel_lock = false; }
     OutsideKernelLock(const OutsideKernelLock&) = delete;
     OutsideKernelLock& operator=(const OutsideKernelLock&) = delete;
     OutsideKernelLock(OutsideKernelLock&&) = delete;
@@ -777,7 +797,7 @@ DomainExit exit_of(std::uint32_t id) noexcept {
 
 namespace {
 
-/// Runs with the kernel lock held (every hardware interrupt takes it).
+/// Runs with the kernel lock held (device interrupts take it).
 void on_device_interrupt(arch::InterruptFrame& frame) noexcept {
     arch::lapic::eoi();
     const std::size_t i = frame.vector - kDeviceVectorBase;
@@ -812,8 +832,13 @@ std::uint64_t ipc_copies_beside_kernel_lock() noexcept {
     return g_ipc_copies_beside_lock.load(std::memory_order_relaxed);
 }
 
-std::uint64_t ipc_blocks_beside_kernel_lock() noexcept {
-    return g_ipc_blocks_beside_lock.load(std::memory_order_relaxed);
+void hold_kernel_lock_once() noexcept {
+    g_handoffs_while_held.store(0, std::memory_order_relaxed);
+    g_hold_requested.store(true, std::memory_order_release);
+}
+
+std::uint64_t handoffs_while_kernel_lock_held() noexcept {
+    return g_handoffs_while_held.load(std::memory_order_acquire);
 }
 
 std::uint32_t cpu_of(std::uint32_t id) noexcept {
@@ -824,6 +849,11 @@ std::uint32_t cpu_of(std::uint32_t id) noexcept {
 bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept {
     // Kernel code holding the lock runs with interrupts off, so a hardware interrupt in ring 0 only
     // arrives while this CPU waits without the lock. Exceptions in ring 0 are fatal and take nothing.
+    // The timer (per-CPU tick counts, the scheduler's own lock) and the wake IPI (only an EOI) need
+    // nothing the big lock guards, so they never wait for it (roadmap M6.16j2c3b).
+    if (frame.vector == arch::lapic::kTimerVector || frame.vector == arch::lapic::kWakeVector) {
+        return false;
+    }
     return (frame.cs & 3U) == 3U || frame.vector >= 32;
 }
 
@@ -859,14 +889,19 @@ void kill_current_domain(std::uint64_t vector) noexcept {
 extern "C" void aios_interrupt_exit(const aios::kernel::arch::InterruptFrame* frame) noexcept {
     auto& cpu = aios::kernel::this_cpu();
     if (cpu.preempting) {
-        // Only a ring 3 frame is preempted, so the big kernel lock is held here: give the CPU away
-        // under the hand-off lock instead, and take the big lock back once picked again.
+        // Give the CPU away under the hand-off lock; if this interrupt took the big kernel lock, put
+        // it down meanwhile and take it back once picked again.
         cpu.preempting = false;
-        aios::kernel::g_kernel_lock.unlock();
+        const bool big_lock = aios::kernel::interrupt_takes_kernel_lock(*frame);
+        if (big_lock) {
+            aios::kernel::g_kernel_lock.unlock();
+        }
         aios::kernel::handoff().lock();
         aios::kernel::yield_to_scheduler();
         aios::kernel::handoff().unlock();
-        aios::kernel::g_kernel_lock.lock();
+        if (big_lock) {
+            aios::kernel::g_kernel_lock.lock();
+        }
     }
     if (aios::kernel::interrupt_takes_kernel_lock(*frame)) {
         aios::kernel::g_kernel_lock.unlock();
@@ -895,10 +930,20 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
 
 }  // namespace
 
-/// Every system call enters under the kernel lock (interrupts are off: SFMASK clears IF); IPC calls
-/// drop it for their whole run, blocking included (OutsideKernelLock, hand-off locks).
+/// System calls run with interrupts off (SFMASK clears IF). IPC calls never take the big kernel lock
+/// (OutsideKernelLock, hand-off locks); every other call runs under it.
 extern "C" std::uint64_t aios_syscall_dispatch(std::uint64_t nr, std::uint64_t a0, std::uint64_t a1, std::uint64_t a2,
                                                std::uint64_t /*a3*/, std::uint64_t /*a4*/) noexcept {
+    using aios::kernel::sys::Number;
+    switch (static_cast<Number>(nr)) {
+        case Number::Send:
+        case Number::Recv:
+        case Number::Call:
+        case Number::Reply:
+        case Number::Wait:
+            return static_cast<std::uint64_t>(aios::kernel::ipc_call(static_cast<Number>(nr), a0, a1, a2));
+        default: break;
+    }
     aios::kernel::lock_kernel();
     const std::uint64_t result = dispatch_syscall(nr, a0, a1, a2);
     aios::kernel::g_kernel_lock.unlock();
