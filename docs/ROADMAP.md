@@ -410,7 +410,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [x] M6.16j1 The frame allocator and the capability tables take their own lock, so kmain and any CPU may call them without the big kernel lock
     - [ ] M6.16j2 The IPC engine and the scheduler take their own locks; syscalls stop taking the big kernel lock
       - [x] M6.16j2a The IPC engine locks itself: every public call holds its own TicketLock, tested from several host threads
-      - [ ] M6.16j2b The per-CPU schedulers lock themselves (lock order: IPC engine, then scheduler)
+      - [x] M6.16j2b The per-CPU schedulers lock themselves (lock order: IPC engine, then scheduler)
       - [ ] M6.16j2c Interrupt-safe locks (interrupts off while held); IPC syscalls run without the big kernel lock
 - [x] M6.17 User stacks of four pages above an unmapped guard page, so an overflow faults (user images up to 16 pages)
 - [x] M6.18 Reuse thread and SchedContext slots once a domain has exited and been reported
