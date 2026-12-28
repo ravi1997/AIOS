@@ -3038,6 +3038,21 @@ TEST_CASE("scopes by age under <scope> limits the age listing to one subtree (M2
     CHECK(has(sh.handle("scopes by age under nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("shares by principal since <tick> counts only the grants made from a tick on (M2.262)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares by principal since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));     // granted at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 7 until 30"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    const auto out = sh.handle("shares by principal since 2");
+    CHECK(has(out, "  principal#7: 1 grant, the first ends at tick 30\n"));
+    CHECK(has(out, "  principal#8: 1 grant, none ends\n"));
+    CHECK(has(sh.handle("shares by principal since 9"), "nothing shared since tick 9"));
+    CHECK(has(sh.handle("shares by principal since x"), "usage: shares by principal [since <tick>]"));
+}
+
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history refused <n>"));
