@@ -2932,6 +2932,21 @@ TEST_CASE("audit refused by contract counts the Denied decisions per contract (M
               "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
+TEST_CASE("shares by principal counts the live grants per principal, with the soonest end (M2.255)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares by principal"));
+    CHECK(has(sh.handle("shares by principal"), "nothing shared"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7 until 50"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7 until 30"), "shared"));
+    REQUIRE(has(sh.handle("share 3 8"), "shared"));
+    const auto out = sh.handle("shares by principal");
+    CHECK(has(out, "  principal#7: 2 grants, the first ends at tick 30\n"));
+    CHECK(has(out, "  principal#8: 1 grant, none ends\n"));
+}
+
 TEST_CASE("history refused <n> shows only the last n refused entries (M2.247)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history refused <n>"));

@@ -610,6 +610,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return shares(std::nullopt, true);
         }
+        if (w.size() == 3 && w[1] == "by" && w[2] == "principal") {
+            return shares_by_principal();  // M2.255
+        }
         if (w.size() == 3 && w[1] == "since") {  // M2.204
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
             return since ? shares(std::nullopt, false, core::Instant{*since})
@@ -1042,6 +1045,7 @@ std::string Shell::help() {
            "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  shares [<principal>] by use  list what you share (or with one principal), least recently recalled first\n"
            "  shares since <tick>    list only the grants you made at or after a tick\n"
+           "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares expiring before <tick>  list only the grants that end before a tick, soonest first\n"
            "  shares <principal> expiring before <tick>  the same, for one principal's grants only\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
@@ -2179,6 +2183,33 @@ std::string Shell::shared(bool by_use, std::optional<core::PrincipalId> from,
 bool Shell::live_grant(const std::optional<core::Instant>& until) const {
     // As Memory's recall decides it: a grant with an end is visible while now < until.
     return !until || now_ < *until;
+}
+
+std::string Shell::shares_by_principal() const {
+    // `shares by principal` (M2.255): per grantee, how many live grants and when the first of
+    // them ends. Reading grants notes no recall, so this is not use.
+    std::string out;
+    for (const services::Exposure& e :
+         memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+        std::size_t live = 0;
+        std::optional<core::Instant> first;
+        for (const services::GrantEntry& g :
+             memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+            if (!live_grant(g.until)) {
+                continue;
+            }
+            ++live;
+            if (g.until) {
+                first = std::min(first.value_or(*g.until), *g.until);
+            }
+        }
+        if (live > 0) {
+            out += "  principal#" + std::to_string(e.with.v) + ": " + std::to_string(live) + " grant" +
+                   (live == 1 ? "" : "s") +
+                   (first ? ", the first ends at tick " + std::to_string(*first) : std::string(", none ends")) + "\n";
+        }
+    }
+    return out.empty() ? "nothing shared\n" : out;
 }
 
 std::string Shell::shares(std::optional<core::PrincipalId> only, bool by_use, std::optional<core::Instant> since,
