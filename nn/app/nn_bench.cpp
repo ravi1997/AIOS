@@ -1,7 +1,10 @@
 // aios-nn-bench: prints one JSON report of inference tokens per second (roadmap M5.22c).
-// Usage: aios-nn-bench [--quick | --judges | --eval]. Exits 1 if the backends' outputs differ, with --judges
-// (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
-// (M5.39) if a default model scores below its pinned held-out floor.
+// Usage: aios-nn-bench [--quick | --judges | --completer [prefix] | --eval]. Exits 1 if the backends' outputs differ,
+// with
+// --judges (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
+// (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
+// steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
+// M5.65) and exits 1 if complete_k(k) ever takes more steps than k separate completions.
 #include <algorithm>
 #include <exception>
 #include <iostream>
@@ -14,7 +17,14 @@
 int main(int argc, char** argv) {
     try {
         aios::nn::BenchConfig config{};
-        for (const char* arg : std::span(argv, static_cast<std::size_t>(argc)).subspan(1)) {
+        const auto args = std::span(argv, static_cast<std::size_t>(argc)).subspan(1);
+        if (!args.empty() && std::string_view(args[0]) == "--completer" && args.size() <= 2) {
+            const std::string_view prefix = args.size() == 2 ? std::string_view(args[1]) : std::string_view("hist");
+            const auto costs = aios::nn::measure_completion_steps(prefix, 20);
+            std::cout << aios::nn::to_json(costs) << '\n';
+            return aios::nn::all_save(costs) ? 0 : 1;
+        }
+        for (const char* arg : args) {
             if (std::string_view(arg) == "--quick") {
                 config.model = {.vocab = 32, .d_model = 32, .n_heads = 2, .d_ff = 32, .n_layers = 1, .max_seq = 16};
                 config.prompt_tokens = 4;
@@ -29,7 +39,7 @@ int main(int argc, char** argv) {
                 std::cout << aios::nn::to_json(scores) << '\n';
                 return std::ranges::all_of(scores, [](const auto& s) { return s.passes(); }) ? 0 : 1;
             } else {
-                std::cerr << "usage: aios-nn-bench [--quick | --judges | --eval]\n";
+                std::cerr << "usage: aios-nn-bench [--quick | --judges | --completer [prefix] | --eval]\n";
                 return 2;
             }
         }
