@@ -391,7 +391,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.298 Shell `records by size since <tick>` lists records recorded from a tick on, largest first
 - [x] M2.299 Shell `kinds by size as <kind>` gives one kind's record count and bytes
 - [x] M2.300 Shell `kinds by size as <kind> since <tick>` counts one kind's records and bytes from a tick on
-- [ ] M2.301 Shell `audit by verdict denied since <tick>` lists the contracts with Denied decisions from a tick on
+- [x] M2.301 Shell `audit by verdict denied since <tick>` lists the contracts with Denied decisions from a tick on
 - [ ] M2.302 Shell `records by size as <kind> since <tick>` lists one kind's records from a tick on, largest first
 - [ ] M2.303 Shell `scopes empty by age` lists the empty open scopes oldest first with when each was made
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

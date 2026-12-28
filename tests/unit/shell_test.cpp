@@ -3528,12 +3528,25 @@ TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisi
     CHECK(sh.handle("audit by verdict knowledge.create_scope since 1") ==
           "no decisions recorded for knowledge.create_scope\n");
     CHECK(has(sh.handle("audit by verdict knowledge.assert since x"),
-              "usage: audit by verdict [<contract>] [since <tick>]"));
+              "usage: audit by verdict [<contract> | denied] [since <tick>]"));
+}
+
+TEST_CASE("audit by verdict denied since <tick> lists the contracts with denials from a tick on (M2.301)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit by verdict denied [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));   // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));      // tick 1
+    CHECK(has(sh.handle("note chores sweep"), "refused"));  // tick 1
+    CHECK(sh.handle("audit by verdict denied since 1") == "  knowledge.assert: 1 of 1 Denied\n");
+    CHECK(sh.handle("audit by verdict denied since 9") == "no decision was Denied since tick 9\n");
 }
 
 TEST_CASE("audit by verdict denied lists only the contracts with Denied decisions, most first (M2.297)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "audit by verdict denied"));
+    CHECK(has(sh.handle("help"), "audit by verdict denied ["));
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
     CHECK(sh.handle("audit by verdict denied") == "no decision was Denied\n");
     REQUIRE(has(sh.handle("note chores sweep"), "noted"));

@@ -401,8 +401,12 @@ std::string Shell::handle(std::string_view line) {
         }
         if (w.size() == 6 && w[1] == "by" && w[2] == "verdict" && w[4] == "since") {  // M2.281
             const auto since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
-            return since ? audit_by_verdict(core::Instant{*since}, std::string(w[3]))
-                         : "usage: audit by verdict [<contract>] [since <tick>]\n";
+            if (!since) {
+                return "usage: audit by verdict [<contract> | denied] [since <tick>]\n";
+            }
+            // `denied since <tick>` (M2.301), or one contract since a tick
+            return w[3] == "denied" ? audit_denied_by_contract(core::Instant{*since})
+                                    : audit_by_verdict(core::Instant{*since}, std::string(w[3]));
         }
         if (w.size() == 5 && w[1] == "by" && w[2] == "contract" && w[3] == "since") {  // M2.269
             const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
@@ -1293,7 +1297,8 @@ std::string Shell::help() {
            "  audit by verdict [since <tick>]  count every decision (or those from a tick on) per verdict\n"
            "  audit by verdict <contract> [since <tick>]  the same, for one contract's decisions only (from a tick "
            "on)\n"
-           "  audit by verdict denied  only the contracts with Denied decisions, most first\n"
+           "  audit by verdict denied [since <tick>]  only the contracts with Denied decisions (from a tick on), most "
+           "first\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  quit                   leave\n";
@@ -1945,11 +1950,14 @@ std::string Shell::audit_since(core::Instant since) const {
     return out.empty() ? "no decisions recorded since tick " + std::to_string(since) + "\n" : out;
 }
 
-std::string Shell::audit_denied_by_contract() const {
+std::string Shell::audit_denied_by_contract(core::Instant since) const {
     // `audit by verdict denied` (M2.297): only the contracts with Denied decisions, most first
     // (ties by name), each with how many of its decisions were Denied of how many; read only.
     std::map<std::string, std::pair<std::size_t, std::size_t>> counts;  // contract -> (denied, all)
     for (const core::AuditRecord& r : log_.entries()) {
+        if (r.at < since) {
+            continue;  // `since <tick>` (M2.301)
+        }
         auto& [denied, all] = counts[std::string(r.contract.view())];
         ++all;
         denied += r.verdict == core::Verdict::Denied ? 1 : 0;
@@ -1961,7 +1969,10 @@ std::string Shell::audit_denied_by_contract() const {
     for (const auto& [contract, n] : order) {
         out += "  " + contract + ": " + std::to_string(n.first) + " of " + std::to_string(n.second) + " Denied\n";
     }
-    return out.empty() ? "no decision was Denied\n" : out;
+    if (out.empty()) {
+        return "no decision was Denied" + (since > 0 ? " since tick " + std::to_string(since) : std::string{}) + "\n";
+    }
+    return out;
 }
 
 std::string Shell::audit_by_verdict(std::optional<core::Instant> since,
