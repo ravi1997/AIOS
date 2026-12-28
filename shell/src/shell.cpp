@@ -778,14 +778,18 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() >= 2 && w[1] == "empty") {
             // `since <tick>` (M2.240) and `under <scope>` (M2.244), alone or together in either
             // order (M2.249).
-            constexpr const char* kUsage = "usage: scopes empty [since <tick>] [under <scope>]\n";
+            // `by age` (M2.303) in any position among them.
+            constexpr const char* kUsage = "usage: scopes empty [by age] [since <tick>] [under <scope>]\n";
             std::optional<core::Instant> since;
             std::optional<core::ObjectId> under;
+            bool by_age = false;
             for (std::size_t i = 2; i < w.size(); i += 2) {
                 if (i + 1 >= w.size()) {
                     return kUsage;
                 }
-                if (w[i] == "since" && !since) {
+                if (w[i] == "by" && w[i + 1] == "age" && !by_age) {
+                    by_age = true;
+                } else if (w[i] == "since" && !since) {
                     const auto tick = w[i + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[i + 1]);
                     if (!tick) {
                         return kUsage;
@@ -801,7 +805,7 @@ std::string Shell::handle(std::string_view line) {
                     return kUsage;
                 }
             }
-            return scopes_empty(since, under);
+            return scopes_empty(since, under, by_age);
         }
         if (w.size() == 3 && w[1] == "since") {  // M2.203
             const auto since = w[2] == "0" ? std::optional<std::uint64_t>{0} : number(w[2]);
@@ -1179,6 +1183,7 @@ std::string Shell::help() {
            "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
            "  scopes empty under <scope> list only the empty knowledge scopes in one subtree\n"
            "  scopes empty since <tick> under <scope>  both filters at once\n"
+           "  scopes empty by age    the same, oldest first, with the tick each was created (filters may follow)\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -2749,7 +2754,8 @@ std::string Shell::scopes_by_use(bool by_size, std::optional<core::ObjectId> und
     return out.empty() ? "no knowledge scopes\n" : out;
 }
 
-std::string Shell::scopes_empty(std::optional<core::Instant> since, std::optional<core::ObjectId> under) const {
+std::string Shell::scopes_empty(std::optional<core::Instant> since, std::optional<core::ObjectId> under,
+                                bool by_age) const {
     // Open scopes holding no believed Claim besides their name (M2.231), by id: candidates to
     // close. The shell names every scope it creates, and the name is a believed Claim. `since`
     // keeps only scopes created at or after that tick (M2.240), `under` only one subtree (M2.244).
@@ -2758,13 +2764,31 @@ std::string Shell::scopes_empty(std::optional<core::Instant> since, std::optiona
         const std::vector<core::ObjectId> tree = subtree(*under);
         in_tree.insert(tree.begin(), tree.end());
     }
-    std::string out;
+    // `by age` (M2.303): oldest first by creation tick, as `scopes by age`, each with its tick;
+    // a scope of unknown age comes last.
+    std::vector<std::pair<std::optional<core::Instant>, core::ObjectId>> order;
     for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
         const std::size_t name = scope_names_.contains(e.scope) ? 1 : 0;
-        if (e.claims <= name && (!since || created_at(e.scope).value_or(0) >= *since) &&
-            (!under || in_tree.contains(e.scope))) {
-            out += "  " + scope_label(e.scope) + "\n";
+        const std::optional<core::Instant> made = created_at(e.scope);
+        if (e.claims <= name && (!since || made.value_or(0) >= *since) && (!under || in_tree.contains(e.scope))) {
+            order.emplace_back(made, e.scope);
         }
+    }
+    if (by_age) {
+        std::ranges::stable_sort(order, [](const auto& a, const auto& b) {
+            if (a.first.has_value() != b.first.has_value()) {
+                return a.first.has_value();
+            }
+            return a < b;
+        });
+    }
+    std::string out;
+    for (const auto& [made, scope] : order) {
+        out += "  " + scope_label(scope);
+        if (by_age) {
+            out += made ? ", created at tick " + std::to_string(*made) : std::string(", created at an unknown time");
+        }
+        out += "\n";
     }
     if (out.empty() && under && since) {
         return "no empty knowledge scope under " + scope_label(*under) + " created since tick " +

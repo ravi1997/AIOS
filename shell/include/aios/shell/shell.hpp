@@ -165,7 +165,8 @@ private:
     [[nodiscard]] std::string scopes_by_age(std::optional<core::ObjectId> under = std::nullopt,
                                             std::optional<core::Instant> since = std::nullopt) const;
     [[nodiscard]] std::string scopes_empty(std::optional<core::Instant> since = std::nullopt,
-                                           std::optional<core::ObjectId> under = std::nullopt) const;
+                                           std::optional<core::ObjectId> under = std::nullopt,
+                                           bool by_age = false) const;
     /// The latest of a scope's asserts, retractions and reads.
     [[nodiscard]] std::optional<core::Instant> last_use(core::ObjectId scope) const;
     /// "scope#N" and its name, if it has one.
