@@ -51,7 +51,8 @@ private:
 /// dismissal does not lapse it (review of #658): TODO(roadmap M2.88a) key dismissals by grant
 /// identity as well. A suggestion whose grantee is no
 /// longer idle (or no longer sees the space) is dropped at the next sweep. The sweep must outlive
-/// the queue's pending events, or be stopped first.
+/// the queue's pending events, or be stopped first. It may be destroyed with a sweep still
+/// queued: that sweep then does nothing.
 class ShareReviewSweep {
 public:
     /// One idle grantee of a space, unused since `since`.
