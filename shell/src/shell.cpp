@@ -660,6 +660,11 @@ std::string Shell::handle(std::string_view line) {
             }
             return i == w.size() ? records_by_age(kind, since) : "usage: records by age [as <kind>] [since <tick>]\n";
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "size" && w[3] == "since") {  // M2.298
+            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            return since ? records(std::nullopt, false, core::Instant{*since}, false, true)
+                         : "usage: records by size [since <tick>]\n";
+        }
         if (w.size() == 3 && w[1] == "by" && w[2] == "size") {  // largest first (M2.199)
             return records(std::nullopt, false, std::nullopt, false, true);
         }
@@ -1158,6 +1163,7 @@ std::string Shell::help() {
            "  records [<kind>] since <tick>  list your memory records (or one kind) recorded at or after a tick\n"
            "  records shared         list only your memory records shared with someone now\n"
            "  records [<kind>] by size  list your memory records (or one kind) largest first\n"
+           "  records by size since <tick>  the same, only the records recorded at or after a tick\n"
            "  records by age [as <kind>] [since <tick>]  list your memory records (or one kind, or from a tick on) "
            "oldest first, with their age in ticks\n"
            "  records expiring before <tick>  list the memory records retention erases before a tick, soonest first\n"
