@@ -54,7 +54,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
             return 0;
         }
         if (m.tag == svc::kInfoTag) {  // M5.50: which model answers, and what it was scored on
-            (void)user::reply(user::Message::of(svc::kInfoTag, svc::info(kModel)));
+            (void)user::reply(user::Message::of(svc::kInfoTag, svc::info(kModel, fs::kCompleterQ8FileHash)));
             continue;
         }
         if (m.tag == svc::kStatsTag) {  // M5.56: what it answered, refused and could not parse
