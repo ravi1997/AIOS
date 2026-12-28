@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <vector>
@@ -230,6 +231,66 @@ TEST_CASE("a completed device-error request can be retried without publishing st
     REQUIRE(read.submit(buffer));
     r.device_completes(513);
     CHECK(read.poll([] { return std::uint8_t{0}; }) == ReadResult::Ok);
+}
+
+TEST_CASE("a write or flush completes with only its status byte written by the device") {
+    Ring r;
+    SingleSectorRead<kSize> request{r.q};
+    const std::array<Buffer, 1> buffer{};
+    REQUIRE(request.submit(buffer, kStatusOnly));
+    r.device_completes(1);
+    CHECK(request.poll([] { return std::uint8_t{0}; }) == ReadResult::Ok);
+    REQUIRE(request.ready());
+}
+
+TEST_CASE("a write completion that claims more than its status byte poisons the queue") {
+    Ring r;
+    SingleSectorRead<kSize> request{r.q};
+    const std::array<Buffer, 1> buffer{};
+    REQUIRE(request.submit(buffer, kStatusOnly));
+    r.device_completes(513);
+    CHECK(request.poll([] { return std::uint8_t{0}; }) == ReadResult::DeviceError);
+    CHECK_FALSE(request.ready());
+}
+
+TEST_CASE("the driver accepts only the read-only and flush block features it understands") {
+    const BlockFeatures all = negotiate_block_features(0xFFFF'FFFFU);
+    CHECK(all.driver == (kBlockFeatureReadOnly | kBlockFeatureFlush));
+    CHECK(all.read_only);
+    CHECK(all.flush);
+    const BlockFeatures none = negotiate_block_features(0);
+    CHECK(none.driver == 0);
+    CHECK_FALSE(none.read_only);
+    CHECK_FALSE(none.flush);
+    const BlockFeatures writable = negotiate_block_features(kBlockFeatureFlush | (1U << 6));
+    CHECK(writable.driver == kBlockFeatureFlush);
+    CHECK_FALSE(writable.read_only);
+}
+
+TEST_CASE("staging is refused while the device may still own the staged sector") {
+    std::array<char, 512> sector{};
+    sector[0] = 'w';
+    aios::user::block::StageRequest r{.offset = 0, .length = 2};
+    r.bytes[0] = 'x';
+    r.bytes[1] = 'y';
+    CHECK(aios::user::block::stage(sector.data(), r, false) == aios::user::block::kDeviceError);
+    CHECK(sector[0] == 'w');  // an abandoned write's bytes stay as the device may read them
+    CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kOk);
+    CHECK(sector[0] == 'x');
+    CHECK(sector[1] == 'y');
+    r.offset = 511;
+    CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kBadRequest);
+    r = aios::user::block::StageRequest{.offset = 0, .length = 97};
+    CHECK(aios::user::block::stage(sector.data(), r, true) == aios::user::block::kBadRequest);
+}
+
+TEST_CASE("any write the device no longer owns clears the staged sector, refused or failed too") {
+    std::array<char, 512> sector{};
+    sector.fill('t');
+    aios::user::block::end_write(sector.data(), false);  // the device may still read it
+    CHECK(sector[511] == 't');
+    aios::user::block::end_write(sector.data(), true);  // done, refused or failed: never reused
+    CHECK(std::all_of(sector.begin(), sector.end(), [](char c) { return c == 0; }));
 }
 
 TEST_CASE("block protocol checksum uses the standard 64-bit FNV-1a offset basis") {
