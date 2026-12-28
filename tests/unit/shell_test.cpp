@@ -1035,6 +1035,17 @@ TEST_CASE("kinds empty count since <tick> counts declared kinds with no record f
     CHECK(has(sh.handle("kinds empty count since x"), "usage: kinds"));
 }
 
+TEST_CASE("kinds count prints only how many kinds your records use, and how many are declared (M2.333)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds count"));
+    CHECK(sh.handle("kinds count") == "0 kinds in use, 0 declared\n");
+    REQUIRE(has(sh.handle("remember a"), "remembered"));
+    CHECK(sh.handle("kinds count") == "1 kind in use, 0 declared\n");
+    REQUIRE(has(sh.handle("declare task max 90"), "declared memory kind \"task\""));  // with intent
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(sh.handle("kinds count") == "2 kinds in use, 2 declared\n");
+}
+
 TEST_CASE("kinds empty count prints only how many declared kinds hold no live record (M2.317)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "kinds empty count"));
