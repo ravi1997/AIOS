@@ -752,6 +752,11 @@ std::string Shell::keep(std::size_t n) {
     if (n == 0 || n > last_reviews_.size()) {
         return "no item " + std::to_string(n) + " in the last reviews\n";
     }
+    // Sweep first, so a suggestion that lapsed since `reviews` listed it (the record was recalled,
+    // say) is refused, not kept (review of #670). The numbering stays that of the last listing.
+    share_review_->sweep(now_);
+    scope_review_->sweep(now_);
+    retention_review_->sweep(now_);
     if (!inbox_->dismiss(last_reviews_[n - 1])) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }

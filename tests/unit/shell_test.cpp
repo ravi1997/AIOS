@@ -156,6 +156,19 @@ TEST_CASE("explain shows which Claims the goal was judged on and why") {
     CHECK_FALSE(has(next, "claim #1"));  // only the last goal's view
 }
 
+TEST_CASE("keep refuses a suggestion that lapsed since reviews listed it (review of #670)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));   // claim#2, waits
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "waiting for approval"));  // the clock still moves
+    }
+    REQUIRE(has(sh.handle("reviews"), "2. memory claim#2 not recalled since 2"));
+    REQUIRE(has(sh.handle("approve"), "completed"));  // running the goal recalls claim#2 now
+    CHECK(has(sh.handle("keep 2"), "no longer suggested"));
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));  // the numbering is still the listing's
+}
+
 TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M2.100)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "reviews"));
