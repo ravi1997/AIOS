@@ -111,7 +111,8 @@ private:
     /// `only`: one typed command's entries (M2.177).
     /// `since`: typed commands from that tick on (M2.181).
     /// `refused`: only typed commands with at least one Denied decision (M2.196).
-    [[nodiscard]] std::string history_by_command(std::optional<core::Instant> since = std::nullopt) const;
+    [[nodiscard]] std::string history_by_command(std::optional<core::Instant> since = std::nullopt,
+                                                 const std::optional<std::string>& only = std::nullopt) const;
     std::string history(std::optional<std::size_t> last = std::nullopt,
                         const std::optional<std::string>& only = std::nullopt,
                         std::optional<core::Instant> since = std::nullopt, bool refused = false) const;
