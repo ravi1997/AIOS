@@ -780,6 +780,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return scopes_by_use();
         }
+        if (w.size() == 5 && w[1] == "by" && w[2] == "use" && w[3] == "since") {  // M2.293
+            const auto since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            return since ? scopes_by_use(false, std::nullopt, core::Instant{*since})
+                         : "usage: scopes by use [under <scope> | since <tick>]\n";
+        }
         if (w.size() == 5 && w[1] == "by" && w[2] == "use" && w[3] == "under") {  // M2.277
             const auto scope = scope_ref(w[4]);
             return scope ? scopes_by_use(false, *scope) : scope.error();
@@ -1195,6 +1200,7 @@ std::string Shell::help() {
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  scopes by use [under <scope>]  list your open knowledge scopes (or one subtree), most recently used "
            "first\n"
+           "  scopes by use since <tick>  the same, only the scopes created at or after a tick\n"
            "  scopes by size [under <scope>]  list your open knowledge scopes (or one subtree), most believed claims "
            "first\n"
            "  scopes by size since <tick>  the same, only the scopes created at or after a tick\n"

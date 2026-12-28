@@ -2583,6 +2583,24 @@ TEST_CASE("help groups its commands under headings, and help <command> still fin
     CHECK(has(sh.handle("help memory"), "no command memory"));
 }
 
+TEST_CASE("scopes by use since <tick> lists only the scopes created from a tick on, by use (M2.293)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by use since <tick>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));   // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope work"), "created"));   // tick 1
+    REQUIRE(has(sh.handle("scope yard"), "created"));   // tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("note yard rake"), "noted"));
+    const auto out = sh.handle("scopes by use since 1");
+    CHECK_FALSE(has(out, "\"home\""));
+    REQUIRE(has(out, "\"yard\""));
+    REQUIRE(has(out, "\"work\""));
+    CHECK(out.find("\"yard\"") < out.find("\"work\""));
+    CHECK(sh.handle("scopes by use since 9") == "no knowledge scopes created since tick 9\n");
+    CHECK(has(sh.handle("scopes by use since x"), "usage: scopes by use [under <scope> | since <tick>]"));
+}
+
 TEST_CASE("scopes by use under <scope> lists one subtree's open scopes, most recently used first (M2.277)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes by use [under <scope>]"));
