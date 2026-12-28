@@ -332,16 +332,20 @@ std::expected<std::vector<const MemoryService::Record*>, MemoryError> MemoryServ
 
 void MemoryService::note_recall(ObjectId space, std::span<const Record* const> hits, Instant now) const {
     // All or nothing (review of #655): new entries are inserted first, and taken out again if
-    // one insert throws; only then do existing entries move forward, which cannot throw.
+    // one insert throws; only then do existing entries move forward, which cannot throw. The
+    // owner's own records go to owner_recall_ (M2.89), shared ones to last_recall_ (M2.84).
     const PrincipalId who = owner_of_space_.at(space);
     std::vector<decltype(last_recall_)::iterator> added;
+    std::vector<decltype(owner_recall_)::iterator> added_own;
     added.reserve(hits.size());
+    added_own.reserve(hits.size());
     try {
         for (const Record* r : hits) {
             if (r->space == space) {
-                continue;  // the owner's own record: no grant was used
-            }
-            if (auto [at, fresh] = last_recall_.try_emplace({r->claim.id, who}, now); fresh) {
+                if (auto [at, fresh] = owner_recall_.try_emplace(r->claim.id, now); fresh) {
+                    added_own.push_back(at);
+                }
+            } else if (auto [at, fresh] = last_recall_.try_emplace({r->claim.id, who}, now); fresh) {
                 added.push_back(at);
             }
         }
@@ -349,13 +353,15 @@ void MemoryService::note_recall(ObjectId space, std::span<const Record* const> h
         for (const auto at : added) {
             last_recall_.erase(at);
         }
+        for (const auto at : added_own) {
+            owner_recall_.erase(at);
+        }
         throw;
     }
     for (const Record* r : hits) {
-        if (r->space != space) {
-            Instant& at = last_recall_.find({r->claim.id, who})->second;
-            at = std::max(at, now);
-        }
+        Instant& at =
+            r->space == space ? owner_recall_.find(r->claim.id)->second : last_recall_.find({r->claim.id, who})->second;
+        at = std::max(at, now);
     }
 }
 
@@ -388,25 +394,31 @@ std::expected<std::vector<Claim>, MemoryError> MemoryService::recall_by_meaning(
         return fail(Code::MissingCapability);
     }
     const Embedding q = embedder.embed(text);
-    std::vector<std::pair<float, Claim>> scored;
+    std::vector<std::pair<float, std::pair<Claim, const Record*>>> scored;
     for (const auto& [id, r] : records_) {
         if (r.space == space && valid_at(r.claim, now) && r.claim.recorded_at <= now) {
             Claim c = full(r);
             const float score = cosine(q, embedder.embed(claim_text(c)));
-            scored.emplace_back(score, std::move(c));
+            scored.emplace_back(score, std::pair{std::move(c), &r});
         }
     }
     // Most similar first, then lowest id: a total, deterministic order.
     std::ranges::sort(scored, [](const auto& a, const auto& b) {
-        return std::pair{b.first, a.second.id} < std::pair{a.first, b.second.id};
+        return std::pair{b.first, a.second.first.id} < std::pair{a.first, b.second.first.id};
     });
     std::vector<Claim> out;
-    for (auto& [score, claim] : scored) {
+    std::vector<const Record*> returned;
+    out.reserve(std::min(k, scored.size()));
+    returned.reserve(std::min(k, scored.size()));
+    for (auto& [score, hit] : scored) {
         if (out.size() == k) {
             break;
         }
-        out.push_back(std::move(claim));
+        out.push_back(std::move(hit.first));
+        returned.push_back(hit.second);
     }
+    // Only the records returned count as used (review of #659), as with `recall`.
+    note_recall(space, returned, now);
     return out;
 }
 
@@ -642,6 +654,26 @@ std::expected<void, MemoryError> MemoryService::share(const Authorized<StepSpec>
     }
     note_share((*r)->space, ShareEvent{ShareEvent::Kind::Granted, id, with, until, decision, {}});
     return {};
+}
+
+std::expected<std::vector<RecallStat>, MemoryError> MemoryService::recall_stats(const core::CapSet& caps,
+                                                                                ObjectId space) const {
+    if (!owner_of_space_.contains(space)) {
+        return fail(Code::UnknownSpace);
+    }
+    if (!grants_live(*caps_, caps, space, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::vector<RecallStat> out;
+    for (const auto& [id, r] : records_) {
+        if (r.space != space) {
+            continue;
+        }
+        const auto used = owner_recall_.find(id);
+        out.push_back(
+            RecallStat{id, used == owner_recall_.end() ? std::nullopt : std::optional<Instant>{used->second}});
+    }
+    return out;
 }
 
 std::vector<ObjectId> MemoryService::open_spaces(const core::CapSet& caps) const {
@@ -1042,6 +1074,7 @@ bool MemoryService::erase(std::map<ClaimId, Record>::iterator it, PrincipalId ac
         return false;
     }
     retired = *written;
+    owner_recall_.erase(it->first);
     for (const auto& [with, until] : r.shared_with) {
         last_recall_.erase({it->first, with});
         note_share(r.space, ShareEvent{ShareEvent::Kind::Erased, it->first, with, {}, *written, {}});
