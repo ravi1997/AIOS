@@ -175,6 +175,7 @@ private:
     [[nodiscard]] std::string why_scope(std::string_view word) const;
     /// `notes <scope>`: the believed notes, oldest first (M2.210).
     [[nodiscard]] std::string retractions_by_reason(core::Instant since = 0) const;
+    [[nodiscard]] std::string retractions_by_scope() const;
     /// `retractions ...`: the command's parsing, apart from handle().
     [[nodiscard]] std::string retractions_command(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string notes(core::ObjectId scope, std::optional<core::Instant> since = std::nullopt,
