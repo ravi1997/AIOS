@@ -322,6 +322,13 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[1] == "by" && w[2] == "command") {
             return history_by_command();  // M2.257
         }
+        if (w.size() >= 4 && w[1] == "by" && w[2] == "command") {  // M2.258
+            std::optional<std::uint64_t> since;
+            if (w.size() == 5 && w[3] == "since") {
+                since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            }
+            return since ? history_by_command(core::Instant{*since}) : "usage: history by command [since <tick>]\n";
+        }
         if (w.size() == 2 && w[1] == "refused") {
             return history(std::nullopt, std::nullopt, std::nullopt, true);  // M2.196
         }
@@ -1099,6 +1106,7 @@ std::string Shell::help() {
            "  history refused <command> list only the refused entries of one typed command\n"
            "  history refused <n>    list only the last n refused typed commands\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
+           "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
            "  audit refused [since <tick>] [<contract>] list only the decisions the Governor Denied\n"
@@ -1570,15 +1578,17 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
     return "something is waiting for approval; type approve or cancel first\n";
 }
 
-std::string Shell::history_by_command() const {
+std::string Shell::history_by_command(std::optional<core::Instant> since) const {
     // `history by command` (M2.257): per command name, how many typed commands reached the
     // Governor and how many of them it refused in whole or part, as `history` counts them.
+    // `since` counts only the commands typed from that tick on (M2.258).
     const auto& entries = log_.entries();
     std::map<std::string, std::pair<std::size_t, std::size_t>> counts;  // name -> (all, refused)
     for (std::size_t i = 0; i < typed_.size(); ++i) {
         const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
-        if (typed_[i].what.empty() || typed_[i].audit_from >= std::min(to, entries.size())) {
-            continue;  // a goal's marker, or a command that never reached the Governor
+        if (typed_[i].what.empty() || typed_[i].audit_from >= std::min(to, entries.size()) ||
+            (since && typed_[i].at < *since)) {
+            continue;  // a goal's marker, a command that never reached the Governor, or too early
         }
         bool denied = false;
         for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
@@ -1593,6 +1603,9 @@ std::string Shell::history_by_command() const {
         const auto [all, refused] = n;
         out += "  " + command + ": " + std::to_string(all) + " command" + (all == 1 ? "" : "s") + ", " +
                (refused == 0 ? std::string("none") : std::to_string(refused)) + " refused\n";
+    }
+    if (out.empty() && since) {
+        return "no typed commands reached the Governor since tick " + std::to_string(*since) + "\n";
     }
     return out.empty() ? "no typed commands reached the Governor\n" : out;
 }
