@@ -117,32 +117,41 @@ void RetentionReview::sweep(core::Instant now) {
     // A suggestion must also still be idle long enough (a restored one may not be).
     std::erase_if(pending_, [&](const Idle& i) { return !same(i) || now < i.since || now - i.since < idle_; });
     std::erase_if(dismissed_, [&](const Idle& i) { return !same(i); });
+    // Strong guarantee (review of #672): the new list and cascade cache are built aside and published
+    // together, so a throw (allocation failure) leaves pending() and takes() as they were.
+    std::vector<Idle> pending = pending_;
     for (const auto& [key, since] : unused) {
         const Idle idle{key.first, key.second, since};
-        if (std::ranges::contains(pending_, idle) || std::ranges::contains(dismissed_, idle) || !cascade_idle(key)) {
+        if (std::ranges::contains(pending, idle) || std::ranges::contains(dismissed_, idle) || !cascade_idle(key)) {
             continue;
         }
-        pending_.push_back(idle);
+        pending.push_back(idle);
     }
     // A pending suggestion whose cascade is no longer all unused is withdrawn.
-    std::erase_if(pending_, [&](const Idle& i) { return !cascade_idle(Key{i.space, i.record}); });
-    oldest_first(pending_);  // not (space, record) order (as for ScopeReview, review of #661)
+    std::erase_if(pending, [&](const Idle& i) { return !cascade_idle(Key{i.space, i.record}); });
+    oldest_first(pending);  // not (space, record) order (as for ScopeReview, review of #661)
     // What each suggestion would take along (M2.102).
-    takes_.clear();
-    for (const Idle& i : pending_) {
+    decltype(takes_) takes;
+    for (const Idle& i : pending) {
         std::set<core::ClaimId> along;
         std::vector<Key> todo{Key{i.space, i.record}};
         while (!todo.empty()) {
             const Key k = todo.back();
             todo.pop_back();
-            for (const core::ClaimId next : cited_by[k]) {
+            const auto cites = cited_by.find(k);
+            if (cites == cited_by.end()) {
+                continue;
+            }
+            for (const core::ClaimId next : cites->second) {
                 if (next != i.record && along.insert(next).second) {
                     todo.emplace_back(k.first, next);
                 }
             }
         }
-        takes_.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
+        takes.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
     }
+    pending_.swap(pending);
+    takes_.swap(takes);
 }
 
 std::vector<core::ClaimId> RetentionReview::takes(core::ClaimId record) const {
