@@ -2522,8 +2522,8 @@ TEST_CASE("find <word> in <scope> searches memory and only that scope's notes (M
     CHECK_FALSE(has(out, "closes at five"));
     CHECK(has(sh.handle("find bank"), "closes at five"));
     CHECK(has(sh.handle("find bank in nowhere"), "no knowledge scope"));
-    CHECK(has(sh.handle("find bank in"), "usage: find <word> [in | under <scope>]"));
-    CHECK(has(sh.handle("find bank at plans"), "usage: find <word> [in | under <scope>]"));
+    CHECK(has(sh.handle("find bank in"), "usage: find <word> [in | under <scope> | since <tick>]"));
+    CHECK(has(sh.handle("find bank at plans"), "usage: find <word> [in | under <scope> | since <tick>]"));
 }
 
 TEST_CASE("history refused since <tick> combines both filters (M2.222)") {
@@ -2843,6 +2843,24 @@ TEST_CASE("shares <principal> expiring before <tick> limits the expiring list to
     CHECK_FALSE(has(out, "principal#8"));
     CHECK(has(sh.handle("shares 9 expiring before 40"), "no grant to principal#9 ends before tick 40"));
     CHECK(has(sh.handle("shares x expiring before 40"), "usage: shares <principal> expiring before <tick>"));
+}
+
+TEST_CASE("find <word> since <tick> searches only records and notes recorded from a tick on (M2.251)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "find <word> since <tick>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));
+    REQUIRE(has(sh.handle("remember milk for tea"), "remembered"));  // tick 0
+    REQUIRE(has(sh.handle("note home milk in fridge"), "noted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("remember milk is out"), "remembered"));
+    REQUIRE(has(sh.handle("note home milk on shelf"), "noted"));
+    const auto out = sh.handle("find milk since 1");
+    CHECK(has(out, "milk is out"));
+    CHECK(has(out, "milk on shelf"));
+    CHECK_FALSE(has(out, "milk for tea"));
+    CHECK_FALSE(has(out, "milk in fridge"));
+    CHECK(has(sh.handle("find milk since 9"), "nothing recorded since tick 9 mentions \"milk\""));
+    CHECK(has(sh.handle("find milk since x"), "usage: find <word> [in | under <scope> | since <tick>]"));
 }
 
 TEST_CASE("audit refused by reason counts the Denied decisions per denial reason (M2.250)") {
