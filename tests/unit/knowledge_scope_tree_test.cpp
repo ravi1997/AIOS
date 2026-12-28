@@ -91,6 +91,20 @@ struct Harness {
         return set;
     }
 
+    void know(std::uint64_t id, ObjectId scope, Instant at, const Cap& cap) {
+        Claim c{};
+        c.id = ClaimId{id};
+        c.subject = ObjectId{100 + id};
+        c.predicate = "works_at";
+        c.object = "acme";
+        c.recorded_at = at;
+        c.status = EpistemicStatus::UserAsserted;
+        auto auth = authorize(
+            {effect("knowledge.assert", Operation::Create, scope, KnowledgeService::payload_for(c.id))}, mine(cap));
+        REQUIRE(auth.has_value());
+        REQUIRE(knowledge.assert_claim(*auth, c).has_value());
+    }
+
     ObjectId parent_of(ObjectId scope) {
         CapSet all = mine(root);
         all.add(other_root);
@@ -156,4 +170,50 @@ TEST_CASE("a moved scope takes its subtree with it") {
     all.add(h.other_root);
     CHECK(h.knowledge.list_scopes(all, kScope).empty());
     CHECK(ids(h.knowledge.list_scopes(all, kOther)) == std::vector<std::uint64_t>{72, 73});
+}
+
+TEST_CASE("scope_activity_tree gives the latest activity over a scope and the scopes under it (M2.98)") {
+    Harness h;
+    Instant clock = 0;
+    h.knowledge.set_read_clock([&clock] { return clock; });
+    const Cap child = h.create(kChild, h.mine(h.root), kScope);
+    const Cap grandchild = h.create(kGrandchild, h.mine(child), kChild);
+    h.know(1, kScope, 10, h.root);
+    h.know(2, kGrandchild, 30, grandchild);
+    h.know(3, kOther, 50, h.other_root);  // not under kScope
+    clock = 40;
+    REQUIRE(h.knowledge.query(h.mine(child), kChild, Pattern{}, AsOf{100, 100}).has_value());
+
+    CapSet all = h.mine(h.root);
+    all.add(child);
+    all.add(grandchild);
+    auto tree = h.knowledge.scope_activity_tree(all, kScope);
+    REQUIRE(tree.has_value());
+    CHECK(tree->last_assert == Instant{30});
+    CHECK(tree->last_read == Instant{40});
+    CHECK_FALSE(tree->last_retraction.has_value());
+
+    // Scopes the caller cannot read are left out, as in list_scopes.
+    CapSet root_only = h.mine(h.root);
+    root_only.add(child);
+    tree = h.knowledge.scope_activity_tree(root_only, kScope);
+    REQUIRE(tree.has_value());
+    CHECK(tree->last_assert == Instant{10});
+    CHECK(tree->last_read == Instant{40});
+
+    CHECK(h.knowledge.scope_activity_tree(h.mine(child), kScope).error().code == Code::MissingCapability);
+    CHECK(h.knowledge.scope_activity_tree(all, ObjectId{999}).error().code == Code::UnknownScope);
+}
+
+TEST_CASE("create_scope refuses to make an ancestor a scope under its own descendant") {
+    Harness h;
+    const Cap child = h.create(kChild, h.mine(h.root), kScope);  // kParent > kScope > kChild
+    // kParent is only an outside object so far; making it a scope under kChild would close a loop.
+    auto auth = h.authorize({Harness::effect("knowledge.create_scope", Operation::Create, kChild,
+                                             KnowledgeService::scope_payload(kParent))},
+                            h.mine(child));
+    REQUIRE(auth.has_value());
+    CHECK(h.knowledge.create_scope(*auth, h.table, kParent).error().code == Code::ScopeCycle);
+    // The tree walk still ends and lists the tree as it was.
+    CHECK(ids(h.knowledge.list_scopes(h.mine(h.root), kParent)) == std::vector<std::uint64_t>{70});
 }
