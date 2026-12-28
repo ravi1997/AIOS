@@ -1247,7 +1247,7 @@ std::string Shell::help() {
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  notes <scope> [since <tick>]  the notes believed in a scope (from a tick on), oldest first\n"
-           "  notes <scope> count   only how many notes a scope believes\n"
+           "  notes <scope> count [since <tick>]  only how many notes a scope believes (written from a tick on)\n"
            "  notes <scope> by age   the same, with how many ticks ago each note was written\n"
            "  notes <scope> by age since <tick>  the same, only the notes written at or after a tick\n"
            "  notes <scope> tree by age  the same for the scope and every scope under it\n"
@@ -3714,7 +3714,15 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
 
 // `notes ...` parsing (M2.210; `since <tick>` M2.214), kept out of handle() for its size (M2.305).
 std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
-    if (w.size() == 3 && w[2] == "count") {  // only how many (M2.327); a read of the scope, as `notes` is
+    if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[2] == "count") {
+        // Only how many (M2.327), from a tick on (M2.331); a read of the scope, as `notes` is.
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 5) {
+            since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+        }
+        if (!since) {
+            return "usage: notes <scope> count [since <tick>]\n";
+        }
         const auto scope = scope_ref(w[1]);
         if (!scope) {
             return scope.error();
@@ -3724,8 +3732,10 @@ std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
         if (!claims) {
             return "reading knowledge scope#" + std::to_string(scope->v) + " was refused\n";
         }
-        const std::size_t n = claims->size();
-        return std::to_string(n) + " note" + (n == 1 ? " is" : "s are") + " believed in " + scope_label(*scope) + "\n";
+        const auto n = static_cast<std::size_t>(std::ranges::count_if(
+            *claims, [&](const core::Claim& c) { return c.recorded_at >= core::Instant{*since}; }));
+        return std::to_string(n) + " note" + (n == 1 ? " is" : "s are") + " believed in " + scope_label(*scope) +
+               (*since > 0 ? " written since tick " + std::to_string(*since) : std::string{}) + "\n";
     }
     constexpr const char* kUsage =
         "usage: notes <scope> [tree] [since <tick>] | notes <scope> [tree] by age | notes <scope> by age since "

@@ -2969,6 +2969,19 @@ TEST_CASE("notes <scope> by age since <tick> keeps only the notes written from a
     CHECK(has(sh.handle("notes nowhere by age since 1"), "no knowledge scope is named"));
 }
 
+TEST_CASE("notes <scope> count since <tick> counts only the notes written from a tick on (M2.331)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> count [since <tick>]"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));     // tick 1
+    REQUIRE(has(sh.handle("note plans beta"), "noted"));
+    CHECK(sh.handle("notes plans count since 1") ==
+          "1 note is believed in scope#2001 \"plans\" written since tick 1\n");
+    CHECK(sh.handle("notes plans count since 0") == "2 notes are believed in scope#2001 \"plans\"\n");
+    CHECK(has(sh.handle("notes plans count since x"), "usage: notes <scope> count [since <tick>]"));
+}
+
 TEST_CASE("notes <scope> count prints only how many notes a scope believes (M2.327)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "notes <scope> count"));

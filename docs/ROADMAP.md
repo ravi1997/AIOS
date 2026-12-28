@@ -421,7 +421,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.328 Shell `audit count [<contract>]` prints only how many decisions the audit log holds (for one contract)
 - [x] M2.329 Shell `audit count since <tick>` counts only the decisions recorded at or after a tick
 - [x] M2.330 Shell `audit count refused [<contract>]` counts only the Denied decisions (of one contract)
-- [ ] M2.331 Shell `notes <scope> count since <tick>` counts only the notes written at or after a tick
+- [x] M2.331 Shell `notes <scope> count since <tick>` counts only the notes written at or after a tick
 - [ ] M2.332 Shell `scopes count` prints only how many open scopes you can read
 - [ ] M2.333 Shell `kinds count` prints only how many kinds your records use, and how many are declared
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
