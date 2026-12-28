@@ -2493,6 +2493,25 @@ TEST_CASE("scopes by use under <scope> lists one subtree's open scopes, most rec
     CHECK(has(sh.handle("scopes by use under nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("scopes by size since <tick> lists only the scopes created from a tick on, largest first (M2.282)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes by size since <tick>"));
+    REQUIRE(has(sh.handle("scope home"), "created"));   // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("scope work"), "created"));   // tick 1
+    REQUIRE(has(sh.handle("scope yard"), "created"));   // tick 1
+    REQUIRE(has(sh.handle("note yard rake"), "noted"));
+    const auto out = sh.handle("scopes by size since 1");
+    CHECK_FALSE(has(out, "\"home\""));
+    const auto yard = out.find("\"yard\": 2 claims");
+    const auto work = out.find("\"work\": 1 claim");
+    REQUIRE(yard != std::string::npos);
+    REQUIRE(work != std::string::npos);
+    CHECK(yard < work);
+    CHECK(sh.handle("scopes by size since 9") == "no knowledge scopes created since tick 9\n");
+    CHECK(has(sh.handle("scopes by size since x"), "usage: scopes by size [under <scope> | since <tick>]"));
+}
+
 TEST_CASE("scopes by size under <scope> lists one subtree's open scopes, most claims first (M2.274)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes by size [under <scope>]"));
