@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 #include <new>
 
 #include <doctest/doctest.h>
@@ -12,13 +13,15 @@
 #include "aios/core/capability.hpp"
 #include "aios/core/ed25519.hpp"
 #include "aios/core/governor.hpp"
+#include "alloc_counter.hpp"
 
-namespace {
 std::atomic<std::size_t> g_allocations{0};
-}  // namespace
+std::atomic<std::size_t> g_fail_at{std::numeric_limits<std::size_t>::max()};
 
 void* operator new(std::size_t size) {
-    g_allocations.fetch_add(1, std::memory_order_relaxed);
+    if (g_allocations.fetch_add(1, std::memory_order_relaxed) == g_fail_at.load(std::memory_order_relaxed)) {
+        throw std::bad_alloc{};
+    }
     if (void* p = std::malloc(size == 0 ? 1 : size)) {  // NOLINT(cppcoreguidelines-no-malloc)
         return p;
     }
@@ -162,6 +165,22 @@ TEST_CASE("authorising a Plan allocates only its private copy") {
     CHECK(result->value().steps.size() == copy.steps.size());
     CHECK(f.log.entries().size() == 6);
     CHECK(after - before == copying);
+}
+
+TEST_CASE("a Plan preflight allocates nothing, pass or deny (M1.9)") {
+    Fixture f{Rights::Write};
+    const auto proposal = propose_plan();
+    auto before = g_allocations.load();
+    const auto passed = f.gov.check(proposal, f.caps, kPlenty);
+    CHECK(g_allocations.load() == before);
+    REQUIRE(passed.has_value());
+    CHECK(f.log.entries().size() == 6);
+
+    before = g_allocations.load();
+    const auto denied = f.gov.check(proposal, f.caps, Budget{1, 0, 0});
+    CHECK(g_allocations.load() == before);
+    REQUIRE_FALSE(denied.has_value());
+    CHECK(f.log.entries().size() == 12);
 }
 
 TEST_CASE("an aborted revalidation allocates nothing and is audited") {

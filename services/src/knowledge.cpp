@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <iterator>
@@ -36,6 +37,7 @@ constexpr const char* kCreateScope = "knowledge.create_scope";
 constexpr const char* kCloseScope = "knowledge.close_scope";
 constexpr const char* kMoveScope = "knowledge.move_scope";
 constexpr const char* kAdoptScope = "knowledge.adopt_scope";
+constexpr const char* kRestore = "knowledge.restore";
 constexpr const char* kExportScope = "knowledge.export_scope";
 constexpr const char* kDeclare = "knowledge.declare_single_valued";
 constexpr Rights kAllRights =
@@ -81,7 +83,7 @@ std::optional<ObjectId> parse_object_ref(std::string_view object) {
 bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
     using core::Reversibility;
     for (const char* id : {kQuery, kAssert, kRetract, kPromote, kCreateScope, kDeclare, kCloseScope, kExportScope,
-                           kMoveScope, kAdoptScope}) {
+                           kMoveScope, kAdoptScope, kRestore}) {
         if (registry.find(id) != nullptr) {
             return false;
         }
@@ -113,6 +115,8 @@ bool KnowledgeService::register_contracts(core::ContractRegistry& registry) {
         contract(kAdoptScope, EffectClass::WriteLocal, Reversibility::Reversible, Rights::Create);
     adopt.args = {core::ArgSpec{"scope", false, core::kTrusted}};
     registry.add(std::move(adopt));
+    // Restoring undoes a user's retraction others may have acted on: the user approves it (M2.69).
+    registry.add(contract(kRestore, EffectClass::WriteLocal, Reversibility::Compensable, Rights::Write));
     return true;
 }
 
@@ -124,12 +128,143 @@ std::string KnowledgeService::promote_payload(ClaimId source, ClaimId new_id) {
     return claim_payload(source) + "->" + claim_payload(new_id);
 }
 
+std::string KnowledgeService::restore_payload(ClaimId target, ClaimId new_id) {
+    return "restore:" + claim_payload(target) + "->" + claim_payload(new_id);
+}
+
+std::expected<void, KnowledgeError> KnowledgeService::restore(const Authorized<StepSpec>& auth, ClaimId target,
+                                                              ClaimId new_id, Instant now) {
+    // Check everything before marking the effect applied.
+    const core::Effect* named = find_effect(auth, kRestore, restore_payload(target, new_id));
+    if (named == nullptr) {
+        return fail(Code::NotAuthorized);
+    }
+    const Claim* old = log_.find(target);
+    if (old == nullptr || scope_of_.at(target) != named->target) {
+        return fail(Code::UnknownClaim);
+    }
+    const auto note = retracted_.find(target);
+    if (note == retracted_.end() || note->second.reason.kind() != RetractionReason::Kind::User ||
+        restored_.contains(target)) {
+        return fail(Code::NotRestorable);
+    }
+    // Restoring reintroduces the Claim as believed, so the Governor must have seen its taint
+    // (and therefore asked the user), exactly as assert and promote require.
+    const bool tainted = old->label.tainted() || old->status == core::EpistemicStatus::ModelInferred;
+    if (tainted && !named->argument_label.tainted()) {
+        return fail(Code::LabelMismatch);
+    }
+    // Its Knowledge evidence must still be believed, or the restored Claim would outlive it.
+    for (const ClaimId cited : old->provenance.evidence_claims) {
+        if (scope_of_.contains(cited) && !log_.believed(cited, kEndOfTime)) {
+            return fail(Code::NotRestorable);
+        }
+    }
+    Claim r = *old;
+    r.id = new_id;
+    r.recorded_at = now;
+    r.supersedes.reset();
+    if (const auto conflict = contradiction(r, named->target)) {
+        return std::unexpected(KnowledgeError{Code::Contradiction, std::nullopt, conflict});
+    }
+    if (at_limit(named->target)) {
+        return fail(Code::QuotaExceeded);
+    }
+    auto found = authorized(auth, kRestore, restore_payload(target, new_id));
+    if (!found) {
+        return std::unexpected(found.error());
+    }
+    // It cites the retraction it undoes, then the original's own evidence.
+    r.provenance.step = auth.value().id;
+    r.provenance.evidence_claims.insert(r.provenance.evidence_claims.begin(), note->second.retraction);
+    r.label = old->label.join((*found)->argument_label);
+    // A restored promotion retains the original Memory source, not the retraction's ID.
+    // Each promoted Claim ID is unique in the log, so it has at most one promotion source.
+    const auto origin =
+        std::ranges::find_if(promoted_, [target](const auto& entry) { return entry.second.contains(target); });
+    // Allocate the new index nodes before committing the Claim. A rejected append leaves
+    // both indexes untouched; a committed Claim cannot lose its lineage through allocation.
+    std::set<ClaimId> restored_entry{target};
+    std::set<ClaimId> promoted_entry;
+    if (origin != promoted_.end()) {
+        promoted_entry.insert(new_id);
+    }
+    if (auto appended = append(std::move(r), named->target); !appended) {
+        return appended;
+    }
+    if (origin != promoted_.end()) {
+        origin->second.merge(promoted_entry);
+    }
+    restored_.merge(restored_entry);
+    return {};
+}
+
 std::expected<Claim, KnowledgeError> KnowledgeService::find(const core::CapSet& caps, ClaimId id) const {
     const Claim* c = log_.find(id);
     if (c == nullptr || !grants_live(*caps_, caps, scope_of_.at(id), Rights::Read)) {
         return fail(Code::UnknownClaim);
     }
+    note_read(scope_of_.at(id));
     return *c;
+}
+
+void KnowledgeService::note_read(ObjectId scope) const {
+    if (!read_clock_) {
+        return;
+    }
+    const Instant now = read_clock_();
+    auto [at, fresh] = last_read_.try_emplace(scope, now);
+    if (!fresh) {
+        at->second = std::max(at->second, now);
+    }
+}
+
+std::expected<ScopeActivity, KnowledgeError> KnowledgeService::scope_activity_tree(const core::CapSet& caps,
+                                                                                   ObjectId scope) const {
+    if (!root_of_scope_.contains(scope)) {
+        return fail(Code::UnknownScope);
+    }
+    auto out = scope_activity(caps, scope);
+    if (!out) {
+        return out;
+    }
+    const auto later = [](std::optional<Instant>& slot, const std::optional<Instant>& t) {
+        if (t) {
+            slot = std::max(slot.value_or(*t), *t);
+        }
+    };
+    for (const ScopeEntry& under : list_scopes(caps, scope)) {
+        if (const auto a = scope_activity(caps, under.scope); a) {
+            later(out->last_assert, a->last_assert);
+            later(out->last_retraction, a->last_retraction);
+            later(out->last_read, a->last_read);
+        }
+    }
+    return out;
+}
+
+std::expected<ScopeActivity, KnowledgeError> KnowledgeService::scope_activity(const core::CapSet& caps,
+                                                                              ObjectId scope) const {
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::set<ClaimId> retractions;
+    for (const auto& [target, note] : retracted_) {
+        retractions.insert(note.retraction);
+    }
+    ScopeActivity out;
+    const auto later = [](std::optional<Instant>& slot, Instant t) { slot = std::max(slot.value_or(t), t); };
+    for (const auto& [id, in] : scope_of_) {
+        if (in != scope) {
+            continue;
+        }
+        const Instant at = log_.find(id)->recorded_at;
+        later(retractions.contains(id) ? out.last_retraction : out.last_assert, at);
+    }
+    if (const auto read = last_read_.find(scope); read != last_read_.end()) {
+        out.last_read = read->second;
+    }
+    return out;
 }
 
 std::expected<const core::Effect*, KnowledgeError> KnowledgeService::authorized(const Authorized<StepSpec>& auth,
@@ -157,6 +292,7 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::query(const 
     }
     std::vector<Claim> out = log_.query(pattern, t);
     std::erase_if(out, [&](const Claim& c) { return scope_of_.at(c.id) != scope; });
+    note_read(scope);
     return out;
 }
 
@@ -223,6 +359,7 @@ std::expected<std::vector<Claim>, KnowledgeError> KnowledgeService::semantic_que
     for (const VectorHit& hit : index_->search(text, k, visible)) {
         out.push_back(*log_.find(hit.id));
     }
+    note_read(scope);
     return out;
 }
 
@@ -300,7 +437,7 @@ std::expected<void, KnowledgeError> KnowledgeService::retract(const Authorized<S
     if (auto appended = append(std::move(r), e->target); !appended) {
         return appended;
     }
-    retracted_.insert_or_assign(target, RetractionNote{retraction_id, reason});
+    retracted_.insert_or_assign(target, RetractionNote{retraction_id, reason, auth.audit()});
     return {};
 }
 
@@ -532,23 +669,81 @@ std::optional<RetractionNote> KnowledgeService::retraction(const core::CapSet& c
     return note->second;
 }
 
-std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions(const core::CapSet& caps,
-                                                                                         ObjectId scope,
-                                                                                         Instant since) const {
+std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions(
+    const core::CapSet& caps, ObjectId scope, Instant since, std::span<const RetractionReason::Kind> kinds) const {
     if (!grants_live(*caps_, caps, scope, Rights::Read)) {
         return fail(Code::MissingCapability);
     }
     std::vector<RetractedClaim> out;
     for (const auto& [target, note] : retracted_) {
         const Claim* by = log_.find(note.retraction);
-        if (scope_of_.at(target) == scope && by->recorded_at >= since) {
-            out.push_back(RetractedClaim{*log_.find(target), note, by->recorded_at});
+        const bool wanted = kinds.empty() || std::ranges::find(kinds, note.reason.kind()) != kinds.end();
+        if (scope_of_.at(target) == scope && by->recorded_at >= since && wanted) {
+            out.push_back(RetractedClaim{*log_.find(target), note, by->recorded_at, scope});
         }
     }
     std::ranges::sort(out, [](const RetractedClaim& a, const RetractedClaim& b) {
         return a.at != b.at ? a.at < b.at : a.claim.id < b.claim.id;
     });
     return out;
+}
+
+std::expected<std::vector<RetractedClaim>, KnowledgeError> KnowledgeService::retractions_tree(
+    const core::CapSet& caps, ObjectId scope, Instant since, std::span<const RetractionReason::Kind> kinds) const {
+    if (!root_of_scope_.contains(scope)) {
+        return fail(Code::UnknownScope);
+    }
+    if (!grants_live(*caps_, caps, scope, Rights::Read)) {
+        return fail(Code::MissingCapability);
+    }
+    std::map<ObjectId, std::vector<ObjectId>> children;
+    for (const auto& [child, parent] : parent_of_) {
+        children[parent].push_back(child);
+    }
+    std::vector<RetractedClaim> out;
+    std::vector<ObjectId> pending{scope};
+    while (!pending.empty()) {
+        const ObjectId at = pending.back();
+        pending.pop_back();
+        if (const auto it = children.find(at); it != children.end()) {
+            pending.insert(pending.end(), it->second.begin(), it->second.end());
+        }
+        if (auto listed = retractions(caps, at, since, kinds); listed) {
+            out.insert(out.end(), std::make_move_iterator(listed->begin()), std::make_move_iterator(listed->end()));
+        }  // otherwise no Read on it: skipped
+    }
+    std::ranges::sort(out, [](const RetractedClaim& a, const RetractedClaim& b) {
+        return a.at != b.at ? a.at < b.at : a.claim.id < b.claim.id;
+    });
+    return out;
+}
+
+std::expected<RetractionPage, KnowledgeError> KnowledgeService::retractions_page(
+    const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit, std::optional<RetractionCursor> after,
+    std::span<const RetractionReason::Kind> kinds) const {
+    auto all = retractions(caps, scope, since, kinds);
+    if (!all) {
+        return std::unexpected(all.error());
+    }
+    // retractions already orders by (retraction time, Claim id), so a page is a contiguous run.
+    auto first = all->begin();
+    if (after) {
+        first = std::ranges::find_if(*all, [&](const RetractedClaim& r) {
+            return std::pair{r.at, r.claim.id} > std::pair{after->at, after->id};
+        });
+    }
+    RetractionPage page;
+    const auto remaining = static_cast<std::size_t>(std::distance(first, all->end()));
+    const std::size_t take = std::min(limit, remaining);
+    page.entries.assign(std::make_move_iterator(first),
+                        std::make_move_iterator(first + static_cast<std::ptrdiff_t>(take)));
+    page.more = take < remaining;
+    if (limit == 0) {
+        page.next = after;  // asked for nothing: resume where this page was asked to start
+    } else if (page.more) {
+        page.next = RetractionCursor{page.entries.back().at, page.entries.back().claim.id};
+    }
+    return page;
 }
 
 std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps, ObjectId under) const {
@@ -566,9 +761,13 @@ std::vector<ScopeEntry> KnowledgeService::list_scopes(const core::CapSet& caps, 
         }
     };
     push_children(under);
+    std::set<ObjectId> seen;  // parent_of_ has no cycles; this keeps the walk finite regardless
     while (!stack.empty()) {
         const ObjectId scope = stack.back();
         stack.pop_back();
+        if (!seen.insert(scope).second) {
+            continue;
+        }
         if (grants_live(*caps_, caps, scope, Rights::Read)) {
             const auto limit = claim_limit_.find(scope);
             const auto count = counts.find(scope);
@@ -663,6 +862,18 @@ std::expected<core::Cap, KnowledgeError> KnowledgeService::create_scope(const Au
     if (scope == e->target || parent_of_.contains(scope) ||
         std::ranges::any_of(scope_of_, [&](const auto& entry) { return entry.second == scope; })) {
         return fail(Code::ScopeExists);
+    }
+    // The new scope may already be some scope's parent (an outside object): it must not end up
+    // under its own descendant. With this and move_scope's check, parent_of_ has no cycles.
+    for (ObjectId at = e->target;;) {
+        if (at == scope) {
+            return fail(Code::ScopeCycle);
+        }
+        const auto up = parent_of_.find(at);
+        if (up == parent_of_.end()) {
+            break;
+        }
+        at = up->second;
     }
     // The creator is the principal the authorising capability is rooted in, so a user's agent
     // creates scopes the user owns and can revoke.
@@ -847,8 +1058,9 @@ std::expected<void, KnowledgeError> KnowledgeService::close_scope(const Authoriz
         if (auto appended = append(std::move(r), scope); !appended) {
             return appended;  // fail closed: the scope stays open, its root live
         }
-        retracted_.insert_or_assign(retractions[i].target,
-                                    RetractionNote{retractions[i].retraction, RetractionReason::scope_closed()});
+        retracted_.insert_or_assign(
+            retractions[i].target,
+            RetractionNote{retractions[i].retraction, RetractionReason::scope_closed(), auth.audit()});
     }
     closed_.insert(scope);
     table.revoke(root->second);
