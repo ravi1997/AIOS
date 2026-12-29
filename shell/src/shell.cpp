@@ -1312,6 +1312,7 @@ std::string Shell::help() {
            "refused first\n"
            "  audit count [refused] [<contract>] [since <tick>]  only how many decisions (or Denied ones) the audit "
            "log holds (for one contract, from a tick on)\n"
+           "  audit count by verdict  how many decisions there are, and of each verdict, in one line\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
@@ -2136,7 +2137,24 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
     // `audit count` (M2.328): only how many decisions the audit log holds, for one contract
     // (M2.328) and/or from a tick on (M2.329), in either order. Read, never changed.
     // `refused` (M2.330) counts only the Denied decisions.
-    constexpr const char* kUsage = "usage: audit count [refused] [<contract>] [since <tick>]\n";
+    constexpr const char* kUsage =
+        "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict\n";
+    if (w.size() == 4 && w[2] == "by" && w[3] == "verdict") {
+        // `audit count by verdict` (M2.343): the total and each verdict's count, in one line,
+        // verdicts in their declared order.
+        std::map<core::Verdict, std::size_t> counts;
+        for (const core::AuditRecord& r : log_.entries()) {
+            ++counts[r.verdict];
+        }
+        const std::size_t n = log_.entries().size();
+        std::string out = std::to_string(n) + " decision" + (n == 1 ? "" : "s") + " in the audit log";
+        const char* sep = ": ";
+        for (const auto& [verdict, k] : counts) {
+            out += sep + std::to_string(k) + " " + std::string(name(verdict));
+            sep = ", ";
+        }
+        return out + "\n";
+    }
     std::string_view contract;
     std::optional<core::Instant> since;
     bool refused = false;
