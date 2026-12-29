@@ -95,6 +95,7 @@ constexpr std::uint8_t status_code(const Completion& c) noexcept {
 
 // Admin opcodes.
 inline constexpr std::uint8_t kCreateIoSubmissionQueue = 0x01;
+inline constexpr std::uint8_t kDeleteIoCompletionQueue = 0x04;
 inline constexpr std::uint8_t kCreateIoCompletionQueue = 0x05;
 inline constexpr std::uint8_t kIdentify = 0x06;
 // NVM opcodes.
@@ -129,6 +130,11 @@ constexpr Command create_io_submission_queue(std::uint16_t cid, std::uint16_t qu
             .prp1 = base,
             .cdw10 = (std::uint32_t{static_cast<std::uint16_t>(entries - 1U)} << 16) | queue,
             .cdw11 = (std::uint32_t{completion} << 16) | 1U};
+}
+
+/// Deletes I/O completion queue `queue` (its submission queues must be gone already).
+constexpr Command delete_io_completion_queue(std::uint16_t cid, std::uint16_t queue) noexcept {
+    return {.cdw0 = command_dword0(kDeleteIoCompletionQueue, cid), .cdw10 = queue};
 }
 
 /// Read `blocks` (1..65536) logical blocks from `lba` into one page at `page`. The caller keeps the
