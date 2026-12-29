@@ -41,6 +41,8 @@ extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
+extern "C" const std::byte aios_keyboard_image_start[];
+extern "C" const std::byte aios_keyboard_image_end[];
 extern "C" const std::byte aios_ports_image_start[];
 extern "C" const std::byte aios_ports_image_end[];
 extern "C" const std::byte aios_stack_image_start[];
@@ -1218,8 +1220,34 @@ std::optional<aios::kernel::acpi::Madt> g_madt;
 /// The vector ISA IRQ 1 (the PS/2 keyboard) is routed to (roadmap M14.1b1).
 constexpr std::uint8_t kKeyboardVector = 0x31;
 
+/// Where ISA IRQ 1 goes, once route_keyboard_irq() found it: its I/O APIC's register window and
+/// pin, its polarity and trigger, and the boot CPU's APIC id.
+struct KeyboardIrq {
+    volatile std::uint32_t* window = nullptr;
+    std::uint32_t pin = 0;
+    aios::kernel::arch::ioapic::Route route;
+    std::uint8_t apic_id = 0;
+};
+std::optional<KeyboardIrq> g_keyboard_irq;
+
+/// Points IRQ 1's redirection entry at `vector`, masked or not. False before route_keyboard_irq().
+bool program_keyboard_irq(std::uint8_t vector, bool masked) noexcept {
+    namespace ioapic = aios::kernel::arch::ioapic;
+    if (!g_keyboard_irq) {
+        return false;
+    }
+    struct Regs {
+        volatile std::uint32_t* base;
+        void select(std::uint8_t reg) noexcept { base[0] = reg; }
+        [[nodiscard]] std::uint32_t read() const noexcept { return base[4]; }  // IOWIN at +0x10
+        void write(std::uint32_t v) noexcept { base[4] = v; }
+    } regs{g_keyboard_irq->window};
+    return ioapic::program(regs, g_keyboard_irq->pin,
+                           ioapic::redirection_entry(vector, g_keyboard_irq->apic_id, g_keyboard_irq->route, masked));
+}
+
 /// Routes ISA IRQ 1 through its I/O APIC to kKeyboardVector on the boot CPU, masked until a
-/// keyboard driver domain takes it (roadmap M14.1b2), and prints where it went.
+/// keyboard driver domain takes it (run_keyboard_domain), and prints where it went.
 void route_keyboard_irq(const aios::kernel::acpi::Madt& madt) noexcept {
     namespace serial = aios::kernel::serial;
     namespace ioapic = aios::kernel::arch::ioapic;
@@ -1232,21 +1260,18 @@ void route_keyboard_irq(const aios::kernel::acpi::Madt& madt) noexcept {
         serial::write("AIOS kernel: no I/O APIC for the keyboard's IRQ 1\n");
         return;
     }
-    struct Regs {
-        volatile std::uint32_t* base;
-        void select(std::uint8_t reg) noexcept { base[0] = reg; }
-        [[nodiscard]] std::uint32_t read() const noexcept { return base[4]; }  // IOWIN at +0x10
-        void write(std::uint32_t v) noexcept { base[4] = v; }
-    } regs{static_cast<volatile std::uint32_t*>(*window)};
     // The local APIC is not mapped yet: CPUID leaf 1 gives this CPU's initial APIC id.
     std::uint32_t eax = 1;
     std::uint32_t ebx = 0;
     std::uint32_t ecx = 0;
     std::uint32_t edx = 0;
     asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
-    const auto boot_apic_id = static_cast<std::uint8_t>(ebx >> 24U);
-    const auto entry = ioapic::redirection_entry(kKeyboardVector, boot_apic_id, route, true);
-    if (!ioapic::program(regs, pin->pin, entry)) {
+    g_keyboard_irq = KeyboardIrq{.window = static_cast<volatile std::uint32_t*>(*window),
+                                 .pin = pin->pin,
+                                 .route = route,
+                                 .apic_id = static_cast<std::uint8_t>(ebx >> 24U)};
+    if (!program_keyboard_irq(kKeyboardVector, true)) {
+        g_keyboard_irq.reset();
         serial::write("AIOS kernel: the keyboard's I/O APIC pin does not exist\n");
         return;
     }
@@ -1255,6 +1280,59 @@ void route_keyboard_irq(const aios::kernel::acpi::Madt& madt) noexcept {
     serial::write(" pin ");
     serial::write_dec(pin->pin);
     serial::write(", vector 0x31, masked\n");
+}
+
+// With the `keyboard` flag, domain 53 drives the PS/2 keyboard (roadmap M14.1b2b, kernel/user/
+// keyboard.cpp) through its two port capabilities, woken through endpoint 15 on IRQ 1, which is
+// unmasked only while it runs. It exits once it has read a line (QEMU types one: boot/sendkeys.py).
+bool run_keyboard_domain(const char* cmdline) noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    if (!aios::kernel::cmdline::has_flag(cmdline, "keyboard")) {
+        return true;
+    }
+    constexpr cap::SpaceId kSpace = 53;
+    constexpr std::uint32_t kEndpoint = 15;
+    constexpr auto kAll = cap::KRights::Read | cap::KRights::Write | cap::KRights::Delegate;
+    constexpr auto kRw = cap::KRights::Read | cap::KRights::Write;
+    const auto vector = aios::kernel::bind_device_interrupt(kEndpoint, 1);
+    if (!vector || !program_keyboard_irq(*vector, false)) {
+        serial::write("AIOS kernel: IRQ 1 could not be given to the keyboard domain\n");
+        return false;
+    }
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x3F8}, kAll);
+    auto data = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x60}, kAll);
+    auto command = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x64}, kAll);
+    auto irq = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::Endpoint, .id = kEndpoint},
+                        cap::KRights::Receive | cap::KRights::Delegate);
+    if (!console || !data || !command || !irq ||
+        !t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) ||
+        !t.delegate(cap::kBootRootSpace, *data, kSpace, kRw) ||
+        !t.delegate(cap::kBootRootSpace, *command, kSpace, kRw) ||
+        !t.delegate(cap::kBootRootSpace, *irq, kSpace, cap::KRights::Receive)) {
+        return false;
+    }
+    auto domain = aios::kernel::create_domain(53, kSpace, aios_keyboard_image_start,
+                                              image_size(aios_keyboard_image_start, aios_keyboard_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    const bool ran = domain && sc && aios::kernel::spawn(*domain, 0, 0, *sc) && aios::kernel::run_until_idle() == 0;
+    (void)program_keyboard_irq(kKeyboardVector, true);
+    for (const auto handle : {*console, *data, *command, *irq}) {
+        (void)t.remove(cap::kBootRootSpace, handle);
+    }
+    if (sc) {
+        (void)t.remove(cap::kBootRootSpace, *sc);
+    }
+    const auto ended = aios::kernel::exit_of(53);
+    if (!ran || ended.faulted || ended.status != 0) {
+        serial::write("AIOS kernel: the keyboard domain failed step ");
+        serial::write_dec(ended.status);
+        serial::write("\n");
+        return false;
+    }
+    serial::write("AIOS kernel: the keyboard domain read a line typed on IRQ 1\n");
+    return true;
 }
 
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
@@ -1519,11 +1597,12 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
 
-    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_ports_domain() || !run_cxx_domain() ||
-        !run_stack_domains() || !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() ||
-        !run_complete_domain() || !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() ||
-        !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
+    if (!run_keyboard_domain(info.cmdline) || !run_init_domain(info.cmdline) || !run_ipc_domains() ||
+        !run_preemption_domains() || !run_deadline_domains() || !check_sched_context_slots() || !run_device_domain() ||
+        !run_ports_domain() || !run_cxx_domain() || !run_stack_domains() || !run_slot_reuse() ||
+        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
+        !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() ||
+        !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

@@ -581,12 +581,13 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
   - [x] M14.1a Scan code set 1 decoder: make/break, 0xE0 extended keys, the pause sequence, fake shifts, Shift/Ctrl/Caps Lock, US-layout characters (hosted-tested)
-  - [ ] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
+  - [x] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
     - [x] M14.1b1 I/O APIC routing: ISA IRQs through the MADT's interrupt source overrides to a GSI, its I/O APIC and pin, and a redirection entry (hosted-tested); the kernel routes IRQ 1 to vector 0x31, masked
-    - [ ] M14.1b2 The keyboard driver domain: an IRQ capability that binds IRQ 1 to its endpoint and unmasks it, port 0x60 read through an I/O port capability, and the i8042 set up (self-test, translation on, IRQ 1 enabled)
+    - [x] M14.1b2 The keyboard driver domain: IRQ 1 bound to its endpoint and unmasked while it runs, port 0x60 read through an I/O port capability, and the i8042 set up (self-test, translation on, IRQ 1 enabled)
       - [x] M14.1b2a I/O port capabilities: PortIn/PortOut system calls move one byte through the port an IoPort capability names, Read to read and Write to write (hosted-tested); a user domain reads port 0x64, writes port 0x80 and is refused the rest
-      - [ ] M14.1b2b The keyboard driver domain: IRQ 1 bound to its endpoint and unmasked, the i8042 set up through its port capabilities (self-test, translation on, IRQ 1 enabled), scan codes decoded; QEMU types keys into it (sendkey over the monitor)
+      - [x] M14.1b2b The keyboard driver domain: IRQ 1 bound to its endpoint and unmasked, the i8042 set up through its port capabilities (self-test, translation on, IRQ 1 enabled), scan codes decoded; QEMU types keys into it (sendkey over the monitor)
   - [ ] M14.1c A console service: line editing over keyboard input, echoed to the serial port and the framebuffer if any
+  - [ ] M14.1d IRQ capabilities: a driver domain binds and unmasks its own interrupt line through an Irq capability, instead of the kernel binding it when it starts the driver
 - [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
   - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot
   - [x] M14.2b Calibrate the TSC against the PIT or HPET and check it is invariant (CPUID 0x80000007): PIT channel 2, shortest of three 10 ms windows (hosted-tested); the kernel prints it at boot
