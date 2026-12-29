@@ -4553,6 +4553,12 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("help names help count so the count commands can be found (M2.414)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "  help count             every count command, in one place\n"));
+    CHECK_FALSE(has(sh.handle("help count"), "  help count"));
+}
+
 TEST_CASE("help count lists every count command in one place (M2.413)") {
     Shell sh;
     const auto out = sh.handle("help count");

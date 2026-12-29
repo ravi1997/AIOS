@@ -504,7 +504,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.411 Shell `scopes count by notes by use since <tick>` counts only notes written from a tick on
 - [x] M2.412 Shell `history count by verdict by command` is accepted as the other order of `history count by command by verdict`
 - [x] M2.413 Shell `help count` lists every `count` command in one place
-- [ ] M2.414 Shell `help` names `help count` beside `help <command>`, so the count commands can be found
+- [x] M2.414 Shell `help` names `help count` beside `help <command>`, so the count commands can be found
 - [ ] M2.415 Shell `help <command> count`, e.g. `help records count`, lists one command's count forms only
 - [ ] M2.416 Shell count commands reject a repeated `since` (`... since 1 since 2`) with their usage instead of reading the last one
 - [ ] M2.417 Shell `history count by verdict` prints how many typed commands were allowed and refused, in one line
