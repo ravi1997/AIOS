@@ -1256,6 +1256,7 @@ std::string Shell::help() {
            "each principal, in one line\n"
            "  shares count by principal by use [since <tick>]  how many of each principal's live grants they recalled, "
            "in one line\n"
+           "  shares count by use    how many live grants were recalled and how many never, in one line\n"
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
            "do, in one line\n"
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
@@ -3000,6 +3001,24 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) +
                (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(ending) +
                " with an end, " + std::to_string(lasting) + " without\n";
+    }
+    if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
+        // `shares count by use` (M2.418): how many live grants were recalled and how many never, in
+        // one line. Reading grants notes no recall, so this is not use.
+        std::size_t used = 0;
+        std::size_t unused = 0;
+        for (const services::Exposure& e :
+             memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+            for (const services::GrantEntry& g :
+                 memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+                if (live_grant(g.until)) {
+                    ++(g.last_recall ? used : unused);
+                }
+            }
+        }
+        const std::size_t total = used + unused;
+        return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") + ": " + std::to_string(used) +
+               " recalled, " + std::to_string(unused) + " never\n";
     }
     if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[3] == "principal" && w[4] == "by" &&
         w[5] == "use") {
