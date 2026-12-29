@@ -5,6 +5,7 @@
 // (roadmap M14.1a). Hardware-free, so it is tested hosted; the driver domain feeds it port 0x60.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 
@@ -24,26 +25,33 @@ public:
     /// Takes one byte from the keyboard. Returns an event once the byte completes one, nullopt for
     /// prefixes, controller replies (ACK 0xFA, resend 0xFE, errors 0x00/0xFF) and fake shifts.
     std::optional<KeyEvent> feed(std::uint8_t byte) noexcept {
-        if (pause_left_ > 0) {
-            if (--pause_left_ == 0) {
-                return KeyEvent{.code = kPause, .extended = false, .pressed = true, .ascii = 0};
+        if (pause_seen_ > 0) {
+            if (controller_reply(byte)) {
+                return std::nullopt;
             }
-            return std::nullopt;
+            if (byte == kPauseTail[pause_seen_ - 1]) {
+                if (++pause_seen_ == kPauseTail.size() + 1) {
+                    pause_seen_ = 0;
+                    return KeyEvent{.code = kPause, .extended = false, .pressed = true, .ascii = 0};
+                }
+                return std::nullopt;
+            }
+            pause_seen_ = 0;  // not a pause after all: decode this byte on its own
         }
         if (byte == 0xE0) {
             extended_ = true;
             return std::nullopt;
         }
         if (byte == 0xE1) {
-            pause_left_ = 5;
+            pause_seen_ = 1;
             extended_ = false;
+            return std::nullopt;
+        }
+        if (controller_reply(byte)) {
             return std::nullopt;
         }
         const bool extended = extended_;
         extended_ = false;
-        if (byte == 0x00 || byte == 0xFF || byte == 0xFA || byte == 0xFE) {
-            return std::nullopt;
-        }
         const bool pressed = (byte & 0x80) == 0;
         const auto code = static_cast<std::uint8_t>(byte & 0x7F);
         if (extended && (code == kLeftShift || code == kRightShift)) {
@@ -63,6 +71,12 @@ private:
     static constexpr std::uint8_t kCtrl = 0x1D;
     static constexpr std::uint8_t kCapsLock = 0x3A;
     static constexpr std::uint8_t kEnter = 0x1C;
+    // What follows 0xE1 when Pause is pressed (it has no release).
+    static constexpr std::array<std::uint8_t, 5> kPauseTail = {0x1D, 0x45, 0xE1, 0x9D, 0xC5};
+
+    static constexpr bool controller_reply(std::uint8_t byte) noexcept {
+        return byte == 0x00 || byte == 0xFF || byte == 0xFA || byte == 0xFE;
+    }
 
     // US layout, set 1 codes 0x00-0x39, unshifted then shifted. 0 = no character.
     static constexpr std::array<char, 0x3A> kPlain = {
@@ -103,7 +117,7 @@ private:
     }
 
     bool extended_ = false;
-    int pause_left_ = 0;
+    std::size_t pause_seen_ = 0;  // bytes of the pause sequence seen so far, 0 outside it
     bool left_shift_ = false;
     bool right_shift_ = false;
     bool left_ctrl_ = false;

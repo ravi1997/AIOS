@@ -113,3 +113,32 @@ TEST_CASE("controller replies and unknown codes are ignored") {
     }
     CHECK(type(d, {0x1E}) == "a");
 }
+
+TEST_CASE("a broken pause sequence is abandoned and the bytes after it decode normally") {
+    ScancodeDecoder d;
+    int pauses = 0;
+    std::string typed;
+    for (const std::uint8_t b : std::initializer_list<std::uint8_t>{0xE1, 0x1E, 0x9E, 0x30, 0xB0, 0xFA}) {
+        if (const auto e = d.feed(b)) {
+            pauses += e->code == ScancodeDecoder::kPause ? 1 : 0;
+            if (e->pressed && e->ascii != 0) {
+                typed += e->ascii;
+            }
+        }
+    }
+    CHECK(pauses == 0);
+    CHECK(typed == "ab");
+}
+
+TEST_CASE("a controller reply inside the pause sequence neither ends nor breaks it") {
+    ScancodeDecoder d;
+    int pauses = 0;
+    for (const std::uint8_t b : std::initializer_list<std::uint8_t>{0xE1, 0x1D, 0xFA, 0x45, 0xE1, 0x9D, 0xC5}) {
+        if (const auto e = d.feed(b)) {
+            CHECK(e->code == ScancodeDecoder::kPause);
+            ++pauses;
+        }
+    }
+    CHECK(pauses == 1);
+    CHECK(type(d, {0x1E}) == "a");
+}
