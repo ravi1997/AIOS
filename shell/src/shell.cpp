@@ -267,9 +267,11 @@ std::string Shell::handle(std::string_view line) {
             return help_count(w[1]);
         }
         if (w.size() >= 3 && w[1] == "count") {  // count forms with these words (M2.444)
-            const std::string_view last = w.back();
-            return help_count(
-                {}, std::string_view{w[2].data(), static_cast<std::size_t>(last.data() + last.size() - w[2].data())});
+            std::string joined{w[2]};
+            for (std::size_t k = 3; k < w.size(); ++k) {
+                joined += " " + std::string(w[k]);
+            }
+            return help_count({}, joined);
         }
         return w.size() == 2 ? help(w[1]) : help();
     }
