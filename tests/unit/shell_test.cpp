@@ -4441,6 +4441,24 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count by command by verdict refused lists only the commands with a refusal (M2.446)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history count by command by verdict [refused] [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    const auto all = sh.handle("history count by command by verdict");
+    const auto out = sh.handle("history count by command by verdict refused");
+    CHECK(out.substr(0, out.find(':')) == all.substr(0, all.find(':')));
+    CHECK(has(out, ": note 1 of 2 refused\n"));
+    CHECK(has(all, "scope 0 of 1 refused"));
+    CHECK(sh.handle("history count by verdict by command since 0 refused") == out);
+    CHECK(sh.handle("history count by command by verdict refused since 0") == out);
+    CHECK(has(sh.handle("history count by command by verdict refused since x"), "usage: history count"));
+}
+
 TEST_CASE("audit count by verdict by contract <prefix> limits the line to contracts with a prefix (M2.445)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit count by verdict by contract [<prefix>] [since <tick>]"));
@@ -5024,7 +5042,7 @@ TEST_CASE("history count by verdict prints how many typed commands were allowed 
 
 TEST_CASE("history count by verdict by command is the same command in the other order (M2.412)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "history count by verdict by command [since <tick>]"));
+    CHECK(has(sh.handle("help"), "history count by verdict by command [refused] [since <tick>]"));
     REQUIRE(has(sh.handle("scope chores"), "created"));
     REQUIRE(has(sh.handle("close chores"), "approve"));
     REQUIRE(has(sh.handle("approve"), "closed"));
@@ -5048,7 +5066,7 @@ TEST_CASE("history count by command by verdict since <tick> counts only commands
 
 TEST_CASE("history count by command by verdict prints each command's refused count beside its total (M2.397)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "history count by command by verdict [since <tick>]"));
+    CHECK(has(sh.handle("help"), "history count by command by verdict [refused] [since <tick>]"));
     CHECK(sh.handle("history count by command by verdict") == "0 typed commands in history, 0 refused\n");
     REQUIRE(has(sh.handle("scope chores"), "created"));
     REQUIRE(has(sh.handle("note chores sweep"), "noted"));
