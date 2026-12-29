@@ -517,7 +517,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.424 Shell `scopes count by use under <scope>` counts one subtree's scopes only
 - [x] M2.425 Shell `scopes count by use since <tick>` counts a scope as read only if it was read at or after a tick
 - [x] M2.426 Shell `shares count by use by principal` is accepted as the other order of `shares count by principal by use`
-- [ ] M2.427 Shell `retractions count by scope by reason` prints each scope's per-reason retraction counts in one line
+- [x] M2.427 Shell `retractions count by scope by reason` prints each scope's per-reason retraction counts in one line
 - [ ] M2.428 Shell `shares count by expiry by use` prints how many ending and lasting grants were recalled, in one line
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
