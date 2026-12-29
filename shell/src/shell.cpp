@@ -1296,6 +1296,7 @@ std::string Shell::help() {
            "  scopes count by notes by use [under <scope> | since <tick>]  each open scope's note count beside when it "
            "was last read, "
            "in one line\n"
+           "  scopes count by use by notes [under <scope> | since <tick>]  the same, in the other order\n"
            "  scopes count by use [under <scope> | since <tick>]  how many open scopes were read and how many never, "
            "in one line\n"
            "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
@@ -4814,8 +4815,9 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
                " read" + (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + ", " +
                std::to_string(unread) + (*since > 0 ? " not" : " never") + "\n";
     }
-    if ((w.size() == 6 || (w.size() == 8 && (w[6] == "under" || w[6] == "since"))) && w[2] == "by" && w[3] == "notes" &&
-        w[4] == "by" && w[5] == "use") {
+    if ((w.size() == 6 || (w.size() == 8 && (w[6] == "under" || w[6] == "since"))) && w[2] == "by" && w[4] == "by" &&
+        ((w[3] == "notes" && w[5] == "use") || (w[3] == "use" && w[5] == "notes"))) {
+        // `scopes count by use by notes` is the same command in the other order (M2.433).
         // `scopes count by notes by use` (M2.402): each open scope's believed note count beside
         // when it was last read, in one line, in listing order. The last read is taken before the
         // count, which is itself a read of each scope, as `notes` is.
