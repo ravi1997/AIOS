@@ -1,6 +1,6 @@
 // aios-nn-bench: prints one JSON report of inference tokens per second (roadmap M5.22c).
-// Usage: aios-nn-bench [--quick | --judges | --intent | --completer [prefix] | --eval [file]]. Exits 1 if the backends' outputs
-// differ, with
+// Usage: aios-nn-bench [--quick | --judges | --intent | --completer [prefix] | --eval [file]]. Exits 1 if the backends'
+// outputs differ, with
 // --judges (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
 // (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
 // steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
@@ -87,7 +87,8 @@ int main(int argc, char** argv) {
                 std::cout << aios::nn::to_json(scores) << '\n';
                 return std::ranges::all_of(scores, [](const auto& s) { return s.passes(); }) ? 0 : 1;
             } else {
-                std::cerr << "usage: aios-nn-bench [--quick | --judges | --intent | --completer [prefix] | --eval [file]]\n";
+                std::cerr
+                    << "usage: aios-nn-bench [--quick | --judges | --intent | --completer [prefix] | --eval [file]]\n";
                 return 2;
             }
         }
