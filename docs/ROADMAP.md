@@ -408,7 +408,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
 - [ ] M5.88 `aios-nn-bench --completer` reports each engine's working memory (KV cache plus step buffers, in bytes) beside its time, F32 and Q8_0
 - [ ] M5.89 AVX2 backend `q8_matmul` (sign-extend int8 with vpmovsxbd, fixed reduction order) bit-identical to the reference backend; aios-nn-bench reports both
-- [ ] M5.90 Deterministic GGUF mutation test: truncations and single-byte flips of a valid Q8_0 completer file never crash parse_gguf or load_gguf_q8_transformer (ASan clean) and either load or return an error
+- [x] M5.90 Deterministic GGUF mutation test: truncations and single-byte flips of a valid Q8_0 completer file never crash parse_gguf or load_gguf_q8_transformer (ASan clean) and either load or return an error
 - [ ] M5.91 `aios-nn-bench --eval <file>` also prints the candidate's complete/complete_k time on the M5.84 workloads, so a slower replacement is visible before `model use`
 - [ ] M5.92 `completer-q8 <file>` records the source file's fnv1a64 as kCompleterQ8SourceHash (provenance), separate from kCompleterQ8FileHash (what the kernel verifies)
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
@@ -576,12 +576,12 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
 - [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
-- [ ] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
+- [x] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
   - [x] M14.3a ACPI power-off: FADT PM1 control ports and the DSDT's \_S5 sleep type (hosted-tested); the `acpi-poweroff` boot flag powers QEMU off
   - [x] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback
-  - [ ] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
+  - [x] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
     - [x] M14.3c1 Find \_S5 by walking the DSDT's AML terms: Scope and Device bodies walked into, Method/If/Buffer/Field and the like stepped over whole (hosted-tested; QEMU's DSDT still powers off)
-    - [ ] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there
+    - [x] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there (hosted-tested; QEMU's q35 reset register is an I/O port)
 - [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
