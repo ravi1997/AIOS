@@ -3963,6 +3963,17 @@ TEST_CASE("scopes count by notes by use under <scope> prints one subtree's scope
     CHECK(has(sh.handle("scopes count by notes by use under nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("audit count by verdict by contract <contract> is refused with its usage (M2.423)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    for (const char* line :
+         {"audit count by verdict by contract knowledge.assert", "audit count by contract by verdict knowledge.assert",
+          "audit count by verdict by contract since 1 extra"}) {
+        CAPTURE(line);
+        CHECK(sh.handle(line).starts_with("usage: audit count"));
+    }
+}
+
 TEST_CASE("scopes count by use prints how many open scopes were read and how many never (M2.422)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes count by use "));
