@@ -1,13 +1,17 @@
 // M5.39/M5.40: held-out evaluation of the intent classifier, slot tagger and command completer, with
 // pinned accuracy floors.
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
+#include "aios/nn/gguf_transformer.hpp"
+#include "aios/nn/model_file.hpp"
 
 using namespace aios::nn;
 
@@ -65,4 +69,70 @@ TEST_CASE("any completer can be scored on the held-out lines, refusals counting 
 TEST_CASE("the completer eval set has a fixed hash, so an activation can name what it was scored on") {
     CHECK(completer_eval_set_hash() == completer_eval_set_hash());
     CHECK(completer_eval_set_hash() != 0);
+}
+
+TEST_CASE("evaluate_completer_file scores native and GGUF completer files through their judge (M5.77)") {
+    using namespace aios::nn;
+    const TinyTransformer trained = CommandCompleter::train_default().model();
+    for (const auto& file :
+         {save_model(trained), save_gguf(trained, GgufWeights::F32), save_gguf(trained, GgufWeights::Q8_0)}) {
+        const auto score = evaluate_completer_file(file);
+        REQUIRE(score.has_value());
+        CHECK(score->model == "command_completer");
+        CHECK(score->total == 21);
+        CHECK(score->correct == 20);
+        CHECK(score->passes());
+    }
+    // M5.102: the score names the weight type of the engine that was scored.
+    const auto weights_of = [](const std::vector<std::uint8_t>& file) {
+        const auto score = evaluate_completer_file(file);
+        return score ? score->weights : std::string("<refused>");
+    };
+    CHECK(weights_of(save_model(trained)) == "f32");
+    CHECK(weights_of(save_gguf(trained, GgufWeights::F32)) == "f32");
+    CHECK(weights_of(save_gguf(trained, GgufWeights::Q8_0)) == "q8_0");
+    CHECK(weights_of(save_gguf(trained, GgufWeights::Q4_0)) == "q4_0");
+    const auto q8 = evaluate_completer_file(save_gguf(trained, GgufWeights::Q8_0));
+    REQUIRE(q8.has_value());
+    CHECK(to_json(std::vector{*q8}).find(R"("weights":"q8_0")") !=
+          std::string::npos);  // NOLINT(bugprone-unchecked-optional-access)
+    // The built-in models' scores carry no weight type, and their JSON is unchanged.
+    for (const EvalScore& s : evaluate_default_models()) {
+        CHECK(s.weights.empty());
+    }
+    CHECK(to_json(std::vector{EvalScore{.model = "m", .correct = 1, .total = 2, .floor = 1}}) ==
+          R"({"eval":[{"model":"m","correct":1,"total":2,"floor":1,"passes":true}]})");
+    // Untrained weights load but fail the floor, like `model use` refuses them.
+    const auto weak = evaluate_completer_file(save_gguf(TinyTransformer(trained.config(), 99), GgufWeights::Q8_0));
+    REQUIRE(weak.has_value());
+    CHECK_FALSE(weak->passes());
+    // A file that is no completer is refused before scoring.
+    const auto gguf = save_gguf(trained, GgufWeights::Q8_0);
+    const std::vector<std::uint8_t> cut(gguf.begin(), gguf.begin() + 100);
+    CHECK(evaluate_completer_file(cut).error() == ModelFileRegistration::Malformed);
+}
+
+TEST_CASE("the intent bench times the classifier and slot tagger per held-out input beside their scores (M5.96)") {
+    const std::vector<IntentEvalCost> costs = measure_intent_eval(2);
+    const std::vector<EvalScore> scores = evaluate_default_models();
+    REQUIRE(costs.size() == 2);
+    // The same scores as --eval, for the same two models in the same order.
+    for (std::size_t i = 0; i < costs.size(); ++i) {
+        CAPTURE(i);
+        CHECK(costs[i].score.model == scores[i].model);
+        CHECK(costs[i].score.correct == scores[i].correct);
+        CHECK(costs[i].score.total == scores[i].total);
+        CHECK(costs[i].score.floor == scores[i].floor);
+        CHECK(costs[i].worst_ns > 0);
+        CHECK(costs[i].total_ns >= costs[i].worst_ns);
+    }
+    CHECK(costs[0].inputs == 36);  // one classify() per held-out sentence
+    CHECK(costs[1].inputs == 20);  // one tag() per held-out sentence (scored per token)
+    CHECK_THROWS_AS((void)measure_intent_eval(0), std::invalid_argument);
+
+    const std::string json = to_json(costs);
+    CHECK(json.starts_with(R"({"intent":[{"model":"intent_classifier","correct":)"));
+    CHECK(json.find(R"("model":"slot_tagger")") != std::string::npos);
+    CHECK(json.find(R"("inputs":36,"worst_ns":)") != std::string::npos);
+    CHECK(json.find(R"("passes":true)") != std::string::npos);
 }

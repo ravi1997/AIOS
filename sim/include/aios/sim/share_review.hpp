@@ -1,8 +1,10 @@
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -47,6 +49,8 @@ struct IdleGrant {
     core::Instant since{0};
 
     friend bool operator==(const IdleGrant&, const IdleGrant&) = default;
+    /// Oldest first, then space and grantee id (review of #664): the documented order of pending() and dismissed().
+    friend auto order_key(const IdleGrant& i) noexcept { return std::tuple{i.since, i.space.v, i.with.v}; }
     friend auto operator<=>(const IdleGrant&, const IdleGrant&) = default;
 };
 
@@ -56,8 +60,11 @@ struct IdleGrant {
 ///
 /// Scheduling, dismissal and saved state are Review's: a dismissed grantee is not suggested again
 /// while idle from the same time. Once they recall something or are granted again, the dismissal
-/// lapses, and going idle again is a new suggestion. A suggestion whose grantee is no longer idle
-/// (or no longer sees the space) is dropped at the next sweep.
+/// lapses, and going idle again is a new suggestion. A grant's time is its decision's (M2.87), so a
+/// share decided no later than the dismissed idleness began but applied after the dismissal does
+/// not lapse it (review of #658): TODO(roadmap M2.88a) key dismissals by grant identity as well. A
+/// suggestion whose grantee is no longer idle (or no longer sees the space) is dropped at the next
+/// sweep.
 class ShareReviewSweep : public Review<ShareReviewSweep, IdleGrant> {
 public:
     using Idle = IdleGrant;
