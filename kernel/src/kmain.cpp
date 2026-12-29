@@ -8,6 +8,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/io.hpp"
+#include "aios/kernel/arch/x86_64/ioapic.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
@@ -1129,6 +1130,51 @@ void report_rtc() noexcept {
     serial::write("\n");
 }
 
+/// The MADT, from report_acpi(); unset without ACPI.
+std::optional<aios::kernel::acpi::Madt> g_madt;
+
+/// The vector ISA IRQ 1 (the PS/2 keyboard) is routed to (roadmap M14.1b1).
+constexpr std::uint8_t kKeyboardVector = 0x31;
+
+/// Routes ISA IRQ 1 through its I/O APIC to kKeyboardVector on the boot CPU, masked until a
+/// keyboard driver domain takes it (roadmap M14.1b2), and prints where it went.
+void route_keyboard_irq(const aios::kernel::acpi::Madt& madt) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace ioapic = aios::kernel::arch::ioapic;
+    const auto route = ioapic::isa_route(madt, 1);
+    const auto pin = ioapic::io_apic_for(madt, route.gsi);
+    auto window =
+        pin ? aios::kernel::mm::map_mmio(aios::kernel::mm::PhysAddr{madt.io_apics[pin->index].address})
+            : std::expected<void*, aios::kernel::mm::MmError>(std::unexpected(aios::kernel::mm::MmError::OutOfMemory));
+    if (!window) {
+        serial::write("AIOS kernel: no I/O APIC for the keyboard's IRQ 1\n");
+        return;
+    }
+    struct Regs {
+        volatile std::uint32_t* base;
+        void select(std::uint8_t reg) noexcept { base[0] = reg; }
+        [[nodiscard]] std::uint32_t read() const noexcept { return base[4]; }  // IOWIN at +0x10
+        void write(std::uint32_t v) noexcept { base[4] = v; }
+    } regs{static_cast<volatile std::uint32_t*>(*window)};
+    // The local APIC is not mapped yet: CPUID leaf 1 gives this CPU's initial APIC id.
+    std::uint32_t eax = 1;
+    std::uint32_t ebx = 0;
+    std::uint32_t ecx = 0;
+    std::uint32_t edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    const auto boot_apic_id = static_cast<std::uint8_t>(ebx >> 24U);
+    const auto entry = ioapic::redirection_entry(kKeyboardVector, boot_apic_id, route, true);
+    if (!ioapic::program(regs, pin->pin, entry)) {
+        serial::write("AIOS kernel: the keyboard's I/O APIC pin does not exist\n");
+        return;
+    }
+    serial::write("AIOS kernel: ISA IRQ 1 routed to I/O APIC ");
+    serial::write_dec(madt.io_apics[pin->index].id);
+    serial::write(" pin ");
+    serial::write_dec(pin->pin);
+    serial::write(", vector 0x31, masked\n");
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -1179,6 +1225,7 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write(", local APIC at ");
     serial::write_hex(madt->lapic_address);
     serial::write("\n");
+    g_madt = *madt;
     return report_pci(*tables);
 }
 
@@ -1339,6 +1386,9 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
+    if (g_madt) {
+        route_keyboard_irq(*g_madt);  // needs the frame allocator for the window's page table
+    }
     const bool reboot_kbc = aios::kernel::cmdline::has_flag(info.cmdline, "reboot-kbc");
     if (reboot_kbc || aios::kernel::cmdline::has_flag(info.cmdline, "reboot")) {
         acpi_reboot(reboot_kbc);
