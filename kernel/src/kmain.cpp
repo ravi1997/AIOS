@@ -1344,7 +1344,7 @@ bool run_keyboard_domain(const char* cmdline) noexcept {
     constexpr auto kAll = cap::KRights::Read | cap::KRights::Write | cap::KRights::Delegate;
     constexpr auto kRw = cap::KRights::Read | cap::KRights::Write;
     const auto vector = aios::kernel::bind_device_interrupt(kEndpoint, 1);
-    if (!vector || !program_keyboard_irq(*vector, false)) {
+    if (!vector) {
         serial::write("AIOS kernel: IRQ 1 could not be given to the keyboard domain\n");
         return false;
     }
@@ -1359,6 +1359,19 @@ bool run_keyboard_domain(const char* cmdline) noexcept {
         !t.delegate(cap::kBootRootSpace, *data, kSpace, kRw) ||
         !t.delegate(cap::kBootRootSpace, *command, kSpace, kRw) ||
         !t.delegate(cap::kBootRootSpace, *irq, kSpace, cap::KRights::Receive)) {
+        for (const auto& handle : {console, data, command, irq}) {
+            if (handle) {
+                (void)t.remove(cap::kBootRootSpace, *handle);
+            }
+        }
+        return false;
+    }
+    // IRQ 1 stays masked until every capability the driver needs exists.
+    if (!program_keyboard_irq(*vector, false)) {
+        serial::write("AIOS kernel: IRQ 1 could not be given to the keyboard domain\n");
+        for (const auto handle : {*console, *data, *command, *irq}) {
+            (void)t.remove(cap::kBootRootSpace, handle);
+        }
         return false;
     }
     auto domain = aios::kernel::create_domain(53, kSpace, aios_keyboard_image_start,
