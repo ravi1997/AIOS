@@ -8,6 +8,8 @@
 #include <map>
 #include <span>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 #include <doctest/doctest.h>
 
@@ -54,6 +56,7 @@ struct FakeController {
     bool io_cq_made = false;
     bool io_sq_made = false;
     bool refuse_io_sq = false;
+    bool refuse_delete_cq = false;
     int deleted_cq = 0;
     std::uint16_t io_sq_head = 0;
     std::uint16_t io_cq_tail = 0;
@@ -155,21 +158,32 @@ struct FakeController {
                 CHECK(c.prp1 == kIoCompletionPhys);
                 CHECK((c.cdw10 & 0xFFFFU) == 1);
                 CHECK(((c.cdw10 >> 16) + 1U) == io_cq.size());
-                io_cq_cdw11 = c.cdw11;
-                io_cq_made = true;
+                if (io_cq_made && status == 0) {
+                    status = 0x101;  // command specific: invalid queue identifier (already in use)
+                }
+                if (status == 0) {
+                    io_cq_cdw11 = c.cdw11;
+                    io_cq_made = true;
+                }
             } else if (opcode == nvme::kCreateIoSubmissionQueue) {
                 CHECK(io_cq_made);
                 CHECK(c.prp1 == kIoSubmissionPhys);
                 CHECK((c.cdw11 >> 16) == 1);
-                if (refuse_io_sq) {
+                if (refuse_io_sq && status == 0) {
                     status = 0x01;  // invalid opcode, as good as any refusal
-                } else {
+                }
+                if (status == 0) {
                     io_sq_made = true;
                 }
             } else if (opcode == nvme::kDeleteIoCompletionQueue) {
                 CHECK((c.cdw10 & 0xFFFFU) == 1);
-                io_cq_made = false;
-                ++deleted_cq;
+                if (refuse_delete_cq && status == 0) {
+                    status = 0x01;
+                }
+                if (status == 0) {
+                    io_cq_made = false;
+                    ++deleted_cq;
+                }
             }
             if (!answer) {
                 continue;
@@ -449,7 +463,40 @@ TEST_CASE("I/O queue creation refuses bad ids and rings, and undoes the completi
         CHECK(admin->create_io_queue(1, f.io_memory()).error() == nvme::BringUpError::CommandFailed);
         CHECK(f.fake.deleted_cq == 1);
         CHECK_FALSE(f.fake.io_cq_made);
+        f.fake.refuse_io_sq = false;  // the id is free again
+        CHECK(admin->create_io_queue(1, f.io_memory()).has_value());
     }
+    SUBCASE("submission queue refused and the completion queue cannot be deleted") {
+        Fixture f;
+        auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+        f.fake.refuse_io_sq = true;
+        f.fake.refuse_delete_cq = true;
+        CHECK(admin->create_io_queue(1, f.io_memory()).error() == nvme::BringUpError::QueueCleanupFailed);
+        CHECK(f.fake.io_cq_made);  // still there: the caller must disable the controller
+    }
+    SUBCASE("an id already in use is refused at the completion queue") {
+        Fixture f;
+        auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+        REQUIRE(admin->create_io_queue(1, f.io_memory()).has_value());
+        CHECK(admin->create_io_queue(1, f.io_memory()).error() == nvme::BringUpError::CommandFailed);
+    }
+}
+
+TEST_CASE("an I/O queue pair moves, never copies, and a moved-from handle runs nothing") {
+    static_assert(!std::is_copy_constructible_v<nvme::QueuePair<FakeController>>);
+    static_assert(!std::is_copy_assignable_v<nvme::QueuePair<FakeController>>);
+    static_assert(std::is_nothrow_move_constructible_v<nvme::QueuePair<FakeController>>);
+    Fixture f;
+    auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+    REQUIRE(admin.has_value());
+    auto io = admin->create_io_queue(1, f.io_memory());
+    REQUIRE(io.has_value());
+    nvme::QueuePair<FakeController> moved = std::move(*io);
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move): the point of the test
+    CHECK(io->run(nvme::read(0, 1, 3, 1, kIdentifyPhys)).error() == nvme::BringUpError::ControllerFatal);
+    CHECK(f.fake.io_reads == 0);
+    REQUIRE(moved.run(nvme::read(0, 1, 4, 1, kIdentifyPhys)).has_value());
+    CHECK(f.page[0] == std::byte{4});
 }
 
 TEST_CASE("Identify Namespace gives the size and the block size of the format in use") {
