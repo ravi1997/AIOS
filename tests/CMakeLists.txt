@@ -128,6 +128,10 @@ add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
 add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
+# The intent bench prints both held-out scores with their times and passes their floors (M5.96).
+add_test(NAME nn_bench_intent
+         COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":'"
+                 $<TARGET_FILE:aios-nn-bench>)
 # A missing or non-completer candidate file is refused, not scored (M5.77).
 # Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
 add_test(NAME nn_eval_file_refused
