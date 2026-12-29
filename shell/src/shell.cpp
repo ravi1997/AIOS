@@ -1225,7 +1225,7 @@ std::string Shell::help() {
            "  shares count by principal by use  how many of each principal's live grants they recalled, in one line\n"
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
            "do, in one line\n"
-           "  shares count by expiry <principal>  the same, for the grants to one principal only\n"
+           "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
@@ -2786,12 +2786,13 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
     // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
     constexpr const char* kUsage =
         "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]\n";
-    if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "expiry") {
+    if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since") || (w.size() == 7 && w[5] == "since")) &&
+        w[2] == "by" && w[3] == "expiry") {
         // `shares count by expiry` (M2.359): how many live grants end and how many never do, in
-        // one line; only grants made from a tick on (M2.365), or to one principal (M2.377).
-        // Reading grants notes no recall, so this is not use.
+        // one line; only grants made from a tick on (M2.365), to one principal (M2.377), or both
+        // (M2.385). Reading grants notes no recall, so this is not use.
         std::optional<core::PrincipalId> only;
-        if (w.size() == 5) {
+        if (w.size() == 5 || w.size() == 7) {
             const auto with = number(w[4]);
             if (!with) {
                 return kUsage;
@@ -2799,8 +2800,8 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
             only = core::PrincipalId{*with};
         }
         core::Instant since = 0;
-        if (w.size() == 6) {
-            const auto tick = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        if (w.size() == 6 || w.size() == 7) {
+            const auto tick = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
             if (!tick) {
                 return kUsage;
             }
