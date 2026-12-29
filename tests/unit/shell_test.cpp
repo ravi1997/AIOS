@@ -1035,6 +1035,17 @@ TEST_CASE("kinds empty count since <tick> counts declared kinds with no record f
     CHECK(has(sh.handle("kinds empty count since x"), "usage: kinds"));
 }
 
+TEST_CASE("kinds count by use prints each kind's count of recalled records in one line (M2.375)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds count by use"));
+    const auto a = sh.handle("remember a");
+    REQUIRE(has(sh.handle("remember b"), "remembered"));
+    REQUIRE(has(sh.handle("declare plans"), "declared"));
+    const auto id = a.substr(a.find("claim#") + 6, a.find('\n') - a.find("claim#") - 6);
+    REQUIRE(has(sh.handle("recall " + id), "claim#" + id));
+    CHECK(sh.handle("kinds count by use") == "3 kinds by recalled records: intent 0, note 1, plans 0\n");
+}
+
 TEST_CASE("kinds count by records since <tick> counts only the records from a tick on (M2.363)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "kinds count by records since <tick>"));
@@ -1054,7 +1065,8 @@ TEST_CASE("kinds count by records prints each kind's live record count in one li
     REQUIRE(has(sh.handle("declare plans"), "declared"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     CHECK(sh.handle("kinds count by records") == "3 kinds: intent 1, note 2, plans 0\n");
-    CHECK(has(sh.handle("kinds count by kind"), "usage: kinds count [since <tick> | by records [since <tick>]]"));
+    CHECK(has(sh.handle("kinds count by kind"),
+              "usage: kinds count [since <tick> | by records [since <tick>] | by use]"));
 }
 
 TEST_CASE("kinds count since <tick> counts only the kinds of records recorded from a tick on (M2.334)") {
@@ -1064,7 +1076,8 @@ TEST_CASE("kinds count since <tick> counts only the kinds of records recorded fr
     REQUIRE(has(sh.handle("do read 1"), "completed"));    // an intent at tick 1
     CHECK(sh.handle("kinds count since 1") == "1 kind in use since tick 1, 0 declared\n");
     CHECK(sh.handle("kinds count since 0") == "2 kinds in use, 0 declared\n");
-    CHECK(has(sh.handle("kinds count since x"), "usage: kinds count [since <tick> | by records [since <tick>]]"));
+    CHECK(has(sh.handle("kinds count since x"),
+              "usage: kinds count [since <tick> | by records [since <tick>] | by use]"));
 }
 
 TEST_CASE("kinds count prints only how many kinds your records use, and how many are declared (M2.333)") {
