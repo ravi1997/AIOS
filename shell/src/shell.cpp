@@ -301,7 +301,7 @@ std::string Shell::handle(std::string_view line) {
             std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
             return "usage: drop <n> (a number from reviews)\n";
         }
-        return drop(n);
+        return not_explained([&] { return drop(n); });  // its precheck is not the last goal's (review of #682)
     }
     if (cmd == "quit" || cmd == "exit") {
         done_ = true;
