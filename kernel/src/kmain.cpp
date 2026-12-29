@@ -22,6 +22,7 @@
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
 #include "aios/kernel/time/rtc.hpp"
+#include "aios/kernel/time/tsc.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 
 // Defined only in kernel images built with a test suite (kernel/CMakeLists.txt).
@@ -1129,6 +1130,50 @@ void report_rtc() noexcept {
     serial::write("\n");
 }
 
+/// The TSC frequency in Hz, from report_tsc(); 0 when calibration failed.
+std::uint64_t g_tsc_hz = 0;
+
+/// Calibrates the TSC against PIT channel 2 and prints its frequency and whether it is invariant.
+void report_tsc() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        // lfence on both sides keeps the read between the port accesses around it.
+        std::uint64_t rdtsc() const noexcept {
+            asm volatile("lfence" ::: "memory");
+            const std::uint64_t t = __builtin_ia32_rdtsc();
+            asm volatile("lfence" ::: "memory");
+            return t;
+        }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    std::uint32_t eax = 0x80000000;
+    std::uint32_t ebx = 0;
+    std::uint32_t ecx = 0;
+    std::uint32_t edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    bool invariant = false;
+    if (eax >= 0x80000007) {
+        eax = 0x80000007;
+        ecx = 0;
+        asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+        invariant = aios::kernel::time::invariant_tsc(edx);
+    }
+    const auto hz = aios::kernel::time::calibrate_tsc(ports);
+    if (!hz) {
+        serial::write(hz.error() == aios::kernel::time::TscError::Timeout
+                          ? "AIOS kernel: TSC calibration timed out\n"
+                          : "AIOS kernel: TSC calibration unstable, no countdown was bracketed tightly\n");
+        return;
+    }
+    g_tsc_hz = *hz;
+    serial::write("AIOS kernel: TSC calibrated at ");
+    serial::write_dec(*hz / 1'000'000);
+    serial::write(invariant ? " MHz, invariant\n" : " MHz, not invariant\n");
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -1333,6 +1378,7 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     report_rtc();
+    report_tsc();
     if (!frame_selftest()) {
         serial::write("AIOS kernel: frame allocator self-check failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
