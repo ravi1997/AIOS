@@ -1256,6 +1256,7 @@ std::string Shell::help() {
            "each principal, in one line\n"
            "  shares count by principal by use [since <tick>]  how many of each principal's live grants they recalled, "
            "in one line\n"
+           "  shares count by use by principal [since <tick>]  the same, in the other order\n"
            "  shares count by use [since <tick>]  how many live grants were recalled and how many never, in one line\n"
            "  shares count by use <principal>  the same, for the grants to one principal only\n"
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
@@ -3052,8 +3053,9 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(used) +
                " recalled, " + std::to_string(unused) + " never\n";
     }
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[3] == "principal" && w[4] == "by" &&
-        w[5] == "use") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
+        ((w[3] == "principal" && w[5] == "use") || (w[3] == "use" && w[5] == "principal"))) {
+        // `shares count by use by principal` is the same command in the other order (M2.426).
         // `shares count by principal by use` (M2.382): how many of each principal's live grants they
         // recalled, in one line, principals by id; only grants made from a tick on (M2.386).
         // Reading grants notes no recall, so this is not use.
