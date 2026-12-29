@@ -4013,9 +4013,21 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("history count by command since <tick> counts only the commands typed from a tick on (M2.355)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));   // tick 1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));
+    CHECK(sh.handle("history count by command since 1") ==
+          "2 typed commands in history since tick 1: note 1, scope 1\n");
+    CHECK(sh.handle("history count by command since 0") == "3 typed commands in history: note 1, scope 2\n");
+    CHECK(has(sh.handle("history count by command since x"), "usage: history count by command [since <tick>]"));
+}
+
 TEST_CASE("history count by command prints the total and each command's count in one line (M2.351)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "history count by command"));
+    CHECK(has(sh.handle("help"), "history count by command [since <tick>]"));
     CHECK(sh.handle("history count by command") == "0 typed commands in history\n");
     REQUIRE(has(sh.handle("scope chores"), "created"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -4033,7 +4045,7 @@ TEST_CASE("history count since <tick> counts only the typed commands from a tick
     CHECK(sh.handle("history count refused since 1") == "0 typed commands refused since tick 1\n");
     CHECK(sh.handle("history count since 0") == "2 typed commands in history\n");
     CHECK(has(sh.handle("history count since x"),
-              "usage: history count [refused] [since <tick>] | history count by command"));
+              "usage: history count [refused] [since <tick>] | history count by command [since <tick>]"));
 }
 
 TEST_CASE("history count [refused] prints only how many typed commands (or refused ones) there were (M2.326)") {
