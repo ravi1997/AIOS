@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <expected>
 #include <span>
 
@@ -27,6 +28,10 @@ public:
     ForceReference(ForceReference&&) = delete;
     ForceReference& operator=(ForceReference&&) = delete;
 };
+
+/// How many avx2::matmul calls in this process ran the AVX2 kernel rather than the reference (M5.101),
+/// so a replay test can show the accelerated path actually executed. Always 0 without AVX2 kernels.
+[[nodiscard]] std::uint64_t matmul_kernel_calls() noexcept;
 
 [[nodiscard]] float sum(std::span<const float> x) noexcept;
 /// Throws std::invalid_argument when the lengths differ, like ref::dot.

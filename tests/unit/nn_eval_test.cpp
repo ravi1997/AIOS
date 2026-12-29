@@ -187,13 +187,19 @@ TEST_CASE("every held-out sentence classifies and tags to the same bits on both 
         std::vector<SentenceBits> reference;
         {
             const avx2::ForceReference force;
+            const std::uint64_t before = avx2::matmul_kernel_calls();
             reference = replay(classifier, tagger, *sentences);
+            CHECK(avx2::matmul_kernel_calls() == before);  // the reference run never touched the kernel
         }
+        const std::uint64_t before = avx2::matmul_kernel_calls();
         const std::vector<SentenceBits> fast = replay(classifier, tagger, *sentences);
+        if (avx2::available()) {
+            // Every classify, tag and confidences call ran its layers through the AVX2 kernel.
+            CHECK(avx2::matmul_kernel_calls() - before >= 3 * sentences->size());
+        } else {
+            MESSAGE("AVX2 unavailable here: both runs used the reference backend");
+        }
         CHECK(reference.size() == sentences->size());
         CHECK(reference == fast);
-    }
-    if (!avx2::available()) {
-        MESSAGE("AVX2 unavailable here: both runs used the reference backend");
     }
 }
