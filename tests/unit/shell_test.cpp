@@ -4004,15 +4004,16 @@ TEST_CASE("scopes count by notes by use under <scope> prints one subtree's scope
     CHECK(has(sh.handle("scopes count by notes by use under nowhere"), "no knowledge scope is named"));
 }
 
-TEST_CASE("audit count by verdict by contract <contract> is refused with its usage (M2.423)") {
+TEST_CASE("audit count by verdict by contract with stray words is refused with its usage (M2.423)") {
+    // A contract after the verdict/contract pair used to be refused too; since M2.445 it is a prefix.
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
-    for (const char* line :
-         {"audit count by verdict by contract knowledge.assert", "audit count by contract by verdict knowledge.assert",
-          "audit count by verdict by contract since 1 extra"}) {
+    for (const char* line : {"audit count by verdict by contract since 1 extra",
+                             "audit count by contract by verdict knowledge. since x"}) {
         CAPTURE(line);
         CHECK(sh.handle(line).starts_with("usage: audit count"));
     }
+    CHECK(has(sh.handle("audit count by verdict by contract knowledge.assert"), "for contracts starting"));
 }
 
 TEST_CASE("scopes count by use since <tick> counts a scope as read only if read from a tick on (M2.425)") {
@@ -4438,6 +4439,22 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("audit count by verdict by contract <prefix> limits the line to contracts with a prefix (M2.445)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit count by verdict by contract [<prefix>] [since <tick>]"));
+    CHECK(has(sh.handle("help"), "audit count by contract by verdict [<prefix>] [since <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    const auto out = sh.handle("audit count by verdict by contract knowledge.");
+    CHECK(has(out, "in the audit log for contracts starting \"knowledge.\": knowledge."));
+    CHECK_FALSE(has(out, "object.read"));
+    const auto other = sh.handle("audit count by contract by verdict object. since 0");
+    CHECK(has(other, ": object.read ("));
+    CHECK_FALSE(has(other, "knowledge."));
+    CHECK(has(sh.handle("audit count by verdict by contract nothing."), "0 decisions"));
+    CHECK(has(sh.handle("audit count by verdict by contract x since y"), "usage: audit count"));
 }
 
 TEST_CASE("help count <words> lists only the count forms that hold the words (M2.444)") {
@@ -5384,7 +5401,7 @@ TEST_CASE("audit count by contract by verdict since <tick> counts only decisions
 
 TEST_CASE("audit count by contract by verdict prints each contract's verdict counts in one line (M2.403)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "audit count by contract by verdict [since <tick>]"));
+    CHECK(has(sh.handle("help"), "audit count by contract by verdict [<prefix>] [since <tick>]"));
     CHECK(sh.handle("audit count by contract by verdict") == "0 decisions in the audit log\n");
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("close chores"), "approve"));
@@ -5395,7 +5412,7 @@ TEST_CASE("audit count by contract by verdict prints each contract's verdict cou
 
 TEST_CASE("audit count by verdict by contract prints each contract's Denied count beside its total (M2.393)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "audit count by verdict by contract [since <tick>]"));
+    CHECK(has(sh.handle("help"), "audit count by verdict by contract [<prefix>] [since <tick>]"));
     CHECK(sh.handle("audit count by verdict by contract") == "0 decisions in the audit log\n");
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
     REQUIRE(has(sh.handle("close chores"), "approve"));
