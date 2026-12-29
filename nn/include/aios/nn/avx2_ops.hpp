@@ -29,8 +29,10 @@ public:
     ForceReference& operator=(ForceReference&&) = delete;
 };
 
-/// How many avx2::matmul calls in this process ran the AVX2 kernel rather than the reference (M5.101),
-/// so a replay test can show the accelerated path actually executed. Always 0 without AVX2 kernels.
+/// How many successful avx2::matmul calls in this process ran the AVX2 row kernel at least once (M5.101),
+/// so a replay test can show the accelerated path actually executed. Calls that fall back to the
+/// reference, fail, have an empty product or fewer than 8 output columns do not count. Always 0
+/// without AVX2 kernels.
 [[nodiscard]] std::uint64_t matmul_kernel_calls() noexcept;
 
 [[nodiscard]] float sum(std::span<const float> x) noexcept;
