@@ -4,8 +4,9 @@
 // --judges (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
 // (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
 // steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
-// M5.65), for the F32 and the Q8_0 weights (M5.71), and exits 1 if complete_k(k) ever takes more steps than k
-// separate completions. --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
+// M5.65), for the F32 and the Q8_0 weights (M5.71), beside the hosted completer's time (engine "hosted", M5.84),
+// and exits 1 if complete_k(k) ever takes more steps than k separate completions.
+// --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
 // 64 MiB, unreadable or not a completer.
 #include <algorithm>
@@ -37,6 +38,10 @@ int main(int argc, char** argv) {
             auto costs = aios::nn::measure_completion_steps(prefix, 20);
             const auto q8 = aios::nn::measure_completion_steps(prefix, 20, aios::nn::CompleterWeights::Q8_0);
             costs.insert(costs.end(), q8.begin(), q8.end());  // M5.71: the Q8_0 completer the kernel serves
+            for (const auto w : {aios::nn::CompleterWeights::F32, aios::nn::CompleterWeights::Q8_0}) {
+                const auto hosted = aios::nn::measure_hosted_completion(prefix, 20, w);  // M5.84
+                costs.insert(costs.end(), hosted.begin(), hosted.end());
+            }
             std::cout << aios::nn::to_json(costs) << '\n';
             return aios::nn::all_save(costs) ? 0 : 1;
         }

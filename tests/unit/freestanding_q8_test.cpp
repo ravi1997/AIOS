@@ -1,4 +1,4 @@
-// M5.60: the freestanding Q8_0 matvec is the hosted Q8_0 path, bit for bit.
+// M5.60: the freestanding Q8_0 matvec is the hosted Q8_0 path, bit for bit (M5.82: more shapes and scales).
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -146,5 +146,36 @@ TEST_CASE("freestanding q8_matvec leaves out and scratch untouched on an invalid
         CHECK_FALSE(fs::q8_matvec(x.data(), bad, scratch.data(), got.data()));
         CHECK(got == std::vector<float>(2, -9.0F));
         CHECK(scratch == std::vector<float>(64, -7.0F));
+    }
+}
+
+TEST_CASE(
+    "freestanding q8_matvec is hosted q8_matmul for many rows, across a reduction block and with inf/NaN scales "
+    "(M5.82)") {
+    std::uint64_t seed = 82;
+    for (const std::size_t rows : {std::size_t{4}, std::size_t{5}, std::size_t{7}, std::size_t{8}, std::size_t{13}}) {
+        // 4128 = 4096 + 32 crosses one reduction block (kBlock) boundary.
+        for (const std::size_t cols : {std::size_t{32}, std::size_t{64}, std::size_t{160}, std::size_t{4128}}) {
+            CAPTURE(rows);
+            CAPTURE(cols);
+            Q8Matrix w = random_q8(rows, cols, seed++);
+            if (cols == 64) {
+                w.scales[1] = 0x7c00U;            // +inf scale in row 0: inf * 0 values give NaN, others inf
+                w.scales[(2 * 2) + 0] = 0xfe00U;  // a NaN scale with a payload in row 2
+            }
+            aios::nn::SplitMix64 rng(seed++);
+            Tensor x(Shape{1, cols});
+            for (float& v : x.data()) {
+                v = (rng.uniform() - 0.5F) * static_cast<float>(1U << (rng.next() % 16U));
+            }
+            const Tensor want = aios::nn::q8_matmul(x, w).value();
+            std::vector<float> scratch(cols);
+            std::vector<float> got(rows, 42.0F);
+            REQUIRE(fs::q8_matvec(x.data().data(), ref_of(w), scratch.data(), got.data()));
+            for (std::size_t j = 0; j < rows; ++j) {
+                CAPTURE(j);
+                CHECK(std::bit_cast<std::uint32_t>(got[j]) == std::bit_cast<std::uint32_t>(want.data()[j]));
+            }
+        }
     }
 }

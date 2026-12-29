@@ -155,3 +155,27 @@ TEST_CASE("the completion bench measures the Q8_0 completer next to the F32 one 
     CHECK(json.find("\"weights\":\"q8_0\"") != std::string::npos);
     CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1, CompleterWeights::Q8_0), std::invalid_argument);
 }
+
+TEST_CASE("the completion bench times the hosted completer beside the freestanding one, F32 and Q8_0 (M5.84)") {
+    for (const CompleterWeights w : {CompleterWeights::F32, CompleterWeights::Q8_0}) {
+        const std::vector<CompletionCost> fs_costs = measure_completion_steps("hist", 1, w);
+        const std::vector<CompletionCost> hosted = measure_hosted_completion("hist", 1, w);
+        REQUIRE(hosted.size() == fs_costs.size());
+        for (std::size_t i = 0; i < hosted.size(); ++i) {
+            CAPTURE(i);
+            CHECK(fs_costs[i].engine == "freestanding");
+            CHECK(hosted[i].engine == "hosted");
+            CHECK(hosted[i].workload == fs_costs[i].workload);
+            CHECK(hosted[i].weights == fs_costs[i].weights);
+            CHECK(hosted[i].k == fs_costs[i].k);
+            CHECK(hosted[i].ns > 0);
+            CHECK(hosted[i].steps == 0);  // the hosted completer counts no steps
+            CHECK(hosted[i].saves());
+        }
+        CHECK_THROWS_AS((void)measure_hosted_completion("hist", 0, w), std::invalid_argument);
+        CHECK_THROWS_AS((void)measure_hosted_completion("HIST", 1, w), std::invalid_argument);
+    }
+    const std::string json = to_json(measure_hosted_completion("hist", 1));
+    CHECK(json.find("\"engine\":\"hosted\"") != std::string::npos);
+    CHECK(to_json(measure_completion_steps("hist", 1)).find("\"engine\":\"freestanding\"") != std::string::npos);
+}

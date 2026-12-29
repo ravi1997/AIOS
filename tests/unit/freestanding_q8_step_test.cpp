@@ -442,6 +442,66 @@ TEST_CASE("fits_service_stack is the kernel completer's stack budget, shared wit
         baked, ((fs::kv_floats(baked) + fs::complete_floats(baked)) * sizeof(float)) - 1));
 }
 
+namespace {
+
+/// Hosted complete_k against fs::complete_k on one model, text, confidence bits and refusals alike.
+/// Returns whether the hosted side answered.
+template <typename Hosted, typename Baked>
+bool check_complete_k_parity(const Hosted& hosted, const Baked& baked, std::string_view prefix) {
+    constexpr std::size_t kStride = 32;
+    constexpr std::size_t kK = 3;
+    std::vector<float> kv(fs::kv_floats(baked));
+    std::vector<float> work(fs::complete_floats(baked));
+    std::string out(kK * kStride, '?');
+    std::array<long, kK> lengths{};
+    std::array<float, kK> confidences{};
+    const auto want = hosted.complete_k(prefix, kK);
+    const long n = fs::complete_k(baked, static_cast<const char*>(fs::kCompleterAlphabet),
+                                  sizeof fs::kCompleterAlphabet - 1, prefix.data(), prefix.size(), kv.data(),
+                                  work.data(), kK, out.data(), kStride, lengths.data(), confidences.data());
+    CAPTURE(prefix);
+    REQUIRE(want.has_value() == (n >= 0));
+    if (!want) {
+        return false;
+    }
+    REQUIRE(static_cast<std::size_t>(n) == want->size());
+    for (std::size_t i = 0; i < want->size(); ++i) {
+        CAPTURE(i);
+        CHECK(out.substr(i * kStride, static_cast<std::size_t>(lengths.at(i))) == (*want)[i].text);
+        CHECK(std::bit_cast<std::uint32_t>(confidences.at(i)) == std::bit_cast<std::uint32_t>((*want)[i].confidence));
+    }
+    return true;
+}
+
+}  // namespace
+
+TEST_CASE("hosted and freestanding complete_k agree at the window's edge, F32 and Q8_0 (M5.83)") {
+    const nn::CommandCompleter& f32 = nn::CommandCompleter::train_default();
+    const auto q8_model = nn::load_gguf_q8_transformer(nn::save_gguf(f32.model(), nn::GgufWeights::Q8_0));
+    REQUIRE(q8_model.has_value());
+    const nn::Q8CommandCompleter q8(*q8_model, fs::kCompleterQ8FileHash);  // NOLINT(bugprone-unchecked-optional-access)
+    const std::size_t max_prefix = f32.max_prefix();
+    REQUIRE(max_prefix == q8.max_prefix());
+    REQUIRE(max_prefix + 2 == fs::completer_model().max_seq);
+    // Prefixes whose completions run into the last positions of the window, and prefixes that fill it:
+    // the hosted and freestanding decoders must stop (or refuse) at the same step.
+    const std::string_view seeds[] = {"history history history history", "say cancel goal say cancel goal",
+                                      "approve approve approve approve", "do remember do remember do rem",
+                                      "explain explain explain explain"};
+    std::size_t checked = 0;
+    std::size_t answered = 0;
+    for (const std::string_view seed : seeds) {
+        for (std::size_t len = max_prefix - 6; len <= max_prefix + 1 && len <= seed.size(); ++len) {
+            answered += check_complete_k_parity(f32, fs::completer_model(), seed.substr(0, len)) ? 1U : 0U;
+            answered += check_complete_k_parity(q8, fs::completer_q8_model(), seed.substr(0, len)) ? 1U : 0U;
+            ++checked;
+        }
+    }
+    CHECK(checked == 5 * 8);
+    MESSAGE("window-edge prefixes answered: " << answered << " of " << 2 * checked);
+    CHECK(answered > 0);            // both outcomes are covered: answers at the edge,
+    CHECK(answered < 2 * checked);  // and refusals past it
+
 TEST_CASE("the default Q8_0 blob's source file is the canonical file the kernel verifies (M5.92)") {
     // kCompleterQ8SourceHash names the bytes the header was baked from (provenance); for the default
     // blob that is save_gguf's own canonical file, so it equals kCompleterQ8FileHash.
