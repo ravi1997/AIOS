@@ -1,7 +1,8 @@
 // A client of the NVMe driver's block service (roadmap M14.4c3a), domain 55. rdi is the console,
 // rsi the driver's service endpoint (Send). Reads sector 1 and checks the FNV-1a hash of all 512
 // bytes against the image boot/kernel-tests.sh made, checks that a sector past the end and a write
-// are refused, then stops the server. Exits 0, or the step that failed.
+// are refused, then stops the server. Exits 0, or the step that failed. The kernel runs it only
+// with the `nvme-test` boot flag, since it expects the test image.
 
 #include <cstddef>
 #include <cstdint>

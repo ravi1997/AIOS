@@ -1507,12 +1507,13 @@ bool identify_nvme() noexcept {
 // five DMA pages, BAR0 as far as I/O queue 1's doorbells and its service endpoint, never the MSI-X
 // table: the kernel refuses to start it if the table sits in those pages. Domain 55
 // (kernel/user/nvme_client.cpp) reads through it over the block protocol (M14.4c3a).
-bool run_nvme_domain() noexcept {
+bool run_nvme_domain(const char* cmdline) noexcept {
     namespace cap = aios::kernel::cap;
     namespace mm = aios::kernel::mm;
     namespace nvme = aios::kernel::nvme;
     namespace serial = aios::kernel::serial;
-    if (g_nvme_bar == 0) {
+    // The client checks the test image's contents, so both run only when boot/kernel-tests.sh asks.
+    if (g_nvme_bar == 0 || !aios::kernel::cmdline::has_flag(cmdline, "nvme-test")) {
         return true;
     }
     auto* config = static_cast<volatile std::uint8_t*>(mm::phys_to_virt(mm::PhysAddr{g_nvme_config}));
@@ -1952,7 +1953,7 @@ extern "C" [[noreturn]] void kmain() {
         !run_preemption_domains() || !run_deadline_domains() || !check_sched_context_slots() || !run_device_domain() ||
         !run_ports_domain() || !run_cxx_domain() || !run_stack_domains() || !run_clock_domain() || !run_slot_reuse() ||
         !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !identify_nvme() ||
-        !run_nvme_domain() || !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() ||
+        !run_nvme_domain(info.cmdline) || !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() ||
         !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
