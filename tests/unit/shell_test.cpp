@@ -296,6 +296,17 @@ TEST_CASE("explain does not list a later share or scope under the last goal (rev
     CHECK(has(sh.handle("explain"), "object.read"));
 }
 
+TEST_CASE("explain keeps a goal's own decisions when a share comes while it waits (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));  // waits
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "memory.share"));
+}
+
 TEST_CASE("scope refuses before creating anything once no capability slot is left (review of #680)") {
     Shell sh;
     std::string out;

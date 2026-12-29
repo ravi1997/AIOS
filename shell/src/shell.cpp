@@ -259,14 +259,14 @@ std::string Shell::handle(std::string_view line) {
         if (!claim || !with) {
             return "usage: share <memory claim id> <principal id>\n";
         }
-        return share(core::ClaimId{*claim}, core::PrincipalId{*with});
+        return not_explained([&] { return share(core::ClaimId{*claim}, core::PrincipalId{*with}); });
     }
     if (cmd == "scope") {
         std::string name;
         for (std::size_t i = 1; i < w.size(); ++i) {
             name += (i > 1 ? " " : "") + std::string(w[i]);
         }
-        return name.empty() ? "usage: scope <name>\n" : make_scope(name);
+        return name.empty() ? "usage: scope <name>\n" : not_explained([&] { return make_scope(name); });
     }
     if (cmd == "reviews") {
         return w.size() == 1 ? reviews() : "usage: reviews (no arguments)\n";
@@ -507,7 +507,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     const core::GoalId goal_id{next_goal_++};
     pending_.reset();
     explain_from_ = log_.entries().size();
-    explain_to_.reset();
+    explain_skip_.clear();
     last_context_.clear();
     last_proposal_.clear();
     core::Goal goal{goal_id, kUser};
@@ -759,14 +759,23 @@ std::string Shell::history() const {
 
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
-    // Only the last goal's range: a later `share` or `scope` decision is not one of its own
-    // (review of #680).
-    const std::size_t end = std::min(explain_to_.value_or(entries.size()), entries.size());
-    if (explain_from_ >= end) {
+    // Only the last goal's decisions: a `share` or `scope` typed after it (or while it waited for
+    // approval) is not one of its own (review of #680).
+    const auto skipped = [this](std::size_t i) {
+        return std::ranges::any_of(explain_skip_,
+                                   [i](const auto& range) { return i >= range.first && i < range.second; });
+    };
+    std::vector<std::size_t> own;
+    for (std::size_t i = explain_from_; i < entries.size(); ++i) {
+        if (!skipped(i)) {
+            own.push_back(i);
+        }
+    }
+    if (own.empty()) {
         return "no decisions recorded for the last goal\n";
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
-    for (std::size_t i = explain_from_; i < end; ++i) {
+    for (const std::size_t i : own) {
         const auto& r = entries[i];
         out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
         if (r.reason != core::DenialReason::None) {
@@ -933,7 +942,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
-    explain_to_.reset();
+    explain_skip_.clear();
     last_context_.clear();
     last_proposal_ = "drop: forget memory claim#" + std::to_string(d.record.v) + " (reviews item)";
     for (const core::StepSpec& step : plan->steps) {
@@ -958,7 +967,6 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
                                             core::ContentRef::of(services::MemoryService::share_payload(record, with)),
                                             core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
                               core::Budget{1, 0, 0}};
-    end_explained_goal();
     // Typed by the user at this console: their own approval, for this grant only.
     auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
                                     caps_, kBudget, core::UserApproval{spec.id, kUser});
@@ -968,11 +976,12 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
     return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
 }
 
-void Shell::end_explained_goal() {
-    // The last goal's decisions end here: what follows is not explained as part of it (review of #680).
-    if (!explain_to_) {
-        explain_to_ = log_.entries().size();
-    }
+std::string Shell::not_explained(const std::function<std::string()>& typed) {
+    // The decisions `typed` adds are not the last goal's: explain skips them (review of #680).
+    const std::size_t from = log_.entries().size();
+    std::string out = typed();
+    explain_skip_.emplace_back(from, log_.entries().size());
+    return out;
 }
 
 std::string Shell::make_scope(const std::string& name) {
@@ -981,7 +990,6 @@ std::string Shell::make_scope(const std::string& name) {
     if (caps_.full() || scope_review_->caps().full()) {
         return "no room for another scope's capability; close a scope first\n";
     }
-    end_explained_goal();
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
     const auto step = [this, n](std::uint64_t k, const char* what, core::Effect effect) {
