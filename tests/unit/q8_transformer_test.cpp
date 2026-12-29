@@ -11,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/gguf.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/tensor.hpp"
@@ -161,4 +162,37 @@ TEST_CASE("weights_finite flags a NaN or infinite F32 weight or F16 block scale 
         REQUIRE(m.has_value());
         CHECK_FALSE(m->weights_finite());  // NOLINT(bugprone-unchecked-optional-access)
     }
+}
+
+TEST_CASE("truncated or byte-flipped GGUF Q8_0 completer files load or fail cleanly, never crash (M5.90)") {
+    const std::vector<std::uint8_t> gguf =
+        aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), GgufWeights::Q8_0);
+    const auto file = aios::nn::parse_gguf(gguf);
+    REQUIRE(file.has_value());
+    const std::size_t header = file->data_offset;  // NOLINT(bugprone-unchecked-optional-access)
+    REQUIRE(header < gguf.size());
+    std::size_t loaded = 0;
+    std::size_t refused = 0;
+    const auto attempt = [&](const std::vector<std::uint8_t>& bytes) {
+        // Either a model or an error: no exception, no crash, no sanitizer report.
+        CHECK_NOTHROW((void)aios::nn::parse_gguf(bytes));
+        bool ok = false;
+        CHECK_NOTHROW(ok = aios::nn::load_gguf_q8_transformer(bytes).has_value());
+        ++(ok ? loaded : refused);
+    };
+    // Every truncation inside the header and metadata, then every 97th byte of the tensor data.
+    for (std::size_t n = 0; n < gguf.size(); n += (n < header ? 1 : 97)) {
+        CAPTURE(n);
+        attempt(std::vector<std::uint8_t>(gguf.begin(), gguf.begin() + static_cast<std::ptrdiff_t>(n)));
+    }
+    // Each header byte with every bit flipped, then every 31st data byte.
+    for (std::size_t i = 0; i < gguf.size(); i += (i < header ? 1 : 31)) {
+        CAPTURE(i);
+        std::vector<std::uint8_t> flipped = gguf;
+        flipped[i] = static_cast<std::uint8_t>(~flipped[i]);
+        attempt(flipped);
+    }
+    MESSAGE("mutations loaded: " << loaded << ", refused: " << refused);
+    CHECK(refused > 0);
+    CHECK(loaded > 0);  // flipped data bytes are still a valid file
 }
