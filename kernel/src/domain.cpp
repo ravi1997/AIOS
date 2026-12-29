@@ -8,10 +8,12 @@
 #include "aios/kernel/arch/x86_64/cpu_block.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/io.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
+#include "aios/kernel/io_port.hpp"
 #include "aios/kernel/ipc/ipc.hpp"
 #include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
@@ -425,6 +427,71 @@ sys::SysError debug_write(std::uint64_t handle, std::uint64_t ptr, std::uint64_t
         return sys::SysError::BadUserPointer;
     }
     serial::write(buf, len);
+    return sys::SysError::Ok;
+}
+
+/// Why a PortIn or PortOut was refused, for the audit line.
+const char* port_denial(sys::SysError e, io::PortAccess access) noexcept {
+    switch (e) {
+        case sys::SysError::InsufficientRights:
+            return access == io::PortAccess::In ? "missing Read right" : "missing Write right";
+        case sys::SysError::InvalidCapability: return "wrong object type";
+        case sys::SysError::TooLarge: return "value too large for a byte";
+        default: return "bad user pointer";
+    }
+}
+
+/// The capability behind `handle`, whatever its rights; io::read_port and io::port_for check them.
+std::expected<cap::CapView, sys::SysError> any_capability(std::uint64_t handle) noexcept {
+    auto found =
+        handle > UINT32_MAX
+            ? std::expected<cap::CapView, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle))
+            : cap::tables().lookup(current().domain.space, static_cast<cap::CapHandle>(handle), cap::KRights::None);
+    if (!found) {
+        deny("invalid capability");
+        return std::unexpected(sys::SysError::InvalidCapability);
+    }
+    return *found;
+}
+
+/// PortIn (roadmap M14.1b2a): the output buffer is checked before the read, which may consume the
+/// port's data.
+sys::SysError port_in(std::uint64_t handle, std::uint64_t out) noexcept {
+    auto port = any_capability(handle);
+    if (!port) {
+        return port.error();
+    }
+    struct Machine {
+        mm::AddressSpace space;
+        bool output_writable(std::uint64_t to) const noexcept {
+            return mm::check_user_range(space, to, sizeof(std::uint64_t), true).has_value();
+        }
+        std::uint8_t inb(std::uint16_t at) noexcept { return arch::inb(at); }
+        bool copy_out(std::uint64_t to, std::uint64_t value) noexcept {
+            return mm::copy_to_user(space, to, &value, sizeof value).has_value();
+        }
+    } machine{current().domain.memory};
+    const sys::SysError result = io::read_port(*port, out, machine);
+    if (result != sys::SysError::Ok) {
+        deny(port_denial(result, io::PortAccess::In));
+    }
+    return result;
+}
+
+/// PortOut (roadmap M14.1b2a).
+sys::SysError port_out(std::uint64_t handle, std::uint64_t value) noexcept {
+    auto port = any_capability(handle);
+    if (!port) {
+        return port.error();
+    }
+    const auto granted = io::port_for(*port, io::PortAccess::Out);
+    const auto byte = io::port_byte(value);
+    if (!granted || !byte) {
+        const sys::SysError e = granted ? byte.error() : granted.error();
+        deny(port_denial(e, io::PortAccess::Out));
+        return e;
+    }
+    arch::outb(*granted, *byte);
     return sys::SysError::Ok;
 }
 
@@ -942,6 +1009,8 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
         case Number::MapFrame: return static_cast<std::uint64_t>(aios::kernel::map_frame(a0, a1));
         case Number::FrameAddress: return static_cast<std::uint64_t>(aios::kernel::frame_address(a0, a1));
         case Number::Clock: return static_cast<std::uint64_t>(aios::kernel::read_clock(a0));
+        case Number::PortIn: return static_cast<std::uint64_t>(aios::kernel::port_in(a0, a1));
+        case Number::PortOut: return static_cast<std::uint64_t>(aios::kernel::port_out(a0, a1));
     }
     return static_cast<std::uint64_t>(SysError::UnknownCall);
 }
