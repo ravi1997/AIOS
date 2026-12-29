@@ -1,0 +1,9 @@
+# Review stacked work and drafts without treating drafts as merge-ready.
+reviews:
+  auto_review:
+    enabled: true
+    drafts: true
+    base_branches:
+      - "^roadmap/.*$"
+      - "^automation/.*$"
+      - "^ci/.*$"

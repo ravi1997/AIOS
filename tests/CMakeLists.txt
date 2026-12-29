@@ -26,6 +26,7 @@ aios_add_test(unit_tests
   unit/label_test.cpp
   unit/audit_test.cpp
   unit/audit_window_test.cpp
+  unit/content_hold_test.cpp
   unit/content_store_test.cpp
   unit/governor_test.cpp
   unit/fixed_text_test.cpp
@@ -114,20 +115,97 @@ aios_add_test(nn_tests
   unit/freestanding_mlp_test.cpp
   unit/freestanding_intent_test.cpp
   unit/freestanding_slots_test.cpp
-  unit/freestanding_transformer_test.cpp)
+  unit/freestanding_transformer_test.cpp
+  unit/freestanding_intent_service_test.cpp
+  unit/freestanding_q8_test.cpp
+  unit/freestanding_q8_step_test.cpp
+  unit/freestanding_dot_test.cpp
+  unit/freestanding_q4_test.cpp
+  unit/freestanding_service_stats_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
+add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
+add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
+# The intent bench prints both held-out scores with their times and passes their floors (M5.96).
+add_test(NAME nn_bench_intent
+         COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":'"
+                 $<TARGET_FILE:aios-nn-bench>)
+# A missing or non-completer candidate file is refused, not scored (M5.77).
+# Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
+add_test(NAME nn_eval_file_refused
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/README.md; test $? -eq 2")
+add_test(NAME nn_eval_file_missing
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/no-such-file; test $? -eq 2")
+add_test(NAME nn_eval_file_directory
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-bench> --eval ${PROJECT_SOURCE_DIR}/docs; test $? -eq 2")
+# A FIFO is refused at once (exit 2), not waited on for a writer (M5.77 review): the file is opened
+# non-blocking and its type checked on that descriptor.
+add_test(NAME nn_eval_file_fifo
+         COMMAND sh -c "d=\$(mktemp -d) && mkfifo \$d/f && timeout 20 $<TARGET_FILE:aios-nn-bench> --eval \$d/f; rc=\$?; rm -rf \$d; test \$rc -eq 2")
 # The baked freestanding slot tagger weights (M5.34) too.
 add_test(NAME nn_slot_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> slots | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> slots > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/slot_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # The baked freestanding command completer (M5.42b) too.
 add_test(NAME nn_completer_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
+# And its Q8_0 matrices (M5.46c1).
+add_test(NAME nn_completer_q8_blob_current
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
 # The baked freestanding intent weights (M5.24b) must be what the exporter writes today.
 add_test(NAME nn_intent_blob_current
-         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> | cmp - ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp")
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> > \$out && cmp \$out ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/intent_model.hpp; rc=\$?; rm -f \$out; exit \$rc")
+# A write error is a failed export, not a cut header with exit 0 (M5.46c1 review).
+# M5.78: a GGUF Q8_0 completer file bakes to the same blob as the default (the default's own file
+# shares completer_model.hpp's F32 arrays), and a file that is not a passing completer is refused, exit 2.
+add_test(NAME nn_export_q8_file_round_trip
+         COMMAND sh -c "d=\$(mktemp -d) && $<TARGET_FILE:aios-nn-export-intent> completer-gguf > \$d/c.gguf && $<TARGET_FILE:aios-nn-export-intent> completer-q8 \$d/c.gguf > \$d/c.hpp && cmp \$d/c.hpp ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -rf \$d; exit \$rc")
+add_test(NAME nn_export_q8_file_refused
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 ${PROJECT_SOURCE_DIR}/README.md > \$out; rc=\$?; test -s \$out && rc=99; rm -f \$out; test \$rc -eq 2")
+add_test(NAME nn_export_q8_file_missing
+         COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 ${PROJECT_SOURCE_DIR}/no-such-file > \$out; rc=\$?; test -s \$out && rc=99; rm -f \$out; test \$rc -eq 2")
+# The baked hash is the one the kernel recomputes from the weights (gguf_q8_file_hash), not the source
+# file's bytes: a file with trailing bytes still bakes to the same blob (M5.78 review), apart from the
+# provenance line kCompleterQ8SourceHash, which names those exact bytes and so must differ (M5.92).
+# M5.92: a file with a trailing byte bakes the same header except kCompleterQ8SourceHash, which must be the
+# exact fnv1a64 of that file (review). Paths go in as quoted positional arguments (spaces are fine).
+add_executable(nn_fnv1a64_file fixtures/fnv1a64_file.cpp)
+target_link_libraries(nn_fnv1a64_file PRIVATE aios::nn)
+aios_set_warnings(nn_fnv1a64_file)
+add_test(NAME nn_export_q8_file_trailing_bytes
+         COMMAND sh -c "d=\$(mktemp -d) && \"$0\" completer-gguf > \"\$d/c.gguf\" && printf x >> \"\$d/c.gguf\" && \"$0\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\" && grep -v kCompleterQ8SourceHash \"\$d/c.hpp\" > \"\$d/a\" && grep -v kCompleterQ8SourceHash \"$1\" > \"\$d/b\" && cmp \"\$d/a\" \"\$d/b\" && want=\$(\"$2\" < \"\$d/c.gguf\") && grep -q \"kCompleterQ8SourceHash = \$want;\" \"\$d/c.hpp\" && ! cmp -s \"\$d/c.hpp\" \"$1\"; rc=\$?; rm -rf \"\$d\"; exit \$rc"
+                 $<TARGET_FILE:aios-nn-export-intent> ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp
+                 $<TARGET_FILE:nn_fnv1a64_file>)
+add_test(NAME nn_export_write_error
+         COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
+# M5.86: a passing completer whose position embedding differs from the F32 blob bakes a header with its own
+# arrays; that header must compile, keep the changed floats (one is -0.0F) and carry the hashes the kernel
+# recomputes. The header is generated at build time from tests/fixtures/variant_completer_gguf.cpp.
+add_executable(nn_variant_completer_gguf fixtures/variant_completer_gguf.cpp)
+target_link_libraries(nn_variant_completer_gguf PRIVATE aios::nn_judges)
+aios_set_warnings(nn_variant_completer_gguf)
+set(aios_variant_dir ${CMAKE_CURRENT_BINARY_DIR}/variant)
+add_custom_command(
+  OUTPUT ${aios_variant_dir}/completer_q8_variant.hpp
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${aios_variant_dir}
+  # Paths go to sh as quoted positional arguments, so build directories with spaces work (M5.86 review).
+  COMMAND sh -c "\"$0\" > \"$1\"" $<TARGET_FILE:nn_variant_completer_gguf> ${aios_variant_dir}/variant.gguf
+  COMMAND sh -c "\"$0\" completer-q8 \"$1\" > \"$2\"" $<TARGET_FILE:aios-nn-export-intent>
+          ${aios_variant_dir}/variant.gguf ${aios_variant_dir}/completer_q8_variant.hpp.tmp
+  COMMAND ${CMAKE_COMMAND} -E rename ${aios_variant_dir}/completer_q8_variant.hpp.tmp ${aios_variant_dir}/completer_q8_variant.hpp
+  DEPENDS nn_variant_completer_gguf aios-nn-export-intent
+  COMMENT "Baking a variant Q8_0 completer header (M5.86)"
+  VERBATIM)
+add_executable(nn_variant_blob_check fixtures/variant_blob_check.cpp ${aios_variant_dir}/completer_q8_variant.hpp)
+target_include_directories(nn_variant_blob_check PRIVATE ${PROJECT_SOURCE_DIR}/nn/include ${aios_variant_dir})
+aios_set_warnings(nn_variant_blob_check)
+add_test(NAME nn_variant_blob_check COMMAND nn_variant_blob_check)
+# M5.91: --eval <file> also times the candidate beside the hosted default (a second JSON line). The
+# variant passes its floor, so the run must exit 0 and print both the passing score and a candidate row.
+add_test(NAME nn_eval_file_timing
+         COMMAND sh -c "out=\$(\"$0\" --eval \"$1\") && printf '%s' \"\$out\" | grep -q '\"passes\":true' && printf '%s' \"\$out\" | grep -q '\"engine\":\"candidate\"'"
+                 $<TARGET_FILE:aios-nn-bench> ${aios_variant_dir}/variant.gguf)
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
 # Sanitizers need a runtime, so the ASan build skips it.
@@ -155,6 +233,16 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/sched_test.cpp
   ../kernel/tests/msix_test.cpp
   ../kernel/tests/acpi_test.cpp
+  ../kernel/tests/acpi_power_test.cpp
+  ../kernel/tests/acpi_reset_test.cpp
+  ../kernel/tests/rtc_test.cpp
+  ../kernel/tests/ps2_keyboard_test.cpp
+  ../kernel/tests/tsc_test.cpp
+  ../kernel/tests/ioapic_test.cpp
+  ../kernel/tests/nvme_queue_test.cpp
+  ../kernel/tests/io_port_test.cpp
+  ../kernel/tests/line_editor_test.cpp
+  ../kernel/tests/clock_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
@@ -177,7 +265,10 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 # Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
 if(NOT AIOS_ENABLE_SANITIZERS)
   aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp
-                alloc/review_snooze_alloc_test.cpp alloc/retention_restore_alloc_test.cpp)
+  alloc/retention_sweeper_alloc_test.cpp alloc/review_restore_rollback_alloc_test.cpp
+                alloc/review_snooze_alloc_test.cpp alloc/retention_restore_alloc_test.cpp
+                alloc/candidate_timing_alloc_test.cpp)
+  target_link_libraries(alloc_tests PRIVATE aios::nn_bench)
 endif()
 
 aios_add_test(services_tests
