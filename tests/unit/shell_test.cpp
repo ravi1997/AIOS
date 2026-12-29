@@ -4440,6 +4440,21 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count by verdict <command> splits one command's entries by verdict (M2.438)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history count by verdict <command> [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(sh.handle("history count by verdict note") == "2 typed note commands in history: 1 allowed, 1 refused\n");
+    CHECK(sh.handle("history count by verdict nothing") ==
+          "0 typed nothing commands in history: 0 allowed, 0 refused\n");
+    CHECK(has(sh.handle("history count by verdict note since 0"), "2 typed note commands"));
+    CHECK(has(sh.handle("history count by verdict note since x"), "usage: history count by verdict"));
+}
+
 TEST_CASE("shares count by expiry by use <principal> limits the recall split to one principal (M2.437)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares count by expiry by use [<principal>] [since <tick>]"));
