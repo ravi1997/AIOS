@@ -135,6 +135,12 @@ run clock-no-rtc "qemu-exit clock-no-rtc" 33 \
   "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and has no wall time" \
   "AIOS kernel: a user domain read a monotonic clock without a wall time" "AIOS kernel: ready"
 
+# The keyboard driver domain sets up the i8042 and decodes what QEMU types once it is ready
+# (roadmap M14.1b2b): IRQ 1 through the I/O APIC to its endpoint, scan codes through its port caps.
+AIOS_SENDKEYS="AIOS user: keyboard ready|h i shift-1 ret" run keyboard "qemu-exit keyboard" 33 \
+  "AIOS user: keyboard ready" "AIOS user: keyboard typed 'hi!'" \
+  "AIOS kernel: the keyboard domain read a line typed on IRQ 1" "AIOS kernel: ready"
+
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
 
