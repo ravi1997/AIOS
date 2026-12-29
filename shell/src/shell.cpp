@@ -1312,7 +1312,8 @@ std::string Shell::help() {
            "refused first\n"
            "  audit count [refused] [<contract>] [since <tick>]  only how many decisions (or Denied ones) the audit "
            "log holds (for one contract, from a tick on)\n"
-           "  audit count by verdict  how many decisions there are, and of each verdict, in one line\n"
+           "  audit count by verdict [since <tick>]  how many decisions there are (from a tick on), and of each "
+           "verdict, in one line\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
@@ -2138,16 +2139,28 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
     // (M2.328) and/or from a tick on (M2.329), in either order. Read, never changed.
     // `refused` (M2.330) counts only the Denied decisions.
     constexpr const char* kUsage =
-        "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict\n";
-    if (w.size() == 4 && w[2] == "by" && w[3] == "verdict") {
+        "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict [since <tick>]\n";
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "verdict") {
         // `audit count by verdict` (M2.343): the total and each verdict's count, in one line,
-        // verdicts in their declared order.
-        std::map<core::Verdict, std::size_t> counts;
-        for (const core::AuditRecord& r : log_.entries()) {
-            ++counts[r.verdict];
+        // verdicts in their declared order; from a tick on (M2.344).
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 6) {
+            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
         }
-        const std::size_t n = log_.entries().size();
-        std::string out = std::to_string(n) + " decision" + (n == 1 ? "" : "s") + " in the audit log";
+        if (!since) {
+            return kUsage;
+        }
+        std::map<core::Verdict, std::size_t> counts;
+        std::size_t n = 0;
+        for (const core::AuditRecord& r : log_.entries()) {
+            if (r.at >= core::Instant{*since}) {
+                ++counts[r.verdict];
+                ++n;
+            }
+        }
+        std::string out = std::to_string(n) + " decision" + (n == 1 ? "" : "s") +
+                          (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{}) +
+                          " in the audit log";
         const char* sep = ": ";
         for (const auto& [verdict, k] : counts) {
             out += sep + std::to_string(k) + " " + std::string(name(verdict));
