@@ -3974,9 +3974,23 @@ TEST_CASE("audit count by verdict by contract <contract> is refused with its usa
     }
 }
 
+TEST_CASE("scopes count by use since <tick> counts a scope as read only if read from a tick on (M2.425)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("note plans a"), "noted"));
+    REQUIRE(has(sh.handle("note trips b"), "noted"));
+    REQUIRE(has(sh.handle("ask plans"), "a"));          // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("ask trips"), "b"));
+    CHECK(sh.handle("scopes count by use since 1") == "2 open knowledge scopes: 1 read since tick 1, 1 not\n");
+    CHECK(sh.handle("scopes count by use") == "2 open knowledge scopes: 2 read, 0 never\n");
+    CHECK(has(sh.handle("scopes count by use since x"), "usage: scopes count by use"));
+}
+
 TEST_CASE("scopes count by use under <scope> counts one subtree's scopes only (M2.424)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>]"));
+    CHECK(has(sh.handle("help"), "scopes count by use [under <scope> | since <tick>]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips under plans"), "created"));
     REQUIRE(has(sh.handle("scope chores"), "created"));
