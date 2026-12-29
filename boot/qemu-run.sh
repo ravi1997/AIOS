@@ -40,10 +40,18 @@ timeout "${limit}" qemu-system-x86_64 -M q35 -m 256M -cpu max -smp 2 \
   -cdrom "${iso}" -boot d -display none -no-reboot -serial "file:${log}" "${monitor[@]}" \
   -device isa-debug-exit,iobase=0xf4,iosize=0x04 "${extra[@]}"
 status=$?
-if [ -n "${typist}" ] && ! wait "${typist}"; then
-  echo "qemu-run: ${iso}: could not type the keys" >&2
+typed=0
+if [ -n "${typist}" ]; then
+  wait "${typist}"
+  typed=$?
 fi
 set -e
+
+if [[ ${typed} -ne 0 ]]; then
+  cat "${log}"
+  echo "qemu-run: ${iso}: could not type the keys" >&2
+  exit 1
+fi
 
 cat "${log}"
 if [[ ${status} -ne ${expected_status} ]]; then
