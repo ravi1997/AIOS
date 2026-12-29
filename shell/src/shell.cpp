@@ -1152,6 +1152,7 @@ std::string Shell::help() {
            "tick\n"
            "  records count by kind [since <tick>]  how many live records there are (recorded from a tick on), and of "
            "each kind, in one line\n"
+           "  records count by kind by use  how many of each kind's live records you recalled, in one line\n"
            "  records count by use [as <kind>]  how many live records (of one kind) you recalled and how many never, "
            "in one line\n"
            "  records count by use since <tick>  the same, only the records recorded at or after a tick\n"
@@ -3990,6 +3991,33 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
                (as ? " of kind " + std::string(w[5]) : std::string{}) +
                (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{}) + ": " +
                std::to_string(used) + " recalled, " + std::to_string(unused) + " never\n";
+    }
+    if (w.size() == 6 && w[1] == "count" && w[2] == "by" && w[3] == "kind" && w[4] == "by" && w[5] == "use") {
+        // `records count by kind by use` (M2.391): how many of each kind's live records the user
+        // recalled, in one line, kinds by name. list and recall_stats note no recall, so this is not use.
+        std::map<core::ClaimId, std::string> kind_of;
+        std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> counts;  // recalled, live
+        for (const services::RecordEntry& r :
+             memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+            kind_of.emplace(r.id, r.kind);
+            ++counts[std::string(r.kind)].second;
+        }
+        std::size_t recalled = 0;
+        for (const services::RecallStat& r :
+             memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
+            if (const auto it = kind_of.find(r.record); r.last_recall && it != kind_of.end()) {
+                ++counts[it->second].first;
+                ++recalled;
+            }
+        }
+        std::string out = std::to_string(kind_of.size()) + " live record" + (kind_of.size() == 1 ? "" : "s") + ", " +
+                          std::to_string(recalled) + " recalled";
+        const char* sep = ": ";
+        for (const auto& [kind, n] : counts) {
+            out += sep + std::to_string(n.first) + " of " + std::to_string(n.second) + " " + kind;
+            sep = ", ";
+        }
+        return out + "\n";
     }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "kind") {
         // `records count by kind` (M2.345): the total and each kind's live record count, in one
