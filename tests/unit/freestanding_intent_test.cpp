@@ -88,3 +88,14 @@ TEST_CASE("freestanding classification agrees with the hosted classifier") {
         CHECK(fs::classify_intent(s.data(), s.size()) == static_cast<std::size_t>(trained().classify(s).kind));
     }
 }
+
+TEST_CASE("freestanding confidence is the hosted classifier's, bit for bit (M5.54)") {
+    for (const std::string_view t : {"stop doing that", "show me the memory usage", "", "zzz qqq", "cancel goal 42"}) {
+        CAPTURE(t);
+        float confidence = -1.0F;
+        const std::size_t kind = fs::classify_intent(t.data(), t.size(), &confidence);
+        const auto hosted = trained().classify(t);
+        CHECK(kind == static_cast<std::size_t>(hosted.kind));
+        CHECK(std::bit_cast<std::uint32_t>(confidence) == std::bit_cast<std::uint32_t>(hosted.confidence));
+    }
+}
