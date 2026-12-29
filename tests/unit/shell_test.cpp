@@ -4475,6 +4475,19 @@ TEST_CASE("shares count by principal since <tick> counts only the grants made fr
     CHECK(has(sh.handle("shares count by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("shares count by use by principal is the same command in the other order (M2.426)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by use by principal [since <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    CHECK(sh.handle("shares count by use by principal") == sh.handle("shares count by principal by use"));
+    CHECK(sh.handle("shares count by use by principal since 1") ==
+          sh.handle("shares count by principal by use since 1"));
+    CHECK(has(sh.handle("shares count by use by principal"), "1 of 1 to principal#7"));
+}
+
 TEST_CASE("shares count by principal by use since <tick> counts only grants made from a tick on (M2.386)") {
     Shell sh;
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
