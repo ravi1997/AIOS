@@ -1221,6 +1221,7 @@ std::string Shell::help() {
            "  shares count [<principal>] since <tick>  the same, only the grants made at or after a tick\n"
            "  shares count by principal [since <tick>]  how many live grants there are (made from a tick on), and to "
            "each principal, in one line\n"
+           "  shares count by principal by use  how many of each principal's live grants they recalled, in one line\n"
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
            "do, in one line\n"
            "  shares count by expiry <principal>  the same, for the grants to one principal only\n"
@@ -2819,6 +2820,33 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) +
                (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(ending) +
                " with an end, " + std::to_string(lasting) + " without\n";
+    }
+    if (w.size() == 6 && w[2] == "by" && w[3] == "principal" && w[4] == "by" && w[5] == "use") {
+        // `shares count by principal by use` (M2.382): how many of each principal's live grants they
+        // recalled, in one line, principals by id. Reading grants notes no recall, so this is not use.
+        std::size_t total = 0;
+        std::size_t recalled = 0;
+        std::string each;
+        for (const services::Exposure& e :
+             memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+            std::size_t live = 0;
+            std::size_t used = 0;
+            for (const services::GrantEntry& g :
+                 memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+                if (live_grant(g.until)) {
+                    ++live;
+                    used += g.last_recall ? std::size_t{1} : std::size_t{0};
+                }
+            }
+            if (live > 0) {
+                each += (total == 0 ? ": " : ", ") + std::to_string(used) + " of " + std::to_string(live) +
+                        " to principal#" + std::to_string(e.with.v);
+                total += live;
+                recalled += used;
+            }
+        }
+        return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") + ", " + std::to_string(recalled) +
+               " recalled" + each + "\n";
     }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "principal") {
         // `shares count by principal` (M2.346): the total and each principal's live grant count,
