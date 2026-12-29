@@ -162,9 +162,17 @@ add_test(NAME nn_export_q8_file_refused
 add_test(NAME nn_export_q8_file_missing
          COMMAND sh -c "out=\$(mktemp) && $<TARGET_FILE:aios-nn-export-intent> completer-q8 ${PROJECT_SOURCE_DIR}/no-such-file > \$out; rc=\$?; test -s \$out && rc=99; rm -f \$out; test \$rc -eq 2")
 # The baked hash is the one the kernel recomputes from the weights (gguf_q8_file_hash), not the source
-# file's bytes: a file with trailing bytes still bakes to the same blob (M5.78 review).
+# file's bytes: a file with trailing bytes still bakes to the same blob (M5.78 review), apart from the
+# provenance line kCompleterQ8SourceHash, which names those exact bytes and so must differ (M5.92).
+# M5.92: a file with a trailing byte bakes the same header except kCompleterQ8SourceHash, which must be the
+# exact fnv1a64 of that file (review). Paths go in as quoted positional arguments (spaces are fine).
+add_executable(nn_fnv1a64_file fixtures/fnv1a64_file.cpp)
+target_link_libraries(nn_fnv1a64_file PRIVATE aios::nn)
+aios_set_warnings(nn_fnv1a64_file)
 add_test(NAME nn_export_q8_file_trailing_bytes
-         COMMAND sh -c "d=\$(mktemp -d) && $<TARGET_FILE:aios-nn-export-intent> completer-gguf > \$d/c.gguf && printf x >> \$d/c.gguf && $<TARGET_FILE:aios-nn-export-intent> completer-q8 \$d/c.gguf > \$d/c.hpp && cmp \$d/c.hpp ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -rf \$d; exit \$rc")
+         COMMAND sh -c "d=\$(mktemp -d) && \"$0\" completer-gguf > \"\$d/c.gguf\" && printf x >> \"\$d/c.gguf\" && \"$0\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\" && grep -v kCompleterQ8SourceHash \"\$d/c.hpp\" > \"\$d/a\" && grep -v kCompleterQ8SourceHash \"$1\" > \"\$d/b\" && cmp \"\$d/a\" \"\$d/b\" && want=\$(\"$2\" < \"\$d/c.gguf\") && grep -q \"kCompleterQ8SourceHash = \$want;\" \"\$d/c.hpp\" && ! cmp -s \"\$d/c.hpp\" \"$1\"; rc=\$?; rm -rf \"\$d\"; exit \$rc"
+                 $<TARGET_FILE:aios-nn-export-intent> ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp
+                 $<TARGET_FILE:nn_fnv1a64_file>)
 add_test(NAME nn_export_write_error
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
 # M5.86: a passing completer whose position embedding differs from the F32 blob bakes a header with its own
@@ -223,6 +231,9 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/acpi_test.cpp
   ../kernel/tests/acpi_power_test.cpp
   ../kernel/tests/acpi_reset_test.cpp
+  ../kernel/tests/rtc_test.cpp
+  ../kernel/tests/ps2_keyboard_test.cpp
+  ../kernel/tests/tsc_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
@@ -245,9 +256,9 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 # Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
 if(NOT AIOS_ENABLE_SANITIZERS)
   aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp
-  alloc/retention_sweeper_alloc_test.cpp
-  alloc/review_restore_rollback_alloc_test.cpp
-  alloc/candidate_timing_alloc_test.cpp)
+  alloc/retention_sweeper_alloc_test.cpp alloc/review_restore_rollback_alloc_test.cpp
+                alloc/review_snooze_alloc_test.cpp alloc/retention_restore_alloc_test.cpp
+                alloc/candidate_timing_alloc_test.cpp)
   target_link_libraries(alloc_tests PRIVATE aios::nn_bench)
 endif()
 

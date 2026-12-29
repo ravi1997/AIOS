@@ -493,9 +493,10 @@ std::expected<std::optional<ResetRegister>, AcpiError> read_reset_register(Table
                                                       .value = std::to_integer<std::uint8_t>(p[128])}};
 }
 
-/// Resets the machine through `ports` (inb, outb, pause, falling_back): the ACPI reset register
-/// when it is an I/O port, then, if the machine is still running, the keyboard controller's reset
-/// line (0xFE to port 0x64, once its input buffer is empty). `falling_back()` is called between the
+/// Resets the machine through `ports` (inb, outb, pause, falling_back, write_memory): the ACPI
+/// reset register when it is an I/O port or memory (`write_memory(address, value)` maps the
+/// register and writes it, or returns false when it cannot), then, if the machine is still running, the keyboard
+/// controller's reset line (0xFE to port 0x64, once its input buffer is empty). `falling_back()` is called between the
 /// two, so a caller can tell which one reset the machine. Returns only if neither took.
 template <class Ports>
 void reboot(const std::optional<ResetRegister>& reset, Ports& ports) {
@@ -504,9 +505,11 @@ void reboot(const std::optional<ResetRegister>& reset, Ports& ports) {
             ports.pause();
         }
     };
-    // TODO(roadmap M14.3): memory-space reset registers, which need the address mapped first.
     if (reset && reset->space == kSystemIo && reset->address <= 0xFFFF) {
         ports.outb(static_cast<std::uint16_t>(reset->address), reset->value);
+        settle();
+        ports.falling_back();
+    } else if (reset && reset->space == kSystemMemory && ports.write_memory(reset->address, reset->value)) {
         settle();
         ports.falling_back();
     }

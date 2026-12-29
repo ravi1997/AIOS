@@ -52,6 +52,48 @@ bool ReviewInbox::dismiss(const Item& item) {
     return false;
 }
 
+bool ReviewInbox::snooze(const Item& item, core::Instant until) {
+    if (!std::ranges::contains(items(), item)) {
+        return false;
+    }
+    // Dismissed through the review's own dismiss, staged so a failure changes nothing (review of #678).
+    switch (item.kind) {
+        case Item::Kind::Share:
+            return shares_ != nullptr && item.with &&
+                   shares_->snooze_pending(ShareReviewSweep::Idle{item.target, *item.with, item.since}, until,
+                                           [&] { return shares_->dismiss(item.target, *item.with); });
+        case Item::Kind::Scope:
+            return scopes_ != nullptr && scopes_->snooze_pending(ScopeReview::Idle{item.target, item.since}, until,
+                                                                 [&] { return scopes_->dismiss(item.target); });
+        case Item::Kind::Retention:
+            return retention_ != nullptr && item.record &&
+                   retention_->snooze_pending(RetentionReview::Idle{item.target, *item.record, item.since}, until,
+                                              [&] { return retention_->dismiss(*item.record); });
+    }
+    return false;
+}
+
+std::optional<core::Instant> ReviewInbox::snoozed_until(const Item& item) const {
+    switch (item.kind) {
+        case Item::Kind::Share:
+            if (shares_ != nullptr && item.with) {
+                return shares_->snoozed_until(ShareReviewSweep::Idle{item.target, *item.with, item.since});
+            }
+            break;
+        case Item::Kind::Scope:
+            if (scopes_ != nullptr) {
+                return scopes_->snoozed_until(ScopeReview::Idle{item.target, item.since});
+            }
+            break;
+        case Item::Kind::Retention:
+            if (retention_ != nullptr && item.record) {
+                return retention_->snoozed_until(RetentionReview::Idle{item.target, *item.record, item.since});
+            }
+            break;
+    }
+    return std::nullopt;
+}
+
 bool ReviewInbox::reconsider(const Item& item) {
     if (!std::ranges::contains(dismissed(), item)) {
         return false;
