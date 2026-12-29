@@ -101,6 +101,7 @@ struct InterruptBinding {
     bool used = false;
 };
 InterruptBinding g_interrupts[kDeviceVectors];
+std::atomic<std::uint64_t> g_interrupt_counts[kDeviceVectors] = {};  // deliveries per bound vector
 std::atomic<bool> g_running{false};  // run_until_idle is running: application processors may pick
 sync::TicketLock g_kernel_lock;
 /// Per-CPU hand-off locks (roadmap M6.16j2c3b). A CPU's scheduler runs holding its own; a thread
@@ -881,6 +882,7 @@ void on_device_interrupt(arch::InterruptFrame& frame) noexcept {
     arch::lapic::eoi();
     const std::size_t i = frame.vector - kDeviceVectorBase;
     if (i < kDeviceVectors && g_interrupts[i].used) {
+        g_interrupt_counts[i].fetch_add(1, std::memory_order_relaxed);
         g_ipc.notify(g_interrupts[i].endpoint, g_interrupts[i].bits);
     }
 }
@@ -901,6 +903,12 @@ std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::u
         }
     }
     return std::nullopt;
+}
+
+std::uint64_t device_interrupt_count(std::uint8_t vector) noexcept {
+    const std::size_t i = std::size_t{vector} - kDeviceVectorBase;
+    return vector >= kDeviceVectorBase && i < kDeviceVectors ? g_interrupt_counts[i].load(std::memory_order_relaxed)
+                                                             : 0;
 }
 
 std::uint64_t ipc_ops_beside_kernel_lock() noexcept {

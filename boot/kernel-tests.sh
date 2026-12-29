@@ -185,7 +185,14 @@ AIOS_NVME="${out}/nvme.img" run nvme "qemu-exit nvme-test" 33 \
   "AIOS user: NVMe LBA 0: AIOS nvme: namespace 1" "AIOS kernel: domain 54 exited with code 0" \
   "AIOS user: NVMe client got sector 1: AIOS nvme: sector 1 served over IPC" \
   "AIOS user: NVMe client: a sector past the end and a write were refused" \
+  "AIOS kernel: NVMe MSI-X interrupts delivered to endpoint 17: " \
   "AIOS kernel: the NVMe driver domain served a client, woken by MSI-X" "AIOS kernel: ready"
+# With MSI-X entry 0 masked no completion interrupt arrives: the driver, which only waits on its
+# interrupt endpoint, never finishes a read, the deadline stops it and the boot fails.
+AIOS_NVME="${out}/nvme.img" run nvme-msix-masked "qemu-exit nvme-test nvme-msix-masked" 35 \
+  "AIOS user: NVMe driver domain enabled \"QEMU NVMe Ctrl\"" \
+  "AIOS kernel: the NVMe driver domain did not finish serving its client" \
+  '!AIOS user: NVMe LBA 0' '!AIOS kernel: the NVMe driver domain served a client'
 
 # The core Governor suite (tests/unit/governor_test.cpp) compiled into a kernel image and run at boot.
 run_image "${kernel%.elf}-governor-tests.elf" governor-suite "qemu-exit" 33 \

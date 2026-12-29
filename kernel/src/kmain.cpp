@@ -1548,7 +1548,8 @@ bool run_nvme_domain(const char* cmdline) noexcept {
     entry0[0] = e.address_low;
     entry0[1] = e.address_high;
     entry0[2] = e.data;
-    entry0[3] = e.control;
+    // `nvme-msix-masked` (a negative test) leaves the entry masked: no completion interrupt arrives.
+    entry0[3] = aios::kernel::cmdline::has_flag(cmdline, "nvme-msix-masked") ? 1U : e.control;
     *msix_control = aios::kernel::pci::msix_control_enabled(*msix_control);
     constexpr cap::SpaceId kSpace = 54;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
@@ -1640,8 +1641,19 @@ bool run_nvme_domain(const char* cmdline) noexcept {
     const auto exit = aios::kernel::exit_of(54);
     const auto client_exit = aios::kernel::exit_of(55);
     if (!ran || exit.faulted || exit.status != 0 || client_exit.faulted || client_exit.status != 0) {
+        serial::write("AIOS kernel: the NVMe driver domain did not finish serving its client\n");
         return false;
     }
+    // A completion already posted when the driver looks needs no wait, so success alone does not
+    // show that MSI-X works: the kernel's own count of interrupts on the vector must too.
+    const std::uint64_t interrupts = aios::kernel::device_interrupt_count(*vector);
+    if (interrupts == 0) {
+        serial::write("AIOS kernel: the NVMe driver domain finished without a single MSI-X interrupt\n");
+        return false;
+    }
+    serial::write("AIOS kernel: NVMe MSI-X interrupts delivered to endpoint 17: ");
+    serial::write_dec(interrupts);
+    serial::write("\n");
     serial::write("AIOS kernel: the NVMe driver domain served a client, woken by MSI-X\n");
     return true;
 }
