@@ -1195,6 +1195,7 @@ std::string Shell::help() {
            "  kinds count            only how many kinds your records use, and how many are declared\n"
            "  kinds count since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds count by records  each kind's live record count in one line, declared kinds with none included\n"
+           "  kinds count by records since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds empty count [since <tick>]  only how many declared kinds hold no live record (from a tick on)\n"
            "  kinds empty by age     the same, the earliest declared first, with the tick each was declared\n"
            "  kinds empty by age since <tick>  the same, counting only records recorded at or after a tick\n"
@@ -4067,14 +4068,26 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
     // `kinds count [since <tick>]` (M2.333, M2.334) and `kinds count by records` (M2.349), parsed
     // apart from handle(). memory.list notes no recall, so this is not use.
     const auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
-    if (w.size() == 4 && w[2] == "by" && w[3] == "records") {
-        // Each kind's live record count in one line, by name: declared kinds with none included.
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "records") {
+        // Each kind's live record count in one line, by name: declared kinds with none included;
+        // only records recorded from a tick on (M2.363).
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 6) {
+            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        }
+        if (!since) {
+            return "usage: kinds count [since <tick> | by records [since <tick>]]\n";
+        }
         std::map<std::string, std::size_t, std::less<>> counts;
         for (const std::string& kind : declared_kinds_) {
             counts.try_emplace(kind, 0);
         }
         for (const services::RecordEntry& r : listed) {
-            ++counts[r.kind];
+            if (r.recorded_at >= core::Instant{*since}) {
+                ++counts[r.kind];
+            } else {
+                counts.try_emplace(r.kind, 0);
+            }
         }
         std::string out = std::to_string(counts.size()) + " kind" + (counts.size() == 1 ? "" : "s");
         const char* sep = ": ";
@@ -4091,7 +4104,7 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
         since = std::nullopt;
     }
     if (!since) {
-        return "usage: kinds count [since <tick> | by records]\n";
+        return "usage: kinds count [since <tick> | by records [since <tick>]]\n";
     }
     std::set<std::string> used;
     for (const services::RecordEntry& r : listed) {
