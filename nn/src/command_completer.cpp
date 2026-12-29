@@ -90,6 +90,10 @@ CommandCompleter::CommandCompleter(TinyTransformer model) : model_(std::move(mod
     hash_ = model_file_hash(save_model(model_));
 }
 
+CommandCompleter::CommandCompleter(TinyTransformer model, std::uint64_t id) : CommandCompleter(std::move(model)) {
+    hash_ = id;
+}
+
 std::optional<CommandCompleter::Completion> CommandCompleter::complete(std::string_view prefix) const {
     auto one = complete_k(prefix, 1);
     if (!one) {
@@ -283,7 +287,7 @@ CompleterFile shared_judge(std::uint64_t id, Completer completer, std::uint64_t 
 
 /// M5.73: a GGUF file (gguf_transformer.hpp) with Q8_0 matrices runs as a Q8CommandCompleter, one
 /// with F32 matrices as a CommandCompleter, one with Q4_0 matrices as a Q4CommandCompleter (M5.94);
-/// each is identified by fnv1a64 of the whole file.
+/// each is identified, and its proposals name it, by fnv1a64 of the whole file (M5.98).
 std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::span<const std::uint8_t> file) {
     const std::uint64_t id = fnv1a64(file);
     auto q8 = load_gguf_q8_transformer(file);
@@ -318,7 +322,7 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
         return std::unexpected(ModelFileRegistration::NotACompleter);
     }
     const std::uint64_t bytes = completer_working_set_bytes(f32->config());
-    return shared_judge(id, CommandCompleter(std::move(*f32)), bytes);
+    return shared_judge(id, CommandCompleter(std::move(*f32), id), bytes);
 }
 
 }  // namespace
