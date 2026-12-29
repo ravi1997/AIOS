@@ -502,3 +502,11 @@ TEST_CASE("hosted and freestanding complete_k agree at the window's edge, F32 an
     CHECK(answered > 0);            // both outcomes are covered: answers at the edge,
     CHECK(answered < 2 * checked);  // and refusals past it
 }
+
+TEST_CASE("the default Q8_0 blob's source file is the canonical file the kernel verifies (M5.92)") {
+    // kCompleterQ8SourceHash names the bytes the header was baked from (provenance); for the default
+    // blob that is save_gguf's own canonical file, so it equals kCompleterQ8FileHash.
+    const auto bytes = nn::save_gguf(nn::CommandCompleter::train_default().model(), nn::GgufWeights::Q8_0);
+    CHECK(fs::kCompleterQ8SourceHash == nn::fnv1a64(bytes));
+    CHECK(fs::kCompleterQ8SourceHash == fs::kCompleterQ8FileHash);
+}
