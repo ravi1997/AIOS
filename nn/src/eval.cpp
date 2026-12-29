@@ -238,8 +238,8 @@ EvalScore score_service_slots(const Judge& judge) {
         req.length = static_cast<std::uint32_t>(c.text.size());
         std::ranges::copy(c.text, static_cast<char*>(req.text));
         const svc::Reply r = judge([&] { return svc::answer(req); });
-        if (r.status != svc::kOk) {
-            throw std::logic_error(std::format("eval: the intent service refused '{}'", c.text));
+        if (!svc::valid(r, req.length)) {  // kOk, known kind, both spans inside the request
+            throw std::logic_error(std::format("eval: the intent service gave no valid reply to '{}'", c.text));
         }
         const LabelledSlots want = labelled_slots(c.text, c.tags);
         const std::string_view object = c.text.substr(r.object_begin, r.object_len);
