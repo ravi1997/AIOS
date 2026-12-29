@@ -501,6 +501,7 @@ TEST_CASE("hosted and freestanding complete_k agree at the window's edge, F32 an
     MESSAGE("window-edge prefixes answered: " << answered << " of " << 2 * checked);
     CHECK(answered > 0);            // both outcomes are covered: answers at the edge,
     CHECK(answered < 2 * checked);  // and refusals past it
+}
 
 TEST_CASE("the default Q8_0 blob's source file is the canonical file the kernel verifies (M5.92)") {
     // kCompleterQ8SourceHash names the bytes the header was baked from (provenance); for the default
