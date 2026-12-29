@@ -580,6 +580,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 ## M14. Drivers and real hardware (Hardware Abstraction Layer)
 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
+  - [x] M14.1a Scan code set 1 decoder: make/break, 0xE0 extended keys, the pause sequence, fake shifts, Shift/Ctrl/Caps Lock, US-layout characters (hosted-tested)
+  - [ ] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
+  - [ ] M14.1c A console service: line editing over keyboard input, echoed to the serial port and the framebuffer if any
 - [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
   - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot
   - [x] M14.2b Calibrate the TSC against the PIT or HPET and check it is invariant (CPUID 0x80000007): PIT channel 2, shortest of three 10 ms windows (hosted-tested); the kernel prints it at boot
