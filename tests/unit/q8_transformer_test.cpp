@@ -4,11 +4,15 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <stdexcept>
+#include <string_view>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/command_completer.hpp"
+#include "aios/nn/gguf.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/tensor.hpp"
 #include "aios/nn/transformer.hpp"
@@ -118,4 +122,77 @@ TEST_CASE("a Q8_0 KV cache works only with its own model and refuses overflow") 
     }
     CHECK_THROWS_AS((void)qa.step(cache, 1), std::length_error);
     CHECK(cache.size() == kConfig.max_seq);
+}
+
+namespace {
+
+/// A copy of `gguf` whose tensor `name` has 4 bytes at `byte` (from the tensor's start) set to `bits`.
+std::vector<std::uint8_t> patched(std::vector<std::uint8_t> gguf, std::string_view name, std::size_t byte,
+                                  std::uint32_t bits, std::size_t width = 4) {
+    const auto file = aios::nn::parse_gguf(gguf);
+    REQUIRE(file.has_value());
+    const auto* t = file->tensor(name);  // NOLINT(bugprone-unchecked-optional-access)
+    REQUIRE(t != nullptr);
+    const std::size_t at = file->data_offset + t->offset + byte;  // NOLINT(bugprone-unchecked-optional-access)
+    std::memcpy(gguf.data() + at, &bits, width);
+    return gguf;
+}
+
+}  // namespace
+
+TEST_CASE("weights_finite flags a NaN or infinite F32 weight or F16 block scale (M5.78 review)") {
+    const std::vector<std::uint8_t> gguf = aios::nn::save_gguf(TinyTransformer(kConfig, 78), GgufWeights::Q8_0);
+    const auto clean = aios::nn::load_gguf_q8_transformer(gguf);
+    REQUIRE(clean.has_value());
+    CHECK(clean->weights_finite());  // NOLINT(bugprone-unchecked-optional-access)
+    struct Case {
+        std::string_view tensor;
+        std::size_t byte;
+        std::uint32_t bits;
+        std::size_t width;
+    };
+    for (const Case& c : {Case{"token_embd.weight", 12, 0x7fc00000U, 4},     // quiet NaN embedding
+                          Case{"position_embd.weight", 0, 0xff800000U, 4},   // -inf
+                          Case{"blk.1.ffn_norm.weight", 4, 0x7f800001U, 4},  // signalling NaN gain
+                          Case{"output_norm.weight", 0, 0x7f800000U, 4},     // +inf gain
+                          Case{"blk.0.attn_q.weight", 0, 0x7c00U, 2},        // +inf F16 block scale
+                          Case{"output.weight", 34, 0x7e00U, 2}}) {          // NaN scale, second block
+        CAPTURE(c.tensor);
+        const auto m = aios::nn::load_gguf_q8_transformer(patched(gguf, c.tensor, c.byte, c.bits, c.width));
+        REQUIRE(m.has_value());
+        CHECK_FALSE(m->weights_finite());  // NOLINT(bugprone-unchecked-optional-access)
+    }
+}
+
+TEST_CASE("truncated or byte-flipped GGUF Q8_0 completer files load or fail cleanly, never crash (M5.90)") {
+    const std::vector<std::uint8_t> gguf =
+        aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), GgufWeights::Q8_0);
+    const auto file = aios::nn::parse_gguf(gguf);
+    REQUIRE(file.has_value());
+    const std::size_t header = file->data_offset;  // NOLINT(bugprone-unchecked-optional-access)
+    REQUIRE(header < gguf.size());
+    std::size_t loaded = 0;
+    std::size_t refused = 0;
+    const auto attempt = [&](const std::vector<std::uint8_t>& bytes) {
+        // Either a model or an error: no exception, no crash, no sanitizer report.
+        CHECK_NOTHROW((void)aios::nn::parse_gguf(bytes));
+        bool ok = false;
+        CHECK_NOTHROW(ok = aios::nn::load_gguf_q8_transformer(bytes).has_value());
+        ++(ok ? loaded : refused);
+    };
+    // Every truncation inside the header and metadata, then every 97th byte of the tensor data.
+    for (std::size_t n = 0; n < gguf.size(); n += (n < header ? 1 : 97)) {
+        CAPTURE(n);
+        attempt(std::vector<std::uint8_t>(gguf.begin(), gguf.begin() + static_cast<std::ptrdiff_t>(n)));
+    }
+    // Each header byte with every bit flipped, then every 31st data byte.
+    for (std::size_t i = 0; i < gguf.size(); i += (i < header ? 1 : 31)) {
+        CAPTURE(i);
+        std::vector<std::uint8_t> flipped = gguf;
+        flipped[i] = static_cast<std::uint8_t>(~flipped[i]);
+        attempt(flipped);
+    }
+    MESSAGE("mutations loaded: " << loaded << ", refused: " << refused);
+    CHECK(refused > 0);
+    CHECK(loaded > 0);  // flipped data bytes are still a valid file
 }

@@ -5,6 +5,7 @@
 
 #include "aios/nn/freestanding/intent_model.hpp"
 #include "aios/nn/freestanding/mlp.hpp"
+#include "aios/nn/math.hpp"
 
 /// Freestanding intent classification (roadmap M5.24b): the trained IntentClassifier's features and
 /// weights with no heap and no hosted library, for the kernel's user programs. Bit-identical to the
@@ -105,9 +106,11 @@ struct IntentModel {
 }
 
 /// The IntentKind index (Find=0 ... Cancel=4) of text[0, n): IntentClassifier::classify(text).kind.
-/// About 0.7 KiB of stack.
-[[nodiscard]] inline std::size_t classify_intent(const char* text, std::size_t n) noexcept {
-    // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+/// When confidence is not null it gets classify(text).confidence, bit for bit (M5.54). About 0.7 KiB
+/// of stack.
+[[nodiscard]] inline std::size_t classify_intent(const char* text, std::size_t n,
+                                                 float* confidence = nullptr) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
     float x[kIntentFeatures];
     float scratch[2 * kIntentHidden];
     float logits[kIntentKinds];
@@ -116,8 +119,17 @@ struct IntentModel {
     if (!mlp_forward(m.layers, IntentModel::kLayers, Act::Tanh, x, scratch, 2 * kIntentHidden, logits)) {
         return 0;  // unreachable: the baked shapes are consistent
     }
-    return argmax(logits, kIntentKinds);
-    // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
+    const std::size_t best = argmax(logits, kIntentKinds);
+    if (confidence != nullptr) {
+        // As the hosted classifier: 1 / sum_j exp(z_j - z_best), summed in index order.
+        float s = 0.0F;
+        for (std::size_t j = 0; j < kIntentKinds; ++j) {
+            s = s + math::exp(logits[j] - logits[best]);
+        }
+        *confidence = 1.0F / s;
+    }
+    return best;
+    // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
 }
 
 }  // namespace aios::nn::fs
