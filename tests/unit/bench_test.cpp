@@ -1,7 +1,9 @@
 #include "aios/nn/bench.hpp"
 
+#include <cmath>
 #include <cstdint>
 #include <format>
+#include <limits>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -234,4 +236,58 @@ TEST_CASE("the completion bench times a candidate completer file on the same wor
         CHECK_THROWS_AS((void)measure_completer_file(*file, "hist", 0), std::invalid_argument);
         CHECK_THROWS_AS((void)measure_completer_file(*file, "HIST", 1), std::invalid_argument);
     }
+}
+
+TEST_CASE("the completion bench times the hosted completer on each backend with identical answers (M5.93)") {
+    const bool fast = avx2::available();
+    for (const CompleterWeights w : {CompleterWeights::F32, CompleterWeights::Q8_0}) {
+        CAPTURE(static_cast<int>(w));
+        const std::vector<CompletionCost> one = measure_hosted_completion("hist", 1, w);
+        const std::vector<CompletionCost> both = measure_hosted_backends("hist", 1, w);
+        // The reference rows first, then (when the CPU has it) the same workloads on AVX2.
+        REQUIRE(both.size() == one.size() * (fast ? 2 : 1));
+        for (std::size_t i = 0; i < both.size(); ++i) {
+            CAPTURE(i);
+            const CompletionCost& c = both[i];
+            const CompletionCost& same = one[i % one.size()];
+            CHECK(c.backend == (i < one.size() ? "reference" : "avx2"));
+            CHECK(c.engine == "hosted");
+            CHECK(c.workload == same.workload);
+            CHECK(c.weights == same.weights);
+            CHECK(c.k == same.k);
+            CHECK(c.ns > 0);
+            CHECK(c.memory_bytes == same.memory_bytes);
+        }
+        // Each row of measure_hosted_completion names the backend it ran on.
+        for (const CompletionCost& c : one) {
+            CHECK(c.backend == (fast ? "avx2" : "reference"));
+        }
+        CHECK_THROWS_AS((void)measure_hosted_backends("hist", 0, w), std::invalid_argument);
+        CHECK_THROWS_AS((void)measure_hosted_backends("HIST", 1, w), std::invalid_argument);
+    }
+    // The freestanding engine has one scalar path; its rows say so.
+    for (const CompletionCost& c : measure_completion_steps("hist", 1)) {
+        CHECK(c.backend == "scalar");
+    }
+    const std::string json = to_json(measure_hosted_backends("hist", 1));
+    CHECK(json.find("\"backend\":\"reference\"") != std::string::npos);
+    CHECK((json.find("\"backend\":\"avx2\"") != std::string::npos) == fast);
+}
+
+TEST_CASE("the backend comparison refuses completers whose answers differ between backends (M5.93)") {
+    using Completion = CommandCompleter::Completion;
+    const std::vector<Completion> a{{.text = "ory", .confidence = 0.5F}};
+    std::vector<Completion> b = a;
+    CHECK(same_completions(a, b));
+    b[0].confidence = std::nextafter(0.5F, 1.0F);  // one ulp apart is a different answer
+    CHECK_FALSE(same_completions(a, b));
+    b = a;
+    b[0].text = "orx";
+    CHECK_FALSE(same_completions(a, b));
+    b = a;
+    b.push_back(a[0]);
+    CHECK_FALSE(same_completions(a, b));
+    // NaN confidences compare by their bits, not with ==.
+    const std::vector<Completion> nan{{.text = "ory", .confidence = std::numeric_limits<float>::quiet_NaN()}};
+    CHECK(same_completions(nan, nan));
 }
