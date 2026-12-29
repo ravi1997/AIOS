@@ -246,7 +246,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
 - [x] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
 - [x] M2.116 Shell `kept` lists what the user kept or snoozed, and `reconsider <n>` takes a keep back (ReviewInbox::reconsider), so a keep is never permanent by accident
-- [ ] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
+- [x] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
 - [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
 - [ ] M2.119 ReviewInbox::propose returns what each Step does (records unshared, scopes closed, Claims retracted) beside the Plan, so the shell shows it without asking the services a second time
 - [ ] M2.120 Shell `unshare <claim> <principal>` drops one grant as the user's own memory.unshare Step, and `shares` lists the user's grants with their grant times
@@ -420,7 +420,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.94 A hosted Q4CommandCompleter (GGUF Q4_0 weights through q4_matmul) scored on the held-out lines with evaluate_completer; record its score (prerequisite for M5.85). Recorded: 19/21, below the 20/21 floor, so a Q4_0 completer file loads but `model use` refuses it, and M5.85 must not serve today's Q4_0 weights
 - [x] M5.95 Deterministic GGUF mutation test for Q4_0 completer files, as M5.90 does for Q8_0: truncations and single-byte flips never crash parse_gguf or the Q4_0 loader (ASan clean)
 - [x] M5.96 `aios-nn-bench --intent` times the hosted intent classifier and slot tagger per utterance on the eval lines beside their scores, as `--completer` does for the completer
-- [ ] M5.97 Replay test: on every held-out line the hosted completer's complete_k answers and scores are bit-identical under avx2::ForceReference and AVX2, F32 and Q8_0
+- [x] M5.97 Replay test: on every held-out line the hosted completer's complete_k answers and scores are bit-identical under avx2::ForceReference and AVX2, F32 and Q8_0
 - [ ] M5.98 GGUF F32 completer files answer under their file id: a dense CommandCompleter loaded from GGUF names its native model hash in proposals while load_completer_file registers fnv1a64 of the file (found in the M5.94 review); give it the file id, as the Q8_0 and Q4_0 completers have
 - [ ] M5.99 Train or quantise a Q4_0 completer that passes the 20/21 floor (M5.94 records 19/21 for today's weights): try a Q4_0-aware fine-tune pass or keep the output projection F32, and record which choice passes
 - [ ] M5.100 `aios-nn-bench --intent` also times the freestanding intent service (fs::intent_service) on the same held-out sentences beside the hosted classifier, as M5.84 does for the completer
@@ -591,10 +591,13 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
   - [x] M14.1a Scan code set 1 decoder: make/break, 0xE0 extended keys, the pause sequence, fake shifts, Shift/Ctrl/Caps Lock, US-layout characters (hosted-tested)
-  - [ ] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
+  - [x] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
     - [x] M14.1b1 I/O APIC routing: ISA IRQs through the MADT's interrupt source overrides to a GSI, its I/O APIC and pin, and a redirection entry (hosted-tested); the kernel routes IRQ 1 to vector 0x31, masked
-    - [ ] M14.1b2 The keyboard driver domain: an IRQ capability that binds IRQ 1 to its endpoint and unmasks it, port 0x60 read through an I/O port capability, and the i8042 set up (self-test, translation on, IRQ 1 enabled)
+    - [x] M14.1b2 The keyboard driver domain: IRQ 1 bound to its endpoint and unmasked while it runs, port 0x60 read through an I/O port capability, and the i8042 set up (self-test, translation on, IRQ 1 enabled)
+      - [x] M14.1b2a I/O port capabilities: PortIn/PortOut system calls move one byte through the port an IoPort capability names, Read to read and Write to write (hosted-tested); a user domain reads port 0x64, writes port 0x80 and is refused the rest
+      - [x] M14.1b2b The keyboard driver domain: IRQ 1 bound to its endpoint and unmasked, the i8042 set up through its port capabilities (self-test, translation on, IRQ 1 enabled), scan codes decoded; QEMU types keys into it (sendkey over the monitor)
   - [ ] M14.1c A console service: line editing over keyboard input, echoed to the serial port and the framebuffer if any
+  - [ ] M14.1d IRQ capabilities: a driver domain binds and unmasks its own interrupt line through an Irq capability, instead of the kernel binding it when it starts the driver
 - [x] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
   - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot
   - [x] M14.2b Calibrate the TSC against the PIT or HPET and check it is invariant (CPUID 0x80000007): PIT channel 2 countdowns bracketed by ordered TSC reads, the tightest accepted one kept (hosted-tested); the kernel prints it at boot
