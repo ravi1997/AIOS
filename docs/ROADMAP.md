@@ -472,7 +472,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.379 Shell `audit count by verdict <contract> since <tick>` prints one contract's verdict counts from a tick on
 - [x] M2.380 Shell `kinds count by use since <tick>` counts only the records recorded from a tick on per kind
 - [x] M2.381 Shell `scopes count by retractions under <scope>` prints one subtree's scopes only
-- [ ] M2.382 Shell `shares count by principal by use` prints each principal's count of grants they recalled, in one line
+- [x] M2.382 Shell `shares count by principal by use` prints each principal's count of grants they recalled, in one line
 - [ ] M2.383 Shell `history count by command since <tick> refused` accepts `refused` after `since` as well as before
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
