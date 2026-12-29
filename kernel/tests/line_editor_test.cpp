@@ -1,9 +1,12 @@
 #include "aios/kernel/input/line_editor.hpp"
 
+#include <cstdint>
 #include <string>
 #include <string_view>
 
 #include <doctest/doctest.h>
+
+#include "aios/kernel/input/ps2_keyboard.hpp"
 
 using aios::kernel::input::LineEditor;
 
@@ -77,4 +80,20 @@ TEST_CASE("a finished line is kept until the next key starts a new one") {
     CHECK(editor.line() == "one");
     CHECK(type(editor, "two\n") == "two\n");
     CHECK(editor.line() == "two");
+}
+
+TEST_CASE("the Delete key reaches the editor as DEL and erases like Backspace") {
+    aios::kernel::input::ScancodeDecoder decoder;
+    LineEditor<16> editor;
+    // h, x, Delete (E0 53 / E0 D3), i, Enter: make and break codes as the keyboard sends them.
+    const std::uint8_t bytes[] = {0x23, 0xA3, 0x2D, 0xAD, 0xE0, 0x53, 0xE0, 0xD3, 0x17, 0x97, 0x1C, 0x9C};
+    bool done = false;
+    for (const std::uint8_t b : bytes) {
+        const auto key = decoder.feed(b);
+        if (key && key->ascii != 0) {
+            done = editor.feed(key->ascii).done || done;
+        }
+    }
+    CHECK(done);
+    CHECK(editor.line() == "hi");
 }
