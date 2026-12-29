@@ -71,6 +71,7 @@ private:
     static constexpr std::uint8_t kCtrl = 0x1D;
     static constexpr std::uint8_t kCapsLock = 0x3A;
     static constexpr std::uint8_t kEnter = 0x1C;
+    static constexpr std::uint8_t kDelete = 0x53;  ///< after 0xE0
     // What follows 0xE1 when Pause is pressed (it has no release).
     static constexpr std::array<std::uint8_t, 5> kPauseTail = {0x1D, 0x45, 0xE1, 0x9D, 0xC5};
 
@@ -102,7 +103,8 @@ private:
 
     [[nodiscard]] char character(std::uint8_t code, bool extended) const noexcept {
         if (extended) {
-            return code == kEnter ? '\n' : (code == 0x35 ? '/' : '\0');  // keypad Enter and divide
+            // Keypad Enter and divide; Delete is ASCII DEL, which the line editor erases with.
+            return code == kEnter ? '\n' : code == 0x35 ? '/' : code == kDelete ? '\x7f' : '\0';
         }
         if (code >= kPlain.size()) {
             return 0;
