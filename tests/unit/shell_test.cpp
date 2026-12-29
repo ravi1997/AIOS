@@ -2046,6 +2046,26 @@ TEST_CASE("retractions count by scope prints each scope's retraction count in on
         "1 claim is retracted in the knowledge scopes you can read: scope#2001 \"plans\" 0, scope#2002 \"trips\" 1\n");
 }
 
+TEST_CASE("retractions count by reason under <scope> counts one subtree's retractions per reason (M2.398)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions count by reason under <scope>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips under plans"), "created"));
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    CHECK(sh.handle("retractions count by reason under plans") ==
+          "0 claims are retracted at or under scope#2001 \"plans\"\n");
+    const auto a = sh.handle("note trips alpha");
+    const auto c = sh.handle("note chores dust");
+    const auto id = [](const std::string& r) {
+        return r.substr(r.find("claim#") + 6, r.find('\n') - r.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(c)), "retracted"));
+    CHECK(sh.handle("retractions count by reason under plans") ==
+          "1 claim is retracted at or under scope#2001 \"plans\": 1 by you\n");
+    CHECK(has(sh.handle("retractions count by reason under nowhere"), "no knowledge scope is named"));
+}
+
 TEST_CASE("retractions count by reason since <tick> counts only the retractions from a tick on (M2.357)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -2063,7 +2083,8 @@ TEST_CASE("retractions count by reason since <tick> counts only the retractions 
           "2 claims are retracted in the knowledge scopes you can read: 2 by you\n");
     CHECK(sh.handle("retractions count by reason since 9") ==
           "0 claims are retracted in the knowledge scopes you can read since tick 9\n");
-    CHECK(has(sh.handle("retractions count by reason since x"), "usage: retractions count by reason [since <tick>]"));
+    CHECK(has(sh.handle("retractions count by reason since x"),
+              "usage: retractions count by reason [since <tick> | under <scope>]"));
 }
 
 TEST_CASE("retractions count by reason prints the total and each reason's count in one line (M2.352)") {
