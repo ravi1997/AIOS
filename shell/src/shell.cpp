@@ -1235,6 +1235,7 @@ std::string Shell::help() {
            "  scopes by age since <tick>  the same, only the scopes created at or after a tick\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  scopes count           only how many open knowledge scopes you can read\n"
+           "  scopes count by notes  each open scope's believed note count, in one line\n"
            "  scopes count under <scope>  only how many open scopes are in one subtree, its root included\n"
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
            "  scopes empty since <tick>  list only the empty knowledge scopes created at or after a tick\n"
@@ -3999,8 +4000,24 @@ std::string Shell::scopes_empty_count(const std::vector<std::string_view>& w) co
 
 std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
     // Only how many open scopes (M2.332), in one subtree (M2.335); listing is not use.
+    if (w.size() == 4 && w[2] == "by" && w[3] == "notes") {
+        // `scopes count by notes` (M2.350): each open scope's believed note count in one line, in
+        // listing order; a read of each scope, as `notes` is.
+        const auto scopes = knowledge_.list_scopes(caps_);
+        std::string out = std::to_string(scopes.size()) + " open knowledge scope" + (scopes.size() == 1 ? "" : "s");
+        const char* sep = ": ";
+        for (const services::ScopeEntry& e : scopes) {
+            const std::size_t n =
+                knowledge_.query(caps_, e.scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_})
+                    .transform(&std::vector<core::Claim>::size)
+                    .value_or(0);
+            out += sep + scope_label(e.scope) + " " + std::to_string(n);
+            sep = ", ";
+        }
+        return out + "\n";
+    }
     if (w.size() != 2 && (w.size() != 4 || w[2] != "under")) {
-        return "usage: scopes count [under <scope>]\n";
+        return "usage: scopes count [under <scope> | by notes]\n";
     }
     if (w.size() == 4) {
         const auto under = scope_ref(w[3]);
