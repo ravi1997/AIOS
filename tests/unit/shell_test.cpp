@@ -674,8 +674,8 @@ TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)
         CHECK(has(sh.handle("cancel"), "nothing ran"));
         CHECK(has(sh.handle("cancel"), "nothing is waiting"));
         CHECK(has(sh.handle("approve"), "nothing is waiting"));
-        REQUIRE(has(sh.handle(waiting), "approve"));  // nothing ran, so it can be asked again
-        CHECK_FALSE(has(sh.handle("approve"), "nothing is waiting"));
+        REQUIRE(has(sh.handle(waiting), "approve"));             // nothing ran, so it can be asked again
+        CHECK(sh.handle("approve").starts_with("approved; "));   // the re-asked one runs
         CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
     }
 }
