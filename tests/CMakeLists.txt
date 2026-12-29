@@ -203,8 +203,9 @@ aios_set_warnings(nn_variant_blob_check)
 add_test(NAME nn_variant_blob_check COMMAND nn_variant_blob_check)
 # M5.91: --eval <file> also times the candidate beside the hosted default (a second JSON line). The
 # variant passes its floor, so the run must exit 0 and print both the passing score and a candidate row.
+# M5.102: the score line also names the variant's weight type, Q8_0.
 add_test(NAME nn_eval_file_timing
-         COMMAND sh -c "out=\$(\"$0\" --eval \"$1\") && printf '%s' \"\$out\" | grep -q '\"passes\":true' && printf '%s' \"\$out\" | grep -q '\"engine\":\"candidate\"'"
+         COMMAND sh -c "out=\$(\"$0\" --eval \"$1\") && printf '%s' \"\$out\" | grep -q '\"passes\":true' && printf '%s' \"\$out\" | grep -q '\"engine\":\"candidate\"' && printf '%s' \"\$out\" | grep -q '\"weights\":\"q8_0\"'"
                  $<TARGET_FILE:aios-nn-bench> ${aios_variant_dir}/variant.gguf)
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.

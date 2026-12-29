@@ -135,6 +135,8 @@ struct CompleterFile {
     std::function<std::optional<CommandCompleter::Completion>(std::string_view)> complete;
     std::function<std::optional<std::vector<CommandCompleter::Completion>>(std::string_view, std::size_t)> complete_k;
     std::uint64_t working_set_bytes{0};
+    /// The weight type of the engine that answers (M5.102): "f32", "q8_0" or "q4_0".
+    std::string_view weights{"f32"};
 };
 
 /// The bytes one complete_k call holds for a completer of this shape (M5.73 review): two KV caches (the
