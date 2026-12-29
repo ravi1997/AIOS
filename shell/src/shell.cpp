@@ -1350,6 +1350,7 @@ std::string Shell::help() {
            "contract, in one line\n"
            "  audit count by contract refused [since <tick>]  how many Denied decisions there are (from a tick "
            "on), and for each contract, in one line\n"
+           "  audit count by contract by verdict  each contract's verdict counts, in one line\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
@@ -2306,6 +2307,28 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
         for (const auto& [contract, c] : counts) {
             out += sep + contract + " " + std::to_string(c.first) + " of " + std::to_string(c.second) + " Denied";
             sep = ", ";
+        }
+        return out + "\n";
+    }
+    if (w.size() == 6 && w[2] == "by" && w[3] == "contract" && w[4] == "by" && w[5] == "verdict") {
+        // `audit count by contract by verdict` (M2.403): each contract's verdict counts in one
+        // line, contracts by name and verdicts in their declared order. Read from the log.
+        std::map<std::string, std::map<core::Verdict, std::size_t>, std::less<>> counts;
+        for (const core::AuditRecord& r : log_.entries()) {
+            ++counts[std::string(r.contract.view())][r.verdict];
+        }
+        const std::size_t n = log_.entries().size();
+        std::string out = std::to_string(n) + " decision" + (n == 1 ? "" : "s") + " in the audit log";
+        const char* sep = ": ";
+        for (const auto& [contract, verdicts] : counts) {
+            out += sep + contract;
+            const char* inner = " (";
+            for (const auto& [verdict, k] : verdicts) {
+                out += inner + std::to_string(k) + " " + std::string(name(verdict));
+                inner = ", ";
+            }
+            out += ")";
+            sep = "; ";
         }
         return out + "\n";
     }
