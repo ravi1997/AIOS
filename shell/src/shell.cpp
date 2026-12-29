@@ -1154,6 +1154,7 @@ std::string Shell::help() {
            "each kind, in one line\n"
            "  records count by kind by use [since <tick>]  how many of each kind's live records you recalled, in one "
            "line\n"
+           "  records count by use by kind [since <tick>]  the same, in the other order\n"
            "  records count by use [as <kind>]  how many live records (of one kind) you recalled and how many never, "
            "in one line\n"
            "  records count by use since <tick>  the same, only the records recorded at or after a tick\n"
@@ -4136,8 +4137,9 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
                (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{}) + ": " +
                std::to_string(used) + " recalled, " + std::to_string(unused) + " never\n";
     }
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "kind" &&
-        w[4] == "by" && w[5] == "use") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[1] == "count" && w[2] == "by" && w[4] == "by" &&
+        ((w[3] == "kind" && w[5] == "use") || (w[3] == "use" && w[5] == "kind"))) {
+        // `records count by use by kind` is the same command in the other order (M2.408).
         // `records count by kind by use` (M2.391): how many of each kind's live records the user
         // recalled, in one line, kinds by name; only records recorded from a tick on (M2.395). list
         // and recall_stats note no recall, so this is not use.
