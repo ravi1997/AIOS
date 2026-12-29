@@ -34,6 +34,15 @@ struct FakePorts {
     void pause() {}
     int fallbacks = 0;  // times reboot said the reset register did not take
     void falling_back() { ++fallbacks; }
+    std::vector<std::pair<std::uint64_t, std::uint8_t>> memory_writes;
+    bool mappable = true;  // whether the memory reset register's page can be mapped
+    bool write_memory(std::uint64_t address, std::uint8_t v) {
+        if (!mappable) {
+            return false;
+        }
+        memory_writes.emplace_back(address, v);
+        return true;
+    }
 };
 
 }  // namespace
@@ -74,10 +83,12 @@ TEST_CASE("without a usable reset register reboot goes straight to the keyboard 
     CHECK(none.writes[0] == std::pair<std::uint16_t, std::uint8_t>{0x64, 0xFE});
     CHECK(none.fallbacks == 0);  // nothing was tried before the controller
 
-    FakePorts memory;  // TODO(roadmap M14.3): memory-space reset registers need a mapping
-    reboot(ResetRegister{.space = 0, .address = 0xFED00000, .value = 1}, memory);
-    REQUIRE(memory.writes.size() == 1);
-    CHECK(memory.writes[0].first == 0x64);
+    FakePorts pci;  // a reset register in PCI configuration space (2) is not used
+    reboot(ResetRegister{.space = 2, .address = 0x1F0064, .value = 1}, pci);
+    REQUIRE(pci.writes.size() == 1);
+    CHECK(pci.writes[0].first == 0x64);
+    CHECK(pci.memory_writes.empty());
+    CHECK(pci.fallbacks == 0);
 
     FakePorts wide;  // an I/O address past 16 bits is not a port
     reboot(ResetRegister{.space = kSystemIo, .address = 0x1'0000, .value = 1}, wide);
@@ -90,4 +101,22 @@ TEST_CASE("the keyboard controller is not written while its input buffer stays f
     busy.controller_status = 2;
     reboot(std::nullopt, busy);
     CHECK(busy.writes.empty());
+}
+
+TEST_CASE("a memory-space reset register is written through a mapping, then the keyboard controller") {
+    FakePorts ports;
+    reboot(ResetRegister{.space = kSystemMemory, .address = 0xFED0'0F00, .value = 0x0E}, ports);
+    REQUIRE(ports.memory_writes.size() == 1);
+    CHECK(ports.memory_writes[0] == std::pair<std::uint64_t, std::uint8_t>{0xFED0'0F00, 0x0E});
+    CHECK(ports.fallbacks == 1);
+    REQUIRE(ports.writes.size() == 1);
+    CHECK(ports.writes[0] == std::pair<std::uint16_t, std::uint8_t>{0x64, 0xFE});
+
+    FakePorts unmappable;  // a page that cannot be mapped is not written: straight to the controller
+    unmappable.mappable = false;
+    reboot(ResetRegister{.space = kSystemMemory, .address = 0xFED0'0F00, .value = 0x0E}, unmappable);
+    CHECK(unmappable.memory_writes.empty());
+    CHECK(unmappable.fallbacks == 0);
+    REQUIRE(unmappable.writes.size() == 1);
+    CHECK(unmappable.writes[0].first == 0x64);
 }
