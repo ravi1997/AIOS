@@ -1152,6 +1152,7 @@ std::string Shell::help() {
            "tick\n"
            "  records count by kind [since <tick>]  how many live records there are (recorded from a tick on), and of "
            "each kind, in one line\n"
+           "  records count by use  how many live records you recalled and how many never, in one line\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records by use [as <kind>] since <tick>  the same (or one kind), only the records recorded at or after a "
@@ -3854,6 +3855,19 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 // `records ...` parsing, kept out of handle() for its size (M2.302).
 std::string Shell::records_command(const std::vector<std::string_view>& w) const {
+    if (w.size() == 4 && w[1] == "count" && w[2] == "by" && w[3] == "use") {
+        // `records count by use` (M2.368): how many live records the user recalled and how many
+        // never, in one line; recall_stats notes no recall, so this is not use.
+        std::size_t used = 0;
+        std::size_t unused = 0;
+        for (const services::RecallStat& r :
+             memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
+            ++(r.last_recall ? used : unused);
+        }
+        const std::size_t total = used + unused;
+        return std::to_string(total) + " live record" + (total == 1 ? "" : "s") + ": " + std::to_string(used) +
+               " recalled, " + std::to_string(unused) + " never\n";
+    }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "kind") {
         // `records count by kind` (M2.345): the total and each kind's live record count, in one
         // line, kinds by name; from a tick on (M2.353). memory.list notes no recall, so this is not use.
