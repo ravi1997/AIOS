@@ -38,5 +38,7 @@ int main() {
     // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     check(fs::q8_param_hash(m) == fs::kCompleterQ8ParamHash, "q8_param_hash differs from kCompleterQ8ParamHash");
     check(fs::gguf_q8_file_hash(m) == fs::kCompleterQ8FileHash, "gguf_q8_file_hash differs from kCompleterQ8FileHash");
+    // The variant file is save_gguf's own layout, so its bytes are the canonical file (M5.92).
+    check(fs::kCompleterQ8SourceHash == fs::kCompleterQ8FileHash, "a canonical file's source hash differs");
     return failures == 0 ? 0 : 1;
 }
