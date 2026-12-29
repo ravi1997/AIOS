@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
@@ -176,6 +178,79 @@ EvalScore score_service(const Judge& judge) {
     return score;
 }
 
+// The slots the labels name, by the rule SlotTagger::extract applies to its own tags: the first run
+// of each tag is that slot, written from its first token's start to its last token's end; a goal run
+// is a goal only when it reads as a (#-prefixed) decimal id.
+struct LabelledSlots {
+    std::string_view object;
+    std::string_view destination;
+    std::optional<std::uint64_t> goal;
+};
+
+LabelledSlots labelled_slots(std::string_view text, std::string_view tags) {
+    const auto tokens = slot_tokens(text);
+    if (tokens.size() != tags.size()) {
+        throw std::logic_error(std::format("eval: '{}' has {} tokens, labelled {}", text, tokens.size(), tags.size()));
+    }
+    LabelledSlots out;
+    bool seen_goal = false;
+    for (std::size_t i = 0; i < tokens.size();) {
+        std::size_t j = i + 1;
+        while (j < tokens.size() && tags[j] == tags[i]) {
+            ++j;
+        }
+        const auto begin = static_cast<std::size_t>(tokens[i].data() - text.data());
+        const auto end = static_cast<std::size_t>(tokens[j - 1].data() - text.data()) + tokens[j - 1].size();
+        const std::string_view span = text.substr(begin, end - begin);
+        if (tags[i] == 'o' && out.object.empty()) {
+            out.object = span;
+        } else if (tags[i] == 'd' && out.destination.empty()) {
+            out.destination = span;
+        } else if (tags[i] == 'g' && !seen_goal) {
+            seen_goal = true;
+            std::string_view digits = span;
+            if (digits.starts_with('#')) {
+                digits.remove_prefix(1);
+            }
+            std::uint64_t id = 0;
+            const auto r = std::from_chars(digits.data(), digits.data() + digits.size(), id);
+            if (!digits.empty() && r.ec == std::errc{} && r.ptr == digits.data() + digits.size()) {
+                out.goal = id;
+            }
+        }
+        i = j;
+    }
+    return out;
+}
+
+// M5.106: the freestanding intent service on the slot tagger's held-out sentences, one answer per
+// sentence, scored per slot (object span, destination span, goal id; absent must come back absent).
+template <typename Judge>
+EvalScore score_service_slots(const Judge& judge) {
+    namespace svc = aios::nn::fs::intent_service;
+    EvalScore score{
+        .model = "intent_service_slots", .correct = 0, .total = 3 * kSlotHeldOut.size(), .floor = kSlotServiceFloor};
+    for (const auto& c : kSlotHeldOut) {
+        if (c.text.size() > svc::kMaxText) {
+            throw std::logic_error(std::format("eval: '{}' does not fit an intent service request", c.text));
+        }
+        svc::Request req;
+        req.length = static_cast<std::uint32_t>(c.text.size());
+        std::ranges::copy(c.text, static_cast<char*>(req.text));
+        const svc::Reply r = judge([&] { return svc::answer(req); });
+        if (r.status != svc::kOk) {
+            throw std::logic_error(std::format("eval: the intent service refused '{}'", c.text));
+        }
+        const LabelledSlots want = labelled_slots(c.text, c.tags);
+        const std::string_view object = c.text.substr(r.object_begin, r.object_len);
+        const std::string_view destination = c.text.substr(r.destination_begin, r.destination_len);
+        const std::optional<std::uint64_t> goal = r.has_goal == 1 ? std::optional<std::uint64_t>(r.goal) : std::nullopt;
+        score.correct += (object == want.object ? 1U : 0U) + (destination == want.destination ? 1U : 0U) +
+                         (goal == want.goal ? 1U : 0U);
+    }
+    return score;
+}
+
 constexpr auto kUntimed = [](const auto& once) { return once(); };
 
 }  // namespace
@@ -292,15 +367,17 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
             return result;
         };
     };
-    std::vector<IntentEvalCost> out(3);
+    std::vector<IntentEvalCost> out(4);
     const IntentClassifier classifier = IntentClassifier::train_default();
     out[0].score = score_intent(classifier, timed(out[0]));
     out[1].score = score_slots(SlotTagger::default_model(), timed(out[1]));
     out[2].score = score_service(timed(out[2]));
+    out[3].score = score_service_slots(timed(out[3]));
     const std::string hosted = avx2::available() ? "avx2" : "reference";
     out[0].backend = hosted;
     out[1].backend = hosted;
     out[2].backend = "scalar";
+    out[3].backend = "scalar";
     return out;
 }
 

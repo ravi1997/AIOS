@@ -131,7 +131,7 @@ add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 # The intent bench prints both held-out scores with their times and passes their floors (M5.96),
 # then the freestanding intent service's on the same sentences (M5.100).
 add_test(NAME nn_bench_intent
-         COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service\",\"correct\":[0-9]*,\"total\":36,\"floor\":32,\"passes\":true,\"inputs\":36,'"
+         COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service\",\"correct\":[0-9]*,\"total\":36,\"floor\":32,\"passes\":true,\"inputs\":36,' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service_slots\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,'"
                  $<TARGET_FILE:aios-nn-bench>)
 # A missing or non-completer candidate file is refused, not scored (M5.77).
 # Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
