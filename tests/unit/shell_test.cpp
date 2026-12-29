@@ -3942,7 +3942,7 @@ TEST_CASE("scopes count by retractions since <tick> counts only retractions from
 
 TEST_CASE("scopes count by retractions under <scope> prints one subtree's counts in one line (M2.381)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by retractions [under <scope> | since <tick>]"));
+    CHECK(has(sh.handle("help"), "scopes count by retractions [under <scope>] [since <tick>]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips under plans"), "created"));
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4438,6 +4438,26 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("scopes count by retractions under <scope> since <tick> takes both filters (M2.441)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by retractions [under <scope>] [since <tick>]"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("scope other"), "created"));
+    const auto id = [](const std::string& r) {
+        return r.substr(r.find("claim#") + 6, r.find('\n') - r.find("claim#") - 6);
+    };
+    const auto a = sh.handle("note trips alpha");
+    const auto b = sh.handle("note trips beta");
+    const auto c = sh.handle("note other gamma");
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("retract " + id(b)), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(c)), "retracted"));
+    CHECK(sh.handle("scopes count by retractions under trips since 1") ==
+          "1 open knowledge scope: scope#2001 \"trips\" 1 retracted (0 notes)\n");
+    CHECK(has(sh.handle("scopes count by retractions under trips since x"), "usage: scopes count"));
 }
 
 TEST_CASE("scopes count by use under <scope> since <tick> takes both filters (M2.440)") {
