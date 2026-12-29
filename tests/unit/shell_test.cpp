@@ -4881,6 +4881,20 @@ TEST_CASE("audit count by verdict by contract since <tick> counts only decisions
     CHECK(has(sh.handle("audit count by verdict by contract since x"), "usage: audit count"));
 }
 
+TEST_CASE("audit count by verdict by contract and by contract by verdict agree on every contract (M2.410)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto denied = sh.handle("audit count by verdict by contract");
+    const auto verdicts = sh.handle("audit count by contract by verdict");
+    CHECK(denied.substr(0, denied.find(':')) == verdicts.substr(0, verdicts.find(':')));
+    CHECK(has(denied, "knowledge.assert 1 of 2 Denied"));
+    CHECK(has(verdicts, "knowledge.assert (1 Allowed, 1 Denied)"));
+}
+
 TEST_CASE("audit count by contract by verdict since <tick> counts only decisions from a tick on (M2.404)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));  // tick 0
