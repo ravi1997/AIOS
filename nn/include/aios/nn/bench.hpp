@@ -75,6 +75,9 @@ struct CompletionCost {
     std::string workload;                ///< "complete" or "complete_k"
     std::string weights{"f32"};          ///< "f32" (completer_model.hpp) or "q8_0" (completer_q8_model.hpp, M5.71)
     std::string engine{"freestanding"};  ///< "freestanding" (fs::complete) or "hosted" (CommandCompleter, M5.84)
+    /// Which kernels ran (M5.93): "scalar" for the freestanding engine's one path; for hosted and
+    /// candidate rows "reference" (the scalar reference backend) or "avx2".
+    std::string backend{"scalar"};
     std::size_t k{1};
     std::size_t steps{0};
     std::size_t naive_steps{0};
@@ -104,6 +107,17 @@ enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
 /// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
 [[nodiscard]] std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, std::size_t repeats,
                                                                     CompleterWeights weights = CompleterWeights::F32);
+/// measure_hosted_completion's workloads twice (M5.93): first on the reference backend (under
+/// avx2::ForceReference), then, when avx2::available(), on AVX2, each row named by its backend. Before
+/// timing, both backends complete `prefix` with complete() and complete_k(3); throws std::logic_error
+/// unless their answers are the same bits (same_completions), and std::invalid_argument as
+/// measure_hosted_completion does.
+[[nodiscard]] std::vector<CompletionCost> measure_hosted_backends(std::string_view prefix, std::size_t repeats,
+                                                                  CompleterWeights weights = CompleterWeights::F32);
+/// True when both lists hold the same completions in the same order: equal text and confidences with
+/// the same float bits (so one ulp apart differs, and a NaN equals the same NaN).
+[[nodiscard]] bool same_completions(std::span<const CommandCompleter::Completion> a,
+                                    std::span<const CommandCompleter::Completion> b) noexcept;
 /// The same workloads on a candidate completer file as load_completer_file loaded it (M5.91), so
 /// `aios-nn-bench --eval <file>` shows a slower replacement before `model use`: engine "candidate",
 /// weights "file", steps 0, memory_bytes the file's completer_working_set_bytes. Throws
