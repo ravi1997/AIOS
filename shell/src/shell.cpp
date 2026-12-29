@@ -1205,6 +1205,7 @@ std::string Shell::help() {
            "  kinds count by records since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds count by records by use [since <tick>]  each kind's recalled-of-live record counts, declared kinds "
            "included\n"
+           "  kinds count by use by records [since <tick>]  the same, in the other order\n"
            "  kinds count by use     each kind's count of live records you recalled, in one line\n"
            "  kinds count by use since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds count by use <kind> [since <tick>]  one kind's recalled and live record counts, in one line\n"
@@ -4438,8 +4439,9 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
     // `kinds count [since <tick>]` (M2.333, M2.334) and `kinds count by records` (M2.349), parsed
     // apart from handle(). memory.list notes no recall, so this is not use.
     const auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[3] == "records" && w[4] == "by" &&
-        w[5] == "use") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
+        ((w[3] == "records" && w[5] == "use") || (w[3] == "use" && w[5] == "records"))) {
+        // `kinds count by use by records` is the same command in the other order (M2.409).
         // `kinds count by records by use` (M2.401): each kind's recalled-of-live record counts in
         // one line, by name; declared kinds with none included; only records recorded from a tick
         // on (M2.406). recall_stats notes no recall.
