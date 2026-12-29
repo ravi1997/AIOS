@@ -1294,10 +1294,10 @@ std::string Shell::help() {
            "  scopes count by notes [under <scope>]  each open scope's (in one subtree) believed note count, in one "
            "line\n"
            "  scopes count by notes since <tick>  the same, counting only notes written at or after a tick\n"
-           "  scopes count by notes by use [under <scope> | since <tick>]  each open scope's note count beside when it "
+           "  scopes count by notes by use [under <scope>] [since <tick>]  each open scope's note count beside when it "
            "was last read, "
            "in one line\n"
-           "  scopes count by use by notes [under <scope> | since <tick>]  the same, in the other order\n"
+           "  scopes count by use by notes [under <scope>] [since <tick>]  the same, in the other order\n"
            "  scopes count by use [under <scope> | since <tick>]  how many open scopes were read and how many never, "
            "in one line\n"
            "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
@@ -4841,22 +4841,24 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
                " read" + (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + ", " +
                std::to_string(unread) + (*since > 0 ? " not" : " never") + "\n";
     }
-    if ((w.size() == 6 || (w.size() == 8 && (w[6] == "under" || w[6] == "since"))) && w[2] == "by" && w[4] == "by" &&
-        ((w[3] == "notes" && w[5] == "use") || (w[3] == "use" && w[5] == "notes"))) {
+    if ((w.size() == 6 || (w.size() == 8 && (w[6] == "under" || w[6] == "since")) ||
+         (w.size() == 10 && w[6] == "under" && w[8] == "since")) &&
+        w[2] == "by" && w[4] == "by" && ((w[3] == "notes" && w[5] == "use") || (w[3] == "use" && w[5] == "notes"))) {
         // `scopes count by use by notes` is the same command in the other order (M2.433).
         // `scopes count by notes by use` (M2.402): each open scope's believed note count beside
         // when it was last read, in one line, in listing order. The last read is taken before the
         // count, which is itself a read of each scope, as `notes` is.
-        // One subtree's scopes only (M2.405), or only notes written from a tick on (M2.411).
+        // One subtree's scopes only (M2.405), only notes written from a tick on (M2.411), or both
+        // (M2.439).
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 8 && w[6] == "since") {
-            since = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
+        if ((w.size() == 8 && w[6] == "since") || w.size() == 10) {
+            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
         }
         if (!since) {
-            return "usage: scopes count by notes by use [under <scope> | since <tick>]\n";
+            return "usage: scopes count by notes by use [under <scope>] [since <tick>]\n";
         }
         std::vector<core::ObjectId> scopes;
-        if (w.size() == 8 && w[6] == "under") {
+        if (w.size() > 6 && w[6] == "under") {
             const auto under = scope_ref(w[7]);
             if (!under) {
                 return under.error();
