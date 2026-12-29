@@ -1264,6 +1264,7 @@ std::string Shell::help() {
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
            "  shares count by expiry by principal [since <tick>]  each principal's ending and lasting grant counts, in "
            "one line\n"
+           "  shares count by expiry by use  how many ending and lasting grants were recalled, in one line\n"
            "  shares count by principal by expiry [since <tick>]  the same, in the other order\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
@@ -2938,6 +2939,26 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
     // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
     constexpr const char* kUsage =
         "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]\n";
+    if (w.size() == 6 && w[2] == "by" && w[3] == "expiry" && w[4] == "by" && w[5] == "use") {
+        // `shares count by expiry by use` (M2.428): how many ending and how many lasting live
+        // grants were recalled, in one line. Reading grants notes no recall, so this is not use.
+        std::array<std::size_t, 4> n{};  // ending recalled, ending, lasting recalled, lasting
+        for (const services::Exposure& e :
+             memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+            for (const services::GrantEntry& g :
+                 memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+                if (live_grant(g.until)) {
+                    const std::size_t at = g.until ? 0 : 2;
+                    n.at(at) += g.last_recall ? 1U : 0U;
+                    ++n.at(at + 1);
+                }
+            }
+        }
+        const std::size_t total = n[1] + n[3];
+        return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") + ": " + std::to_string(n[0]) + " of " +
+               std::to_string(n[1]) + " with an end recalled, " + std::to_string(n[2]) + " of " + std::to_string(n[3]) +
+               " without recalled\n";
+    }
     if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
         ((w[3] == "expiry" && w[5] == "principal") || (w[3] == "principal" && w[5] == "expiry"))) {
         // `shares count by principal by expiry` is the same command in the other order (M2.407).

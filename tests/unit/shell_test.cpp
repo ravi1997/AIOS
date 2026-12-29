@@ -4412,6 +4412,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("shares count by expiry by use prints how many ending and lasting grants were recalled (M2.428)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by expiry by use"));
+    CHECK(sh.handle("shares count by expiry by use") ==
+          "0 live grants: 0 of 0 with an end recalled, 0 of 0 without recalled\n");
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8 until 50"), "shared"));
+    REQUIRE(has(sh.handle("share 1 9"), "shared"));
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{8}, aios::core::ObjectId{88});
+    CHECK(sh.handle("shares count by expiry by use") ==
+          "3 live grants: 1 of 1 with an end recalled, 0 of 2 without recalled\n");
+}
+
 TEST_CASE("shares count by expiry by principal prints each principal's ending and lasting grants (M2.392)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares count by expiry by principal [since <tick>]"));
