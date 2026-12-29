@@ -1252,7 +1252,8 @@ std::string Shell::help() {
            "  scopes count by notes [under <scope>]  each open scope's (in one subtree) believed note count, in one "
            "line\n"
            "  scopes count by notes since <tick>  the same, counting only notes written at or after a tick\n"
-           "  scopes count by retractions [under <scope>]  each open scope's (or one subtree's) retraction count, with "
+           "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
+           "retraction count, with "
            "its note count, in one line\n"
            "  scopes count under <scope>  only how many open scopes are in one subtree, its root included\n"
            "  scopes empty           list the open knowledge scopes that hold nothing but their name\n"
@@ -4369,12 +4370,22 @@ std::string Shell::scopes_empty_count(const std::vector<std::string_view>& w) co
 
 std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
     // Only how many open scopes (M2.332), in one subtree (M2.335); listing is not use.
-    if ((w.size() == 4 || (w.size() == 6 && w[4] == "under")) && w[2] == "by" && w[3] == "retractions") {
+    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "under" || w[4] == "since"))) && w[2] == "by" &&
+        w[3] == "retractions") {
         // `scopes count by retractions` (M2.376): each open scope's retraction count, with its
         // believed note count beside it, in one line, in listing order; one subtree's scopes only
-        // (M2.381). A read of each scope, as `notes` is; reading retractions is not a use.
+        // (M2.381), or only retractions from a tick on (M2.387). A read of each scope, as `notes`
+        // is; reading retractions is not a use.
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 6 && w[4] == "since") {
+            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        }
+        if (!since) {
+            return "usage: scopes count [under <scope> | by notes [under <scope> | since <tick>] | by retractions "
+                   "[under <scope> | since <tick>]]\n";
+        }
         std::vector<core::ObjectId> scopes;
-        if (w.size() == 6) {
+        if (w.size() == 6 && w[4] == "under") {
             const auto under = scope_ref(w[5]);
             if (!under) {
                 return under.error();
@@ -4387,7 +4398,7 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         std::string out = std::to_string(scopes.size()) + " open knowledge scope" + (scopes.size() == 1 ? "" : "s");
         const char* sep = ": ";
         for (const core::ObjectId scope : scopes) {
-            const std::size_t retracted = knowledge_.retractions(caps_, scope, 0)
+            const std::size_t retracted = knowledge_.retractions(caps_, scope, core::Instant{*since})
                                               .transform(&std::vector<services::RetractedClaim>::size)
                                               .value_or(0);
             const std::size_t notes =
@@ -4410,7 +4421,7 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         }
         if (!since) {
             return "usage: scopes count [under <scope> | by notes [under <scope> | since <tick>] | by retractions "
-                   "[under <scope>]]\n";
+                   "[under <scope> | since <tick>]]\n";
         }
         std::vector<core::ObjectId> scopes;
         if (w.size() == 6 && w[4] == "under") {
@@ -4439,7 +4450,7 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
     }
     if (w.size() != 2 && (w.size() != 4 || w[2] != "under")) {
         return "usage: scopes count [under <scope> | by notes [under <scope> | since <tick>] | by retractions [under "
-               "<scope>]]\n";
+               "<scope> | since <tick>]]\n";
     }
     if (w.size() == 4) {
         const auto under = scope_ref(w[3]);
