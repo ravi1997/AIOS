@@ -1314,6 +1314,7 @@ std::string Shell::help() {
            "log holds (for one contract, from a tick on)\n"
            "  audit count by verdict [since <tick>]  how many decisions there are (from a tick on), and of each "
            "verdict, in one line\n"
+           "  audit count by contract  how many decisions there are, and for each contract, in one line\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
@@ -2173,6 +2174,22 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
     // `refused` (M2.330) counts only the Denied decisions.
     constexpr const char* kUsage =
         "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict [since <tick>]\n";
+    if (w.size() == 4 && w[2] == "by" && w[3] == "contract") {
+        // `audit count by contract` (M2.361): the total and each contract's decision count, in one
+        // line, contracts by name; read from the log, never changed.
+        std::map<std::string, std::size_t, std::less<>> counts;
+        for (const core::AuditRecord& r : log_.entries()) {
+            ++counts[std::string(r.contract.view())];
+        }
+        const std::size_t n = log_.entries().size();
+        std::string out = std::to_string(n) + " decision" + (n == 1 ? "" : "s") + " in the audit log";
+        const char* sep = ": ";
+        for (const auto& [contract, k] : counts) {
+            out += sep + contract + " " + std::to_string(k);
+            sep = ", ";
+        }
+        return out + "\n";
+    }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "verdict") {
         // `audit count by verdict` (M2.343): the total and each verdict's count, in one line,
         // verdicts in their declared order; from a tick on (M2.344).

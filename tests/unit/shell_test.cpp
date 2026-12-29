@@ -4285,6 +4285,17 @@ TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisi
               "usage: audit by verdict [<contract> | denied] [since <tick>]"));
 }
 
+TEST_CASE("audit count by contract prints the total and each contract's count in one line (M2.361)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit count by contract"));
+    CHECK(sh.handle("audit count by contract") == "0 decisions in the audit log\n");
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto line = sh.handle("audit count by contract");
+    CHECK(line.find('\n') == line.size() - 1);
+    CHECK(has(line, "memory.record 1"));
+    CHECK(has(line, "object.read "));
+}
+
 TEST_CASE("audit count by verdict since <tick> counts only the decisions from a tick on (M2.344)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit count by verdict [since <tick>]"));
