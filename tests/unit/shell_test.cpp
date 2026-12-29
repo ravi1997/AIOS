@@ -3963,6 +3963,18 @@ TEST_CASE("scopes count by notes by use under <scope> prints one subtree's scope
     CHECK(has(sh.handle("scopes count by notes by use under nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("scopes count by use prints how many open scopes were read and how many never (M2.422)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by use "));
+    CHECK(sh.handle("scopes count by use") == "0 open knowledge scopes: 0 read, 0 never\n");
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("note trips alpha"), "noted"));
+    REQUIRE(has(sh.handle("ask trips"), "alpha"));
+    CHECK(sh.handle("scopes count by use") == "2 open knowledge scopes: 1 read, 1 never\n");
+    CHECK(sh.handle("scopes count by use") == "2 open knowledge scopes: 1 read, 1 never\n");  // not a read
+}
+
 TEST_CASE("scopes count by notes by use prints each scope's note count beside its last read (M2.402)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes count by notes by use [under <scope> | since <tick>]"));
