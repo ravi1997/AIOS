@@ -1257,6 +1257,7 @@ std::string Shell::help() {
            "  shares count by principal by use [since <tick>]  how many of each principal's live grants they recalled, "
            "in one line\n"
            "  shares count by use [since <tick>]  how many live grants were recalled and how many never, in one line\n"
+           "  shares count by use <principal>  the same, for the grants to one principal only\n"
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
            "do, in one line\n"
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
@@ -3009,10 +3010,18 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(ending) +
                " with an end, " + std::to_string(lasting) + " without\n";
     }
-    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "use") {
+    if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "use") {
         // `shares count by use` (M2.418): how many live grants were recalled and how many never, in
-        // one line; only grants made from a tick on (M2.419). Reading grants notes no recall, so
-        // this is not use.
+        // one line; only grants made from a tick on (M2.419), or to one principal (M2.421).
+        // Reading grants notes no recall, so this is not use.
+        std::optional<core::PrincipalId> only;
+        if (w.size() == 5) {
+            const auto with = number(w[4]);
+            if (!with) {
+                return kUsage;
+            }
+            only = core::PrincipalId{*with};
+        }
         core::Instant since = 0;
         if (w.size() == 6) {
             const auto tick = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
@@ -3025,6 +3034,9 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
         std::size_t unused = 0;
         for (const services::Exposure& e :
              memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+            if (only && e.with != *only) {
+                continue;
+            }
             for (const services::GrantEntry& g :
                  memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
                 if (live_grant(g.until) && (since == 0 || (g.granted_at && *g.granted_at >= since))) {
@@ -3034,7 +3046,8 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
         }
         const std::size_t total = used + unused;
         return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") +
-               (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) + ": " + std::to_string(used) +
+               (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) +
+               (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(used) +
                " recalled, " + std::to_string(unused) + " never\n";
     }
     if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[3] == "principal" && w[4] == "by" &&
