@@ -235,6 +235,32 @@ std::expected<core::Proposal<std::string>, core::JudgeError> Q8CommandCompleter:
     return judge_with(*this, view, budget);
 }
 
+Q4CommandCompleter::Q4CommandCompleter(Q4Transformer model, std::uint64_t file_hash)
+    : model_(std::move(model)), hash_(file_hash) {
+    const TransformerConfig& c = model_.config();
+    if (c.vocab != kCommandAlphabet.size() || c.max_seq < 3 || c.max_seq > CommandCompleter::kMaxContext) {
+        throw std::invalid_argument("command completer: model does not fit the command alphabet");
+    }
+}
+
+std::optional<CommandCompleter::Completion> Q4CommandCompleter::complete(std::string_view prefix) const {
+    auto one = complete_k(prefix, 1);
+    if (!one) {
+        return std::nullopt;
+    }
+    return std::move(one->front());
+}
+
+std::optional<std::vector<CommandCompleter::Completion>> Q4CommandCompleter::complete_k(std::string_view prefix,
+                                                                                        std::size_t k) const {
+    return complete_k_with(model_, max_prefix(), prefix, k);
+}
+
+std::expected<core::Proposal<std::string>, core::JudgeError> Q4CommandCompleter::judge(const core::ContextView& view,
+                                                                                       core::Budget budget) const {
+    return judge_with(*this, view, budget);
+}
+
 namespace {
 
 bool fits_alphabet(const TransformerConfig& c) noexcept {
@@ -267,6 +293,16 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
         return std::unexpected(ModelFileRegistration::Malformed);
     }
     auto f32 = load_gguf_transformer(file);
+    if (!f32 && f32.error() == GgufModelError::WrongTensorType) {
+        auto q4 = load_gguf_q4_transformer(file);  // M5.94
+        if (!q4) {
+            return std::unexpected(ModelFileRegistration::Malformed);
+        }
+        if (!fits_alphabet(q4->config())) {
+            return std::unexpected(ModelFileRegistration::NotACompleter);
+        }
+        return shared_judge(id, Q4CommandCompleter(std::move(*q4), id));
+    }
     if (!f32) {
         return std::unexpected(ModelFileRegistration::Malformed);
     }
