@@ -23,7 +23,8 @@ namespace aios::sim {
 ///
 /// The Plan contract is precheck plus per-Step authorisation, not Governor::authorize on the
 /// whole Plan: `start` runs Governor::check (shape, contracts, capabilities, total cost, audited
-/// as Prechecked) so nothing runs when the Plan could never finish for those reasons, and each
+/// as Prechecked, except that a read-only Plan may pass with no record while the audit log is
+/// exhausted, as reads may) so nothing runs when the Plan could never finish for those reasons, and each
 /// Step is then authorised, and approved when the Governor needs it, as it runs. Approval is
 /// per Step on purpose: the user can stop a Plan between Steps, and a later Step that is never
 /// approved leaves the earlier ones applied, as a Plan's Steps are independent commits.

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <concepts>
 #include <cstddef>
+#include <cstdint>
 #include <map>
 #include <memory>
 #include <optional>
@@ -19,7 +20,9 @@ namespace aios::sim {
 /// the suggestions (`pending`) and the user's dismissals of them, and the state saved across a
 /// restart. `Derived` supplies `sweep(now)`, which finds what is unused now and passes it to
 /// `update`; `Idle` names one unused thing and when it became unused (`since`), compared whole
-/// and totally ordered (so a sweep is O(n log n), M2.109).
+/// and totally ordered (so a sweep is O(n log n), M2.109), and `order_key(idle)` (found by ADL)
+/// gives the order of `pending()` and `dismissed()`: oldest first, then by id (reviews of #661
+/// and #664).
 ///
 /// A suggestion is something unused for at least `idle`. The user can dismiss it to keep the
 /// thing: it is not suggested again while it stays unused from the same time. Once it is used (a
@@ -69,16 +72,22 @@ public:
         running_ = true;
         if (!scheduled_) {
             scheduled_ = true;
-            queue_->schedule_after(period_, [self = std::weak_ptr<Review*>{self_}] {
+            // A tick queued before a stop carries an older generation and does nothing, so a
+            // restart sweeps a full period after it (review of #658).
+            queue_->schedule_after(period_, [self = std::weak_ptr<Review*>{self_}, generation = generation_] {
                 if (const auto alive = self.lock()) {
-                    (*alive)->tick();
+                    (*alive)->tick(generation);
                 }
             });
         }
     }
     /// No further sweeps; the one already scheduled does nothing when it runs, even if this
-    /// review has been destroyed by then.
-    void stop() noexcept { running_ = false; }
+    /// review has been destroyed or started again by then.
+    void stop() noexcept {
+        running_ = false;
+        scheduled_ = false;
+        ++generation_;
+    }
 
     /// The suggestions, oldest first.
     [[nodiscard]] const std::vector<Idle>& pending() const noexcept { return pending_; }
@@ -127,11 +136,13 @@ public:
     /// Replaces the suggestions and dismissals with a saved `state`, then sweeps at `now`. Nothing
     /// is trusted from it (review of #664): repeats go, a suggestion also dismissed stays only
     /// dismissed, and the sweep drops whatever no longer holds or is not idle long enough now.
-    /// If building the restored state throws, the review is left as it was.
+    /// Strong guarantee: if building the restored state or the checking sweep throws, the review
+    /// is left as it was (reviews of #664 and #678).
     void restore(State state, core::Instant now) {
         dedupe(state.dismissed);
         dedupe(state.pending);
         std::erase_if(state.pending, [&](const Idle& i) { return std::ranges::contains(state.dismissed, i); });
+        oldest_first(state.dismissed);  // saved in any order; the sweep sorts pending
         // Everything that allocates is built first; the live state is then replaced by moves and
         // swaps that cannot throw, and put back if the sweep throws, so a failure leaves the review
         // as it was (review of #678).
@@ -169,47 +180,70 @@ protected:
     /// One sweep's result: `unused` is everything unused at `now`, each once, in the order new
     /// suggestions are added. Dismissals not in it lapse; suggestions lapse unless in it, idle long enough and
     /// `eligible`; then whatever in it is idle long enough, eligible, and neither suggested nor
-    /// dismissed is suggested. `eligible` may read `dismissed()`, which is already pruned.
+    /// dismissed is suggested. `eligible` may read `dismissed()`, which is already pruned. All or
+    /// nothing: if anything throws, the lists are as before.
     template <typename Eligible>
     void update(core::Instant now, const std::vector<Idle>& unused, Eligible eligible) {
-        // Sorted copies, so each membership test is a binary search (M2.109): Idle is ordered.
-        std::vector<Idle> sorted_unused = unused;
-        std::ranges::sort(sorted_unused);
-        const auto holds = [&](const Idle& i) { return std::ranges::binary_search(sorted_unused, i); };
-        const auto woke = [&](const Idle& i) {
-            const auto it = snoozed_.find(i);
-            return it != snoozed_.end() && now >= it->second;
-        };
-        SweepCounts counts;
-        std::erase_if(dismissed_, [&](const Idle& i) {
-            if (!holds(i)) {
-                ++counts.lapsed;
-                return true;
+        all_or_nothing([&] {
+            // Sorted copies, so each membership test is a binary search (M2.109): Idle is ordered.
+            std::vector<Idle> sorted_unused = unused;
+            std::ranges::sort(sorted_unused);
+            const auto holds = [&](const Idle& i) { return std::ranges::binary_search(sorted_unused, i); };
+            const auto woke = [&](const Idle& i) {
+                const auto it = snoozed_.find(i);
+                return it != snoozed_.end() && now >= it->second;
+            };
+            SweepCounts counts;
+            std::erase_if(dismissed_, [&](const Idle& i) {
+                if (!holds(i)) {
+                    ++counts.lapsed;
+                    return true;
+                }
+                if (woke(i)) {
+                    ++counts.woke;
+                    return true;
+                }
+                return false;
+            });
+            // The same rule as for dismissed_, by binary search, so a sweep stays O(n log n) (review of
+            // #678). snoozed_ only names dismissals: reconsider_if drops their entries too.
+            std::erase_if(snoozed_, [&](const auto& entry) { return !holds(entry.first) || now >= entry.second; });
+            counts.lapsed += std::erase_if(
+                pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
+            std::vector<Idle> known = pending_;
+            known.insert(known.end(), dismissed_.begin(), dismissed_.end());
+            std::ranges::sort(known);
+            for (const Idle& i : unused) {
+                if (idle_at(i.since, now) && !std::ranges::binary_search(known, i) && eligible(i)) {
+                    pending_.push_back(i);
+                    ++counts.suggested;
+                }
             }
-            if (woke(i)) {
-                ++counts.woke;
-                return true;
-            }
-            return false;
+            oldest_first(pending_);
+            counts.pending = pending_.size();
+            counts.snoozed = snoozed_.size();
+            counts.kept = dismissed_.size() - snoozed_.size();
+            last_sweep_ = counts;  // nothing after this can throw
         });
-        // The same rule as for dismissed_, by binary search, so a sweep stays O(n log n) (review of
-        // #678). snoozed_ only names dismissals: reconsider_if drops their entries too.
-        std::erase_if(snoozed_, [&](const auto& entry) { return !holds(entry.first) || now >= entry.second; });
-        counts.lapsed +=
-            std::erase_if(pending_, [&](const Idle& i) { return !holds(i) || !idle_at(i.since, now) || !eligible(i); });
-        std::vector<Idle> known = pending_;
-        known.insert(known.end(), dismissed_.begin(), dismissed_.end());
-        std::ranges::sort(known);
-        for (const Idle& i : unused) {
-            if (idle_at(i.since, now) && !std::ranges::binary_search(known, i) && eligible(i)) {
-                pending_.push_back(i);
-                ++counts.suggested;
-            }
+    }
+
+    /// Runs `change`; if it throws, the suggestions, dismissals and last sweep's counts are put
+    /// back as they were.
+    template <typename Change>
+    void all_or_nothing(Change change) {
+        std::vector<Idle> old_pending = pending_;
+        std::vector<Idle> old_dismissed = dismissed_;
+        std::map<Idle, core::Instant> old_snoozed = snoozed_;
+        const SweepCounts old_sweep = last_sweep_;
+        try {
+            change();
+        } catch (...) {
+            pending_.swap(old_pending);
+            dismissed_.swap(old_dismissed);
+            snoozed_.swap(old_snoozed);
+            last_sweep_ = old_sweep;
+            throw;
         }
-        counts.pending = pending_.size();
-        counts.snoozed = snoozed_.size();
-        counts.kept = dismissed_.size() - snoozed_.size();
-        last_sweep_ = counts;
     }
 
     /// Moves the first suggestion matching `match` to the dismissals. False if none.
@@ -221,6 +255,7 @@ protected:
         }
         dismissed_.push_back(*it);
         pending_.erase(it);
+        oldest_first(dismissed_);
         return true;
     }
 
@@ -247,6 +282,10 @@ private:
         }
     }
 
+    static void oldest_first(std::vector<Idle>& v) {
+        std::ranges::sort(v, {}, [](const Idle& i) { return order_key(i); });
+    }
+
     static void dedupe(std::vector<Idle>& v) {
         std::vector<Idle> kept;
         kept.reserve(v.size());
@@ -258,7 +297,10 @@ private:
         v = std::move(kept);
     }
 
-    void tick() {
+    void tick(std::uint64_t generation) {
+        if (generation != generation_) {
+            return;  // queued before a stop
+        }
         scheduled_ = false;
         if (!running_) {
             return;
@@ -272,6 +314,7 @@ private:
     core::Instant period_;
     bool running_{false};
     bool scheduled_{false};
+    std::uint64_t generation_{0};  ///< Bumped by stop, so ticks queued before it do nothing.
     std::shared_ptr<Review*> self_ = std::make_shared<Review*>(this);
     std::vector<Idle> pending_;
     std::vector<Idle> dismissed_;
