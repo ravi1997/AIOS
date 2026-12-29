@@ -196,3 +196,40 @@ TEST_CASE("truncated or byte-flipped GGUF Q8_0 completer files load or fail clea
     CHECK(refused > 0);
     CHECK(loaded > 0);  // flipped data bytes are still a valid file
 }
+
+TEST_CASE("truncated or byte-flipped GGUF Q4_0 completer files load or fail cleanly, never crash (M5.95)") {
+    const std::vector<std::uint8_t> gguf =
+        aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), GgufWeights::Q4_0);
+    const auto file = aios::nn::parse_gguf(gguf);
+    REQUIRE(file.has_value());
+    const std::size_t header = file->data_offset;  // NOLINT(bugprone-unchecked-optional-access)
+    REQUIRE(header < gguf.size());
+    std::size_t loaded = 0;
+    std::size_t refused = 0;
+    const auto attempt = [&](const std::vector<std::uint8_t>& bytes) {
+        // Either a model or an error: no exception, no crash, no sanitizer report, through the Q4_0
+        // loader and through load_completer_file, which dispatches Q4_0 files to it (M5.94).
+        CHECK_NOTHROW((void)aios::nn::parse_gguf(bytes));
+        bool ok = false;
+        CHECK_NOTHROW(ok = aios::nn::load_gguf_q4_transformer(bytes).has_value());
+        bool as_completer = false;
+        CHECK_NOTHROW(as_completer = aios::nn::load_completer_file(bytes).has_value());
+        CHECK((!ok || as_completer));  // a loadable Q4_0 completer file is a completer file
+        ++(ok ? loaded : refused);
+    };
+    // Every truncation inside the header and metadata, then every 97th byte of the tensor data.
+    for (std::size_t n = 0; n < gguf.size(); n += (n < header ? 1 : 97)) {
+        CAPTURE(n);
+        attempt(std::vector<std::uint8_t>(gguf.begin(), gguf.begin() + static_cast<std::ptrdiff_t>(n)));
+    }
+    // Each header byte with every bit flipped, then every 31st data byte.
+    for (std::size_t i = 0; i < gguf.size(); i += (i < header ? 1 : 31)) {
+        CAPTURE(i);
+        std::vector<std::uint8_t> flipped = gguf;
+        flipped[i] = static_cast<std::uint8_t>(~flipped[i]);
+        attempt(flipped);
+    }
+    MESSAGE("mutations loaded: " << loaded << ", refused: " << refused);
+    CHECK(refused > 0);
+    CHECK(loaded > 0);  // flipped data bytes are still a valid file
+}
