@@ -41,6 +41,8 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: RTC wall clock 20" \
   "AIOS kernel: TSC calibrated at " \
   "AIOS kernel: ISA IRQ 1 routed to I/O APIC 0 pin 1, vector 0x31, masked" \
+  "AIOS user: read port 0x64 and wrote port 0x80; the kernel refused the rest" \
+  "AIOS kernel: a user domain used its I/O port capabilities and was refused the rest" \
   "AIOS kernel: ACPI MADT: 2 CPUs, 1 I/O APICs, first at 0x00000000fec00000, local APIC at 0x00000000fee00000" \
   "AIOS kernel: PCI 0000:00:00.0 8086:29c0 class 06.00.00" "AIOS kernel: PCI 0000:00:1f.2 8086:2922 class 01.06.01" "AIOS kernel: frame allocator self-check ok" \
   "AIOS kernel: LAPIC timer at 1000 Hz" "AIOS kernel: 10 timer ticks observed" "AIOS kernel: SMP: 2 of 2 CPUs online" \
@@ -132,6 +134,12 @@ run clock-no-tsc "qemu-exit clock-no-tsc" 33 \
 run clock-no-rtc "qemu-exit clock-no-rtc" 33 \
   "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and has no wall time" \
   "AIOS kernel: a user domain read a monotonic clock without a wall time" "AIOS kernel: ready"
+
+# The keyboard driver domain sets up the i8042 and decodes what QEMU types once it is ready
+# (roadmap M14.1b2b): IRQ 1 through the I/O APIC to its endpoint, scan codes through its port caps.
+AIOS_SENDKEYS="AIOS user: keyboard ready|h i shift-1 ret" run keyboard "qemu-exit keyboard" 33 \
+  "AIOS user: keyboard ready" "AIOS user: keyboard typed 'hi!'" \
+  "AIOS kernel: the keyboard domain read a line typed on IRQ 1" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
