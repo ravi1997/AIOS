@@ -197,6 +197,11 @@ add_executable(nn_variant_blob_check fixtures/variant_blob_check.cpp ${aios_vari
 target_include_directories(nn_variant_blob_check PRIVATE ${PROJECT_SOURCE_DIR}/nn/include ${aios_variant_dir})
 aios_set_warnings(nn_variant_blob_check)
 add_test(NAME nn_variant_blob_check COMMAND nn_variant_blob_check)
+# M5.91: --eval <file> also times the candidate beside the hosted default (a second JSON line). The
+# variant passes its floor, so the run must exit 0 and print both the passing score and a candidate row.
+add_test(NAME nn_eval_file_timing
+         COMMAND sh -c "out=\$(\"$0\" --eval \"$1\") && printf '%s' \"\$out\" | grep -q '\"passes\":true' && printf '%s' \"\$out\" | grep -q '\"engine\":\"candidate\"'"
+                 $<TARGET_FILE:aios-nn-bench> ${aios_variant_dir}/variant.gguf)
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
 # Sanitizers need a runtime, so the ASan build skips it.
@@ -227,6 +232,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/acpi_power_test.cpp
   ../kernel/tests/acpi_reset_test.cpp
   ../kernel/tests/rtc_test.cpp
+  ../kernel/tests/ps2_keyboard_test.cpp
   ../kernel/tests/tsc_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp
@@ -251,7 +257,9 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 if(NOT AIOS_ENABLE_SANITIZERS)
   aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp
   alloc/retention_sweeper_alloc_test.cpp alloc/review_restore_rollback_alloc_test.cpp
-                alloc/review_snooze_alloc_test.cpp alloc/retention_restore_alloc_test.cpp)
+                alloc/review_snooze_alloc_test.cpp alloc/retention_restore_alloc_test.cpp
+                alloc/candidate_timing_alloc_test.cpp)
+  target_link_libraries(alloc_tests PRIVATE aios::nn_bench)
 endif()
 
 aios_add_test(services_tests
