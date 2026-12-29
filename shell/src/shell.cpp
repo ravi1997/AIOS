@@ -1270,8 +1270,8 @@ std::string Shell::help() {
            "retracted\n"
            "  retractions count <scope> [tree] since <tick>  only how many of its (or its tree's) claims were "
            "retracted at or after a tick\n"
-           "  retractions count by reason  how many claims are retracted in every scope you can read, per reason, in "
-           "one line\n"
+           "  retractions count by reason [since <tick>]  how many claims are retracted (from a tick on) in every "
+           "scope you can read, per reason, in one line\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
            "  retractions by reason <scope> [since <tick>]  the same counts for one scope (from a tick on)\n"
@@ -4100,11 +4100,20 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
     // Parsed apart from handle(), which is at its size limit.
-    if (w.size() == 4 && w[1] == "count" && w[2] == "by" && w[3] == "reason") {
-        // `retractions count by reason` (M2.352): `retractions by reason` in one line, with the total.
-        const std::string listed = retractions_by_reason();
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "reason") {
+        // `retractions count by reason` (M2.352): `retractions by reason` in one line, with the
+        // total; from a tick on (M2.357).
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 6) {
+            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        }
+        if (!since) {
+            return "usage: retractions count by reason [since <tick>]\n";
+        }
+        const std::string from = *since > 0 ? " since tick " + std::to_string(*since) : std::string{};
+        const std::string listed = retractions_by_reason(core::Instant{*since});
         if (!listed.starts_with("  ")) {
-            return "0 claims are retracted in the knowledge scopes you can read\n";
+            return "0 claims are retracted in the knowledge scopes you can read" + from + "\n";
         }
         std::size_t total = 0;
         std::string each;
@@ -4118,7 +4127,7 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
             at = end + 1;
         }
         return std::to_string(total) + " claim" + (total == 1 ? " is" : "s are") +
-               " retracted in the knowledge scopes you can read" + each + "\n";
+               " retracted in the knowledge scopes you can read" + from + each + "\n";
     }
     if (w.size() == 5 && w[1] == "by" && w[2] == "scope" && w[3] == "under") {  // one subtree (M2.315)
         const auto under = scope_ref(w[4]);
