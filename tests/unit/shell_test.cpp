@@ -3730,12 +3730,30 @@ TEST_CASE("scopes count under <scope> counts the open scopes of one subtree (M2.
     CHECK(has(sh.handle("scopes count under nowhere"), "no knowledge scope is named"));
     CHECK(has(sh.handle("scopes count extra"),
               "usage: scopes count [under <scope> | by notes [under <scope> | since <tick>] | by retractions [under "
-              "<scope>]]"));
+              "<scope> | since <tick>]]"));
+}
+
+TEST_CASE("scopes count by retractions since <tick> counts only retractions from a tick on (M2.387)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    const auto a = sh.handle("note trips alpha");
+    const auto b = sh.handle("note trips beta");
+    const auto id = [](const std::string& r) {
+        return r.substr(r.find("claim#") + 6, r.find('\n') - r.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("retract " + id(b)), "retracted"));
+    CHECK(sh.handle("scopes count by retractions since 1") ==
+          "1 open knowledge scope: scope#2001 \"trips\" 1 retracted (0 notes)\n");
+    CHECK(sh.handle("scopes count by retractions") ==
+          "1 open knowledge scope: scope#2001 \"trips\" 2 retracted (0 notes)\n");
+    CHECK(has(sh.handle("scopes count by retractions since x"), "usage: scopes count"));
 }
 
 TEST_CASE("scopes count by retractions under <scope> prints one subtree's counts in one line (M2.381)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by retractions [under <scope>]"));
+    CHECK(has(sh.handle("help"), "scopes count by retractions [under <scope> | since <tick>]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips under plans"), "created"));
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -3798,7 +3816,7 @@ TEST_CASE("scopes count by notes prints each open scope's note count in one line
           "2 open knowledge scopes: scope#2001 \"plans\" 2, scope#2002 \"trips\" 0\n");
     CHECK(has(sh.handle("scopes count by kind"),
               "usage: scopes count [under <scope> | by notes [under <scope> | since <tick>] | by retractions [under "
-              "<scope>]]"));
+              "<scope> | since <tick>]]"));
 }
 
 TEST_CASE("scopes count prints only how many open scopes you can read (M2.332)") {
