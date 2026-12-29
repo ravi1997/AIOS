@@ -4295,6 +4295,18 @@ TEST_CASE("shares count since <tick> counts only the live grants made from a tic
               "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]"));
 }
 
+TEST_CASE("shares count by principal by expiry is the same command in the other order (M2.407)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by principal by expiry [since <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8 until 50"), "shared"));
+    CHECK(sh.handle("shares count by principal by expiry") == sh.handle("shares count by expiry by principal"));
+    CHECK(sh.handle("shares count by principal by expiry since 1") ==
+          sh.handle("shares count by expiry by principal since 1"));
+    CHECK(has(sh.handle("shares count by principal by expiry"), "principal#8 1 with an end, 0 without"));
+}
+
 TEST_CASE("shares count by expiry by principal since <tick> counts only grants made from a tick on (M2.396)") {
     Shell sh;
     REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1

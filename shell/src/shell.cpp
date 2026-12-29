@@ -1234,6 +1234,7 @@ std::string Shell::help() {
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
            "  shares count by expiry by principal [since <tick>]  each principal's ending and lasting grant counts, in "
            "one line\n"
+           "  shares count by principal by expiry [since <tick>]  the same, in the other order\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
@@ -2899,8 +2900,9 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
     // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
     constexpr const char* kUsage =
         "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]\n";
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[3] == "expiry" && w[4] == "by" &&
-        w[5] == "principal") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
+        ((w[3] == "expiry" && w[5] == "principal") || (w[3] == "principal" && w[5] == "expiry"))) {
+        // `shares count by principal by expiry` is the same command in the other order (M2.407).
         // `shares count by expiry by principal` (M2.392): each principal's ending and lasting live
         // grant counts, in one line, principals by id; only grants made from a tick on (M2.396).
         // Reading grants notes no recall, so this is not use.
