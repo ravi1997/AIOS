@@ -1323,8 +1323,8 @@ std::string Shell::help() {
            "verdict, in one line\n"
            "  audit count by contract [since <tick>]  how many decisions there are (from a tick on), and for each "
            "contract, in one line\n"
-           "  audit count by contract refused  how many Denied decisions there are, and for each contract, in one "
-           "line\n"
+           "  audit count by contract refused [since <tick>]  how many Denied decisions there are (from a tick "
+           "on), and for each contract, in one line\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
            "  audit since <tick>     list the decisions recorded at or after a tick\n"
@@ -2184,18 +2184,28 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
     // `refused` (M2.330) counts only the Denied decisions.
     constexpr const char* kUsage =
         "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict|contract [since <tick>]\n";
-    if (w.size() == 5 && w[2] == "by" && w[3] == "contract" && w[4] == "refused") {
+    if ((w.size() == 5 || (w.size() == 7 && w[5] == "since")) && w[2] == "by" && w[3] == "contract" &&
+        w[4] == "refused") {
         // `audit count by contract refused` (M2.366): each contract's Denied decision count in one
-        // line, only the contracts with any; read from the log, never changed.
+        // line, only the contracts with any; from a tick on (M2.371). Read from the log, never changed.
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 7) {
+            since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+        }
+        if (!since) {
+            return kUsage;
+        }
         std::map<std::string, std::size_t, std::less<>> counts;
         std::size_t n = 0;
         for (const core::AuditRecord& r : log_.entries()) {
-            if (r.verdict == core::Verdict::Denied) {
+            if (r.verdict == core::Verdict::Denied && r.at >= core::Instant{*since}) {
                 ++counts[std::string(r.contract.view())];
                 ++n;
             }
         }
-        std::string out = std::to_string(n) + " Denied decision" + (n == 1 ? "" : "s") + " in the audit log";
+        std::string out = std::to_string(n) + " Denied decision" + (n == 1 ? "" : "s") +
+                          (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{}) +
+                          " in the audit log";
         const char* sep = ": ";
         for (const auto& [contract, k] : counts) {
             out += sep + contract + " " + std::to_string(k);
