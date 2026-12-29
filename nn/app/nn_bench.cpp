@@ -5,12 +5,16 @@
 // (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
 // steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
 // M5.65), for the F32 and the Q8_0 weights (M5.71), beside the hosted completer's time (engine "hosted", M5.84),
+// with each engine's working memory in bytes (memory_bytes, M5.88); the hosted rows run on the reference backend
+// and, when the CPU has it, on AVX2 (backend, M5.93), exiting 1 if the two answer differently,
 // and exits 1 if complete_k(k) ever takes more steps than k separate completions.
 // --intent (M5.96) prints the intent classifier's and slot tagger's held-out scores beside the time of each
 // held-out input (worst and total, fastest of 20), and exits 1 if either is below its floor.
 // --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
-// 64 MiB, unreadable or not a completer.
+// 64 MiB, unreadable or not a completer. A second JSON line (M5.91) times the candidate on the --completer
+// workloads for "hist" beside the hosted default (engine "candidate" vs "hosted"), so a slower replacement
+// is visible; it is {"completions":[]} when the candidate refuses that prefix. Timing never changes the exit code.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -19,6 +23,7 @@
 #include <iostream>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -41,7 +46,7 @@ int main(int argc, char** argv) {
             const auto q8 = aios::nn::measure_completion_steps(prefix, 20, aios::nn::CompleterWeights::Q8_0);
             costs.insert(costs.end(), q8.begin(), q8.end());  // M5.71: the Q8_0 completer the kernel serves
             for (const auto w : {aios::nn::CompleterWeights::F32, aios::nn::CompleterWeights::Q8_0}) {
-                const auto hosted = aios::nn::measure_hosted_completion(prefix, 20, w);  // M5.84
+                const auto hosted = aios::nn::measure_hosted_backends(prefix, 20, w);  // M5.84, both backends M5.93
                 costs.insert(costs.end(), hosted.begin(), hosted.end());
             }
             std::cout << aios::nn::to_json(costs) << '\n';
@@ -66,6 +71,13 @@ int main(int argc, char** argv) {
                 return 2;
             }
             std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
+            // Optional timing never changes the score's verdict (M5.91 review): it cannot throw.
+            const std::string timing = file ? aios::nn::candidate_timing_json(*file, "hist", 20) : std::string{};
+            if (timing.empty()) {
+                std::cerr << "aios-nn-bench: candidate timing unavailable\n";
+            } else {
+                std::cout << timing << '\n';
+            }
             return score->passes() ? 0 : 1;
         }
         for (const char* arg : args) {

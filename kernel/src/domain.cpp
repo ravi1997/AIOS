@@ -377,6 +377,18 @@ sys::SysError map_frame(std::uint64_t handle, std::uint64_t virt) noexcept {
     return sys::SysError::Ok;
 }
 
+sys::SysError read_clock(std::uint64_t out) noexcept {
+    const auto reading = system_clock().read(__builtin_ia32_rdtsc());
+    if (!reading) {
+        return sys::SysError::NoClock;
+    }
+    if (!mm::copy_to_user(current().domain.memory, out, &*reading, sizeof *reading)) {
+        deny("bad user pointer");
+        return sys::SysError::BadUserPointer;
+    }
+    return sys::SysError::Ok;
+}
+
 sys::SysError frame_address(std::uint64_t handle, std::uint64_t out) noexcept {
     auto frame = frame_capability(handle);
     if (!frame) {
@@ -882,6 +894,11 @@ void kill_current_domain(std::uint64_t vector) noexcept {
     finish_current(DomainExit{.faulted = true, .status = vector});
 }
 
+time::MonotonicClock& system_clock() noexcept {
+    static time::MonotonicClock clock;
+    return clock;
+}
+
 }  // namespace aios::kernel
 
 /// Runs on the stack of the frame about to be resumed. A preempted thread yields here and later
@@ -924,6 +941,7 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
             return static_cast<std::uint64_t>(aios::kernel::ipc_call(static_cast<Number>(nr), a0, a1, a2));
         case Number::MapFrame: return static_cast<std::uint64_t>(aios::kernel::map_frame(a0, a1));
         case Number::FrameAddress: return static_cast<std::uint64_t>(aios::kernel::frame_address(a0, a1));
+        case Number::Clock: return static_cast<std::uint64_t>(aios::kernel::read_clock(a0));
     }
     return static_cast<std::uint64_t>(SysError::UnknownCall);
 }

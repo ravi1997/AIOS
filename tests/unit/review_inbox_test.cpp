@@ -308,3 +308,37 @@ TEST_CASE("ReviewInbox::snooze dismisses an item until a time (M2.110)") {
     CHECK(inbox.items().size() == 4);  // all still unused: suggested again
     CHECK(inbox.dismissed().empty());
 }
+
+TEST_CASE("ReviewInbox::propose with a precheck refuses a Plan the Governor would deny (M2.114)") {
+    Host h;
+    Reviews r{Reviews::seed(h)};
+    r.sweep(200);
+    ReviewInbox inbox{&r.shares, &r.scopes, &r.retention};
+    const auto items = inbox.items();
+    REQUIRE(items.size() == 4);
+    REQUIRE(items[1].kind == Kind::Retention);
+    const ReviewInbox::Precheck read_only{&h.gov, h.caps(kSpace, kAlice, Rights::Read), kPlenty};
+
+    // Reading is not enough to forget: refused up front, with the Governor's reason, and audited.
+    const auto before = h.audit.entries().size();
+    const auto denied = inbox.propose(items[1], GoalId{9}, StepId{60}, 200, read_only);
+    REQUIRE_FALSE(denied.has_value());
+    CHECK(denied.error().code == ReviewInbox::ProposeError::Code::Denied);
+    REQUIRE(denied.error().denial.has_value());
+    CHECK(denied.error().denial->reason == DenialReason::MissingCapability);
+    CHECK(h.audit.entries().size() > before);
+
+    // With Delete the same Plan passes the precheck (Prechecked, nothing runs); the forget still
+    // needs its own approval when it is authorised.
+    const ReviewInbox::Precheck can_delete{&h.gov, h.caps(kSpace, kAlice, Rights::Delete), kPlenty};
+    const auto plan = inbox.propose(items[1], GoalId{9}, StepId{60}, 200, can_delete);
+    REQUIRE(plan.has_value());
+    CHECK(h.audit.entries().back().verdict == Verdict::Prechecked);
+
+    // Over budget: refused as the Governor's OverBudget.
+    const ReviewInbox::Precheck poor{&h.gov, h.caps(kSpace, kAlice, Rights::Delete), Budget{0, 0, 0}};
+    const auto broke = inbox.propose(items[1], GoalId{9}, StepId{60}, 200, poor);
+    REQUIRE_FALSE(broke.has_value());
+    REQUIRE(broke.error().denial.has_value());
+    CHECK(broke.error().denial->reason == DenialReason::OverBudget);
+}
