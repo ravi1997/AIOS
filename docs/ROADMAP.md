@@ -497,7 +497,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.404 Shell `audit count by contract by verdict since <tick>` counts only decisions from a tick on
 - [x] M2.405 Shell `scopes count by notes by use under <scope>` prints one subtree's scopes only
 - [x] M2.406 Shell `kinds count by records by use since <tick>` counts only records recorded from a tick on
-- [ ] M2.407 Shell `shares count by principal by expiry` is accepted as another order of `shares count by expiry by principal`
+- [x] M2.407 Shell `shares count by principal by expiry` is accepted as another order of `shares count by expiry by principal`
 - [ ] M2.408 Shell `records count by use by kind` is accepted as another order of `records count by kind by use`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
