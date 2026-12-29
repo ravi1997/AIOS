@@ -4055,7 +4055,7 @@ TEST_CASE("scopes count by use prints how many open scopes were read and how man
 
 TEST_CASE("scopes count by notes by use prints each scope's note count beside its last read (M2.402)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by notes by use [under <scope> | since <tick>]"));
+    CHECK(has(sh.handle("help"), "scopes count by notes by use [under <scope>] [since <tick>]"));
     CHECK(sh.handle("scopes count by notes by use") == "0 open knowledge scopes\n");
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips"), "created"));
@@ -4440,6 +4440,23 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("scopes count by notes by use under <scope> since <tick> takes both filters (M2.439)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by notes by use [under <scope>] [since <tick>]"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("scope other"), "created"));
+    REQUIRE(has(sh.handle("note trips alpha"), "noted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("note trips beta"), "noted"));
+    REQUIRE(has(sh.handle("note other gamma"), "noted"));
+    const auto r = sh.handle("scopes count by notes by use under trips since 1");
+    CHECK(r.starts_with("1 open knowledge scope: "));
+    CHECK(has(r, "\"trips\" 1 ("));
+    CHECK_FALSE(has(r, "\"other\""));
+    CHECK(has(sh.handle("scopes count by use by notes under trips since 1"), "\"trips\" 1 ("));
+    CHECK(has(sh.handle("scopes count by notes by use under trips since x"), "usage: scopes count by notes by use"));
+}
+
 TEST_CASE("history count by verdict <command> splits one command's entries by verdict (M2.438)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history count by verdict <command> [since <tick>]"));
@@ -4533,7 +4550,7 @@ TEST_CASE("retractions count by scope under <scope> since <tick> counts one subt
 
 TEST_CASE("scopes count by use by notes is the same command in the other order (M2.433)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by use by notes [under <scope> | since <tick>]"));
+    CHECK(has(sh.handle("help"), "scopes count by use by notes [under <scope>] [since <tick>]"));
     REQUIRE(has(sh.handle("scope trips"), "created"));
     REQUIRE(has(sh.handle("note trips alpha"), "noted"));
     const auto other = sh.handle("scopes count by use by notes");
