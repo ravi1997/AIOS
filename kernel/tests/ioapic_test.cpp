@@ -25,7 +25,7 @@ Madt q35() {
 
 // I/O APIC registers behind IOREGSEL/IOWIN, with 24 redirection entries.
 struct FakeIoApic {
-    std::array<std::uint32_t, 0x40> regs{};
+    std::array<std::uint32_t, 0x100> regs{};  // every 8-bit register index
     std::uint8_t selected = 0;
     std::array<std::uint8_t, 8> order{};
     int writes = 0;
