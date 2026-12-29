@@ -1970,6 +1970,25 @@ TEST_CASE("retractions by reason <scope> counts one scope's retractions per reas
     CHECK(has(sh.handle("retractions by reason nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("retractions count by scope under <scope> prints one subtree's retraction counts (M2.390)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions count by scope under <scope>"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips under plans"), "created"));
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    const auto a = sh.handle("note trips alpha");
+    const auto c = sh.handle("note chores dust");
+    const auto id = [](const std::string& r) {
+        return r.substr(r.find("claim#") + 6, r.find('\n') - r.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(c)), "retracted"));
+    CHECK(
+        sh.handle("retractions count by scope under plans") ==
+        "1 claim is retracted in the knowledge scopes you can read: scope#2001 \"plans\" 0, scope#2002 \"trips\" 1\n");
+    CHECK(has(sh.handle("retractions count by scope under nowhere"), "no knowledge scope is named"));
+}
+
 TEST_CASE("retractions count by scope since <tick> counts only the retractions from a tick on (M2.370)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -1985,7 +2004,8 @@ TEST_CASE("retractions count by scope since <tick> counts only the retractions f
     CHECK(sh.handle("retractions count by scope since 1") ==
           "1 claim is retracted in the knowledge scopes you can read since tick 1: scope#2001 \"plans\" 0, "
           "scope#2002 \"trips\" 1\n");
-    CHECK(has(sh.handle("retractions count by scope since x"), "usage: retractions count by scope [since <tick>]"));
+    CHECK(has(sh.handle("retractions count by scope since x"),
+              "usage: retractions count by scope [since <tick> | under <scope>]"));
 }
 
 TEST_CASE("retractions count by scope prints each scope's retraction count in one line (M2.367)") {
