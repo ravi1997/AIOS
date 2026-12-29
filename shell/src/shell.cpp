@@ -1292,7 +1292,8 @@ std::string Shell::help() {
            "  scopes count by notes by use [under <scope> | since <tick>]  each open scope's note count beside when it "
            "was last read, "
            "in one line\n"
-           "  scopes count by use [under <scope>]  how many open scopes were read and how many never, in one line\n"
+           "  scopes count by use [under <scope> | since <tick>]  how many open scopes were read and how many never, "
+           "in one line\n"
            "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
            "retraction count, with "
            "its note count, in one line\n"
@@ -4740,11 +4741,19 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
-    if ((w.size() == 4 || (w.size() == 6 && w[4] == "under")) && w[2] == "by" && w[3] == "use") {
+    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "under" || w[4] == "since"))) && w[2] == "by" && w[3] == "use") {
         // `scopes count by use` (M2.422): how many open scopes were read and how many never, in one
-        // line; one subtree's scopes only (M2.424). Asking for a scope's activity is not a read of it.
+        // line; one subtree's scopes only (M2.424), or counting a scope as read only if it was read
+        // from a tick on (M2.425). Asking for a scope's activity is not a read of it.
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 6 && w[4] == "since") {
+            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        }
+        if (!since) {
+            return "usage: scopes count by use [under <scope> | since <tick>]\n";
+        }
         std::vector<core::ObjectId> scopes;
-        if (w.size() == 6) {
+        if (w.size() == 6 && w[4] == "under") {
             const auto under = scope_ref(w[5]);
             if (!under) {
                 return under.error();
@@ -4758,11 +4767,13 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         std::size_t unread = 0;
         for (const core::ObjectId scope : scopes) {
             const auto activity = knowledge_.scope_activity(caps_, scope);
-            ++(activity && activity->last_read ? read : unread);
+            const std::optional<core::Instant> at = activity ? activity->last_read : std::nullopt;
+            ++(at.value_or(0) >= *since && at ? read : unread);
         }
         const std::size_t n = read + unread;
         return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + ": " + std::to_string(read) +
-               " read, " + std::to_string(unread) + " never\n";
+               " read" + (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + ", " +
+               std::to_string(unread) + (*since > 0 ? " not" : " never") + "\n";
     }
     if ((w.size() == 6 || (w.size() == 8 && (w[6] == "under" || w[6] == "since"))) && w[2] == "by" && w[3] == "notes" &&
         w[4] == "by" && w[5] == "use") {
