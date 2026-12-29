@@ -1338,8 +1338,10 @@ std::string Shell::help() {
            "  retractions count by scope [since <tick>]  how many claims are retracted (from a tick on) in each scope "
            "you can read, in one line\n"
            "  retractions count by scope under <scope> [since <tick>]  the same, for one subtree's scopes only\n"
-           "  retractions count by scope by reason [since <tick>]  each scope's retractions per reason, in one line\n"
-           "  retractions count by reason by scope [since <tick>]  the same, in the other order\n"
+           "  retractions count by scope by reason [since <tick> | under <scope> [since <tick>]]  each scope's "
+           "retractions per reason, in one line\n"
+           "  retractions count by reason by scope [since <tick> | under <scope> [since <tick>]]  the same, in the "
+           "other order\n"
            "  retractions count by reason [since <tick>]  how many claims are retracted (from a tick on) in every "
            "scope you can read, per reason, in one line\n"
            "  retractions count by reason under <scope> [since <tick>]  the same, for one scope and the scopes under "
@@ -4921,25 +4923,38 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
     // Parsed apart from handle(), which is at its size limit.
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[1] == "count" && w[2] == "by" && w[4] == "by" &&
+    if ((w.size() == 6 || (w.size() == 8 && (w[6] == "since" || w[6] == "under")) ||
+         (w.size() == 10 && w[6] == "under" && w[8] == "since")) &&
+        w[1] == "count" && w[2] == "by" && w[4] == "by" &&
         ((w[3] == "scope" && w[5] == "reason") || (w[3] == "reason" && w[5] == "scope"))) {
         // `retractions count by reason by scope` is the same command in the other order (M2.431).
         // `retractions count by scope by reason` (M2.427): each readable open scope's retractions
-        // per reason, in one line, in listing order; from a tick on (M2.430). Reading retractions
-        // is not a use of a scope.
+        // per reason, in one line, in listing order; from a tick on (M2.430), in one subtree only,
+        // or both (M2.436). Reading retractions is not a use of a scope.
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 8) {
-            since = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
+        if ((w.size() == 8 && w[6] == "since") || w.size() == 10) {
+            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
         }
         if (!since) {
-            return "usage: retractions count by scope by reason [since <tick>]\n";
+            return "usage: retractions count by scope by reason [since <tick> | under <scope> [since <tick>]]\n";
+        }
+        std::vector<core::ObjectId> scopes;
+        if (w.size() > 6 && w[6] == "under") {
+            const auto under = scope_ref(w[7]);
+            if (!under) {
+                return under.error();
+            }
+            scopes = subtree(*under);
+        } else {
+            std::ranges::copy(knowledge_.list_scopes(caps_) | std::views::transform(&services::ScopeEntry::scope),
+                              std::back_inserter(scopes));
         }
         std::size_t total = 0;
         std::string each;
         const char* sep = ": ";
-        for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+        for (const core::ObjectId scope : scopes) {
             std::array<std::size_t, 3> by{};  // by you, by forgetting, by closing
-            for (const services::RetractedClaim& r : knowledge_.retractions(caps_, e.scope, core::Instant{*since})
+            for (const services::RetractedClaim& r : knowledge_.retractions(caps_, scope, core::Instant{*since})
                                                          .value_or(std::vector<services::RetractedClaim>{})) {
                 switch (r.note.reason.kind()) {
                     case services::RetractionReason::Kind::User: ++by[0]; break;
@@ -4947,7 +4962,7 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
                     case services::RetractionReason::Kind::ScopeClosed: ++by[2]; break;
                 }
             }
-            each += sep + scope_label(e.scope) + " " + std::to_string(by[0]) + " by you, " + std::to_string(by[1]) +
+            each += sep + scope_label(scope) + " " + std::to_string(by[0]) + " by you, " + std::to_string(by[1]) +
                     " by forgetting, " + std::to_string(by[2]) + " by closing";
             sep = "; ";
             total += by[0] + by[1] + by[2];
