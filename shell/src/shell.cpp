@@ -308,8 +308,8 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 1) {
             return history();
         }
-        if ((w.size() == 2 || (w.size() == 3 && w[2] == "refused")) && w[1] == "count") {
-            return history_count(w.size() == 3);  // M2.326
+        if (w.size() >= 2 && w[1] == "count") {
+            return history_count_command(w);  // M2.326; `since <tick>` M2.337
         }
         if (const auto last = w.size() == 2 ? number(w[1]) : std::nullopt) {
             return history(static_cast<std::size_t>(*last));
@@ -1314,7 +1314,8 @@ std::string Shell::help() {
            "  history refused [since <tick>] list only the typed commands the Governor refused, in whole or part\n"
            "  history refused <command> list only the refused entries of one typed command\n"
            "  history refused <n>    list only the last n refused typed commands\n"
-           "  history count [refused]  only how many typed commands (or refused ones) reached the Governor\n"
+           "  history count [refused] [since <tick>]  only how many typed commands (or refused ones) reached the "
+           "Governor (from a tick on)\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
@@ -1826,15 +1827,28 @@ std::map<std::string, std::pair<std::size_t, std::size_t>> Shell::command_counts
     return counts;
 }
 
-std::string Shell::history_count(bool refused_only) const {
+std::string Shell::history_count_command(const std::vector<std::string_view>& w) const {
+    // `history count [refused] [since <tick>]` (M2.326, M2.337), parsed apart from handle().
+    const bool refused = w.size() >= 3 && w[2] == "refused";
+    const std::size_t at = refused ? 3 : 2;  // where `since <tick>` would start
+    std::optional<std::uint64_t> since{0};
+    if (w.size() == at + 2 && w[at] == "since") {
+        since = w[at + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[at + 1]);
+    } else if (w.size() != at) {
+        since = std::nullopt;
+    }
+    return since ? history_count(refused, core::Instant{*since}) : "usage: history count [refused] [since <tick>]\n";
+}
+
+std::string Shell::history_count(bool refused_only, core::Instant since) const {
     // `history count [refused]` (M2.326): only how many typed commands reached the Governor (or
     // how many of them it refused), as `history by command` counts them.
     std::size_t n = 0;
-    for (const auto& [name, c] : command_counts(std::nullopt)) {
+    for (const auto& [name, c] : command_counts(since > 0 ? std::optional{since} : std::nullopt)) {
         n += refused_only ? c.second : c.first;
     }
     return std::to_string(n) + " typed command" + (n == 1 ? "" : "s") + (refused_only ? " refused" : " in history") +
-           "\n";
+           (since > 0 ? " since tick " + std::to_string(since) : std::string{}) + "\n";
 }
 
 std::string Shell::history_by_command(std::optional<core::Instant> since, const std::optional<std::string>& only,

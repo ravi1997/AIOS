@@ -111,7 +111,8 @@ private:
     /// `only`: one typed command's entries (M2.177).
     /// `since`: typed commands from that tick on (M2.181).
     /// `refused`: only typed commands with at least one Denied decision (M2.196).
-    [[nodiscard]] std::string history_count(bool refused_only) const;
+    [[nodiscard]] std::string history_count_command(const std::vector<std::string_view>& w) const;
+    [[nodiscard]] std::string history_count(bool refused_only, core::Instant since = 0) const;
     /// Per command name: (typed commands that reached the Governor, how many it refused).
     [[nodiscard]] std::map<std::string, std::pair<std::size_t, std::size_t>> command_counts(
         std::optional<core::Instant> since) const;
