@@ -10,7 +10,7 @@ std::vector<ReviewInbox::Item> ReviewInbox::collect(bool pending) const {
     std::vector<Item> out;
     if (shares_ != nullptr) {
         for (const auto& i : pending ? shares_->pending() : shares_->dismissed()) {
-            out.push_back(Item{Item::Kind::Share, i.space, i.with, std::nullopt, i.since});
+            out.push_back(Item{Item::Kind::Share, i.space, i.with, std::nullopt, i.since, i.grants});
         }
     }
     if (scopes_ != nullptr) {
@@ -60,8 +60,8 @@ bool ReviewInbox::snooze(const Item& item, core::Instant until) {
     switch (item.kind) {
         case Item::Kind::Share:
             return shares_ != nullptr && item.with &&
-                   shares_->snooze_pending(ShareReviewSweep::Idle{item.target, *item.with, item.since}, until,
-                                           [&] { return shares_->dismiss(item.target, *item.with); });
+                   shares_->snooze_pending(ShareReviewSweep::Idle{item.target, *item.with, item.since, item.grants},
+                                           until, [&] { return shares_->dismiss(item.target, *item.with); });
         case Item::Kind::Scope:
             return scopes_ != nullptr && scopes_->snooze_pending(ScopeReview::Idle{item.target, item.since}, until,
                                                                  [&] { return scopes_->dismiss(item.target); });
@@ -77,7 +77,7 @@ std::optional<core::Instant> ReviewInbox::snoozed_until(const Item& item) const 
     switch (item.kind) {
         case Item::Kind::Share:
             if (shares_ != nullptr && item.with) {
-                return shares_->snoozed_until(ShareReviewSweep::Idle{item.target, *item.with, item.since});
+                return shares_->snoozed_until(ShareReviewSweep::Idle{item.target, *item.with, item.since, item.grants});
             }
             break;
         case Item::Kind::Scope:

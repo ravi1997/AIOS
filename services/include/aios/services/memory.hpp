@@ -156,6 +156,9 @@ struct Exposure {
     /// When the newest of those grants was made (M2.87, see GrantEntry::granted_at); nullopt if
     /// any of their times is unknown, since that one may be the newest.
     std::optional<Instant> granted_at = std::nullopt;
+    /// The audit ids of the decisions behind those grants (M2.88a), ascending, each once. A
+    /// re-grant changes them even when its decision is no newer than `granted_at`.
+    std::vector<core::AuditId> grants{};  // NOLINT(readability-redundant-member-init): keeps shorter inits warning-free
 };
 
 /// One record of `MemoryService::recall_stats` (M2.89).

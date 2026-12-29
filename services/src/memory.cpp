@@ -1006,6 +1006,9 @@ std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const 
             // One grant of unknown time makes theirs unknown: it may be the newest (review of #657).
             const auto granted = r.granted_by.find(with);
             const std::optional<Instant> made = granted == r.granted_by.end() ? std::nullopt : granted->second.at;
+            if (granted != r.granted_by.end()) {
+                e.grants.push_back(granted->second.audit);
+            }
             if (!made) {
                 undated.insert(with);
             } else {
@@ -1018,8 +1021,11 @@ std::expected<std::vector<Exposure>, MemoryError> MemoryService::exposure(const 
     }
     std::vector<Exposure> out;
     out.reserve(by.size());
-    for (const auto& [with, e] : by) {
-        out.push_back(e);
+    for (auto& [with, e] : by) {
+        std::ranges::sort(e.grants);
+        const auto dup = std::ranges::unique(e.grants);
+        e.grants.erase(dup.begin(), dup.end());
+        out.push_back(std::move(e));
         if (undated.contains(with)) {
             out.back().granted_at = std::nullopt;
         }

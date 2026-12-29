@@ -77,6 +77,17 @@ struct Host {
               [&](const Authorized<StepSpec>& a) { REQUIRE(memory.record(a, c, "episode").has_value()); });
     }
 
+    /// The grant decisions behind what kSpace shares with `with` now (Exposure::grants, M2.88a).
+    std::vector<AuditId> grants(PrincipalId with) {
+        const auto exposed = memory.exposure(caps(kSpace, kAlice, Rights::Read), kSpace, now);
+        REQUIRE(exposed.has_value());
+        for (const Exposure& e : *exposed) {
+            if (e.with == with) {
+                return e.grants;
+            }
+        }
+        return {};
+    }
     void share(std::uint64_t id, PrincipalId with) {
         apply("memory.share", Operation::Write, MemoryService::share_payload(ClaimId{id}, with),
               Rights::Write | Rights::Delegate,
@@ -168,7 +179,7 @@ TEST_CASE("ShareReviewSweep suggests idle grants periodically and the user can d
     // Dismissing keeps the grant: the sweep does not suggest it again while it stays idle...
     CHECK(sweep.dismiss(kSpace, kBob));
     CHECK_FALSE(sweep.dismiss(kSpace, kBob));  // no longer pending
-    CHECK(sweep.dismissed() == std::vector<ShareReviewSweep::Idle>{{kSpace, kBob, 0}});
+    CHECK(sweep.dismissed() == std::vector<ShareReviewSweep::Idle>{{kSpace, kBob, 0, h.grants(kBob)}});
     queue.run(310);
     REQUIRE(sweep.pending().size() == 1);
     CHECK(sweep.pending()[0].with == kCarol);
@@ -218,8 +229,8 @@ TEST_CASE("ShareReviewSweep keeps the user's dismissals across a restart (M2.94)
         REQUIRE(sweep.dismiss(kSpace, kBob));
         saved = sweep.state();
     }
-    CHECK(saved.pending == std::vector<ShareReviewSweep::Idle>{{kSpace, kCarol, 0}});
-    CHECK(saved.dismissed == std::vector<ShareReviewSweep::Idle>{{kSpace, kBob, 0}});
+    CHECK(saved.pending == std::vector<ShareReviewSweep::Idle>{{kSpace, kCarol, 0, h.grants(kCarol)}});
+    CHECK(saved.dismissed == std::vector<ShareReviewSweep::Idle>{{kSpace, kBob, 0, h.grants(kBob)}});
 
     // A fresh sweep with the saved state does not suggest Bob again.
     ShareReviewSweep again{queue, h.memory, read, 100, 50};
@@ -296,16 +307,17 @@ TEST_CASE("restored review state is checked before it shows (review of #664)") {
     // even though the saved entry names her real `since`. Repeats and a suggestion that is also
     // dismissed are folded.
     ShareReviewSweep::State forged;
-    forged.pending = {Idle{kSpace, kCarol, 90}, Idle{kSpace, kBob, 0}, Idle{kSpace, kBob, 0}};
-    forged.dismissed = {Idle{kSpace, kBob, 0}, Idle{kSpace, kBob, 0}};
+    forged.pending = {Idle{kSpace, kCarol, 90, h.grants(kCarol)}, Idle{kSpace, kBob, 0, h.grants(kBob)},
+                      Idle{kSpace, kBob, 0, h.grants(kBob)}};
+    forged.dismissed = {Idle{kSpace, kBob, 0, h.grants(kBob)}, Idle{kSpace, kBob, 0, h.grants(kBob)}};
     ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
     sweep.restore(forged, 100);
     CHECK(sweep.pending().empty());
-    CHECK(sweep.dismissed() == std::vector<Idle>{{kSpace, kBob, 0}});
+    CHECK(sweep.dismissed() == std::vector<Idle>{{kSpace, kBob, 0, h.grants(kBob)}});
 
     // A different idle time also applies to what was saved under the old one.
     ShareReviewSweep longer{queue, h.memory, read, 500, 50};
-    longer.restore(ShareReviewSweep::State{{Idle{kSpace, kBob, 0}}, {}}, 200);
+    longer.restore(ShareReviewSweep::State{{Idle{kSpace, kBob, 0, h.grants(kBob)}}, {}}, 200);
     CHECK(longer.pending().empty());
 }
 
@@ -324,15 +336,67 @@ TEST_CASE("ShareReviewSweep lists suggestions and dismissals oldest first, also 
 
     ShareReviewSweep sweep{queue, h.memory, read, 100, 50};
     sweep.sweep(200);
-    CHECK(sweep.pending() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    CHECK(sweep.pending() ==
+          std::vector<Idle>{{kSpace, kCarol, 0, h.grants(kCarol)}, {kSpace, kBob, 70, h.grants(kBob)}});
     REQUIRE(sweep.dismiss(kSpace, kBob));  // dismissed newest first
     REQUIRE(sweep.dismiss(kSpace, kCarol));
-    CHECK(sweep.dismissed() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    CHECK(sweep.dismissed() ==
+          std::vector<Idle>{{kSpace, kCarol, 0, h.grants(kCarol)}, {kSpace, kBob, 70, h.grants(kBob)}});
 
     ShareReviewSweep restored{queue, h.memory, read, 100, 50};
-    restored.restore(ShareReviewSweep::State{{}, {Idle{kSpace, kBob, 70}, Idle{kSpace, kCarol, 0}}}, 200);
-    CHECK(restored.dismissed() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    restored.restore(
+        ShareReviewSweep::State{{},
+                                {Idle{kSpace, kBob, 70, h.grants(kBob)}, Idle{kSpace, kCarol, 0, h.grants(kCarol)}}},
+        200);
+    CHECK(restored.dismissed() ==
+          std::vector<Idle>{{kSpace, kCarol, 0, h.grants(kCarol)}, {kSpace, kBob, 70, h.grants(kBob)}});
     ShareReviewSweep again{queue, h.memory, read, 100, 50};
-    again.restore(ShareReviewSweep::State{{Idle{kSpace, kBob, 70}, Idle{kSpace, kCarol, 0}}, {}}, 200);
-    CHECK(again.pending() == std::vector<Idle>{{kSpace, kCarol, 0}, {kSpace, kBob, 70}});
+    again.restore(
+        ShareReviewSweep::State{{Idle{kSpace, kBob, 70, h.grants(kBob)}, Idle{kSpace, kCarol, 0, h.grants(kCarol)}},
+                                {}},
+        200);
+    CHECK(again.pending() ==
+          std::vector<Idle>{{kSpace, kCarol, 0, h.grants(kCarol)}, {kSpace, kBob, 70, h.grants(kBob)}});
+}
+
+TEST_CASE("a dismissal lapses on a re-grant whose decision is no newer than the idleness (M2.88a)") {
+    Host h;
+    EventQueue queue;
+    h.audit.set_clock([&queue] { return queue.now(); });
+    h.record(1);
+    h.record(2);
+    h.share(1, kBob);
+    // A share of record 2 with Bob, decided now (tick 0) but applied only after the dismissal.
+    StepSpec spec{StepId{2}, StepName{"memory.share"}, {}, Budget{1, 0, 0}};
+    spec.effects.push_back(Effect{Operation::Write, kSpace,
+                                  ContentRef::of(MemoryService::share_payload(ClaimId{2}, kBob)),
+                                  Reversibility::Reversible, kTrusted, "memory.share"});
+    auto late = h.gov.authorize(Proposal<StepSpec>{spec, {}, {}, kTrusted, {}, JudgeId{1}},
+                                h.caps(kSpace, kAlice, Rights::Write | Rights::Delegate), kPlenty);
+    REQUIRE(late.has_value());
+
+    ShareReviewSweep sweep{queue, h.memory, h.caps(kSpace, kAlice, Rights::Read), 100, 50};
+    sweep.start();
+    queue.run(110);  // sweep at 100: Bob idle since 0 under one grant decision
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].grants.size() == 1);
+    REQUIRE(sweep.dismiss(kSpace, kBob));
+    queue.run(160);
+    CHECK(sweep.pending().empty());  // the dismissal holds while the grants stay the same
+
+    REQUIRE(h.memory.share(*late, ClaimId{2}, kBob).has_value());
+    const auto exposed = h.memory.exposure(h.caps(kSpace, kAlice, Rights::Read), kSpace, 170);
+    REQUIRE(exposed.has_value());
+    REQUIRE(exposed->size() == 1);
+    CHECK((*exposed)[0].granted_at == std::optional<Instant>{0});  // the new decision is as old
+    CHECK((*exposed)[0].grants.size() == 2);
+
+    queue.run(210);  // sweep at 200: still idle since 0, but under a new grant: suggested again
+    REQUIRE(sweep.pending().size() == 1);
+    CHECK(sweep.pending()[0].with == kBob);
+    CHECK(sweep.pending()[0].since == 0);
+    CHECK(sweep.pending()[0].grants.size() == 2);
+    CHECK(sweep.dismissed().empty());
+    sweep.stop();
+    queue.run();
 }

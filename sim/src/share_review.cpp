@@ -32,8 +32,9 @@ std::expected<std::vector<core::PrincipalId>, services::MemoryError> ShareReview
 }
 
 void ShareReviewSweep::sweep(core::Instant now) {
-    // Since when each grantee of each readable space has been unused, idle or not.
-    std::map<std::pair<core::ObjectId, core::PrincipalId>, core::Instant> unused;
+    // Since when each grantee of each readable space has been unused, idle or not, and under
+    // which grant decisions (M2.88a).
+    std::map<std::pair<core::ObjectId, core::PrincipalId>, std::pair<core::Instant, std::vector<core::AuditId>>> unused;
     for (const core::ObjectId space : memory_->open_spaces(caps_)) {
         const auto exposed = memory_->exposure(caps_, space, now);
         if (!exposed) {
@@ -41,7 +42,7 @@ void ShareReviewSweep::sweep(core::Instant now) {
         }
         for (const services::Exposure& e : *exposed) {
             if (const auto since = ShareReview::unused_since(e)) {
-                unused.emplace(std::pair{space, e.with}, *since);
+                unused.emplace(std::pair{space, e.with}, std::pair{*since, e.grants});
             }
         }
     }
@@ -49,8 +50,8 @@ void ShareReviewSweep::sweep(core::Instant now) {
     // lost it.
     std::vector<Idle> found;
     found.reserve(unused.size());
-    for (const auto& [key, since] : unused) {
-        found.push_back(Idle{key.first, key.second, since});
+    for (auto& [key, at] : unused) {
+        found.push_back(Idle{key.first, key.second, at.first, std::move(at.second)});
     }
     update(now, found, [](const Idle&) { return true; });
 }
