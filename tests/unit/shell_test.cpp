@@ -4553,9 +4553,20 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("help <command> count lists one command's count forms only (M2.415)") {
+    Shell sh;
+    const auto out = sh.handle("help records count");
+    CHECK(has(out, "  records count by kind by use"));
+    CHECK_FALSE(has(out, "  audit count"));
+    for (std::size_t at = 0; at < out.size(); at = out.find('\n', at) + 1) {
+        CHECK(out.compare(at, 16, "  records count ") == 0);
+    }
+    CHECK(sh.handle("help ls count") == "no count command for ls; type help count\n");
+}
+
 TEST_CASE("help names help count so the count commands can be found (M2.414)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "  help count             every count command, in one place\n"));
+    CHECK(has(sh.handle("help"), "  help [<command>] count  every count command (or one command's), in one place\n"));
     CHECK_FALSE(has(sh.handle("help count"), "  help count"));
 }
 

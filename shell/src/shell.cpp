@@ -263,6 +263,9 @@ std::string Shell::handle(std::string_view line) {
         awaiting_.reset();
     }
     if (cmd == "help") {
+        if (w.size() == 3 && w[2] == "count") {  // one command's count forms (M2.415)
+            return help_count(w[1]);
+        }
         return w.size() == 2 ? help(w[1]) : help();
     }
     if (cmd == "ls") {
@@ -1112,24 +1115,11 @@ std::string Shell::help(std::string_view command) {
                    "\ncontracts: " + std::string(h.contracts) + "\n";
         }
     }
-    const std::string all = help();
     if (command == "count") {
-        // `help count` (M2.413): every `<command> count ...` line of the full help, in its order.
-        std::string out;
-        for (std::size_t at = 0; at < all.size();) {
-            const std::size_t end = all.find('\n', at);
-            const std::string line = all.substr(at, end - at);
-            const std::size_t word = line.find_first_not_of(' ');
-            const std::size_t space = line.find(' ', word);
-            if (word == 2 && space != std::string::npos && line.compare(space, 7, " count ") == 0 &&
-                !line.starts_with("  help ")) {
-                out += line + "\n";
-            }
-            at = end == std::string::npos ? all.size() : end + 1;
-        }
-        return out;
+        return help_count({});
     }
     // A command that changes nothing: its line from the full help.
+    const std::string all = help();
     const std::string prefix = "  " + std::string(command) + " ";
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
@@ -1140,6 +1130,25 @@ std::string Shell::help(std::string_view command) {
         at = end == std::string::npos ? all.size() : end + 1;
     }
     return "no command " + std::string(command) + "; type help\n";
+}
+
+std::string Shell::help_count(std::string_view command) {
+    // `help count` (M2.413): every `<command> count ...` line of the full help, in its order; with
+    // a command, that command's count forms only (M2.415).
+    const std::string all = help();
+    std::string out;
+    for (std::size_t at = 0; at < all.size();) {
+        const std::size_t end = all.find('\n', at);
+        const std::string line = all.substr(at, end - at);
+        const std::size_t word = line.find_first_not_of(' ');
+        const std::size_t space = line.find(' ', word);
+        if (word == 2 && space != std::string::npos && line.compare(space, 7, " count ") == 0 &&
+            !line.starts_with("  help ") && (command.empty() || line.substr(2, space - 2) == command)) {
+            out += line + "\n";
+        }
+        at = end == std::string::npos ? all.size() : end + 1;
+    }
+    return out.empty() ? "no count command for " + std::string(command) + "; type help count\n" : out;
 }
 
 std::string Shell::help() {
@@ -1392,7 +1401,7 @@ std::string Shell::help() {
            "first\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
-           "  help count             every count command, in one place\n"
+           "  help [<command>] count  every count command (or one command's), in one place\n"
            "  quit                   leave\n";
 }
 
