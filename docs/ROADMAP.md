@@ -436,7 +436,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.343 Shell `audit count by verdict` prints how many decisions each verdict has, in one line
 - [x] M2.344 Shell `audit count by verdict since <tick>` prints the one-line verdict counts of the decisions from a tick on
 - [x] M2.345 Shell `records count by kind` prints each kind's live record count in one line
-- [ ] M2.346 Shell `shares count by principal` prints each principal's live grant count in one line
+- [x] M2.346 Shell `shares count by principal` prints each principal's live grant count in one line
 - [ ] M2.347 Shell `notes <scope> tree count since <tick>` counts a subtree's notes written at or after a tick
 - [ ] M2.348 Shell `retractions count <scope> tree since <tick>` counts a subtree's retractions made at or after a tick
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
