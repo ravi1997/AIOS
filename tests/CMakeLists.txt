@@ -234,6 +234,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/rtc_test.cpp
   ../kernel/tests/ps2_keyboard_test.cpp
   ../kernel/tests/tsc_test.cpp
+  ../kernel/tests/ioapic_test.cpp
   ../kernel/tests/clock_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp

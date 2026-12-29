@@ -244,7 +244,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.112 Shell `snooze <n> <ticks>` (ReviewInbox::snooze) and `reviews` lists snoozed items with their end time
 - [ ] M2.113 The shell records inferred memories (run the ConsolidationSweep over the user's intents, so records cite records), then `reviews` shows each record's cascade (RetentionReview::takes) inline before any `drop`; today the shell only records user-asserted intents, so no cascade can arise there
 - [x] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
-- [ ] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
+- [x] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
 - [ ] M2.116 Shell `kept` lists what the user kept or snoozed, and `reconsider <n>` takes a keep back (ReviewInbox::reconsider), so a keep is never permanent by accident
 - [ ] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
 - [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
@@ -587,6 +587,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
   - [x] M14.1a Scan code set 1 decoder: make/break, 0xE0 extended keys, the pause sequence, fake shifts, Shift/Ctrl/Caps Lock, US-layout characters (hosted-tested)
   - [ ] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
+    - [x] M14.1b1 I/O APIC routing: ISA IRQs through the MADT's interrupt source overrides to a GSI, its I/O APIC and pin, and a redirection entry (hosted-tested); the kernel routes IRQ 1 to vector 0x31, masked
+    - [ ] M14.1b2 The keyboard driver domain: an IRQ capability that binds IRQ 1 to its endpoint and unmasks it, port 0x60 read through an I/O port capability, and the i8042 set up (self-test, translation on, IRQ 1 enabled)
   - [ ] M14.1c A console service: line editing over keyboard input, echoed to the serial port and the framebuffer if any
 - [x] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
   - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot
