@@ -269,3 +269,28 @@ TEST_CASE("a Q4_0 completer file loads as a Q4CommandCompleter, not a dequantise
     CHECK(via_file->value == via_q4->value);            // NOLINT(bugprone-unchecked-optional-access)
     CHECK(via_file->confidence == via_q4->confidence);  // NOLINT(bugprone-unchecked-optional-access)
 }
+
+TEST_CASE("a dense F32 GGUF completer file answers under the file's id (M5.98)") {
+    const std::vector<std::uint8_t> file = nn::save_gguf(completer().model(), nn::GgufWeights::F32);
+    const core::JudgeId file_id{nn::fnv1a64(file)};
+    REQUIRE(file_id != core::JudgeId{completer().model_hash()});  // the two ids differ, so the check bites
+    const auto loaded = nn::load_completer_file(file);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->id == file_id);  // NOLINT(bugprone-unchecked-optional-access)
+    // Its proposals name the id it was registered under, as the Q8_0 and Q4_0 completers' do, and the
+    // answer is the native completer's: same weights, same decoding.
+    const core::ContextView view({prefix_claim("hist")}, kEnough);
+    const auto via_file = loaded->judge(view, kEnough);  // NOLINT(bugprone-unchecked-optional-access)
+    const auto native = completer().judge(view, kEnough);
+    REQUIRE(via_file.has_value());
+    REQUIRE(native.has_value());
+    CHECK(via_file->judge == file_id);                  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(via_file->value == native->value);            // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(via_file->confidence == native->confidence);  // NOLINT(bugprone-unchecked-optional-access)
+
+    // A hosted CommandCompleter can be given the id it is known by; without one it keeps its model hash.
+    auto model = nn::load_gguf_transformer(file);
+    REQUIRE(model.has_value());
+    const nn::CommandCompleter named(std::move(*model), file_id.v);  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(named.model_hash() == file_id.v);
+}
