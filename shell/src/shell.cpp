@@ -1325,7 +1325,7 @@ std::string Shell::help() {
            "log holds (for one contract, from a tick on)\n"
            "  audit count by verdict [since <tick>]  how many decisions there are (from a tick on), and of each "
            "verdict, in one line\n"
-           "  audit count by verdict <contract>  the same, for one contract's decisions only\n"
+           "  audit count by verdict <contract> [since <tick>]  the same, for one contract's decisions only\n"
            "  audit count by contract [since <tick>]  how many decisions there are (from a tick on), and for each "
            "contract, in one line\n"
            "  audit count by contract refused [since <tick>]  how many Denied decisions there are (from a tick "
@@ -2255,14 +2255,17 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
-    if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "verdict") {
+    if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since") || (w.size() == 7 && w[5] == "since")) &&
+        w[2] == "by" && w[3] == "verdict") {
         // `audit count by verdict` (M2.343): the total and each verdict's count, in one line,
-        // verdicts in their declared order; from a tick on (M2.344), or for one contract (M2.378).
+        // verdicts in their declared order; from a tick on (M2.344), for one contract (M2.378), or
+        // both (M2.379).
         std::optional<std::uint64_t> since{0};
         std::string_view contract;
-        if (w.size() == 6) {
-            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
-        } else if (w.size() == 5) {
+        if (w.size() == 6 || w.size() == 7) {
+            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
+        }
+        if (w.size() == 5 || w.size() == 7) {
             contract = w[4];
             if (contracts_.find(contract) == nullptr) {
                 return "no contract named " + std::string(contract) + "\n";
