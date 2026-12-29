@@ -246,3 +246,26 @@ TEST_CASE("a Q4_0 completer decodes like the Q8_0 one and its held-out score is 
     CHECK(loaded->correct == score.correct);  // NOLINT(bugprone-unchecked-optional-access)
     CHECK_FALSE(loaded->passes());            // NOLINT(bugprone-unchecked-optional-access)
 }
+
+TEST_CASE("a Q4_0 completer file loads as a Q4CommandCompleter, not a dequantised dense one (M5.94 review)") {
+    const std::vector<std::uint8_t> file = nn::save_gguf(completer().model(), nn::GgufWeights::Q4_0);
+    const core::JudgeId file_id{nn::fnv1a64(file)};
+    const auto loaded = nn::load_completer_file(file);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->id == file_id);  // NOLINT(bugprone-unchecked-optional-access)
+    // The judge that answers is the Q4_0 engine: its proposals carry the file's id, as the hosted
+    // Q4CommandCompleter's do. A dense CommandCompleter over dequantised weights would name its own
+    // native model hash instead.
+    auto direct = nn::load_gguf_q4_transformer(file);
+    REQUIRE(direct.has_value());
+    const nn::Q4CommandCompleter q4(std::move(*direct),
+                                    nn::fnv1a64(file));  // NOLINT(bugprone-unchecked-optional-access)
+    const core::ContextView view({prefix_claim("hist")}, kEnough);
+    const auto via_file = loaded->judge(view, kEnough);  // NOLINT(bugprone-unchecked-optional-access)
+    const auto via_q4 = q4.judge(view, kEnough);
+    REQUIRE(via_file.has_value());
+    REQUIRE(via_q4.has_value());
+    CHECK(via_file->judge == file_id);                  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(via_file->value == via_q4->value);            // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(via_file->confidence == via_q4->confidence);  // NOLINT(bugprone-unchecked-optional-access)
+}
