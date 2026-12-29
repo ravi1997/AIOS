@@ -1,20 +1,83 @@
 // aios-nn-bench: prints one JSON report of inference tokens per second (roadmap M5.22c).
-// Usage: aios-nn-bench [--quick | --judges | --eval]. Exits 1 if the backends' outputs differ, with --judges
-// (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
-// (M5.39) if a default model scores below its pinned held-out floor.
+// Usage: aios-nn-bench [--quick | --judges | --completer [prefix] | --eval [file]]. Exits 1 if the backends' outputs
+// differ, with
+// --judges (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
+// (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
+// steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
+// M5.65), for the F32 and the Q8_0 weights (M5.71), beside the hosted completer's time (engine "hosted", M5.84),
+// with each engine's working memory in bytes (memory_bytes, M5.88),
+// and exits 1 if complete_k(k) ever takes more steps than k separate completions.
+// --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
+// lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
+// 64 MiB, unreadable or not a completer. A second JSON line (M5.91) times the candidate on the --completer
+// workloads for "hist" beside the hosted default (engine "candidate" vs "hosted"), so a slower replacement
+// is visible; it is {"completions":[]} when the candidate refuses that prefix. Timing never changes the exit code.
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
+#include <expected>
 #include <iostream>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 #include "aios/nn/bench.hpp"
 #include "aios/nn/eval.hpp"
+#include "read_candidate.hpp"
+namespace {
+
+using aios::nn::app::read_candidate;
+
+}  // namespace
 
 int main(int argc, char** argv) {
     try {
         aios::nn::BenchConfig config{};
-        for (const char* arg : std::span(argv, static_cast<std::size_t>(argc)).subspan(1)) {
+        const auto args = std::span(argv, static_cast<std::size_t>(argc)).subspan(1);
+        if (!args.empty() && std::string_view(args[0]) == "--completer" && args.size() <= 2) {
+            const std::string_view prefix = args.size() == 2 ? std::string_view(args[1]) : std::string_view("hist");
+            auto costs = aios::nn::measure_completion_steps(prefix, 20);
+            const auto q8 = aios::nn::measure_completion_steps(prefix, 20, aios::nn::CompleterWeights::Q8_0);
+            costs.insert(costs.end(), q8.begin(), q8.end());  // M5.71: the Q8_0 completer the kernel serves
+            for (const auto w : {aios::nn::CompleterWeights::F32, aios::nn::CompleterWeights::Q8_0}) {
+                const auto hosted = aios::nn::measure_hosted_completion(prefix, 20, w);  // M5.84
+                costs.insert(costs.end(), hosted.begin(), hosted.end());
+            }
+            std::cout << aios::nn::to_json(costs) << '\n';
+            return aios::nn::all_save(costs) ? 0 : 1;
+        }
+        if (args.size() == 2 && std::string_view(args[0]) == "--eval") {
+            // Loading or scoring that throws (say bad_alloc on a hostile file) is a load failure, exit 2,
+            // never the below-floor exit 1 (M5.77 review).
+            using Score = std::expected<aios::nn::EvalScore, aios::nn::ModelFileRegistration>;
+            const auto file = read_candidate(args[1]);
+            const Score score = [&]() noexcept -> Score {
+                try {
+                    if (file) {
+                        return aios::nn::evaluate_completer_file(*file);
+                    }
+                } catch (...) {  // NOLINT(bugprone-empty-catch): reported as Malformed below
+                }
+                return std::unexpected(aios::nn::ModelFileRegistration::Malformed);
+            }();
+            if (!score) {
+                std::cerr << "aios-nn-bench: " << args[1] << " is not a readable completer model file\n";
+                return 2;
+            }
+            std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
+            // Optional timing never changes the score's verdict (M5.91 review): it cannot throw.
+            const std::string timing = file ? aios::nn::candidate_timing_json(*file, "hist", 20) : std::string{};
+            if (timing.empty()) {
+                std::cerr << "aios-nn-bench: candidate timing unavailable\n";
+            } else {
+                std::cout << timing << '\n';
+            }
+            return score->passes() ? 0 : 1;
+        }
+        for (const char* arg : args) {
             if (std::string_view(arg) == "--quick") {
                 config.model = {.vocab = 32, .d_model = 32, .n_heads = 2, .d_ff = 32, .n_layers = 1, .max_seq = 16};
                 config.prompt_tokens = 4;
@@ -29,7 +92,7 @@ int main(int argc, char** argv) {
                 std::cout << aios::nn::to_json(scores) << '\n';
                 return std::ranges::all_of(scores, [](const auto& s) { return s.passes(); }) ? 0 : 1;
             } else {
-                std::cerr << "usage: aios-nn-bench [--quick | --judges | --eval]\n";
+                std::cerr << "usage: aios-nn-bench [--quick | --judges | --completer [prefix] | --eval [file]]\n";
                 return 2;
             }
         }

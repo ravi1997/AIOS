@@ -194,7 +194,7 @@ std::string Shell::handle(std::string_view line) {
     }
     const std::string_view cmd = w[0];
     // yes and no answer the question just asked: anything that acts in between drops it.
-    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
+    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "scope") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -263,14 +263,14 @@ std::string Shell::handle(std::string_view line) {
         if (!claim || !with) {
             return "usage: share <memory claim id> <principal id>\n";
         }
-        return share(core::ClaimId{*claim}, core::PrincipalId{*with});
+        return not_explained([&] { return share(core::ClaimId{*claim}, core::PrincipalId{*with}); });
     }
     if (cmd == "scope") {
         std::string name;
         for (std::size_t i = 1; i < w.size(); ++i) {
             name += (i > 1 ? " " : "") + std::string(w[i]);
         }
-        return name.empty() ? "usage: scope <name>\n" : make_scope(name);
+        return name.empty() ? "usage: scope <name>\n" : not_explained([&] { return make_scope(name); });
     }
     if (cmd == "reviews") {
         return w.size() == 1 ? reviews() : "usage: reviews (no arguments)\n";
@@ -301,7 +301,7 @@ std::string Shell::handle(std::string_view line) {
             std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
             return "usage: drop <n> (a number from reviews)\n";
         }
-        return drop(n);
+        return not_explained([&] { return drop(n); });  // its precheck is not the last goal's (review of #682)
     }
     if (cmd == "quit" || cmd == "exit") {
         done_ = true;
@@ -511,6 +511,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     const core::GoalId goal_id{next_goal_++};
     pending_.reset();
     explain_from_ = log_.entries().size();
+    explain_skip_.clear();
     last_context_.clear();
     last_proposal_.clear();
     core::Goal goal{goal_id, kUser};
@@ -762,11 +763,23 @@ std::string Shell::history() const {
 
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
-    if (explain_from_ >= entries.size()) {
+    // Only the last goal's decisions: a `share` or `scope` typed after it (or while it waited for
+    // approval) is not one of its own (review of #680).
+    const auto skipped = [this](std::size_t i) {
+        return std::ranges::any_of(explain_skip_,
+                                   [i](const auto& range) { return i >= range.first && i < range.second; });
+    };
+    std::vector<std::size_t> own;
+    for (std::size_t i = explain_from_; i < entries.size(); ++i) {
+        if (!skipped(i)) {
+            own.push_back(i);
+        }
+    }
+    if (own.empty()) {
         return "no decisions recorded for the last goal\n";
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
-    for (std::size_t i = explain_from_; i < entries.size(); ++i) {
+    for (const std::size_t i : own) {
         const auto& r = entries[i];
         out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
         if (r.reason != core::DenialReason::None) {
@@ -902,6 +915,11 @@ std::string Shell::keep(std::size_t n) {
     if (auto why = stale_item(n)) {
         return *why;
     }
+    // Sweep first, so a suggestion that lapsed since `reviews` listed it (the record was recalled,
+    // say) is refused, not kept (review of #670). The numbering stays that of the last listing.
+    share_review_->sweep(now_);
+    scope_review_->sweep(now_);
+    retention_review_->sweep(now_);
     if (!inbox_->dismiss(last_reviews_[n - 1])) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
@@ -987,6 +1005,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
+    explain_skip_.clear();
     last_context_.clear();
     const std::string target = "space#" + std::to_string(d.item.target.v) + " with principal#" +
                                std::to_string(d.item.with.value_or(core::PrincipalId{}).v);
@@ -1056,7 +1075,20 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
     return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
 }
 
+std::string Shell::not_explained(const std::function<std::string()>& typed) {
+    // The decisions `typed` adds are not the last goal's: explain skips them (review of #680).
+    const std::size_t from = log_.entries().size();
+    std::string out = typed();
+    explain_skip_.emplace_back(from, log_.entries().size());
+    return out;
+}
+
 std::string Shell::make_scope(const std::string& name) {
+    // Both the shell and the scope review must hold the new root, or the scope could be created
+    // but never named nor reviewed (review of #680): refuse before anything is created.
+    if (caps_.full() || scope_review_->caps().full()) {
+        return "no room for another scope's capability; close a scope first\n";
+    }
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
     const auto step = [this, n](std::uint64_t k, const char* what, core::Effect effect) {
@@ -1076,8 +1108,9 @@ std::string Shell::make_scope(const std::string& name) {
     if (!root) {
         return "creating a knowledge scope was refused\n";
     }
-    caps_.add(*root);
-    scope_review_->read_with(*root);
+    if (!caps_.add(*root) || !scope_review_->read_with(*root)) {
+        return "creating a knowledge scope was refused\n";  // checked above; kept for safety
+    }
     // The scope's name is the user's first Claim in it, so the scope is in use from now on.
     core::Claim named{};
     named.id = core::ClaimId{kScopeBase + n};
@@ -1100,11 +1133,12 @@ std::string Shell::make_scope(const std::string& name) {
 }
 
 std::string Shell::outbox() const {
-    if (outbox_.sent.empty()) {
+    if (outbox_.sent().empty()) {
         return "outbox empty\n";
     }
     std::string out;
-    for (const auto& e : outbox_.sent) {
+    for (const auto& entry : outbox_.sent()) {
+        const auto& e = entry.effect;
         out += "  " + e.contract + " object#" + std::to_string(e.target.v) + " \"" +
                std::string(store_.content().get(e.payload).value_or("<content missing>")) + "\"\n";
     }
