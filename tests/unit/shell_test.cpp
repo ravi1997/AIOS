@@ -4439,6 +4439,17 @@ TEST_CASE("shares count by principal by use since <tick> counts only grants made
     CHECK(has(sh.handle("shares count by principal by use since x"), "usage: shares count"));
 }
 
+TEST_CASE("shares count by use prints how many live grants were recalled and how many never (M2.418)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by use "));
+    CHECK(sh.handle("shares count by use") == "0 live grants: 0 recalled, 0 never\n");
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    CHECK(sh.handle("shares count by use") == "2 live grants: 1 recalled, 1 never\n");
+}
+
 TEST_CASE("shares count by principal by use prints how many grants each principal recalled (M2.382)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares count by principal by use [since <tick>]"));
