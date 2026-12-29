@@ -1202,6 +1202,7 @@ std::string Shell::help() {
            "  kinds count by records since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds count by use     each kind's count of live records you recalled, in one line\n"
            "  kinds count by use since <tick>  the same, counting only records recorded at or after a tick\n"
+           "  kinds count by use <kind>  one kind's recalled and live record counts, in one line\n"
            "  kinds empty count [since <tick>]  only how many declared kinds hold no live record (from a tick on)\n"
            "  kinds empty by age     the same, the earliest declared first, with the tick each was declared\n"
            "  kinds empty by age since <tick>  the same, counting only records recorded at or after a tick\n"
@@ -4257,7 +4258,7 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
             since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
         }
         if (!since) {
-            return "usage: kinds count [since <tick> | by records [since <tick>] | by use [since <tick>]]\n";
+            return "usage: kinds count [since <tick> | by records [since <tick>] | by use [<kind> | since <tick>]]\n";
         }
         std::map<std::string, std::size_t, std::less<>> counts;
         for (const std::string& kind : declared_kinds_) {
@@ -4278,6 +4279,21 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
+    if (w.size() == 5 && w[2] == "by" && w[3] == "use") {
+        // `kinds count by use <kind>` (M2.388): one kind's recalled and live record counts, in one
+        // line. recall_stats notes no recall, so this is not use.
+        std::set<core::ClaimId> of_kind;
+        for (const services::RecordEntry& r : listed) {
+            if (r.kind == w[4]) {
+                of_kind.insert(r.id);
+            }
+        }
+        const auto recalled = static_cast<std::size_t>(std::ranges::count_if(
+            memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{}),
+            [&](const services::RecallStat& r) { return r.last_recall && of_kind.contains(r.record); }));
+        return "kind " + std::string(w[4]) + ": " + std::to_string(recalled) + " of " + std::to_string(of_kind.size()) +
+               " live record" + (of_kind.size() == 1 ? "" : "s") + " recalled\n";
+    }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "use") {
         // `kinds count by use` (M2.375): each kind's count of live records the user recalled, in one
         // line, by name; kinds with none included; only records recorded from a tick on (M2.380).
@@ -4287,7 +4303,7 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
             since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
         }
         if (!since) {
-            return "usage: kinds count [since <tick> | by records [since <tick>] | by use [since <tick>]]\n";
+            return "usage: kinds count [since <tick> | by records [since <tick>] | by use [<kind> | since <tick>]]\n";
         }
         std::map<core::ClaimId, std::string> kind_of;
         std::map<std::string, std::size_t, std::less<>> counts;
@@ -4322,7 +4338,7 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
         since = std::nullopt;
     }
     if (!since) {
-        return "usage: kinds count [since <tick> | by records [since <tick>] | by use [since <tick>]]\n";
+        return "usage: kinds count [since <tick> | by records [since <tick>] | by use [<kind> | since <tick>]]\n";
     }
     std::set<std::string> used;
     for (const services::RecordEntry& r : listed) {
