@@ -71,6 +71,7 @@ function(aios_user_image name)
 endfunction()
 
 aios_user_image(aios-user-hello user/hello.cpp)
+aios_user_image(aios-user-ports user/ports.cpp)
 aios_user_image(aios-user-virtio-blk user/virtio_blk.cpp)
 aios_user_image(aios-user-pingpong user/pingpong.cpp)
 aios_user_image(aios-user-beside-lock user/beside_lock.cpp)
@@ -101,6 +102,7 @@ set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
 # Every embedded user image, one per line so that adding one touches one line.
 set(aios_user_images
   aios-user-hello
+  aios-user-ports
   aios-user-virtio-blk
   aios-user-pingpong
   aios-user-beside-lock

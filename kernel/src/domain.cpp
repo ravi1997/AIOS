@@ -8,10 +8,12 @@
 #include "aios/kernel/arch/x86_64/cpu_block.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/io.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
+#include "aios/kernel/io_port.hpp"
 #include "aios/kernel/ipc/ipc.hpp"
 #include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
@@ -413,6 +415,53 @@ sys::SysError debug_write(std::uint64_t handle, std::uint64_t ptr, std::uint64_t
         return sys::SysError::BadUserPointer;
     }
     serial::write(buf, len);
+    return sys::SysError::Ok;
+}
+
+/// The port behind IoPort capability `handle` for `access` (roadmap M14.1b2a).
+std::expected<std::uint16_t, sys::SysError> port_capability(std::uint64_t handle, io::PortAccess access) noexcept {
+    if (handle > UINT32_MAX) {
+        deny("invalid capability");
+        return std::unexpected(sys::SysError::InvalidCapability);
+    }
+    auto found = cap::tables().lookup(current().domain.space, static_cast<cap::CapHandle>(handle), cap::KRights::None);
+    if (!found) {
+        deny("invalid capability");
+        return std::unexpected(sys::SysError::InvalidCapability);
+    }
+    auto port = io::port_for(*found, access);
+    if (!port) {
+        deny(port.error() == sys::SysError::InsufficientRights
+                 ? (access == io::PortAccess::In ? "missing Read right" : "missing Write right")
+                 : "wrong object type");
+    }
+    return port;
+}
+
+sys::SysError port_in(std::uint64_t handle, std::uint64_t out) noexcept {
+    auto port = port_capability(handle, io::PortAccess::In);
+    if (!port) {
+        return port.error();
+    }
+    const std::uint64_t value = arch::inb(*port);
+    if (!mm::copy_to_user(current().domain.memory, out, &value, sizeof value)) {
+        deny("bad user pointer");
+        return sys::SysError::BadUserPointer;
+    }
+    return sys::SysError::Ok;
+}
+
+sys::SysError port_out(std::uint64_t handle, std::uint64_t value) noexcept {
+    auto port = port_capability(handle, io::PortAccess::Out);
+    if (!port) {
+        return port.error();
+    }
+    auto byte = io::port_byte(value);
+    if (!byte) {
+        deny("value too large for a byte");
+        return byte.error();
+    }
+    arch::outb(*port, *byte);
     return sys::SysError::Ok;
 }
 
@@ -924,6 +973,8 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
             return static_cast<std::uint64_t>(aios::kernel::ipc_call(static_cast<Number>(nr), a0, a1, a2));
         case Number::MapFrame: return static_cast<std::uint64_t>(aios::kernel::map_frame(a0, a1));
         case Number::FrameAddress: return static_cast<std::uint64_t>(aios::kernel::frame_address(a0, a1));
+        case Number::PortIn: return static_cast<std::uint64_t>(aios::kernel::port_in(a0, a1));
+        case Number::PortOut: return static_cast<std::uint64_t>(aios::kernel::port_out(a0, a1));
     }
     return static_cast<std::uint64_t>(SysError::UnknownCall);
 }

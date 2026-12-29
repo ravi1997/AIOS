@@ -42,6 +42,16 @@ inline SysError frame_address(std::uint64_t frame, std::uint64_t& phys) noexcept
     return static_cast<SysError>(syscall(Number::FrameAddress, frame, reinterpret_cast<std::uint64_t>(&phys)));
 }
 
+/// Reads a byte from the port that IoPort capability `port` names (needs Read).
+inline SysError port_in(std::uint64_t port, std::uint64_t& value) noexcept {
+    return static_cast<SysError>(syscall(Number::PortIn, port, reinterpret_cast<std::uint64_t>(&value)));
+}
+
+/// Writes a byte to the port that IoPort capability `port` names (needs Write).
+inline SysError port_out(std::uint64_t port, std::uint64_t value) noexcept {
+    return static_cast<SysError>(syscall(Number::PortOut, port, value));
+}
+
 using kernel::ipc::Message;
 
 /// Waits for a message on `endpoint` (needs Receive).
