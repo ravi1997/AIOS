@@ -1155,6 +1155,7 @@ std::string Shell::help() {
            "  records count by use [as <kind>]  how many live records (of one kind) you recalled and how many never, "
            "in one line\n"
            "  records count by use since <tick>  the same, only the records recorded at or after a tick\n"
+           "  records count by use as <kind> since <tick>  both: one kind's records from a tick on\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records by use [as <kind>] since <tick>  the same (or one kind), only the records recorded at or after a "
@@ -3937,18 +3938,19 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 // `records ...` parsing, kept out of handle() for its size (M2.302).
 std::string Shell::records_command(const std::vector<std::string_view>& w) const {
-    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "as" || w[4] == "since"))) && w[1] == "count" && w[2] == "by" &&
-        w[3] == "use") {
+    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "as" || w[4] == "since")) ||
+         (w.size() == 8 && w[4] == "as" && w[6] == "since")) &&
+        w[1] == "count" && w[2] == "by" && w[3] == "use") {
         // `records count by use` (M2.368): how many live records the user recalled and how many
-        // never, in one line; of one kind only (M2.369), or only those recorded from a tick on
-        // (M2.374). recall_stats and list note no recall, so this is not use.
-        const bool as = w.size() == 6 && w[4] == "as";
+        // never, in one line; of one kind only (M2.369), only those recorded from a tick on
+        // (M2.374), or both (M2.384). recall_stats and list note no recall, so this is not use.
+        const bool as = w.size() >= 6 && w[4] == "as";
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 6 && !as) {
-            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        if (w.size() > 4 && (!as || w.size() == 8)) {
+            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
         }
         if (!since) {
-            return "usage: records count by use [as <kind> | since <tick>]\n";
+            return "usage: records count by use [as <kind>] [since <tick>]\n";
         }
         std::set<core::ClaimId> of_kind;
         if (as) {

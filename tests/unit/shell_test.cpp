@@ -1274,6 +1274,21 @@ TEST_CASE("records by use since <tick> lists records from a tick on, least recen
     CHECK(has(sh.handle("records by use since x"), "usage: records by use [as <kind>] since <tick>"));
 }
 
+TEST_CASE("records count by use as <kind> since <tick> splits one kind's records from a tick on (M2.384)") {
+    Shell sh;
+    const auto a = sh.handle("remember a");             // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // an intent at tick 1, recalled by its goal
+    const auto b = sh.handle("remember b");
+    REQUIRE(has(sh.handle("remember c"), "remembered"));
+    for (const auto& r : {a, b}) {
+        REQUIRE(
+            has(sh.handle("recall " + r.substr(r.find("claim#") + 6, r.find('\n') - r.find("claim#") - 6)), "claim#"));
+    }
+    CHECK(sh.handle("records count by use as note since 1") ==
+          "2 live records of kind note recorded since tick 1: 1 recalled, 1 never\n");
+    CHECK(has(sh.handle("records count by use as note since x"), "usage: records count by use"));
+}
+
 TEST_CASE("records count by use since <tick> splits only the records from a tick on (M2.374)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "records count by use since <tick>"));
