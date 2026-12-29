@@ -156,6 +156,19 @@ TEST_CASE("explain shows which Claims the goal was judged on and why") {
     CHECK_FALSE(has(next, "claim #1"));  // only the last goal's view
 }
 
+TEST_CASE("keep refuses a suggestion that lapsed since reviews listed it (review of #670)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));   // claim#2, waits
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "waiting for approval"));  // the clock still moves
+    }
+    REQUIRE(has(sh.handle("reviews"), "2. memory claim#2 not recalled since 2"));
+    REQUIRE(has(sh.handle("approve"), "completed"));       // running the goal recalls claim#2 now
+    CHECK(has(sh.handle("keep 2"), "run reviews again"));  // refused: it changed since the listing
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));        // the numbering is still the listing's
+}
+
 TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M2.100)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "reviews"));
@@ -256,6 +269,59 @@ TEST_CASE("snooze <n> <ticks> hides a suggestion until then, and reviews lists i
 
     CHECK(has(sh.handle("snooze 1"), "usage"));
     CHECK(has(sh.handle("snooze 1 0"), "usage"));
+}
+
+TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    sh.handle("share 1 7");
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+}
+
+TEST_CASE("explain does not list a later share or scope under the last goal (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto before = sh.handle("explain");
+    REQUIRE(has(before, "object.read"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(sh.handle("explain") == before);
+    CHECK_FALSE(has(sh.handle("explain"), "memory.share"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // a new goal explains its own decisions
+    CHECK(has(sh.handle("explain"), "object.read"));
+}
+
+TEST_CASE("explain keeps a goal's own decisions when a share comes while it waits (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));  // waits
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "memory.share"));
+}
+
+TEST_CASE("scope refuses before creating anything once no capability slot is left (review of #680)") {
+    Shell sh;
+    std::string out;
+    int made = 0;
+    for (int i = 0; i < 40; ++i) {
+        out = sh.handle("scope s" + std::to_string(i));
+        if (!has(out, "created")) {
+            break;
+        }
+        ++made;
+    }
+    CHECK(made > 0);
+    CHECK(has(out, "no room for another scope's capability"));
+    // Refused up front, so no further scope is created (and left unnamed) by retrying.
+    CHECK(has(sh.handle("scope again"), "no room for another scope's capability"));
 }
 
 TEST_CASE("share and scope make grants and scopes that reviews suggests once unused (M2.111)") {

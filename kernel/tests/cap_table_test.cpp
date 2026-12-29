@@ -137,3 +137,18 @@ TEST_CASE("clear_space removes every capability in a space and what it delegated
     CHECK(t.used_slots() == 1);
     CHECK(t.clear_space(7) == 0);
 }
+
+TEST_CASE("names tells whether any capability, in any space, still names an object") {
+    Tables t;
+    constexpr KObject kOther{.type = KObjectType::Frame, .id = 0x2000};
+    CHECK_FALSE(t.names(kFrame));
+    const CapHandle root = t.create(kRoot, kFrame, kAll).value();
+    const CapHandle copy = t.delegate(kRoot, root, kAgent, KRights::Read).value();
+    CHECK(t.names(kFrame));
+    CHECK_FALSE(t.names(kOther));
+    CHECK(t.revoke(kRoot, root).has_value());
+    CHECK(t.names(kFrame));  // the root itself remains
+    CHECK(t.remove(kRoot, root).has_value());
+    CHECK_FALSE(t.names(kFrame));
+    CHECK_FALSE(t.lookup(kAgent, copy, KRights::Read).has_value());
+}
