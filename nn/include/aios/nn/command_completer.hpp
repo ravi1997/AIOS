@@ -94,6 +94,26 @@ private:
     std::uint64_t hash_{0};
 };
 
+/// A completer over Q4_0 weights read from a GGUF file (roadmap M5.94): Q8CommandCompleter's decoding,
+/// judging, cost and contracts over q4_matmul, identified by the hash of the file it came from.
+class Q4CommandCompleter {
+public:
+    /// Throws std::invalid_argument unless the model fits kCommandAlphabet and kMaxContext.
+    Q4CommandCompleter(Q4Transformer model, std::uint64_t file_hash);
+
+    [[nodiscard]] std::optional<CommandCompleter::Completion> complete(std::string_view prefix) const;
+    [[nodiscard]] std::optional<std::vector<CommandCompleter::Completion>> complete_k(std::string_view prefix,
+                                                                                      std::size_t k) const;
+    [[nodiscard]] std::expected<core::Proposal<std::string>, core::JudgeError> judge(const core::ContextView& view,
+                                                                                     core::Budget budget) const;
+    [[nodiscard]] std::uint64_t model_hash() const noexcept { return hash_; }
+    [[nodiscard]] std::size_t max_prefix() const noexcept { return model_.config().max_seq - 2; }
+
+private:
+    Q4Transformer model_;
+    std::uint64_t hash_{0};
+};
+
 /// Why register_completer_file refused a file.
 enum class ModelFileRegistration : std::uint8_t {
     Malformed,         ///< neither a native model file (load_model) nor a GGUF transformer (M5.73)
@@ -126,9 +146,9 @@ inline constexpr std::uint64_t kMaxCompleterMacs = 4'000'000;
 
 /// Loads a native model file as a CommandCompleter without registering it (Malformed or NotACompleter
 /// on error). Since M5.73 a GGUF file (magic "GGUF") loads too: Q8_0 matrices as a Q8CommandCompleter,
-/// F32 ones as a CommandCompleter, identified by fnv1a64 of the whole file; a GGUF shape past
-/// completer_working_set_bytes or completer_macs bounds is NotACompleter. Used by register_completer_file and by
-/// callers that own another kind of registry.
+/// F32 ones as a CommandCompleter, Q4_0 ones as a Q4CommandCompleter (M5.94), identified by fnv1a64 of the whole file;
+/// a GGUF shape past completer_working_set_bytes or completer_macs bounds is NotACompleter. Used by
+/// register_completer_file and by callers that own another kind of registry.
 [[nodiscard]] std::expected<CompleterFile, ModelFileRegistration> load_completer_file(
     std::span<const std::uint8_t> file);
 
