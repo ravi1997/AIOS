@@ -74,6 +74,7 @@ aios_user_image(aios-user-hello user/hello.cpp)
 aios_user_image(aios-user-ports user/ports.cpp)
 aios_user_image(aios-user-keyboard user/keyboard.cpp)
 aios_user_image(aios-user-virtio-blk user/virtio_blk.cpp)
+aios_user_image(aios-user-nvme user/nvme.cpp)
 aios_user_image(aios-user-pingpong user/pingpong.cpp)
 aios_user_image(aios-user-beside-lock user/beside_lock.cpp)
 aios_user_image(aios-user-stack user/stack.cpp)
@@ -107,6 +108,7 @@ set(aios_user_images
   aios-user-ports
   aios-user-keyboard
   aios-user-virtio-blk
+  aios-user-nvme
   aios-user-pingpong
   aios-user-beside-lock
   aios-user-stack
