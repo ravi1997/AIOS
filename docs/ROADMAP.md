@@ -246,7 +246,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
 - [x] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
 - [x] M2.116 Shell `kept` lists what the user kept or snoozed, and `reconsider <n>` takes a keep back (ReviewInbox::reconsider), so a keep is never permanent by accident
-- [ ] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
+- [x] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
 - [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
 - [ ] M2.119 ReviewInbox::propose returns what each Step does (records unshared, scopes closed, Claims retracted) beside the Plan, so the shell shows it without asking the services a second time
 - [ ] M2.120 Shell `unshare <claim> <principal>` drops one grant as the user's own memory.unshare Step, and `shares` lists the user's grants with their grant times
@@ -420,7 +420,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M5.94 A hosted Q4CommandCompleter (GGUF Q4_0 weights through q4_matmul) scored on the held-out lines with evaluate_completer; record its score (prerequisite for M5.85)
 - [ ] M5.95 Deterministic GGUF mutation test for Q4_0 completer files, as M5.90 does for Q8_0: truncations and single-byte flips never crash parse_gguf or the Q4_0 loader (ASan clean)
 - [ ] M5.96 `aios-nn-bench --intent` times the hosted intent classifier and slot tagger per utterance on the eval lines beside their scores, as `--completer` does for the completer
-- [ ] M5.97 Replay test: on every held-out line the hosted completer's complete_k answers and scores are bit-identical under avx2::ForceReference and AVX2, F32 and Q8_0
+- [x] M5.97 Replay test: on every held-out line the hosted completer's complete_k answers and scores are bit-identical under avx2::ForceReference and AVX2, F32 and Q8_0
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)

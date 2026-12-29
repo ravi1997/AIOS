@@ -4,14 +4,17 @@
 #include <cstdint>
 #include <format>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
 
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/eval.hpp"
 #include "aios/nn/freestanding/complete_service.hpp"
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/completer_q8_model.hpp"
@@ -290,4 +293,53 @@ TEST_CASE("the backend comparison refuses completers whose answers differ betwee
     // NaN confidences compare by their bits, not with ==.
     const std::vector<Completion> nan{{.text = "ory", .confidence = std::numeric_limits<float>::quiet_NaN()}};
     CHECK(same_completions(nan, nan));
+}
+
+TEST_CASE("replay: every held-out line completes to the same bits on the reference backend and AVX2 (M5.97)") {
+    if (!avx2::available()) {
+        MESSAGE("no AVX2 on this CPU: the reference backend is the only one");
+        return;
+    }
+    namespace fs = aios::nn::fs;
+    const CommandCompleter f32 = CommandCompleter::train_default();
+    auto loaded = load_gguf_q8_transformer(save_gguf(f32.model(), GgufWeights::Q8_0));
+    REQUIRE(loaded.has_value());
+    const Q8CommandCompleter q8(std::move(*loaded), fs::kCompleterQ8FileHash);
+
+    const auto replay = [](const auto& completer, const char* weights) {
+        CAPTURE(weights);
+        // What one backend answers for every prefix of every held-out line: complete_k(3) (empty on refusal).
+        const auto answers = [&completer] {
+            std::vector<std::vector<CommandCompleter::Completion>> out;
+            std::size_t lines = 0;
+            const EvalScore score = evaluate_completer([&](std::string_view line) -> std::optional<std::string> {
+                ++lines;
+                for (std::size_t n = 0; n <= line.size(); ++n) {
+                    auto top = completer.complete_k(line.substr(0, n), 3);
+                    out.push_back(top ? std::move(*top) : std::vector<CommandCompleter::Completion>{});
+                }
+                auto done = completer.complete(line);
+                return done ? std::optional<std::string>(std::move(done->text)) : std::nullopt;
+            });
+            CHECK(lines == score.total);
+            return std::pair{score.correct, out};
+        };
+        const auto fast = answers();
+        const auto reference = [&] {
+            const avx2::ForceReference force;
+            return answers();
+        }();
+        CHECK(fast.first == reference.first);  // the same eval score
+        REQUIRE(fast.second.size() == reference.second.size());
+        CHECK(fast.second.size() > 21);  // every prefix of the 21 held-out lines
+        std::size_t answered = 0;
+        for (std::size_t i = 0; i < fast.second.size(); ++i) {
+            CAPTURE(i);
+            CHECK(same_completions(fast.second[i], reference.second[i]));
+            answered += fast.second[i].empty() ? 0U : 1U;
+        }
+        CHECK(answered > 0);
+    };
+    replay(f32, "f32");
+    replay(q8, "q8_0");
 }
