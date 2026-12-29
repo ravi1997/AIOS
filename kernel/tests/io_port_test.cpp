@@ -46,3 +46,57 @@ TEST_CASE("a byte written to a port must fit in a byte") {
     CHECK(port_byte(0x100).error() == SysError::TooLarge);
     CHECK(port_byte(~std::uint64_t{0}).error() == SysError::TooLarge);
 }
+
+namespace {
+
+// A port that counts its reads, like a FIFO that loses a byte per read, and a user buffer that is
+// either writable or not.
+struct FakeMachine {
+    bool writable = true;
+    bool copy_fails = false;
+    int reads = 0;
+    std::uint64_t written = 0;
+    bool output_writable(std::uint64_t /*out*/) const noexcept { return writable; }
+    std::uint8_t inb(std::uint16_t port) noexcept {
+        ++reads;
+        return static_cast<std::uint8_t>(port + reads);
+    }
+    bool copy_out(std::uint64_t /*out*/, std::uint64_t value) noexcept {
+        written = value;
+        return !copy_fails;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("PortIn reads the port exactly once into a writable buffer") {
+    using aios::kernel::io::read_port;
+    FakeMachine m;
+    CHECK(read_port(port(0x60, KRights::Read), 0x1000, m) == SysError::Ok);
+    CHECK(m.reads == 1);
+    CHECK(m.written == 0x61);
+}
+
+TEST_CASE("PortIn never touches the port when it would refuse") {
+    using aios::kernel::io::read_port;
+    FakeMachine unwritable{.writable = false};
+    CHECK(read_port(port(0x60, KRights::Read), 0x1000, unwritable) == SysError::BadUserPointer);
+    CHECK(unwritable.reads == 0);
+    FakeMachine null_buffer;
+    CHECK(read_port(port(0x60, KRights::Read), 0, null_buffer) == SysError::BadUserPointer);
+    CHECK(null_buffer.reads == 0);
+    FakeMachine no_right;
+    CHECK(read_port(port(0x60, KRights::Write), 0x1000, no_right) == SysError::InsufficientRights);
+    CHECK(no_right.reads == 0);
+    FakeMachine wrong_type;
+    const CapView frame{.object = KObject{.type = KObjectType::Frame, .id = 0x60}, .rights = KRights::Read};
+    CHECK(read_port(frame, 0x1000, wrong_type) == SysError::InvalidCapability);
+    CHECK(wrong_type.reads == 0);
+}
+
+TEST_CASE("PortIn still reports a copy that fails after the check") {
+    using aios::kernel::io::read_port;
+    FakeMachine m{.copy_fails = true};
+    CHECK(read_port(port(0x60, KRights::Read), 0x1000, m) == SysError::BadUserPointer);
+    CHECK(m.reads == 1);
+}

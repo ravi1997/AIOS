@@ -418,50 +418,68 @@ sys::SysError debug_write(std::uint64_t handle, std::uint64_t ptr, std::uint64_t
     return sys::SysError::Ok;
 }
 
-/// The port behind IoPort capability `handle` for `access` (roadmap M14.1b2a).
-std::expected<std::uint16_t, sys::SysError> port_capability(std::uint64_t handle, io::PortAccess access) noexcept {
-    if (handle > UINT32_MAX) {
-        deny("invalid capability");
-        return std::unexpected(sys::SysError::InvalidCapability);
+/// Why a PortIn or PortOut was refused, for the audit line.
+const char* port_denial(sys::SysError e, io::PortAccess access) noexcept {
+    switch (e) {
+        case sys::SysError::InsufficientRights:
+            return access == io::PortAccess::In ? "missing Read right" : "missing Write right";
+        case sys::SysError::InvalidCapability: return "wrong object type";
+        case sys::SysError::TooLarge: return "value too large for a byte";
+        default: return "bad user pointer";
     }
-    auto found = cap::tables().lookup(current().domain.space, static_cast<cap::CapHandle>(handle), cap::KRights::None);
+}
+
+/// The capability behind `handle`, whatever its rights; io::read_port and io::port_for check them.
+std::expected<cap::CapView, sys::SysError> any_capability(std::uint64_t handle) noexcept {
+    auto found =
+        handle > UINT32_MAX
+            ? std::expected<cap::CapView, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle))
+            : cap::tables().lookup(current().domain.space, static_cast<cap::CapHandle>(handle), cap::KRights::None);
     if (!found) {
         deny("invalid capability");
         return std::unexpected(sys::SysError::InvalidCapability);
     }
-    auto port = io::port_for(*found, access);
-    if (!port) {
-        deny(port.error() == sys::SysError::InsufficientRights
-                 ? (access == io::PortAccess::In ? "missing Read right" : "missing Write right")
-                 : "wrong object type");
-    }
-    return port;
+    return *found;
 }
 
+/// PortIn (roadmap M14.1b2a): the output buffer is checked before the read, which may consume the
+/// port's data.
 sys::SysError port_in(std::uint64_t handle, std::uint64_t out) noexcept {
-    auto port = port_capability(handle, io::PortAccess::In);
+    auto port = any_capability(handle);
     if (!port) {
         return port.error();
     }
-    const std::uint64_t value = arch::inb(*port);
-    if (!mm::copy_to_user(current().domain.memory, out, &value, sizeof value)) {
-        deny("bad user pointer");
-        return sys::SysError::BadUserPointer;
+    struct Machine {
+        mm::AddressSpace space;
+        bool output_writable(std::uint64_t to) const noexcept {
+            return mm::check_user_range(space, to, sizeof(std::uint64_t), true).has_value();
+        }
+        std::uint8_t inb(std::uint16_t at) noexcept { return arch::inb(at); }
+        bool copy_out(std::uint64_t to, std::uint64_t value) noexcept {
+            return mm::copy_to_user(space, to, &value, sizeof value).has_value();
+        }
+    } machine{current().domain.memory};
+    const sys::SysError result = io::read_port(*port, out, machine);
+    if (result != sys::SysError::Ok) {
+        deny(port_denial(result, io::PortAccess::In));
     }
-    return sys::SysError::Ok;
+    return result;
 }
 
+/// PortOut (roadmap M14.1b2a).
 sys::SysError port_out(std::uint64_t handle, std::uint64_t value) noexcept {
-    auto port = port_capability(handle, io::PortAccess::Out);
+    auto port = any_capability(handle);
     if (!port) {
         return port.error();
     }
-    auto byte = io::port_byte(value);
-    if (!byte) {
-        deny("value too large for a byte");
-        return byte.error();
+    const auto granted = io::port_for(*port, io::PortAccess::Out);
+    const auto byte = io::port_byte(value);
+    if (!granted || !byte) {
+        const sys::SysError e = granted ? byte.error() : granted.error();
+        deny(port_denial(e, io::PortAccess::Out));
+        return e;
     }
-    arch::outb(*port, *byte);
+    arch::outb(*granted, *byte);
     return sys::SysError::Ok;
 }
 
