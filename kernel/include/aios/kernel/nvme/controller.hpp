@@ -246,7 +246,7 @@ struct NamespaceInfo {
 };
 
 /// The namespace's size and block size, or nothing for an inactive namespace (NSZE 0), a format
-/// index past NLBAF, or blocks outside 512 bytes..4 KiB.
+/// index past NLBAF, a format with metadata, or blocks outside 512 bytes..4 KiB.
 inline std::optional<NamespaceInfo> namespace_info(std::span<const std::byte, 4096> identify) noexcept {
     std::uint64_t blocks = 0;
     for (std::size_t i = 0; i < 8; ++i) {
@@ -257,8 +257,13 @@ inline std::optional<NamespaceInfo> namespace_info(std::span<const std::byte, 40
     if (blocks == 0 || in_use > formats) {
         return std::nullopt;
     }
-    const auto lbads = static_cast<std::uint32_t>(identify[128 + 4 * in_use + 2]);
-    if (lbads < 9 || lbads > 12) {
+    const std::size_t format = 128 + 4 * std::size_t{in_use};
+    const auto metadata = static_cast<std::uint32_t>(identify[format]) |
+                          (static_cast<std::uint32_t>(identify[format + 1]) << 8);  // LBAF.MS
+    const auto lbads = static_cast<std::uint32_t>(identify[format + 2]);
+    // Data-only formats: reads carry one data page and no metadata buffer, so a format with
+    // metadata (extended or separate, FLBAS bit 4) is refused until metadata is supported.
+    if (metadata != 0 || lbads < 9 || lbads > 12) {
         return std::nullopt;
     }
     return NamespaceInfo{.blocks = blocks, .block_size = 1U << lbads};
