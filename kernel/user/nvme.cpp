@@ -6,6 +6,8 @@
 // The domain enables it with an admin queue, identifies the controller and namespace 1, creates
 // I/O queue pair 1, reads LBA 0 and prints its first line, then disables the controller.
 // Exits 0, or the step that failed.
+// TODO(roadmap M14.8): nothing confines the controller's DMA to the five DMA pages yet: the domain
+// programs queue and buffer addresses itself, so it is trusted for DMA until the IOMMU does that.
 
 #include <cstddef>
 #include <cstdint>
