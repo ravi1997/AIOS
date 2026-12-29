@@ -119,6 +119,8 @@ private:
     std::string note(core::ObjectId scope, const std::string& text);
     /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
     std::string ask(core::ObjectId scope) const;
+    /// Starts `explain`'s window at this command, titled `what` (M2.121).
+    void explain_as(std::string what);
     /// A Step the user typed at this console, authorised with their own approval for it only.
     std::expected<core::Authorized<core::StepSpec>, core::Denial> typed_step(core::StepId id, const char* what,
                                                                              const core::Effect& effect);
@@ -168,6 +170,11 @@ private:
         core::Goal goal;
         core::ClaimId intent;  ///< In intents_.
         core::Digest shown;    ///< Digest of the plan the user was shown and is approving.
+        /// The goal's own audit records before it waited, [explain_from, explain_to), and what
+        /// the model proposed: `approve` restores them if a typed command moved explain meanwhile.
+        std::size_t explain_from{0};
+        std::size_t explain_to{0};
+        std::string proposal;
     };
 
     sim::ObjectStore store_;
@@ -208,9 +215,14 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
-    /// Audit ranges [first, last) since then that typed `share` or `scope` commands added, not the
-    /// goal's own (review of #680).
+    /// Audit ranges [first, last) since then that typed commands added without becoming what
+    /// `explain` shows, such as a `drop` shown but not approved (review of #680, #682).
     std::vector<std::pair<std::size_t, std::size_t>> explain_skip_;
+    /// Set by explain_as: the typed command just run is now what `explain` shows (M2.121).
+    bool explain_moved_{false};
+    /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
+    /// after typed commands ran while it waited skips their records.
+    std::vector<std::pair<std::size_t, std::size_t>> explain_before_;
     /// Why each Claim was in the last goal's context view (M2.14b).
     std::vector<services::ContextReason> last_context_;
     /// What the model proposed for the last goal and that the user confirmed it (M5.37); empty for `do`.
