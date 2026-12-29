@@ -57,7 +57,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
   "AIOS user: 'cancel the running job' is a cancel request" "AIOS kernel: domain 14 exited with code 44" \
-  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: 40 domains ran one after another in reused thread slots" "AIOS kernel: 40 SchedContexts were created and dropped in reused slots" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
+  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and knows the date" "AIOS kernel: a user domain read a monotonic clock with the wall time" "AIOS kernel: 40 domains ran one after another in reused thread slots" "AIOS kernel: 40 SchedContexts were created and dropped in reused slots" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
   "AIOS user: intent service: move '~/downloads/a.pdf' to '~/docs'" \
   "AIOS user: intent service runs the trained classifier and slot tagger (eval floors 32, 62)" \
   "AIOS user: intent service refused a line with too many words" \
@@ -123,6 +123,15 @@ run reboot "qemu-exit reboot" 0 \
 run reboot-kbc "qemu-exit reboot-kbc" 0 \
   "AIOS kernel: rebooting through the keyboard controller" \
   "!AIOS kernel: the machine is still running after the reset"
+
+# The clock domain checks the degraded clocks the kernel can offer: none at all, or one without
+# the RTC's wall time (roadmap M14.2c).
+run clock-no-tsc "qemu-exit clock-no-tsc" 33 \
+  "AIOS kernel: no monotonic clock for user domains" "AIOS user: the kernel has no clock and says so" \
+  "AIOS kernel: a user domain was told there is no clock" "AIOS kernel: ready"
+run clock-no-rtc "qemu-exit clock-no-rtc" 33 \
+  "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and has no wall time" \
+  "AIOS kernel: a user domain read a monotonic clock without a wall time" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"

@@ -9,7 +9,9 @@
 // and exits 1 if complete_k(k) ever takes more steps than k separate completions.
 // --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
-// 64 MiB, unreadable or not a completer.
+// 64 MiB, unreadable or not a completer. A second JSON line (M5.91) times the candidate on the --completer
+// workloads for "hist" beside the hosted default (engine "candidate" vs "hosted"), so a slower replacement
+// is visible; it is {"completions":[]} when the candidate refuses that prefix. Timing never changes the exit code.
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -18,6 +20,7 @@
 #include <iostream>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -65,6 +68,13 @@ int main(int argc, char** argv) {
                 return 2;
             }
             std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
+            // Optional timing never changes the score's verdict (M5.91 review): it cannot throw.
+            const std::string timing = file ? aios::nn::candidate_timing_json(*file, "hist", 20) : std::string{};
+            if (timing.empty()) {
+                std::cerr << "aios-nn-bench: candidate timing unavailable\n";
+            } else {
+                std::cout << timing << '\n';
+            }
             return score->passes() ? 0 : 1;
         }
         for (const char* arg : args) {

@@ -296,6 +296,19 @@ TEST_CASE("explain does not list a later share or scope under the last goal (rev
     CHECK(has(sh.handle("explain"), "object.read"));
 }
 
+TEST_CASE("explain does not list a cancelled drop's precheck under the last goal (review of #682)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto before = sh.handle("explain");
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    REQUIRE(has(sh.handle("cancel"), ""));
+    CHECK(sh.handle("explain") == before);
+    CHECK_FALSE(has(sh.handle("explain"), "memory.forget"));
+}
+
 TEST_CASE("explain keeps a goal's own decisions when a share comes while it waits (review of #680)") {
     Shell sh;
     REQUIRE(has(sh.handle("do read 1"), "completed"));

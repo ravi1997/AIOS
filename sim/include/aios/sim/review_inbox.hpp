@@ -5,6 +5,8 @@
 #include <optional>
 #include <vector>
 
+#include "aios/core/capability.hpp"
+#include "aios/core/governor.hpp"
 #include "aios/core/id.hpp"
 #include "aios/core/plan.hpp"
 #include "aios/services/knowledge.hpp"
@@ -59,10 +61,19 @@ public:
             NotPending,  ///< Exactly this item is not pending now (or its review is absent).
             Memory,      ///< Memory refused to plan it; see `memory`.
             Knowledge,   ///< Knowledge refused to plan it; see `knowledge`.
+            Denied,      ///< The Governor's precheck denied the Plan (M2.114); see `denial`.
         };
         Code code{Code::NotPending};
         std::optional<services::MemoryError> memory = std::nullopt;
         std::optional<services::KnowledgeError> knowledge = std::nullopt;
+        std::optional<core::Denial> denial = std::nullopt;
+    };
+    /// Who would run a proposal, for `propose`'s precheck (M2.114): the Governor, the
+    /// capabilities the Steps would run with and the budget available to the whole Plan.
+    struct Precheck {
+        core::Governor* governor = nullptr;  ///< Null refuses every proposal (Denied, no denial).
+        core::CapSet caps;
+        core::Budget available;
     };
     /// The Plan for `goal` (Step ids from `first`) that acts on a pending `item` (M2.103): for
     /// Share, `unshare_all_plan` of the grantee; for Scope, `close_tree_plan` of the scope; for
@@ -75,6 +86,15 @@ public:
     /// made on a stale listing acts on nothing; a caller acting later must propose again.
     [[nodiscard]] std::expected<core::Plan, ProposeError> propose(const Item& item, core::GoalId goal,
                                                                   core::StepId first, core::Instant now);
+    /// `propose`, then the Governor's preflight of the whole Plan (Governor::check: shape,
+    /// contracts, capabilities, total cost; audited as Prechecked) with `precheck`'s capabilities
+    /// and budget (M2.114). Refused with Denied, carrying the Governor's Denial, when the user
+    /// could not run it anyway, so nobody is asked to approve a Plan bound to fail. A pass returns
+    /// the same Plan, still nothing executable: each Step is authorised, with its approvals, as it
+    /// runs.
+    [[nodiscard]] std::expected<core::Plan, ProposeError> propose(const Item& item, core::GoalId goal,
+                                                                  core::StepId first, core::Instant now,
+                                                                  const Precheck& precheck);
 
 private:
     [[nodiscard]] std::vector<Item> collect(bool pending) const;

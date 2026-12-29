@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -105,6 +106,11 @@ enum class ModelFileRegistration : std::uint8_t {
 struct CompleterFile {
     core::JudgeId id;
     ModelRegistry<std::string>::Fn judge;
+    /// The loaded completer's complete and complete_k, so a candidate can be timed before `model use`
+    /// (M5.91), and its completer_working_set_bytes.
+    std::function<std::optional<CommandCompleter::Completion>(std::string_view)> complete;
+    std::function<std::optional<std::vector<CommandCompleter::Completion>>(std::string_view, std::size_t)> complete_k;
+    std::uint64_t working_set_bytes{0};
 };
 
 /// The bytes one complete_k call holds for a completer of this shape (M5.73 review): two KV caches (the
