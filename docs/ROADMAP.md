@@ -250,9 +250,11 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
 - [ ] M2.119 ReviewInbox::propose returns what each Step does (records unshared, scopes closed, Claims retracted) beside the Plan, so the shell shows it without asking the services a second time
 - [x] M2.120 Shell `unshare <claim> <principal>` drops one grant as the user's own memory.unshare Step, and `shares` lists the user's grants with their grant times
-- [ ] M2.121 Shell `explain` covers share, unshare, scope and note (each sets the explain window as `drop` does), so every Step typed at the shell can be explained
-- [ ] M2.122 Shell `forget <claim>` forgets one of the user's records directly, showing what its cascade takes and running only on `approve`, not only through `reviews`
-- [ ] M2.123 Shell `close <scope>` closes a scope tree directly through CloseTreeRunner, shown first and run only on `approve`
+- [x] M2.121 Shell `explain` covers share, unshare, scope and note (each sets the explain window as `drop` does), so every Step typed at the shell can be explained
+- [x] M2.122 Shell `forget <claim>` forgets one of the user's records directly, showing what its cascade takes and running only on `approve`, not only through `reviews`
+- [x] M2.123 Shell `close <scope>` closes a scope tree directly through CloseTreeRunner, shown first and run only on `approve`
+- [ ] M2.124 Shell `scopes` lists the user's Knowledge scopes with their names, Claim counts and last use (list_scopes, scope_activity)
+- [ ] M2.125 The shell keeps one waiting-for-approval state (a variant of goal, drop, forget and close) instead of four optionals, so every command checks one place
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -619,6 +621,12 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [x] M14.3c1 Find \_S5 by walking the DSDT's AML terms: Scope and Device bodies walked into, Method/If/Buffer/Field and the like stepped over whole (hosted-tested; QEMU's DSDT still powers off)
     - [x] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there (hosted-tested; QEMU's q35 reset register is an I/O port)
 - [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
+  - [x] M14.4a NVMe controller registers, admin and read commands, and submission/completion rings with phase tags (hosted-tested)
+  - [x] M14.4b The kernel finds the NVMe controller on PCI, resets and enables it with an admin queue, and identifies it in QEMU (`-device nvme`)
+  - [ ] M14.4c An NVMe driver domain: one I/O queue pair, reads a sector through the block protocol (M7.3d) in QEMU
+    - [x] M14.4c1 I/O queue pairs created through the admin queue, polled reads, and Identify Namespace (block count, block size) (hosted-tested)
+    - [ ] M14.4c2 An NVMe driver domain (polled) reads LBA 0 of namespace 1 and prints it in QEMU
+    - [ ] M14.4c3 The NVMe driver domain serves sector reads over the block protocol to a client domain, completions on MSI-X
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
 - [ ] M14.7 Boot on one physical x86-64 machine from USB (UEFI); record what breaks in docs/hardware.md and fix it

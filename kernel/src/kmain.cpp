@@ -1,6 +1,8 @@
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <span>
 
 #include "aios/kernel/acpi/acpi.hpp"
 #include "aios/kernel/acpi/power.hpp"
@@ -17,6 +19,7 @@
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/nvme/controller.hpp"
 #include "aios/kernel/pci/msix.hpp"
 #include "aios/kernel/pci/pci.hpp"
 #include "aios/kernel/qemu.hpp"
@@ -841,6 +844,8 @@ bool run_blocking_beside_kernel_lock() noexcept {
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t g_virtio_blk_config = 0;
+/// The ECAM configuration page of the first NVMe controller (class 01.08.02), from report_pci().
+std::uint64_t g_nvme_config = 0;
 
 // Domain 10 is the virtio-blk driver (kernel/user/virtio_blk.cpp). The kernel turns on memory
 // decoding and bus mastering, finds the BAR that holds the virtio structures, and gives the domain
@@ -1080,6 +1085,16 @@ bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
             if (d.vendor == kVirtioVendor && d.device_id == kModernVirtioBlk && region.segment == d.segment &&
                 d.bus >= region.start_bus && d.bus <= region.end_bus) {
                 g_virtio_blk_config = pci::config_address(region, d.bus, d.device, d.function);
+            }
+        }
+    }
+    for (std::size_t i = 0; i < list.count && g_nvme_config == 0; ++i) {
+        const pci::Device& d = list.devices[i];
+        for (std::size_t r = 0; r < mcfg->count; ++r) {
+            const pci::EcamRegion& region = mcfg->regions[r];
+            if (d.class_code == 0x01 && d.subclass == 0x08 && d.prog_if == 0x02 && region.segment == d.segment &&
+                d.bus >= region.start_bus && d.bus <= region.end_bus) {
+                g_nvme_config = pci::config_address(region, d.bus, d.device, d.function);
             }
         }
     }
@@ -1328,6 +1343,148 @@ void route_keyboard_irq(const aios::kernel::acpi::Madt& madt) noexcept {
     serial::write(" pin ");
     serial::write_dec(pin->pin);
     serial::write(", vector 0x31, masked\n");
+}
+
+/// Roadmap M14.4b: resets the first NVMe controller, enables it with a one-page admin queue, reads
+/// its Identify Controller page and prints the model number, then disables it again so its memory
+/// can be freed. M14.4c hands the controller to a driver domain instead.
+bool identify_nvme() noexcept {
+    namespace mm = aios::kernel::mm;
+    namespace nvme = aios::kernel::nvme;
+    namespace serial = aios::kernel::serial;
+    if (g_nvme_config == 0) {
+        serial::write("AIOS kernel: no NVMe controller\n");
+        return true;
+    }
+    auto config_page = mm::map_mmio(mm::PhysAddr{g_nvme_config});
+    if (!config_page) {
+        return false;
+    }
+    auto* config = static_cast<volatile std::uint8_t*>(*config_page);
+    auto* command = reinterpret_cast<volatile std::uint16_t*>(config + 4);
+    auto* bars = reinterpret_cast<volatile std::uint32_t*>(config + 0x10);
+    const std::uint32_t low = bars[0];
+    if ((low & 1U) != 0) {
+        serial::write("AIOS kernel: NVMe BAR0 is not memory\n");
+        return false;
+    }
+    std::uint64_t base = low & ~0xFULL;
+    if (((low >> 1) & 3U) == 2U) {
+        base |= static_cast<std::uint64_t>(bars[1]) << 32;
+    }
+    if (base == 0 || base % mm::kPageSize != 0) {
+        return false;
+    }
+    *command = static_cast<std::uint16_t>(*command | 0x6U);  // memory space, bus master
+
+    // Registers and the admin doorbells: page 0 holds CAP, which says where the doorbells are.
+    constexpr std::uint64_t kMaxPages = 16;
+    std::uint64_t pages = 1;
+    auto map_pages = [&](std::uint64_t from, std::uint64_t to) {
+        for (std::uint64_t p = from; p < to; ++p) {
+            if (!mm::map_mmio(mm::PhysAddr{base + p * mm::kPageSize})) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!map_pages(0, pages)) {
+        return false;
+    }
+    auto* bar = static_cast<volatile std::uint8_t*>(mm::phys_to_virt(mm::PhysAddr{base}));
+    const nvme::Capabilities caps =
+        nvme::decode_capabilities(*reinterpret_cast<volatile std::uint64_t*>(bar + nvme::kRegCapabilities));
+    pages = (nvme::completion_doorbell(caps, 0) + 4 + mm::kPageSize - 1) / mm::kPageSize;
+    if (pages > kMaxPages || !map_pages(1, pages)) {
+        serial::write("AIOS kernel: NVMe doorbells out of reach\n");
+        return false;
+    }
+    const std::uint64_t limit = pages * mm::kPageSize;
+    struct Regs {
+        volatile std::uint8_t* bar;
+        std::uint64_t limit;
+        std::uint32_t read32(std::size_t off) const noexcept {
+            return off + 4 <= limit ? *reinterpret_cast<volatile std::uint32_t*>(bar + off) : 0xFFFF'FFFFU;
+        }
+        void write32(std::size_t off, std::uint32_t v) const noexcept {
+            if (off + 4 <= limit) {
+                *reinterpret_cast<volatile std::uint32_t*>(bar + off) = v;
+            }
+        }
+        std::uint64_t read64(std::size_t off) const noexcept {
+            return *reinterpret_cast<volatile std::uint64_t*>(bar + off);
+        }
+        void write64(std::size_t off, std::uint64_t v) const noexcept {
+            *reinterpret_cast<volatile std::uint64_t*>(bar + off) = v;
+        }
+        static void wait_ms() noexcept {
+            // Without a calibrated TSC, assume 3 GHz: waits only get longer on slower machines.
+            const std::uint64_t cycles = g_tsc_hz != 0 ? g_tsc_hz / 1000 : 3'000'000;
+            const std::uint64_t start = __builtin_ia32_rdtsc();
+            while (__builtin_ia32_rdtsc() - start < cycles) {
+                asm volatile("pause");
+            }
+        }
+    };
+    Regs regs{.bar = bar, .limit = limit};
+
+    // Three zeroed frames: admin submission ring, admin completion ring, Identify page.
+    std::array<mm::PhysAddr, 3> frames{};
+    std::size_t got = 0;
+    for (; got < frames.size(); ++got) {
+        auto f = mm::frames().allocate();
+        if (!f) {
+            break;
+        }
+        frames[got] = *f;
+        auto* bytes = static_cast<std::uint8_t*>(mm::phys_to_virt(*f));
+        for (std::uint64_t i = 0; i < mm::kPageSize; ++i) {
+            bytes[i] = 0;
+        }
+    }
+    auto release = [&] {
+        for (std::size_t i = 0; i < got; ++i) {
+            (void)mm::frames().free(frames[i]);
+        }
+    };
+    if (got != frames.size()) {
+        release();
+        return false;
+    }
+    constexpr std::size_t kEntries = 16;
+    nvme::AdminMemory memory{.submission = {static_cast<nvme::Command*>(mm::phys_to_virt(frames[0])), kEntries},
+                             .completion = {static_cast<nvme::Completion*>(mm::phys_to_virt(frames[1])), kEntries},
+                             .submission_phys = frames[0].value,
+                             .completion_phys = frames[1].value};
+    auto admin = nvme::AdminQueue<Regs>::enable(regs, memory);
+    bool ok = false;
+    if (!admin) {
+        serial::write("AIOS kernel: NVMe enable failed (");
+        serial::write_dec(static_cast<std::uint64_t>(admin.error()));
+        serial::write(")\n");
+    } else if (auto done = admin->run(nvme::identify(0, nvme::kIdentifyController, 0, frames[2].value)); !done) {
+        serial::write("AIOS kernel: NVMe identify failed (");
+        serial::write_dec(static_cast<std::uint64_t>(done.error()));
+        serial::write(")\n");
+    } else {
+        const auto page =
+            std::span<const std::byte, 4096>(static_cast<const std::byte*>(mm::phys_to_virt(frames[2])), 4096);
+        serial::write("AIOS kernel: NVMe controller \"");
+        serial::write(nvme::model_number(page).text.data());
+        serial::write("\", ");
+        serial::write_dec(caps.max_queue_entries);
+        serial::write(" queue entries, doorbell stride ");
+        serial::write_dec(caps.doorbell_stride);
+        serial::write("\n");
+        ok = true;
+    }
+    // The controller must stop reading the rings before their frames go back to the allocator.
+    if (!nvme::disable(regs, caps)) {
+        serial::write("AIOS kernel: NVMe controller did not stop; its frames stay allocated\n");
+        return false;
+    }
+    release();
+    return ok;
 }
 
 // With the `keyboard` flag, domain 53 drives the PS/2 keyboard (roadmap M14.1b2b, kernel/user/
@@ -1671,9 +1828,9 @@ extern "C" [[noreturn]] void kmain() {
     if (!run_keyboard_domain(info.cmdline) || !run_init_domain(info.cmdline) || !run_ipc_domains() ||
         !run_preemption_domains() || !run_deadline_domains() || !check_sched_context_slots() || !run_device_domain() ||
         !run_ports_domain() || !run_cxx_domain() || !run_stack_domains() || !run_clock_domain() || !run_slot_reuse() ||
-        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
-        !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() ||
-        !run_blocking_beside_kernel_lock()) {
+        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !identify_nvme() ||
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() ||
+        !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

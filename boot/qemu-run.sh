@@ -23,6 +23,12 @@ if [ -n "${AIOS_DISK:-}" ]; then
          -device virtio-blk-pci,drive=disk0,disable-legacy=on)
 fi
 
+# AIOS_NVME names a raw image to attach, read-only, as namespace 1 of an NVMe controller.
+if [ -n "${AIOS_NVME:-}" ]; then
+  extra+=(-drive "file=${AIOS_NVME},if=none,id=nvm0,format=raw,readonly=on"
+          -device nvme,serial=aios-nvme0,drive=nvm0)
+fi
+
 monitor=(-monitor none)
 typist=""
 rm -f "${log}"
