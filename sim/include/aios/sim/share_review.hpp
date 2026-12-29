@@ -51,6 +51,7 @@ struct IdleGrant {
     friend bool operator==(const IdleGrant&, const IdleGrant&) = default;
     /// Oldest first, then space and grantee id (review of #664): the documented order of pending() and dismissed().
     friend auto order_key(const IdleGrant& i) noexcept { return std::tuple{i.since, i.space.v, i.with.v}; }
+    friend auto operator<=>(const IdleGrant&, const IdleGrant&) = default;
 };
 
 /// ShareReview on the simulator clock (roadmap M2.88): every `period` it reviews each open space
