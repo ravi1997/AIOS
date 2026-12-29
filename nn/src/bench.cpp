@@ -259,6 +259,7 @@ std::vector<CompletionCost> completion_steps(const Model& m, std::string_view we
         }
         return std::pair{steps, best};
     };
+    const std::uint64_t bytes = (kv.size() + work.size()) * sizeof(float);
     std::vector<CompletionCost> costs;
     const auto [one, one_ns] = timed([&](std::size_t& steps) {
         float confidence = 0.0F;
@@ -270,7 +271,8 @@ std::vector<CompletionCost> completion_steps(const Model& m, std::string_view we
                      .k = 1,
                      .steps = one,
                      .naive_steps = one,
-                     .ns = one_ns});
+                     .ns = one_ns,
+                     .memory_bytes = bytes});
     for (std::size_t k = 1; k <= 3; ++k) {
         const auto [steps, ns] = timed([&](std::size_t& counted) {
             return fs::complete_k(m, alphabet, alen, prefix.data(), prefix.size(), kv.data(), work.data(), k,
@@ -281,7 +283,8 @@ std::vector<CompletionCost> completion_steps(const Model& m, std::string_view we
                          .k = k,
                          .steps = steps,
                          .naive_steps = k * one,
-                         .ns = ns});
+                         .ns = ns,
+                         .memory_bytes = bytes});
     }
     return costs;
 }
@@ -303,8 +306,8 @@ std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, st
 namespace {
 
 template <typename Completer>
-std::vector<CompletionCost> hosted_completion(const Completer& c, std::string_view weights, std::string_view prefix,
-                                              std::size_t repeats) {
+std::vector<CompletionCost> hosted_completion(const Completer& c, std::uint64_t bytes, std::string_view weights,
+                                              std::string_view prefix, std::size_t repeats) {
     const auto timed = [repeats](const auto& once) {
         std::uint64_t best = UINT64_MAX;
         for (std::size_t r = 0; r < repeats; ++r) {
@@ -323,13 +326,15 @@ std::vector<CompletionCost> hosted_completion(const Completer& c, std::string_vi
                      .weights = std::string(weights),
                      .engine = "hosted",
                      .k = 1,
-                     .ns = timed([&] { return c.complete(prefix).has_value(); })});
+                     .ns = timed([&] { return c.complete(prefix).has_value(); }),
+                     .memory_bytes = bytes});
     for (std::size_t k = 1; k <= 3; ++k) {
         costs.push_back({.workload = "complete_k",
                          .weights = std::string(weights),
                          .engine = "hosted",
                          .k = k,
-                         .ns = timed([&] { return c.complete_k(prefix, k).has_value(); })});
+                         .ns = timed([&] { return c.complete_k(prefix, k).has_value(); }),
+                         .memory_bytes = bytes});
     }
     return costs;
 }
@@ -342,15 +347,16 @@ std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, s
         throw std::invalid_argument("measure_hosted_completion: repeats must be at least 1");
     }
     const CommandCompleter f32 = CommandCompleter::train_default();
+    const std::uint64_t bytes = completer_working_set_bytes(f32.model().config());
     if (weights == CompleterWeights::Q8_0) {
         auto q8 = load_gguf_q8_transformer(save_gguf(f32.model(), GgufWeights::Q8_0));
         if (!q8) {
             throw std::logic_error("measure_hosted_completion: the default completer did not round-trip as Q8_0");
         }
         const Q8CommandCompleter c(std::move(*q8), fs::kCompleterQ8FileHash);
-        return hosted_completion(c, "q8_0", prefix, repeats);
+        return hosted_completion(c, bytes, "q8_0", prefix, repeats);
     }
-    return hosted_completion(f32, "f32", prefix, repeats);
+    return hosted_completion(f32, bytes, "f32", prefix, repeats);
 }
 
 bool all_save(const std::vector<CompletionCost>& costs) noexcept {
@@ -362,8 +368,9 @@ std::string to_json(const std::vector<CompletionCost>& costs) {
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const CompletionCost& c = costs[i];
         s += std::format(
-            R"({}{{"workload":"{}","weights":"{}","engine":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"saves":{}}})",
-            i == 0 ? "" : ",", c.workload, c.weights, c.engine, c.k, c.steps, c.naive_steps, c.ns, c.saves());
+            R"({}{{"workload":"{}","weights":"{}","engine":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"memory_bytes":{},"saves":{}}})",
+            i == 0 ? "" : ",", c.workload, c.weights, c.engine, c.k, c.steps, c.naive_steps, c.ns, c.memory_bytes,
+            c.saves());
     }
     return s + "]}";
 }

@@ -77,6 +77,10 @@ struct CompletionCost {
     std::size_t steps{0};
     std::size_t naive_steps{0};
     std::uint64_t ns{0};
+    /// Working memory of the engine in bytes (M5.88): for "freestanding", one KV cache plus step
+    /// buffers, (kv_floats + complete_floats) * 4, what the kernel service holds on its stack; for
+    /// "hosted", completer_working_set_bytes, the bound the hosted judge is charged.
+    std::uint64_t memory_bytes{0};
     /// complete_k may never cost more model steps than k separate completions (M5.65).
     [[nodiscard]] bool saves() const noexcept { return steps <= naive_steps; }
 };
@@ -98,7 +102,7 @@ enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
 /// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
 [[nodiscard]] std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, std::size_t repeats,
                                                                     CompleterWeights weights = CompleterWeights::F32);
-/// One JSON object: {"completions":[{workload, weights, engine, k, steps, naive_steps, ns, saves}...]}.
+/// One JSON object: {"completions":[{workload, weights, engine, k, steps, naive_steps, ns, memory_bytes, saves}...]}.
 [[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
 
 }  // namespace aios::nn
