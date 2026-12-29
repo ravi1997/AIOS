@@ -4076,6 +4076,21 @@ TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisi
               "usage: audit by verdict [<contract> | denied] [since <tick>]"));
 }
 
+TEST_CASE("audit count by verdict prints the total and each verdict's count in one line (M2.343)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit count by verdict"));
+    CHECK(sh.handle("audit count by verdict") == "0 decisions in the audit log\n");
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));
+    const auto line = sh.handle("audit count by verdict");
+    CHECK(line.find('\n') == line.size() - 1);
+    CHECK(has(line, "1 Denied"));
+    CHECK(has(line, " decisions in the audit log: "));
+    CHECK(has(sh.handle("audit count by"), "usage: audit count"));
+}
+
 TEST_CASE("audit count refused [<contract>] counts only the Denied decisions (M2.330)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "audit count [refused]"));
@@ -4104,8 +4119,10 @@ TEST_CASE("audit count since <tick> counts only the decisions recorded from a ti
     CHECK(has(recent, " for knowledge.assert recorded since tick 1 in the audit log\n"));
     CHECK_FALSE(has(recent, "0 decisions"));
     CHECK(sh.handle("audit count since 1 knowledge.assert") == recent);  // either order
-    CHECK(has(sh.handle("audit count since x"), "usage: audit count [refused] [<contract>] [since <tick>]"));
-    CHECK(has(sh.handle("audit count oops"), "usage: audit count [refused] [<contract>] [since <tick>]"));
+    CHECK(has(sh.handle("audit count since x"),
+              "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict"));
+    CHECK(has(sh.handle("audit count oops"),
+              "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict"));
 }
 
 TEST_CASE("audit count [<contract>] prints only how many decisions the audit log holds (M2.328)") {
