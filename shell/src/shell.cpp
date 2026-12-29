@@ -1121,7 +1121,8 @@ std::string Shell::help(std::string_view command) {
             const std::string line = all.substr(at, end - at);
             const std::size_t word = line.find_first_not_of(' ');
             const std::size_t space = line.find(' ', word);
-            if (word == 2 && space != std::string::npos && line.compare(space, 7, " count ") == 0) {
+            if (word == 2 && space != std::string::npos && line.compare(space, 7, " count ") == 0 &&
+                !line.starts_with("  help ")) {
                 out += line + "\n";
             }
             at = end == std::string::npos ? all.size() : end + 1;
@@ -1391,6 +1392,7 @@ std::string Shell::help() {
            "first\n"
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
+           "  help count             every count command, in one place\n"
            "  quit                   leave\n";
 }
 
