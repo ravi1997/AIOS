@@ -44,8 +44,12 @@ def main() -> int:
             return 1
         monitor.settimeout(left)
         monitor.sendall(f"sendkey {key}\n".encode())
-        time.sleep(min(0.1, left))  # one key at a time: each makes and breaks before the next
+        # One key at a time: each makes and breaks before the next.
+        time.sleep(max(0.0, min(0.1, deadline - time.monotonic())))
     monitor.close()
+    if time.monotonic() > deadline:
+        print("sendkeys: out of time while typing", file=sys.stderr)
+        return 1
     return 0
 
 
