@@ -71,9 +71,14 @@ function(aios_user_image name)
 endfunction()
 
 aios_user_image(aios-user-hello user/hello.cpp)
+aios_user_image(aios-user-ports user/ports.cpp)
+aios_user_image(aios-user-keyboard user/keyboard.cpp)
 aios_user_image(aios-user-virtio-blk user/virtio_blk.cpp)
 aios_user_image(aios-user-pingpong user/pingpong.cpp)
+aios_user_image(aios-user-beside-lock user/beside_lock.cpp)
 aios_user_image(aios-user-stack user/stack.cpp)
+aios_user_image(aios-user-clock user/clock.cpp)
+aios_user_image(aios-user-blkclient user/blkclient.cpp)
 # The native intent classifier (roadmap M5.24c): user domains save SSE state but not AVX state.
 aios_user_image(aios-user-classify user/classify.cpp)
 target_include_directories(aios-user-classify PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
@@ -82,21 +87,36 @@ target_compile_options(aios-user-classify PRIVATE -mno-avx -mno-avx2)
 aios_user_image(aios-user-intent user/intent.cpp)
 target_include_directories(aios-user-intent PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
 target_compile_options(aios-user-intent PRIVATE -mno-avx -mno-avx2)
+# Its client over IPC (roadmap M5.51).
+aios_user_image(aios-user-intent-client user/intent_client.cpp)
+target_include_directories(aios-user-intent-client PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+target_compile_options(aios-user-intent-client PRIVATE -mno-avx -mno-avx2)
 # The command completer (roadmap M5.43).
 aios_user_image(aios-user-complete user/complete.cpp)
 target_include_directories(aios-user-complete PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
 target_compile_options(aios-user-complete PRIVATE -mno-avx -mno-avx2)
+# Its client over IPC (roadmap M5.45).
+aios_user_image(aios-user-complete-client user/complete_client.cpp)
+target_include_directories(aios-user-complete-client PRIVATE ${PROJECT_SOURCE_DIR}/nn/include)
+target_compile_options(aios-user-complete-client PRIVATE -mno-avx -mno-avx2)
 set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
   COMPILE_DEFINITIONS "AIOS_USER_IMAGE_DIR=\"${CMAKE_CURRENT_BINARY_DIR}\"")
 # Every embedded user image, one per line so that adding one touches one line.
 set(aios_user_images
   aios-user-hello
+  aios-user-ports
+  aios-user-keyboard
   aios-user-virtio-blk
   aios-user-pingpong
+  aios-user-beside-lock
   aios-user-stack
+  aios-user-clock
+  aios-user-blkclient
   aios-user-classify
   aios-user-intent
   aios-user-complete
+  aios-user-complete-client
+  aios-user-intent-client
 )
 set(aios_user_image_bins "")
 set(aios_user_image_targets "")
