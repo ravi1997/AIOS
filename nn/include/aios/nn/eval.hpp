@@ -53,6 +53,11 @@ struct EvalScore {
 /// FNV-1a 64 over the held-out lines and the floor, so an activation can record which set it passed.
 [[nodiscard]] std::uint64_t completer_eval_set_hash() noexcept;
 
+/// The held-out sentences the intent classifier and the slot tagger are scored on, in scoring order
+/// (M5.101), so a test can replay them on each backend.
+[[nodiscard]] std::vector<std::string_view> intent_eval_inputs();
+[[nodiscard]] std::vector<std::string_view> slot_eval_inputs();
+
 /// FNV-1a 64 over the intent classifier's held-out sentences, their kinds and the floor (M5.55).
 [[nodiscard]] std::uint64_t intent_eval_set_hash() noexcept;
 

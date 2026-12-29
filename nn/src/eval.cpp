@@ -211,6 +211,24 @@ std::uint64_t completer_eval_set_hash() noexcept {
     return h.value();
 }
 
+std::vector<std::string_view> intent_eval_inputs() {
+    std::vector<std::string_view> out;
+    out.reserve(kIntentHeldOut.size());
+    for (const auto& c : kIntentHeldOut) {
+        out.push_back(c.text);
+    }
+    return out;
+}
+
+std::vector<std::string_view> slot_eval_inputs() {
+    std::vector<std::string_view> out;
+    out.reserve(kSlotHeldOut.size());
+    for (const auto& c : kSlotHeldOut) {
+        out.push_back(c.text);
+    }
+    return out;
+}
+
 std::uint64_t intent_eval_set_hash() noexcept {
     Fnv h;
     for (const auto& c : kIntentHeldOut) {
