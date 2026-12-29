@@ -4599,6 +4599,21 @@ TEST_CASE("help count lists every count command in one place (M2.413)") {
     }
 }
 
+TEST_CASE("history count by verdict prints how many typed commands were allowed and refused (M2.417)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history count by verdict "));
+    CHECK(sh.handle("history count by verdict") == "0 typed commands in history: 0 allowed, 0 refused\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    const auto by_command = sh.handle("history count by command by verdict");
+    const auto out = sh.handle("history count by verdict");
+    CHECK(out.substr(0, out.find(':')) == by_command.substr(0, by_command.find(',')));
+    CHECK(has(out, "1 refused\n"));
+}
+
 TEST_CASE("history count by verdict by command is the same command in the other order (M2.412)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history count by verdict by command [since <tick>]"));
