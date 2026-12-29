@@ -31,6 +31,9 @@ enum class BringUpError : std::uint8_t {
     CommandTimeout,       ///< no completion within kAdminCommandTimeoutMs
     BadCompletion,        ///< a completion for another queue or command, or an impossible head
     CommandFailed,        ///< the command completed with an error status
+    /// Creating an I/O submission queue failed and its completion queue could not be deleted: the
+    /// controller may still use that queue's memory, so disable it before reusing the memory.
+    QueueCleanupFailed,
 };
 
 /// How long one command may take.
@@ -118,6 +121,35 @@ public:
 
     [[nodiscard]] const Capabilities& capabilities() const noexcept { return caps_; }
     [[nodiscard]] std::uint16_t id() const noexcept { return id_; }
+
+    // One handle per queue: a copy would share the rings with stale cursors and command ids, so a
+    // later command could take an earlier one's completion. A moved-from handle runs nothing.
+    QueuePair(const QueuePair&) = delete;
+    QueuePair& operator=(const QueuePair&) = delete;
+    QueuePair(QueuePair&& other) noexcept
+        : regs_(other.regs_),
+          caps_(other.caps_),
+          submission_(other.submission_),
+          completion_(other.completion_),
+          id_(other.id_),
+          next_cid_(other.next_cid_),
+          broken_(other.broken_) {
+        other.broken_ = true;
+    }
+    QueuePair& operator=(QueuePair&& other) noexcept {
+        if (this != &other) {
+            regs_ = other.regs_;
+            caps_ = other.caps_;
+            submission_ = other.submission_;
+            completion_ = other.completion_;
+            id_ = other.id_;
+            next_cid_ = other.next_cid_;
+            broken_ = other.broken_;
+            other.broken_ = true;
+        }
+        return *this;
+    }
+    ~QueuePair() = default;
 
 private:
     friend class AdminQueue<Regs>;
@@ -207,7 +239,9 @@ public:
             return std::unexpected(cq.error());
         }
         if (auto sq = admin_.run(create_io_submission_queue(0, id, n, memory.submission_phys, id)); !sq) {
-            (void)admin_.run(delete_io_completion_queue(0, id));
+            if (!admin_.run(delete_io_completion_queue(0, id))) {
+                return std::unexpected(BringUpError::QueueCleanupFailed);
+            }
             return std::unexpected(sq.error());
         }
         return QueuePair<Regs>(*admin_.regs_, admin_.caps_, id, rings->first, rings->second);
@@ -216,7 +250,7 @@ public:
     [[nodiscard]] const Capabilities& capabilities() const noexcept { return admin_.capabilities(); }
 
 private:
-    explicit AdminQueue(QueuePair<Regs> admin) noexcept : admin_(admin) {}
+    explicit AdminQueue(QueuePair<Regs> admin) noexcept : admin_(std::move(admin)) {}
 
     QueuePair<Regs> admin_;
 };
