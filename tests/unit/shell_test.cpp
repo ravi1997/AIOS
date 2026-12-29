@@ -3941,6 +3941,17 @@ TEST_CASE("scopes count by notes since <tick> counts only the notes written from
     CHECK(has(sh.handle("scopes count by notes since x"), "usage: scopes count"));
 }
 
+TEST_CASE("scopes count by notes by use since <tick> counts only notes written from a tick on (M2.411)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("note trips alpha"), "noted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("note trips beta"), "noted"));
+    CHECK(sh.handle("scopes count by notes by use since 1") ==
+          "1 open knowledge scope: scope#2001 \"trips\" 1 (never read)\n");
+    CHECK(has(sh.handle("scopes count by notes by use since x"), "usage: scopes count by notes by use"));
+}
+
 TEST_CASE("scopes count by notes by use under <scope> prints one subtree's scopes only (M2.405)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
@@ -3954,7 +3965,7 @@ TEST_CASE("scopes count by notes by use under <scope> prints one subtree's scope
 
 TEST_CASE("scopes count by notes by use prints each scope's note count beside its last read (M2.402)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by notes by use [under <scope>]"));
+    CHECK(has(sh.handle("help"), "scopes count by notes by use [under <scope> | since <tick>]"));
     CHECK(sh.handle("scopes count by notes by use") == "0 open knowledge scopes\n");
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips"), "created"));

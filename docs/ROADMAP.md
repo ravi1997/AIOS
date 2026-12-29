@@ -501,7 +501,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.408 Shell `records count by use by kind` is accepted as another order of `records count by kind by use`
 - [x] M2.409 Shell `kinds count by use by records` is accepted as the other order of `kinds count by records by use`
 - [x] M2.410 Shell `audit count by verdict by contract` and `audit count by contract by verdict` share one counting helper, so both stay in step
-- [ ] M2.411 Shell `scopes count by notes by use since <tick>` counts only notes written from a tick on
+- [x] M2.411 Shell `scopes count by notes by use since <tick>` counts only notes written from a tick on
 - [ ] M2.412 Shell `history count by verdict by command` is accepted as the other order of `history count by command by verdict`
 - [ ] M2.413 Shell `help count` lists every `count` command in one place
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
