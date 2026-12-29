@@ -123,6 +123,15 @@ run reboot-kbc "qemu-exit reboot-kbc" 0 \
   "AIOS kernel: rebooting through the keyboard controller" \
   "!AIOS kernel: the machine is still running after the reset"
 
+# The clock domain checks the degraded clocks the kernel can offer: none at all, or one without
+# the RTC's wall time (roadmap M14.2c).
+run clock-no-tsc "qemu-exit clock-no-tsc" 33 \
+  "AIOS kernel: no monotonic clock for user domains" "AIOS user: the kernel has no clock and says so" \
+  "AIOS kernel: a user domain was told there is no clock" "AIOS kernel: ready"
+run clock-no-rtc "qemu-exit clock-no-rtc" 33 \
+  "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and has no wall time" \
+  "AIOS kernel: a user domain read a monotonic clock without a wall time" "AIOS kernel: ready"
+
 run breakpoint "qemu-exit selftest-int3" 33 \
   "AIOS kernel: trap #BP (vector 3)" "AIOS kernel: selftest resumed after #BP" "AIOS kernel: ready"
 

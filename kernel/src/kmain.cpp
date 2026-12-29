@@ -373,8 +373,15 @@ bool run_stack_domains() noexcept {
     return true;
 }
 
-// Domain 51 reads the clock through the Clock system call (roadmap M14.2c) and exits with 0 when
-// its readings move forward and carry the wall time.
+/// What the clock domain should find: kClockAbsent (no clock), 0 (a clock without wall time) or the
+/// RTC's Unix seconds when the clock started.
+constexpr std::uint64_t kClockAbsent = ~std::uint64_t{0};
+std::uint64_t g_clock_expect = kClockAbsent;
+
+// Domain 51 reads the clock through the Clock system call (roadmap M14.2c). It is told what the
+// kernel's clock should give (g_clock_expect) and exits with 0 when the readings match it: NoClock
+// without a clock; otherwise readings that move forward, with a wall time from the RTC's boot time
+// on, or 0 when there was no RTC.
 bool run_clock_domain() noexcept {
     namespace cap = aios::kernel::cap;
     constexpr cap::SpaceId kSpace = 51;
@@ -385,7 +392,7 @@ bool run_clock_domain() noexcept {
     auto domain = aios::kernel::create_domain(51, kSpace, aios_clock_image_start,
                                               image_size(aios_clock_image_start, aios_clock_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
+    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, g_clock_expect, *sc) ||
         aios::kernel::run_until_idle() != 0) {
         return false;
     }
@@ -397,7 +404,10 @@ bool run_clock_domain() noexcept {
         aios::kernel::serial::write("\n");
         return false;
     }
-    aios::kernel::serial::write("AIOS kernel: a user domain read a monotonic clock with the wall time\n");
+    aios::kernel::serial::write(
+        g_clock_expect == kClockAbsent ? "AIOS kernel: a user domain was told there is no clock\n"
+        : g_clock_expect == 0          ? "AIOS kernel: a user domain read a monotonic clock without a wall time\n"
+                                       : "AIOS kernel: a user domain read a monotonic clock with the wall time\n");
     return true;
 }
 
@@ -1411,8 +1421,14 @@ extern "C" [[noreturn]] void kmain() {
     }
     const auto wall = report_rtc();
     report_tsc();
-    if (aios::kernel::system_clock().start(__builtin_ia32_rdtsc(), g_tsc_hz, wall)) {
+    // Test flags: clock-no-tsc leaves the clock unstarted, clock-no-rtc starts it without a wall time.
+    const bool no_tsc = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-tsc");
+    const auto clock_wall = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-rtc") ? std::nullopt : wall;
+    if (!no_tsc && aios::kernel::system_clock().start(__builtin_ia32_rdtsc(), g_tsc_hz, clock_wall)) {
         serial::write("AIOS kernel: monotonic clock started for user domains\n");
+        g_clock_expect = clock_wall && *clock_wall > 0 ? static_cast<std::uint64_t>(*clock_wall) : 0;
+    } else {
+        serial::write("AIOS kernel: no monotonic clock for user domains\n");
     }
     if (!frame_selftest()) {
         serial::write("AIOS kernel: frame allocator self-check failed\n");
