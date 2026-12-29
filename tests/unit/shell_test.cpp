@@ -1361,9 +1361,23 @@ TEST_CASE("records count by kind since <tick> counts only the records from a tic
     CHECK(has(sh.handle("records count by kind since x"), "usage: records count by kind [since <tick>]"));
 }
 
+TEST_CASE("records count by kind by use since <tick> counts only records from a tick on (M2.395)") {
+    Shell sh;
+    const auto a = sh.handle("remember a");             // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1; the goal recalls its intent
+    const auto b = sh.handle("remember b");
+    for (const auto& r : {a, b}) {
+        REQUIRE(
+            has(sh.handle("recall " + r.substr(r.find("claim#") + 6, r.find('\n') - r.find("claim#") - 6)), "claim#"));
+    }
+    CHECK(sh.handle("records count by kind by use since 1") ==
+          "2 live records recorded since tick 1, 2 recalled: 1 of 1 intent, 1 of 1 note\n");
+    CHECK(has(sh.handle("records count by kind by use since x"), "usage: records count by kind"));
+}
+
 TEST_CASE("records count by kind by use prints how many of each kind's records were recalled (M2.391)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records count by kind by use"));
+    CHECK(has(sh.handle("help"), "records count by kind by use [since <tick>]"));
     CHECK(sh.handle("records count by kind by use") == "0 live records, 0 recalled\n");
     const auto a = sh.handle("remember a");
     REQUIRE(has(sh.handle("remember b"), "remembered"));
