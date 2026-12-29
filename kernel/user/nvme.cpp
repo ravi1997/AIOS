@@ -77,11 +77,19 @@ struct Regs {
 };
 
 /// Blocks until the interrupt endpoint is notified. False if waiting failed.
+/// TODO(roadmap M14.9): the wait has no deadline, so a lost interrupt stalls the read until the
+/// kernel's domain deadline instead of reaching QueuePair::run's CommandTimeout.
 struct InterruptWait {
     std::uint64_t endpoint;
+    /// Notifications actually woken on (user images have no .data/.bss, so it lives in aios_main).
+    std::uint64_t* wakes;
     bool operator()() const noexcept {
         user::Message note;
-        return user::wait(endpoint, note) == user::SysError::Ok && note.tag == aios::kernel::ipc::kNotificationTag;
+        if (user::wait(endpoint, note) != user::SysError::Ok || note.tag != aios::kernel::ipc::kNotificationTag) {
+            return false;
+        }
+        ++*wakes;
+        return true;
     }
 };
 
@@ -149,7 +157,10 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t /*unus
     }
     Regs regs{.limit = bar_pages * kPage};
     const std::uint64_t service = kFirstBarCap + bar_pages;
-    const InterruptWait irq{.endpoint = service + 1};
+    // A completion already posted when the driver looks needs no wait, so the boot test asks for at
+    // least one real wake on a notification, not just a delivered interrupt (below).
+    std::uint64_t wakes = 0;
+    const InterruptWait irq{.endpoint = service + 1, .wakes = &wakes};
     auto ring = [&](Dma sq, Dma cq) {
         return nvme::QueueMemory{.submission = {reinterpret_cast<nvme::Command*>(page(sq)), kEntries},
                                  .completion = {reinterpret_cast<nvme::Completion*>(page(cq)), kEntries},
@@ -195,6 +206,11 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t /*unus
             (void)user::debug_write(kConsole, bytes, len);
             (void)user::print(kConsole, "\n");
             failed = ns->block_size == 512 ? serve(service, *io, irq, ns->blocks, phys[Data]) : 72;
+            if (failed == 0 && wakes == 0) {
+                failed = 73;  // every completion was already there: the interrupt path never ran
+            } else if (failed == 0) {
+                (void)user::print(kConsole, "AIOS user: NVMe driver woke on an MSI-X notification\n");
+            }
         }
     }
     // Stop the controller before the kernel takes the pages back.

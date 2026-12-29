@@ -1645,7 +1645,8 @@ bool run_nvme_domain(const char* cmdline) noexcept {
         return false;
     }
     // A completion already posted when the driver looks needs no wait, so success alone does not
-    // show that MSI-X works: the kernel's own count of interrupts on the vector must too.
+    // show that MSI-X works: the kernel's own count of interrupts on the vector must too, and the
+    // driver exits 0 only after it woke on at least one notification (kernel/user/nvme.cpp).
     const std::uint64_t interrupts = aios::kernel::device_interrupt_count(*vector);
     if (interrupts == 0) {
         serial::write("AIOS kernel: the NVMe driver domain finished without a single MSI-X interrupt\n");
