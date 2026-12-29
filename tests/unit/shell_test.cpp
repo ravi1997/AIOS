@@ -3974,6 +3974,18 @@ TEST_CASE("audit count by verdict by contract <contract> is refused with its usa
     }
 }
 
+TEST_CASE("scopes count by use under <scope> counts one subtree's scopes only (M2.424)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>]"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips under plans"), "created"));
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note chores dust"), "noted"));
+    REQUIRE(has(sh.handle("ask chores"), "dust"));
+    CHECK(sh.handle("scopes count by use under plans") == "2 open knowledge scopes: 0 read, 2 never\n");
+    CHECK(has(sh.handle("scopes count by use under nowhere"), "no knowledge scope is named"));
+}
+
 TEST_CASE("scopes count by use prints how many open scopes were read and how many never (M2.422)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes count by use "));

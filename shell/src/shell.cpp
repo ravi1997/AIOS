@@ -1292,7 +1292,7 @@ std::string Shell::help() {
            "  scopes count by notes by use [under <scope> | since <tick>]  each open scope's note count beside when it "
            "was last read, "
            "in one line\n"
-           "  scopes count by use    how many open scopes were read and how many never, in one line\n"
+           "  scopes count by use [under <scope>]  how many open scopes were read and how many never, in one line\n"
            "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
            "retraction count, with "
            "its note count, in one line\n"
@@ -4740,13 +4740,24 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
-    if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "under")) && w[2] == "by" && w[3] == "use") {
         // `scopes count by use` (M2.422): how many open scopes were read and how many never, in one
-        // line. Asking for a scope's activity is not a read of it.
+        // line; one subtree's scopes only (M2.424). Asking for a scope's activity is not a read of it.
+        std::vector<core::ObjectId> scopes;
+        if (w.size() == 6) {
+            const auto under = scope_ref(w[5]);
+            if (!under) {
+                return under.error();
+            }
+            scopes = subtree(*under);
+        } else {
+            std::ranges::copy(knowledge_.list_scopes(caps_) | std::views::transform(&services::ScopeEntry::scope),
+                              std::back_inserter(scopes));
+        }
         std::size_t read = 0;
         std::size_t unread = 0;
-        for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-            const auto activity = knowledge_.scope_activity(caps_, e.scope);
+        for (const core::ObjectId scope : scopes) {
+            const auto activity = knowledge_.scope_activity(caps_, scope);
             ++(activity && activity->last_read ? read : unread);
         }
         const std::size_t n = read + unread;

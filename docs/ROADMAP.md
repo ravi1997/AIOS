@@ -514,7 +514,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.421 Shell `shares count by use <principal>` splits one principal's live grants by recall
 - [x] M2.422 Shell `scopes count by use` prints how many open scopes were read and how many never, in one line
 - [x] M2.423 Shell `audit count by verdict by contract <contract>` is refused with its usage instead of falling through to another form (it already was; a regression test now pins it)
-- [ ] M2.424 Shell `scopes count by use under <scope>` counts one subtree's scopes only
+- [x] M2.424 Shell `scopes count by use under <scope>` counts one subtree's scopes only
 - [ ] M2.425 Shell `scopes count by use since <tick>` counts a scope as read only if it was read at or after a tick
 - [ ] M2.426 Shell `shares count by use by principal` is accepted as the other order of `shares count by principal by use`
 - [ ] M2.427 Shell `retractions count by scope by reason` prints each scope's per-reason retraction counts in one line
