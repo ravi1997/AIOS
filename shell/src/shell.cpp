@@ -301,7 +301,7 @@ std::string Shell::handle(std::string_view line) {
             std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
             return "usage: drop <n> (a number from reviews)\n";
         }
-        return drop(n);
+        return not_explained([&] { return drop(n); });  // its precheck is not the last goal's (review of #682)
     }
     if (cmd == "quit" || cmd == "exit") {
         done_ = true;
@@ -917,8 +917,12 @@ std::string Shell::drop(std::size_t n) {
     const core::GoalId goal{next_goal_++};
     // Room for a whole Plan's Step ids (at most kMaxPlanSteps) between two drops.
     const core::StepId first{kDropSteps + (++next_drop_ << 8)};
-    const auto plan = inbox_->propose(item, goal, first, now_);
+    // Prechecked (M2.114): nothing is shown for approval that the Governor would refuse anyway.
+    const auto plan = inbox_->propose(item, goal, first, now_, sim::ReviewInbox::Precheck{&governor_, caps_, kBudget});
     if (!plan) {
+        if (const std::optional<core::Denial>& denial = plan.error().denial; denial.has_value()) {
+            return std::string("the governor would refuse this (") + name(denial->reason) + "); nothing was proposed\n";
+        }
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
     std::string out = "plan for goal #" + std::to_string(goal.v) + ": ";
