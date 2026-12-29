@@ -4440,6 +4440,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("shares count by use <principal> since <tick> counts one principal's grants from a tick on (M2.435)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by use <principal> [since <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    CHECK(sh.handle("shares count by use 7 since 2") ==
+          "1 live grant made since tick 2 to principal#7: 0 recalled, 1 never\n");
+    CHECK(has(sh.handle("shares count by use 7 since x"), "usage: shares count"));
+}
+
 TEST_CASE("retractions count by scope under <scope> since <tick> counts one subtree from a tick on (M2.434)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "retractions count by scope under <scope> [since <tick>]"));
@@ -4617,7 +4630,7 @@ TEST_CASE("shares count by principal by use since <tick> counts only grants made
 
 TEST_CASE("shares count by use <principal> splits one principal's live grants by recall (M2.421)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by use <principal>"));
+    CHECK(has(sh.handle("help"), "shares count by use <principal> [since <tick>]"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("do read 2"), "completed"));
     REQUIRE(has(sh.handle("share 1 7"), "shared"));
