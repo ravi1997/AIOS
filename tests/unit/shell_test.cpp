@@ -1889,9 +1889,27 @@ TEST_CASE("retractions by reason <scope> counts one scope's retractions per reas
     CHECK(has(sh.handle("retractions by reason nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("retractions count by scope since <tick> counts only the retractions from a tick on (M2.370)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    const auto a = sh.handle("note plans alpha");
+    const auto b = sh.handle("note trips beta");
+    const auto id = [](const std::string& out) {
+        return out.substr(out.find("claim#") + 6, out.find('\n') - out.find("claim#") - 6);
+    };
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));         // tick 1
+    REQUIRE(has(sh.handle("retract " + id(b)), "retracted"));
+    CHECK(sh.handle("retractions count by scope since 1") ==
+          "1 claim is retracted in the knowledge scopes you can read since tick 1: scope#2001 \"plans\" 0, "
+          "scope#2002 \"trips\" 1\n");
+    CHECK(has(sh.handle("retractions count by scope since x"), "usage: retractions count by scope [since <tick>]"));
+}
+
 TEST_CASE("retractions count by scope prints each scope's retraction count in one line (M2.367)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "retractions count by scope"));
+    CHECK(has(sh.handle("help"), "retractions count by scope [since <tick>]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips"), "created"));
     const auto a = sh.handle("note trips alpha");

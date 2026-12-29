@@ -1278,7 +1278,8 @@ std::string Shell::help() {
            "retracted\n"
            "  retractions count <scope> [tree] since <tick>  only how many of its (or its tree's) claims were "
            "retracted at or after a tick\n"
-           "  retractions count by scope  how many claims are retracted in each scope you can read, in one line\n"
+           "  retractions count by scope [since <tick>]  how many claims are retracted (from a tick on) in each scope "
+           "you can read, in one line\n"
            "  retractions count by reason [since <tick>]  how many claims are retracted (from a tick on) in every "
            "scope you can read, per reason, in one line\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
@@ -4268,14 +4269,21 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
     // Parsed apart from handle(), which is at its size limit.
-    if (w.size() == 4 && w[1] == "count" && w[2] == "by" && w[3] == "scope") {
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "scope") {
         // `retractions count by scope` (M2.367): each readable open scope's retraction count in one
-        // line, in listing order. Reading retractions is not a use of a scope.
+        // line, in listing order; from a tick on (M2.370). Reading retractions is not a use of a scope.
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 6) {
+            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        }
+        if (!since) {
+            return "usage: retractions count by scope [since <tick>]\n";
+        }
         std::size_t total = 0;
         std::string each;
         const char* sep = ": ";
         for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-            const std::size_t n = knowledge_.retractions(caps_, e.scope, 0)
+            const std::size_t n = knowledge_.retractions(caps_, e.scope, core::Instant{*since})
                                       .transform(&std::vector<services::RetractedClaim>::size)
                                       .value_or(0);
             each += sep + scope_label(e.scope) + " " + std::to_string(n);
@@ -4283,7 +4291,8 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
             total += n;
         }
         return std::to_string(total) + " claim" + (total == 1 ? " is" : "s are") +
-               " retracted in the knowledge scopes you can read" + each + "\n";
+               " retracted in the knowledge scopes you can read" +
+               (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + each + "\n";
     }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "reason") {
         // `retractions count by reason` (M2.352): `retractions by reason` in one line, with the
