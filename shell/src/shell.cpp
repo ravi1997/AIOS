@@ -196,7 +196,8 @@ std::string Shell::handle(std::string_view line) {
     }
     const std::string_view cmd = w[0];
     // yes and no answer the question just asked: anything that acts in between drops it.
-    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "scope") {
+    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
+        cmd == "scope") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -259,13 +260,19 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "outbox") {
         return outbox();
     }
-    if (cmd == "share") {
+    if (cmd == "share" || cmd == "unshare") {
         const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
         const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
         if (!claim || !with) {
-            return "usage: share <memory claim id> <principal id>\n";
+            return "usage: " + std::string(cmd) + " <memory claim id> <principal id>\n";
         }
-        return not_explained([&] { return share(core::ClaimId{*claim}, core::PrincipalId{*with}); });
+        return not_explained([&] {
+            return cmd == "share" ? share(core::ClaimId{*claim}, core::PrincipalId{*with})
+                                  : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
+        });
+    }
+    if (cmd == "shares") {
+        return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
     }
     if (cmd == "scope") {
         std::string name;
@@ -358,6 +365,8 @@ std::string Shell::help() {
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
+           "  unshare <claim> <principal>  stop sharing one record with a principal\n"
+           "  shares                 list what you share, with whom and since when\n"
            "  scope <name>           create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
@@ -1153,6 +1162,38 @@ std::string Shell::not_explained(const std::function<std::string()>& typed) {
     std::string out = typed();
     explain_skip_.emplace_back(from, log_.entries().size());
     return out;
+}
+
+std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
+    // Memory treats dropping a grant that is not there as done; say so rather than log a Step.
+    const auto granted = memory_.shared_with(caps_, kMemorySpace, with).value_or(std::vector<services::GrantEntry>{});
+    if (std::ranges::none_of(granted, [record](const services::GrantEntry& g) { return g.record == record; })) {
+        return "memory claim#" + std::to_string(record.v) + " is not shared with principal#" + std::to_string(with.v) +
+               "; nothing changed\n";
+    }
+    auto auth = typed_step(core::StepId{kShareSteps + ++next_share_}, "unshare a memory record",
+                           core::Effect{core::Operation::Write, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::share_payload(record, with)),
+                                        core::Reversibility::Reversible, core::kTrusted, "memory.unshare"});
+    if (!auth || !memory_.unshare(*auth, record, with)) {
+        return "unsharing memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
+           "\n";
+}
+
+std::string Shell::shares() const {
+    const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
+    std::string out;
+    for (const services::Exposure& e : exposed.value_or(std::vector<services::Exposure>{})) {
+        for (const services::GrantEntry& g :
+             memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+            out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
+                   ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
+                   "\n";
+        }
+    }
+    return out.empty() ? "nothing shared\n" : out;
 }
 
 std::string Shell::make_scope(const std::string& name) {

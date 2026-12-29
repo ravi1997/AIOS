@@ -249,7 +249,10 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
 - [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
 - [ ] M2.119 ReviewInbox::propose returns what each Step does (records unshared, scopes closed, Claims retracted) beside the Plan, so the shell shows it without asking the services a second time
-- [ ] M2.120 Shell `unshare <claim> <principal>` drops one grant as the user's own memory.unshare Step, and `shares` lists the user's grants with their grant times
+- [x] M2.120 Shell `unshare <claim> <principal>` drops one grant as the user's own memory.unshare Step, and `shares` lists the user's grants with their grant times
+- [ ] M2.121 Shell `explain` covers share, unshare, scope and note (each sets the explain window as `drop` does), so every Step typed at the shell can be explained
+- [ ] M2.122 Shell `forget <claim>` forgets one of the user's records directly, showing what its cascade takes and running only on `approve`, not only through `reviews`
+- [ ] M2.123 Shell `close <scope>` closes a scope tree directly through CloseTreeRunner, shown first and run only on `approve`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -592,6 +595,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
       - [x] M14.1b2a I/O port capabilities: PortIn/PortOut system calls move one byte through the port an IoPort capability names, Read to read and Write to write (hosted-tested); a user domain reads port 0x64, writes port 0x80 and is refused the rest
       - [x] M14.1b2b The keyboard driver domain: IRQ 1 bound to its endpoint and unmasked, the i8042 set up through its port capabilities (self-test, translation on, IRQ 1 enabled), scan codes decoded; QEMU types keys into it (sendkey over the monitor)
   - [ ] M14.1c A console service: line editing over keyboard input, echoed to the serial port and the framebuffer if any
+    - [x] M14.1c1 Line editing (hosted-tested): printable keys echoed, Backspace/Delete erase one character, Ctrl+U the line, Enter finishes it; the keyboard driver domain edits its line with it
+    - [ ] M14.1c2 A console service: other domains read lines from the keyboard domain over IPC, and the echo also goes to the framebuffer if there is one
   - [ ] M14.1d IRQ capabilities: a driver domain binds and unmasks its own interrupt line through an Irq capability, instead of the kernel binding it when it starts the driver
 - [x] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
   - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot
