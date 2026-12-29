@@ -5,6 +5,7 @@
 // (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
 // steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
 // M5.65), for the F32 and the Q8_0 weights (M5.71), beside the hosted completer's time (engine "hosted", M5.84),
+// with each engine's working memory in bytes (memory_bytes, M5.88),
 // and exits 1 if complete_k(k) ever takes more steps than k separate completions.
 // --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over

@@ -1,5 +1,7 @@
 #include "aios/nn/bench.hpp"
 
+#include <cstdint>
+#include <format>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -8,6 +10,9 @@
 
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/intent_parser.hpp"
 
@@ -178,4 +183,30 @@ TEST_CASE("the completion bench times the hosted completer beside the freestandi
     const std::string json = to_json(measure_hosted_completion("hist", 1));
     CHECK(json.find("\"engine\":\"hosted\"") != std::string::npos);
     CHECK(to_json(measure_completion_steps("hist", 1)).find("\"engine\":\"freestanding\"") != std::string::npos);
+}
+
+TEST_CASE("the completion bench reports each engine's working memory beside its time (M5.88)") {
+    namespace fs = aios::nn::fs;
+    const CommandCompleter f32 = CommandCompleter::train_default();
+    const std::uint64_t hosted_bytes = completer_working_set_bytes(f32.model().config());
+    REQUIRE(hosted_bytes > 0);
+    const std::uint64_t fs_f32 =
+        (fs::kv_floats(fs::completer_model()) + fs::complete_floats(fs::completer_model())) * sizeof(float);
+    const std::uint64_t fs_q8 =
+        (fs::kv_floats(fs::completer_q8_model()) + fs::complete_floats(fs::completer_q8_model())) * sizeof(float);
+    for (const CompleterWeights w : {CompleterWeights::F32, CompleterWeights::Q8_0}) {
+        CAPTURE(static_cast<int>(w));
+        for (const CompletionCost& c : measure_completion_steps("hist", 1, w)) {
+            // The freestanding engine holds one KV cache and its step buffers: what the kernel service
+            // keeps on its stack (fits_service_stack).
+            CHECK(c.memory_bytes == (w == CompleterWeights::F32 ? fs_f32 : fs_q8));
+            CHECK(c.memory_bytes <= fs::completion::kServiceBufferBytes);
+        }
+        for (const CompletionCost& c : measure_hosted_completion("hist", 1, w)) {
+            // The hosted engine is charged its judge's bound, two KV caches plus activations.
+            CHECK(c.memory_bytes == hosted_bytes);
+        }
+    }
+    CHECK(to_json(measure_completion_steps("hist", 1)).find(std::format("\"memory_bytes\":{}", fs_f32)) !=
+          std::string::npos);
 }
