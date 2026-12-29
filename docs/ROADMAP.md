@@ -509,7 +509,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.416 Shell count commands reject a repeated `since` (`... since 1 since 2`) with their usage instead of reading the last one (they already did; a regression test now pins it)
 - [x] M2.417 Shell `history count by verdict` prints how many typed commands were allowed and refused, in one line
 - [x] M2.418 Shell `shares count by use` prints how many live grants were recalled and how many never, in one line
-- [ ] M2.419 Shell `shares count by use since <tick>` counts only grants made from a tick on
+- [x] M2.419 Shell `shares count by use since <tick>` counts only grants made from a tick on
 - [ ] M2.420 Shell `history count by verdict since <tick>` counts only commands typed from a tick on
 - [ ] M2.421 Shell `shares count by use <principal>` splits one principal's live grants by recall
 - [ ] M2.422 Shell `scopes count by use` prints how many open scopes were read and how many never, in one line
