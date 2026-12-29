@@ -3897,12 +3897,25 @@ TEST_CASE("shares count since <tick> counts only the live grants made from a tic
     CHECK(sh.handle("shares count 7 since 2") == "1 live grant made since tick 2 to principal#7\n");
     CHECK(sh.handle("shares count since 0") == "3 live grants to 2 principals\n");
     CHECK(has(sh.handle("shares count since x"),
-              "usage: shares count [<principal>] [since <tick>] | shares count by principal"));
+              "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]"));
+}
+
+TEST_CASE("shares count by principal since <tick> counts only the grants made from a tick on (M2.354)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));     // granted at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    CHECK(sh.handle("shares count by principal since 2") ==
+          "2 live grants made since tick 2: 1 to principal#7, 1 to principal#8\n");
+    CHECK(sh.handle("shares count by principal since 0") == "3 live grants: 2 to principal#7, 1 to principal#8\n");
+    CHECK(has(sh.handle("shares count by principal since x"), "usage: shares count"));
 }
 
 TEST_CASE("shares count by principal prints the total and each principal's count in one line (M2.346)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by principal"));
+    CHECK(has(sh.handle("help"), "shares count by principal [since <tick>]"));
     CHECK(sh.handle("shares count by principal") == "0 live grants\n");
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("do read 2"), "completed"));
@@ -3925,7 +3938,7 @@ TEST_CASE("shares count <principal> counts the live grants made to one principal
     CHECK(sh.handle("shares count 8") == "1 live grant to principal#8\n");
     CHECK(sh.handle("shares count 9") == "0 live grants to principal#9\n");
     CHECK(has(sh.handle("shares count x"),
-              "usage: shares count [<principal>] [since <tick>] | shares count by principal"));
+              "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]"));
 }
 
 TEST_CASE("shares count prints only how many live grants you made, and to how many principals (M2.322)") {
