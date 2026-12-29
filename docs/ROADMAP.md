@@ -481,7 +481,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.388 Shell `kinds count by use <kind>` prints one kind's recalled and live record counts
 - [x] M2.389 Shell `kinds count by use <kind> since <tick>` counts only that kind's records recorded from a tick on
 - [x] M2.390 Shell `retractions count by scope under <scope>` prints one subtree's retraction counts in one line (`since` was M2.370)
-- [ ] M2.391 Shell `records count by kind by use` prints each kind's recalled-of-live counts in one line
+- [x] M2.391 Shell `records count by kind by use` prints each kind's recalled-of-live counts in one line
 - [ ] M2.392 Shell `shares count by expiry by principal` prints each principal's ending and lasting grant counts in one line
 - [ ] M2.393 Shell `audit count by verdict by contract` prints each contract's denied count beside its total, in one line
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
