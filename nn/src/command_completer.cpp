@@ -270,12 +270,15 @@ bool fits_alphabet(const TransformerConfig& c) noexcept {
 }
 
 template <typename Completer>
-CompleterFile shared_judge(std::uint64_t id, Completer completer) {
+CompleterFile shared_judge(std::uint64_t id, Completer completer, std::uint64_t working_set_bytes) {
     // std::function needs a copyable callable; the completer is shared, never copied per call.
     auto shared = std::make_shared<const Completer>(std::move(completer));
     return CompleterFile{
         .id = core::JudgeId{id},
-        .judge = [shared](const core::ContextView& view, core::Budget budget) { return shared->judge(view, budget); }};
+        .judge = [shared](const core::ContextView& view, core::Budget budget) { return shared->judge(view, budget); },
+        .complete = [shared](std::string_view prefix) { return shared->complete(prefix); },
+        .complete_k = [shared](std::string_view prefix, std::size_t k) { return shared->complete_k(prefix, k); },
+        .working_set_bytes = working_set_bytes};
 }
 
 /// M5.73: a GGUF file (gguf_transformer.hpp) with Q8_0 matrices runs as a Q8CommandCompleter, one
@@ -288,7 +291,8 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
         if (!fits_alphabet(q8->config())) {
             return std::unexpected(ModelFileRegistration::NotACompleter);
         }
-        return shared_judge(id, Q8CommandCompleter(std::move(*q8), id));
+        const std::uint64_t bytes = completer_working_set_bytes(q8->config());
+        return shared_judge(id, Q8CommandCompleter(std::move(*q8), id), bytes);
     }
     if (q8.error() != GgufModelError::WrongTensorType) {
         return std::unexpected(ModelFileRegistration::Malformed);
@@ -312,7 +316,8 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
     if (!fits_alphabet(f32->config())) {
         return std::unexpected(ModelFileRegistration::NotACompleter);
     }
-    return shared_judge(id, CommandCompleter(std::move(*f32)));
+    const std::uint64_t bytes = completer_working_set_bytes(f32->config());
+    return shared_judge(id, CommandCompleter(std::move(*f32)), bytes);
 }
 
 }  // namespace
@@ -363,12 +368,8 @@ std::expected<CompleterFile, ModelFileRegistration> load_completer_file(std::spa
     if (!fits_alphabet(model->config())) {
         return std::unexpected(ModelFileRegistration::NotACompleter);
     }
-    // std::function needs a copyable callable; the completer is shared, never copied per call.
-    auto completer = std::make_shared<const CommandCompleter>(std::move(*model));
-    return CompleterFile{.id = core::JudgeId{model_file_hash(file)},
-                         .judge = [completer](const core::ContextView& view, core::Budget budget) {
-                             return completer->judge(view, budget);
-                         }};
+    const std::uint64_t bytes = completer_working_set_bytes(model->config());
+    return shared_judge(model_file_hash(file), CommandCompleter(std::move(*model)), bytes);
 }
 
 std::expected<core::JudgeId, ModelFileRegistration> register_completer_file(ModelRegistry<std::string>& registry,

@@ -13,6 +13,7 @@
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/cap/cap_table.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/time/clock.hpp"
 
 namespace aios::kernel {
 
@@ -103,5 +104,9 @@ DomainExit exit_of(std::uint32_t id) noexcept;
 
 /// Called by the trap handler for an exception raised in ring 3: ends the current domain.
 [[noreturn]] void kill_current_domain(std::uint64_t vector) noexcept;
+
+/// The clock behind the Clock system call (roadmap M14.2c). kmain starts it once the TSC is
+/// calibrated, before any user domain runs.
+time::MonotonicClock& system_clock() noexcept;
 
 }  // namespace aios::kernel
