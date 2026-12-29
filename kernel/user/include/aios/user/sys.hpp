@@ -42,6 +42,11 @@ inline SysError frame_address(std::uint64_t frame, std::uint64_t& phys) noexcept
     return static_cast<SysError>(syscall(Number::FrameAddress, frame, reinterpret_cast<std::uint64_t>(&phys)));
 }
 
+/// Reads the kernel's clock: nanoseconds since boot, which never decrease, and the wall time.
+inline SysError clock(kernel::sys::ClockReading& out) noexcept {
+    return static_cast<SysError>(syscall(Number::Clock, reinterpret_cast<std::uint64_t>(&out)));
+}
+
 using kernel::ipc::Message;
 
 /// Waits for a message on `endpoint` (needs Receive).
@@ -52,6 +57,11 @@ inline SysError recv(std::uint64_t endpoint, Message& out) noexcept {
 /// Waits for notifications on `endpoint` (needs Receive), even while a reply is owed.
 inline SysError wait(std::uint64_t endpoint, Message& out) noexcept {
     return static_cast<SysError>(syscall(Number::Wait, endpoint, reinterpret_cast<std::uint64_t>(&out)));
+}
+
+/// Sends a one-way message (needs Send) and waits until the receiver takes it.
+inline SysError send(std::uint64_t endpoint, const Message& m) noexcept {
+    return static_cast<SysError>(syscall(Number::Send, endpoint, reinterpret_cast<std::uint64_t>(&m)));
 }
 
 /// Sends `m` on `endpoint` (needs Send) and waits for the reply.
