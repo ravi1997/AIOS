@@ -167,6 +167,28 @@ add_test(NAME nn_export_q8_file_trailing_bytes
          COMMAND sh -c "d=\$(mktemp -d) && $<TARGET_FILE:aios-nn-export-intent> completer-gguf > \$d/c.gguf && printf x >> \$d/c.gguf && $<TARGET_FILE:aios-nn-export-intent> completer-q8 \$d/c.gguf > \$d/c.hpp && cmp \$d/c.hpp ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp; rc=\$?; rm -rf \$d; exit \$rc")
 add_test(NAME nn_export_write_error
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
+# M5.86: a passing completer whose position embedding differs from the F32 blob bakes a header with its own
+# arrays; that header must compile, keep the changed floats (one is -0.0F) and carry the hashes the kernel
+# recomputes. The header is generated at build time from tests/fixtures/variant_completer_gguf.cpp.
+add_executable(nn_variant_completer_gguf fixtures/variant_completer_gguf.cpp)
+target_link_libraries(nn_variant_completer_gguf PRIVATE aios::nn_judges)
+aios_set_warnings(nn_variant_completer_gguf)
+set(aios_variant_dir ${CMAKE_CURRENT_BINARY_DIR}/variant)
+add_custom_command(
+  OUTPUT ${aios_variant_dir}/completer_q8_variant.hpp
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${aios_variant_dir}
+  # Paths go to sh as quoted positional arguments, so build directories with spaces work (M5.86 review).
+  COMMAND sh -c "\"$0\" > \"$1\"" $<TARGET_FILE:nn_variant_completer_gguf> ${aios_variant_dir}/variant.gguf
+  COMMAND sh -c "\"$0\" completer-q8 \"$1\" > \"$2\"" $<TARGET_FILE:aios-nn-export-intent>
+          ${aios_variant_dir}/variant.gguf ${aios_variant_dir}/completer_q8_variant.hpp.tmp
+  COMMAND ${CMAKE_COMMAND} -E rename ${aios_variant_dir}/completer_q8_variant.hpp.tmp ${aios_variant_dir}/completer_q8_variant.hpp
+  DEPENDS nn_variant_completer_gguf aios-nn-export-intent
+  COMMENT "Baking a variant Q8_0 completer header (M5.86)"
+  VERBATIM)
+add_executable(nn_variant_blob_check fixtures/variant_blob_check.cpp ${aios_variant_dir}/completer_q8_variant.hpp)
+target_include_directories(nn_variant_blob_check PRIVATE ${PROJECT_SOURCE_DIR}/nn/include ${aios_variant_dir})
+aios_set_warnings(nn_variant_blob_check)
+add_test(NAME nn_variant_blob_check COMMAND nn_variant_blob_check)
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
 # Sanitizers need a runtime, so the ASan build skips it.
@@ -218,8 +240,8 @@ set_tests_properties(experiments PROPERTIES LABELS "experiment")
 # Replaces global operator new, so it gets its own binary and is skipped under sanitizers.
 if(NOT AIOS_ENABLE_SANITIZERS)
   aios_add_test(alloc_tests alloc/governor_alloc_test.cpp alloc/memory_share_alloc_test.cpp
-  alloc/retention_sweeper_alloc_test.cpp
-  alloc/review_restore_rollback_alloc_test.cpp)
+  alloc/retention_sweeper_alloc_test.cpp alloc/review_restore_rollback_alloc_test.cpp
+                alloc/review_snooze_alloc_test.cpp alloc/retention_restore_alloc_test.cpp)
 endif()
 
 aios_add_test(services_tests

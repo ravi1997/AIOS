@@ -236,10 +236,15 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M2.106 The shell's `drop <n>` proposes the Plan for item n of the last `reviews` (ReviewInbox::propose) and runs it through the shell's approve/cancel flow, one approved Step at a time
 - [x] M2.106a The shell's `drop <n>` proposes the Plan for a memory record of the last `reviews` (ReviewInbox::propose), shows what it forgets, and runs it only on `approve`, re-proposed and digest-checked first
 - [ ] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
-- [ ] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen
-- [ ] M2.108 The review sweeps count what they could not read (a capability lapsed mid-sweep) and ReviewInbox reports a partial review instead of a silently shorter list
+- [x] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen (done in the shell's `drop`, M2.106a, which also refuses if the cascade changed)
+- [ ] M2.108 (deferred until services run concurrently, M3) Partial-review reporting: today each sweep lists and reads with the same capabilities in one single-threaded call sequence, so nothing can lapse mid-sweep; once services run concurrently, count what a sweep could not read and report a partial review
 - [x] M2.109 Review::update matches by sorted lookup in O(n log n) instead of linear scans (Idle is totally ordered); a unit test bounds the comparisons of a 20k-item sweep
-- [ ] M2.110 ReviewInbox::snooze(item, until): a dismissal that lapses at a time, kept in the saved State
+- [x] M2.110 ReviewInbox::snooze(item, until): a dismissal that lapses at a time (Review::snooze/snoozed_until), kept in the saved State
+- [ ] M2.111 Shell commands to share a memory record with a principal and to create a Knowledge scope, so idle grants and unused scopes can show up in `reviews` (prerequisite for M2.106b)
+- [ ] M2.112 Shell `snooze <n> <ticks>` (ReviewInbox::snooze) and `reviews` lists snoozed items with their end time
+- [ ] M2.113 Shell `reviews` shows each memory record's cascade (RetentionReview::takes) inline, before any `drop`
+- [ ] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
+- [ ] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -399,8 +404,13 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.83 Window-edge parity: hosted Q8CommandCompleter and fs::complete_k agree on prefixes that reach max_seq, F32 and Q8_0 (no divergence found: the test pins answers at the edge and refusals past it)
 - [x] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
 - [ ] M5.85 `aios-nn-export-intent completer-q4` bakes a Q4_0 completer blob; record its eval score and kernel image size, and serve it only if it passes the floor
-- [ ] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
+- [x] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
 - [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
+- [ ] M5.88 `aios-nn-bench --completer` reports each engine's working memory (KV cache plus step buffers, in bytes) beside its time, F32 and Q8_0
+- [ ] M5.89 AVX2 backend `q8_matmul` (sign-extend int8 with vpmovsxbd, fixed reduction order) bit-identical to the reference backend; aios-nn-bench reports both
+- [ ] M5.90 Deterministic GGUF mutation test: truncations and single-byte flips of a valid Q8_0 completer file never crash parse_gguf or load_gguf_q8_transformer (ASan clean) and either load or return an error
+- [ ] M5.91 `aios-nn-bench --eval <file>` also prints the candidate's complete/complete_k time on the M5.84 workloads, so a slower replacement is visible before `model use`
+- [ ] M5.92 `completer-q8 <file>` records the source file's fnv1a64 as kCompleterQ8SourceHash (provenance), separate from kCompleterQ8FileHash (what the kernel verifies)
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)

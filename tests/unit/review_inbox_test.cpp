@@ -289,3 +289,22 @@ TEST_CASE(
     REQUIRE(h.memory.recall(h.caps(kSpace, kAlice, Rights::Read), kSpace, {}, 310).has_value());
     CHECK_FALSE(inbox.propose(root, GoalId{9}, StepId{60}, 320).has_value());
 }
+
+TEST_CASE("ReviewInbox::snooze dismisses an item until a time (M2.110)") {
+    Host h;
+    Reviews r{Reviews::seed(h)};
+    r.sweep(200);
+    ReviewInbox inbox{&r.shares, &r.scopes, &r.retention};
+    const auto items = inbox.items();
+    REQUIRE(items.size() == 4);
+    for (const auto& item : items) {
+        CHECK(inbox.snooze(item, 400));
+        CHECK(inbox.snoozed_until(item) == 400);
+    }
+    CHECK_FALSE(inbox.snooze(items[0], 500));  // no longer pending
+    r.sweep(399);
+    CHECK(inbox.items().empty());
+    r.sweep(400);
+    CHECK(inbox.items().size() == 4);  // all still unused: suggested again
+    CHECK(inbox.dismissed().empty());
+}
