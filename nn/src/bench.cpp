@@ -478,6 +478,46 @@ std::string candidate_timing_json(std::span<const std::uint8_t> file, std::strin
     }
 }
 
+std::vector<CompletionCost> measure_completer_file(const CompleterFile& file, std::string_view prefix,
+                                                   std::size_t repeats) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_completer_file: repeats must be at least 1");
+    }
+    if (!file.complete || !file.complete_k) {
+        throw std::invalid_argument("measure_completer_file: the file has no completer");
+    }
+    // hosted_completion calls c.complete / c.complete_k; adapt the file's two functions to that shape.
+    struct Adapter {
+        const CompleterFile* f;
+        [[nodiscard]] auto complete(std::string_view p) const { return f->complete(p); }
+        [[nodiscard]] auto complete_k(std::string_view p, std::size_t k) const { return f->complete_k(p, k); }
+    };
+    return hosted_completion(Adapter{&file}, file.working_set_bytes, "file", prefix, repeats, "candidate");
+}
+
+std::string candidate_timing_json(std::span<const std::uint8_t> file, std::string_view prefix,
+                                  std::size_t repeats) noexcept {
+    try {
+        std::vector<CompletionCost> costs;
+        if (const auto loaded = load_completer_file(file)) {
+            try {
+                costs = measure_hosted_completion(prefix, repeats);
+                const auto candidate = measure_completer_file(*loaded, prefix, repeats);
+                costs.insert(costs.end(), candidate.begin(), candidate.end());
+            } catch (const std::invalid_argument&) {  // the candidate refused the prefix: no rows
+                costs.clear();
+            }
+        }
+        return to_json(costs);
+    } catch (...) {  // NOLINT(bugprone-empty-catch): the empty report below
+    }
+    try {
+        return R"({"completions":[]})";
+    } catch (...) {
+        return {};
+    }
+}
+
 bool all_save(const std::vector<CompletionCost>& costs) noexcept {
     return std::ranges::all_of(costs, [](const CompletionCost& c) { return c.saves(); });
 }
