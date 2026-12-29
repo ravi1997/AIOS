@@ -12,6 +12,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/core/judge.hpp"
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/eval.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/model_file.hpp"
@@ -293,4 +294,14 @@ TEST_CASE("a dense F32 GGUF completer file answers under the file's id (M5.98)")
     REQUIRE(model.has_value());
     const nn::CommandCompleter named(std::move(*model), file_id.v);  // NOLINT(bugprone-unchecked-optional-access)
     CHECK(named.model_hash() == file_id.v);
+}
+
+TEST_CASE("the completer trains to the same bits on the reference backend and on AVX2 (M5.107)") {
+    std::uint64_t reference = 0;
+    {
+        const nn::avx2::ForceReference force;
+        reference = nn::CommandCompleter::train_default().model_hash();
+    }
+    CHECK(reference == completer().model_hash());
+    CHECK(reference == 11862698832489997592ULL);
 }
