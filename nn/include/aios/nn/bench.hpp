@@ -70,8 +70,9 @@ struct JudgeCost {
 /// would take, so naive_steps - steps is what reading the prompt once saves (M5.57). ns is the fastest
 /// of the repeats.
 struct CompletionCost {
-    std::string workload;        ///< "complete" or "complete_k"
-    std::string weights{"f32"};  ///< "f32" (completer_model.hpp) or "q8_0" (completer_q8_model.hpp, M5.71)
+    std::string workload;                ///< "complete" or "complete_k"
+    std::string weights{"f32"};          ///< "f32" (completer_model.hpp) or "q8_0" (completer_q8_model.hpp, M5.71)
+    std::string engine{"freestanding"};  ///< "freestanding" (fs::complete) or "hosted" (CommandCompleter, M5.84)
     std::size_t k{1};
     std::size_t steps{0};
     std::size_t naive_steps{0};
@@ -91,7 +92,13 @@ enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
 /// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
 [[nodiscard]] std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats,
                                                                    CompleterWeights weights = CompleterWeights::F32);
-/// One JSON object: {"completions":[{workload, weights, k, steps, naive_steps, ns, saves}...]}.
+/// The same workloads on the hosted completer (M5.84): CommandCompleter::train_default() for F32, or
+/// Q8CommandCompleter over its save_gguf Q8_0 file, which is what the baked Q8_0 blob holds. engine is
+/// "hosted"; steps and naive_steps are 0, since the hosted completer counts no steps. Throws
+/// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
+[[nodiscard]] std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, std::size_t repeats,
+                                                                    CompleterWeights weights = CompleterWeights::F32);
+/// One JSON object: {"completions":[{workload, weights, engine, k, steps, naive_steps, ns, saves}...]}.
 [[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
 
 }  // namespace aios::nn
