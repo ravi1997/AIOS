@@ -4427,6 +4427,18 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("history count by command by verdict prints each command's refused count beside its total (M2.397)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history count by command by verdict"));
+    CHECK(sh.handle("history count by command by verdict") == "0 typed commands in history, 0 refused\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note chores sweep"), "noted"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(has(sh.handle("history count by command by verdict"), "note 1 of 2 refused"));
+}
+
 TEST_CASE("history count by command since <tick> refused takes refused after the tick as well (M2.383)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
