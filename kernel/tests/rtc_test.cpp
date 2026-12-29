@@ -17,9 +17,11 @@ struct FakeCmos {
     int updating = 0;
     int tick_after = -1;
     int reads = 0;
+    bool nmi_masked = false;
     void outb(std::uint16_t port, std::uint8_t v) {
         if (port == 0x70) {
             index = v & 0x7F;
+            nmi_masked = (v & 0x80) != 0;  // bit 7 of the index port masks NMIs until rewritten
         }
     }
     std::uint8_t inb(std::uint16_t port) {
@@ -105,4 +107,18 @@ TEST_CASE("a date and time convert to Unix seconds") {
     CHECK(unix_seconds(DateTime{.year = 2000, .month = 3, .day = 1}) == 951'868'800);
     CHECK(unix_seconds(DateTime{.year = 2026, .month = 12, .day = 29, .hour = 12, .minute = 34, .second = 56}) ==
           1'798'547'696);
+}
+
+TEST_CASE("reading the RTC leaves NMIs unmasked, on success and on failure") {
+    auto ok = bcd_clock();
+    REQUIRE(read_rtc(ok).has_value());
+    CHECK_FALSE(ok.nmi_masked);
+    auto stuck = bcd_clock();
+    stuck.updating = 1'000'000'000;
+    REQUIRE_FALSE(read_rtc(stuck).has_value());
+    CHECK_FALSE(stuck.nmi_masked);
+    auto bad = bcd_clock();
+    bad.reg[0x08] = 0x13;  // month 13
+    REQUIRE_FALSE(read_rtc(bad).has_value());
+    CHECK_FALSE(bad.nmi_masked);
 }

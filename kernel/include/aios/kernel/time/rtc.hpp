@@ -96,9 +96,10 @@ template <class Ports>
 std::expected<DateTime, RtcError> read_rtc(Ports& ports) {
     constexpr std::uint16_t kIndex = 0x70;
     constexpr std::uint16_t kData = 0x71;
-    constexpr std::uint8_t kNmiOff = 0x80;  // keep NMIs masked while the index is set
+    // Bit 7 of the index port masks NMIs on PC chipsets and stays set until the next index
+    // write, so every index written here leaves it clear: NMIs stay enabled, as an OS wants them.
     auto read = [&](std::uint8_t reg) {
-        ports.outb(kIndex, static_cast<std::uint8_t>(kNmiOff | reg));
+        ports.outb(kIndex, static_cast<std::uint8_t>(reg & 0x7FU));
         return ports.inb(kData);
     };
     auto settled = [&] {
