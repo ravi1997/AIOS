@@ -29,6 +29,9 @@ struct EvalScore {
     std::size_t correct{0};
     std::size_t total{0};
     std::size_t floor{0};  ///< the fewest correct answers accepted
+    /// A scored completer file's weight type, "f32", "q8_0" or "q4_0" (M5.102); empty for the built-in
+    /// models, whose JSON then has no "weights" key.
+    std::string weights{};
     [[nodiscard]] bool passes() const noexcept { return correct >= floor; }
 };
 
