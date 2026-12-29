@@ -459,7 +459,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.366 Shell `audit count by contract refused` prints each contract's Denied count in one line
 - [x] M2.367 Shell `retractions count by scope` prints each readable scope's retraction count in one line
 - [x] M2.368 Shell `records count by use` prints how many live records were recalled and how many never were, in one line
-- [ ] M2.369 Shell `records count by use as <kind>` splits only one kind's live records into recalled and never
+- [x] M2.369 Shell `records count by use as <kind>` splits only one kind's live records into recalled and never
 - [ ] M2.370 Shell `retractions count by scope since <tick>` prints each scope's count of the retractions from a tick on
 - [ ] M2.371 Shell `audit count by contract refused since <tick>` prints the Denied counts of the decisions from a tick on
 - [ ] M2.372 Shell `history count by command refused since <tick>` prints the refused counts of the commands typed from a tick on
