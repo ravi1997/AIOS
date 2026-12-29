@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/math.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
@@ -26,9 +27,10 @@ Tensor unwrap(std::expected<Tensor, TensorError> t, const char* what) {
     return *std::move(t);
 }
 
-/// x * w + b, b broadcast over rows.
+/// x * w + b, b broadcast over rows. The product goes through avx2::matmul, which is bit-identical to
+/// ref::matmul and falls back to it without AVX2 (M5.101).
 Tensor affine(const Tensor& x, const Dense& layer) {
-    Tensor z = unwrap(ref::matmul(x, layer.w), "aios::nn::Mlp: input width does not match the layer");
+    Tensor z = unwrap(avx2::matmul(x, layer.w), "aios::nn::Mlp: input width does not match the layer");
     const std::size_t cols = z.shape()[1];
     if (layer.b.shape().rank() != 1 || layer.b.shape()[0] != cols) {
         throw std::invalid_argument("aios::nn::Mlp: bias must have one entry per output");
