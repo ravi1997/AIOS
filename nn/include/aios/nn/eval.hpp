@@ -56,6 +56,23 @@ struct EvalScore {
 /// FNV-1a 64 over the slot tagger's held-out sentences, their tag letters and the floor (M5.55).
 [[nodiscard]] std::uint64_t slot_eval_set_hash() noexcept;
 
+/// One held-out score with its time (M5.96): the same EvalScore as evaluate_default_models, beside
+/// the cost of judging each held-out input (one classify() or tag() call per sentence), each input's
+/// time being the fastest of the repeats.
+struct IntentEvalCost {
+    EvalScore score;
+    std::size_t inputs{0};      ///< held-out sentences judged
+    std::uint64_t worst_ns{0};  ///< the slowest input
+    std::uint64_t total_ns{0};  ///< all inputs together
+};
+
+/// `aios-nn-bench --intent`: the intent classifier and the slot tagger, in that order, scored on their
+/// held-out sentences and timed per sentence. Throws std::invalid_argument when repeats is 0.
+[[nodiscard]] std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats);
+
+/// One JSON object: {"intent":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns}...]}.
+[[nodiscard]] std::string to_json(const std::vector<IntentEvalCost>& costs);
+
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.
 [[nodiscard]] std::string to_json(const std::vector<EvalScore>& scores);
 
