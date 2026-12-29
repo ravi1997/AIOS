@@ -1366,6 +1366,7 @@ std::string Shell::help() {
            "  history count by command by verdict [since <tick>]  each command's refused count beside its total, in "
            "one line\n"
            "  history count by verdict by command [since <tick>]  the same, in the other order\n"
+           "  history count by verdict  how many typed commands were allowed and refused, in one line\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
@@ -1890,6 +1891,19 @@ std::map<std::string, std::pair<std::size_t, std::size_t>> Shell::command_counts
 
 std::string Shell::history_count_command(const std::vector<std::string_view>& w) const {
     // `history count [refused] [since <tick>]` (M2.326, M2.337), parsed apart from handle().
+    if (w.size() == 4 && w[2] == "by" && w[3] == "verdict") {
+        // `history count by verdict` (M2.417): how many typed commands were allowed and refused,
+        // in one line, as `history by command` counts them.
+        std::size_t total = 0;
+        std::size_t refused = 0;
+        for (const auto& [name, c] : command_counts(std::nullopt)) {
+            total += c.first;
+            refused += c.second;
+        }
+        return std::to_string(total) + " typed command" + (total == 1 ? "" : "s") +
+               " in history: " + std::to_string(total - refused) + " allowed, " + std::to_string(refused) +
+               " refused\n";
+    }
     if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
         ((w[3] == "command" && w[5] == "verdict") || (w[3] == "verdict" && w[5] == "command"))) {
         // `history count by verdict by command` is the same command in the other order (M2.412).
