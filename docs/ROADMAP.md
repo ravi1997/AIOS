@@ -404,8 +404,13 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.83 Window-edge parity: hosted Q8CommandCompleter and fs::complete_k agree on prefixes that reach max_seq, F32 and Q8_0 (no divergence found: the test pins answers at the edge and refusals past it)
 - [x] M5.84 `aios-nn-bench --completer` also times the freestanding fs::complete/complete_k beside the hosted completer, F32 and Q8_0
 - [ ] M5.85 `aios-nn-export-intent completer-q4` bakes a Q4_0 completer blob; record its eval score and kernel image size, and serve it only if it passes the floor
-- [ ] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
+- [x] M5.86 A test fixture for `completer-q8 <file>` whose embeddings differ from the F32 blob: the baked header (own kCompleterQ8* arrays) compiles and its q8_param_hash matches kCompleterQ8ParamHash
 - [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
+- [ ] M5.88 `aios-nn-bench --completer` reports each engine's working memory (KV cache plus step buffers, in bytes) beside its time, F32 and Q8_0
+- [ ] M5.89 AVX2 backend `q8_matmul` (sign-extend int8 with vpmovsxbd, fixed reduction order) bit-identical to the reference backend; aios-nn-bench reports both
+- [ ] M5.90 Deterministic GGUF mutation test: truncations and single-byte flips of a valid Q8_0 completer file never crash parse_gguf or load_gguf_q8_transformer (ASan clean) and either load or return an error
+- [ ] M5.91 `aios-nn-bench --eval <file>` also prints the candidate's complete/complete_k time on the M5.84 workloads, so a slower replacement is visible before `model use`
+- [ ] M5.92 `completer-q8 <file>` records the source file's fnv1a64 as kCompleterQ8SourceHash (provenance), separate from kCompleterQ8FileHash (what the kernel verifies)
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
@@ -575,6 +580,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M14.3a ACPI power-off: FADT PM1 control ports and the DSDT's \_S5 sleep type (hosted-tested); the `acpi-poweroff` boot flag powers QEMU off
   - [x] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback
   - [ ] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
+    - [x] M14.3c1 Find \_S5 by walking the DSDT's AML terms: Scope and Device bodies walked into, Method/If/Buffer/Field and the like stepped over whole (hosted-tested; QEMU's DSDT still powers off)
+    - [ ] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there
 - [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation

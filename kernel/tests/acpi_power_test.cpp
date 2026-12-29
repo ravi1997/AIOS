@@ -15,7 +15,8 @@ namespace {
 
 // AML for `Name (\_S5, Package (4) { 0x05, Zero, Zero, Zero })` with some bytes around it.
 std::vector<std::byte> s5_aml(std::initializer_list<std::uint8_t> elements, bool root_prefix = true) {
-    std::vector<std::uint8_t> raw{0x10, 0x20, 0x08};  // unrelated bytes, then NameOp
+    // An unrelated `Name (FOO_, One)`, then the NameOp.
+    std::vector<std::uint8_t> raw{0x08, 'F', 'O', 'O', '_', 0x01, 0x08};
     if (root_prefix) {
         raw.push_back(0x5C);
     }
@@ -85,7 +86,8 @@ TEST_CASE("an \\_S5 name without the root prefix and with Zero elements is found
 }
 
 TEST_CASE("a missing, cut-off or out-of-range \\_S5 package is refused") {
-    const std::array<std::byte, 4> nothing{};
+    const std::array<std::byte, 6> nothing{std::byte{0x08}, std::byte{'F'}, std::byte{'O'},
+                                           std::byte{'O'},  std::byte{'_'}, std::byte{0x01}};  // Name (FOO_, One)
     CHECK(s5_sleep_type(nothing.data(), nothing.size()).error() == AcpiError::NotFound);
     auto cut = s5_aml({0x0A, 5, 0, 0, 0});
     cut.resize(cut.size() - 4);  // ends inside the first element
@@ -209,12 +211,103 @@ TEST_CASE("a sleep type may use a wider integer prefix") {
     CHECK(s5_sleep_type(big.data(), big.size()).error() == AcpiError::BadTable);  // 0x0105 > 7
 }
 
-TEST_CASE("two \\_S5 matches are refused rather than guessed between") {
+TEST_CASE("bytes inside a Buffer that look like an \\_S5 declaration are skipped") {
     // A Buffer whose bytes look like an \_S5 declaration, followed by the real one.
     const auto two =
-        bytes({0x11, 0x10, 0x0A, 0x0E, 0x08, 0x5C, '_', 'S', '5',  '_',  0x12, 0x07, 0x04, 0x0A, 0x01, 0x00,
+        bytes({0x11, 0x11, 0x0A, 0x0E, 0x08, 0x5C, '_', 'S', '5',  '_',  0x12, 0x07, 0x04, 0x0A, 0x01, 0x00,
                0x00, 0x00, 0x08, 0x5C, '_',  'S',  '5', '_', 0x12, 0x07, 0x04, 0x0A, 0x05, 0x00, 0x00, 0x00});
+    CHECK(s5_sleep_type(two.data(), two.size()).value().a == 5);
+}
+
+TEST_CASE("two root \\_S5 declarations are refused rather than guessed between") {
+    const auto two = bytes({0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x01, 0x00,
+                            0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
     CHECK(s5_sleep_type(two.data(), two.size()).error() == AcpiError::BadTable);
+}
+
+TEST_CASE("\\_S5 is found by scope: Scope (\\) counts, a relative name inside Scope (\\_SB) does not") {
+    // Scope (\) { Name (_S5, Package { 5, 0 }) }
+    const auto in_root = bytes({0x10, 0x0E, 0x5C, 0x00, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(in_root.data(), in_root.size()).value().a == 5);
+    // Scope (\_SB) { Name (_S5, Package { 5, 0 }) } declares \_SB._S5, not \_S5.
+    const auto in_sb =
+        bytes({0x10, 0x11, 0x5C, '_', 'S', 'B', '_', 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(in_sb.data(), in_sb.size()).error() == AcpiError::NotFound);
+    // Scope (\_SB) { Name (\_S5, Package { 5, 0 }) } declares \_S5 through its root prefix.
+    const auto rooted = bytes(
+        {0x10, 0x12, 0x5C, '_', 'S', 'B', '_', 0x08, 0x5C, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(rooted.data(), rooted.size()).value().a == 5);
+}
+
+TEST_CASE("Methods, Devices, regions, mutexes and externals before \\_S5 are stepped over") {
+    const auto aml = bytes({// Method (FOO_) { Name (_S5, ...) look-alike in its body }
+                            0x14, 0x0C, 'F', 'O', 'O', '_', 0x00, 0x08, '_', 'S', '5', '_', 0x01,
+                            // OperationRegion (REG_, SystemIO, 0x604, 0x04)
+                            0x5B, 0x80, 'R', 'E', 'G', '_', 0x01, 0x0B, 0x04, 0x06, 0x0A, 0x04,
+                            // Field (REG_, ...) with a PkgLength body
+                            0x5B, 0x81, 0x06, 'R', 'E', 'G', '_', 0x01,
+                            // Mutex (MUT_, 0) and External (\EXT_, MethodObj, 0)
+                            0x5B, 0x01, 'M', 'U', 'T', '_', 0x00, 0x15, 0x5C, 'E', 'X', 'T', '_', 0x08, 0x00,
+                            // Device (DEV_) { Name (_S5, Zero) }: that declares \DEV_._S5, not \_S5
+                            0x5B, 0x82, 0x0B, 'D', 'E', 'V', '_', 0x08, '_', 'S', '5', '_', 0x00,
+                            // Name (_S5, Package { 3, 3 })
+                            0x08, '_', 'S', '5', '_', 0x12, 0x06, 0x02, 0x0A, 0x03, 0x0A, 0x03});
+    const SleepType s = s5_sleep_type(aml.data(), aml.size()).value();
+    CHECK(s.a == 3);
+    CHECK(s.b == 3);
+}
+
+TEST_CASE("Scope names resolve against the scope that holds them") {
+    // Scope () (NullName: the current scope, here the root) { Name (_S5, Package { 5, 0 }) }
+    const auto null_name = bytes({0x10, 0x0D, 0x00, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(null_name.data(), null_name.size()).value().a == 5);
+    // Scope (\_SB) { Scope (^) { Name (_S5, ...) } }: ^ from \_SB is the root.
+    const auto parent = bytes({0x10, 0x15, 0x5C, '_', 'S', 'B',  '_',  0x10, 0x0E, '^',  0x00,
+                               0x08, '_',  'S',  '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(parent.data(), parent.size()).value().a == 5);
+    // Scope (\_SB) { Name (^_S5, ...) } declares \_S5 too.
+    const auto caret = bytes(
+        {0x10, 0x12, 0x5C, '_', 'S', 'B', '_', 0x08, '^', '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(caret.data(), caret.size()).value().a == 5);
+}
+
+TEST_CASE("an OperationRegion whose offset or length names an object is stepped over") {
+    // Name (BASE, 0x60); OperationRegion (REG_, SystemIO, BASE, \LEN_); Name (\_S5, Package { 5, 0 })
+    const auto aml =
+        bytes({0x08, 'B', 'A', 'S', 'E', 0x0A, 0x60, 0x5B, 0x80, 'R', 'E', 'G',  '_',  0x01, 'B',  'A',  'S', 'E',
+               0x5C, 'L', 'E', 'N', '_', 0x08, 0x5C, '_',  'S',  '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(aml.data(), aml.size()).value().a == 5);
+}
+
+TEST_CASE("an \\_S5 package that runs past its enclosing Scope is refused") {
+    // Scope (\) { Name (_S5, Package ...) } where the Scope ends two bytes before the package does.
+    const auto aml = bytes({0x10, 0x0C, 0x5C, 0x00, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(aml.data(), aml.size()).error() == AcpiError::BadTable);
+}
+
+TEST_CASE("an \\_S5 the walk could not reach makes the one it found ambiguous") {
+    // Name (\_S5, ...); Store (One, Local0); Name (\_S5, ...): the walk stops at Store.
+    const auto split = bytes({0x08, 0x5C, '_',  'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x01, 0x00, 0x70, 0x01,
+                              0x60, 0x08, 0x5C, '_', 'S', '5', '_',  0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(split.data(), split.size()).error() == AcpiError::BadTable);
+    // Name (\_S5, ...); Scope (\_SB) { Store (One, Local0); Name (\_S5, ...) }: a nested stop.
+    const auto nested =
+        bytes({0x08, 0x5C, '_',  'S',  '5',  '_',  0x12, 0x05, 0x02, 0x0A, 0x01, 0x00, 0x10, 0x15, 0x5C, '_',  'S',
+               'B',  '_',  0x70, 0x01, 0x60, 0x08, 0x5C, '_',  'S',  '5',  '_',  0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(nested.data(), nested.size()).error() == AcpiError::BadTable);
+    // A nested stop over bytes that cannot hide an \_S5 leaves the one found standing.
+    const auto harmless = bytes({0x08, 0x5C, '_',  'S',  '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x01,
+                                 0x00, 0x10, 0x09, 0x5C, '_', 'S', 'B',  '_',  0x70, 0x01, 0x60});
+    CHECK(s5_sleep_type(harmless.data(), harmless.size()).value().a == 1);
+}
+
+TEST_CASE("AML the walk cannot step over, or a scope that runs past the table, is refused") {
+    // An opcode the walk does not know (StoreOp) before \_S5: it cannot tell where the term ends.
+    const auto unknown = bytes({0x70, 0x01, 0x60, 0x08, '_', 'S', '5', '_', 0x12, 0x05, 0x02, 0x0A, 0x05, 0x00});
+    CHECK(s5_sleep_type(unknown.data(), unknown.size()).error() == AcpiError::BadTable);
+    // A Scope whose PkgLength claims more bytes than the table has.
+    const auto overrun = bytes({0x10, 0x30, 0x5C, 0x00, 0x08, '_', 'S', '5', '_'});
+    CHECK(s5_sleep_type(overrun.data(), overrun.size()).error() == AcpiError::BadTable);
 }
 
 TEST_CASE("power-off writes no sleep control when ACPI mode cannot be entered") {
