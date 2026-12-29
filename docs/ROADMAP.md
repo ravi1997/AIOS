@@ -615,6 +615,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [x] M14.4c1 I/O queue pairs created through the admin queue, polled reads, and Identify Namespace (block count, block size) (hosted-tested)
     - [x] M14.4c2 An NVMe driver domain (polled) reads LBA 0 of namespace 1 and prints it in QEMU
     - [ ] M14.4c3 The NVMe driver domain serves sector reads over the block protocol to a client domain, completions on MSI-X
+      - [x] M14.4c3a Polled: the driver serves 512-byte sector reads (stage, write and flush refused as read-only) to client domain 55 on endpoint 16
+      - [ ] M14.4c3b Completions on MSI-X: the kernel binds the I/O completion queue's vector to an endpoint and the driver waits on it instead of polling
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
 - [ ] M14.7 Boot on one physical x86-64 machine from USB (UEFI); record what breaks in docs/hardware.md and fix it

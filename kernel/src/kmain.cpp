@@ -42,6 +42,8 @@ extern "C" const std::byte aios_spinner_image_start[];
 extern "C" const std::byte aios_spinner_image_end[];
 extern "C" const std::byte aios_nvme_image_start[];
 extern "C" const std::byte aios_nvme_image_end[];
+extern "C" const std::byte aios_nvme_client_image_start[];
+extern "C" const std::byte aios_nvme_client_image_end[];
 extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
@@ -1502,8 +1504,9 @@ bool identify_nvme() noexcept {
 }
 
 // Domain 54 is the polled NVMe driver (kernel/user/nvme.cpp, roadmap M14.4c2). It gets the console,
-// five DMA pages and BAR0 as far as I/O queue 1's doorbells, never the MSI-X table: the kernel
-// refuses to start it if the table sits in those pages.
+// five DMA pages, BAR0 as far as I/O queue 1's doorbells and its service endpoint, never the MSI-X
+// table: the kernel refuses to start it if the table sits in those pages. Domain 55
+// (kernel/user/nvme_client.cpp) reads through it over the block protocol (M14.4c3a).
 bool run_nvme_domain() noexcept {
     namespace cap = aios::kernel::cap;
     namespace mm = aios::kernel::mm;
@@ -1527,7 +1530,7 @@ bool run_nvme_domain() noexcept {
     constexpr std::uint64_t kMaxBarPages = 16;
     const auto rw = cap::KRights::Read | cap::KRights::Write;
     auto& t = cap::tables();
-    cap::CapHandle roots[1 + kDmaPages + kMaxBarPages] = {};
+    cap::CapHandle roots[2 + kDmaPages + kMaxBarPages] = {};
     cap::CapHandle dma[kDmaPages] = {};
     std::size_t root_count = 0;
     std::size_t dma_count = 0;
@@ -1553,12 +1556,26 @@ bool run_nvme_domain() noexcept {
     for (std::uint64_t i = 0; i < g_nvme_bar_pages && i < kMaxBarPages; ++i) {
         give(aios::kernel::create_device_frame(mm::PhysAddr{g_nvme_bar + i * mm::kPageSize}), rw);
     }
+    // The driver serves sector reads on endpoint 16 (Receive); domain 55, on CPU 1, is its client.
+    constexpr std::uint32_t kServiceEndpoint = 16;
+    constexpr cap::SpaceId kClientSpace = 55;
+    auto service =
+        t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
+                 cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    give(service, cap::KRights::Receive);
+    auto client_service =
+        service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
+    auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
+    auto client = aios::kernel::create_domain(55, kClientSpace, aios_nvme_client_image_start,
+                                              image_size(aios_nvme_client_image_start, aios_nvme_client_image_end));
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, aios::kernel::arch::smp::cpus_online() > 1 ? 1 : 0);
     auto domain = aios::kernel::create_domain(54, kSpace, aios_nvme_image_start,
                                               image_size(aios_nvme_image_start, aios_nvme_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
     // The deadline (5 s) stops the driver if the controller never answers.
-    const bool ran = ok && g_nvme_bar_pages <= kMaxBarPages && domain && sc &&
-                     aios::kernel::spawn(*domain, g_nvme_bar_pages, 0, *sc) &&
+    const bool ran = ok && g_nvme_bar_pages <= kMaxBarPages && domain && sc && client_service && client_console &&
+                     client && client_sc && aios::kernel::spawn(*domain, g_nvme_bar_pages, 0, *sc) &&
+                     aios::kernel::spawn(*client, *client_console, *client_service, *client_sc) &&
                      aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
     // Whatever the domain did, the controller must be stopped before its DMA pages are freed.
     NvmeRegs regs{.bar = static_cast<volatile std::uint8_t*>(mm::phys_to_virt(mm::PhysAddr{g_nvme_bar})),
@@ -1572,8 +1589,10 @@ bool run_nvme_domain() noexcept {
     for (std::size_t i = 0; i < root_count; ++i) {
         (void)t.remove(cap::kBootRootSpace, roots[i]);
     }
-    if (sc) {
-        (void)t.remove(cap::kBootRootSpace, *sc);
+    for (auto* s_ctx : {&sc, &client_sc}) {
+        if (*s_ctx) {
+            (void)t.remove(cap::kBootRootSpace, **s_ctx);
+        }
     }
     if (!stopped) {
         serial::write("AIOS kernel: NVMe controller did not stop; its frames stay allocated\n");
@@ -1583,10 +1602,11 @@ bool run_nvme_domain() noexcept {
         (void)mm::frames().free(mm::PhysAddr{dma_phys[i]});
     }
     const auto exit = aios::kernel::exit_of(54);
-    if (!ran || exit.faulted || exit.status != 0) {
+    const auto client_exit = aios::kernel::exit_of(55);
+    if (!ran || exit.faulted || exit.status != 0 || client_exit.faulted || client_exit.status != 0) {
         return false;
     }
-    serial::write("AIOS kernel: the NVMe driver domain read a block through its own queues\n");
+    serial::write("AIOS kernel: the NVMe driver domain served a client through its own queues\n");
     return true;
 }
 
