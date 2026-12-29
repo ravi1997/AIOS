@@ -576,6 +576,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
 - [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
+  - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot
+  - [ ] M14.2b Calibrate the TSC against the PIT or HPET and check it is invariant (CPUID 0x80000007)
+  - [ ] M14.2c A monotonic clock for user domains: a syscall (or shared page) giving TSC-based nanoseconds since boot, plus the RTC's wall-clock offset
 - [x] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
   - [x] M14.3a ACPI power-off: FADT PM1 control ports and the DSDT's \_S5 sleep type (hosted-tested); the `acpi-poweroff` boot flag powers QEMU off
   - [x] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback

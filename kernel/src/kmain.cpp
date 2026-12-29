@@ -21,6 +21,7 @@
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
+#include "aios/kernel/time/rtc.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 
 // Defined only in kernel images built with a test suite (kernel/CMakeLists.txt).
@@ -1093,6 +1094,41 @@ void acpi_reboot(bool controller_only) noexcept {
     serial::write("AIOS kernel: the machine is still running after the reset\n");
 }
 
+/// Prints the CMOS real-time clock as a UTC date and time, and as Unix seconds.
+void report_rtc() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    const auto now = aios::kernel::time::read_rtc(ports);
+    if (!now) {
+        serial::write("AIOS kernel: RTC unreadable\n");
+        return;
+    }
+    auto two = [](unsigned v) {
+        const char digits[3] = {static_cast<char>('0' + v / 10 % 10), static_cast<char>('0' + v % 10), '\0'};
+        aios::kernel::serial::write(digits);
+    };
+    serial::write("AIOS kernel: RTC wall clock ");
+    serial::write_dec(now->year);
+    serial::write("-");
+    two(now->month);
+    serial::write("-");
+    two(now->day);
+    serial::write(" ");
+    two(now->hour);
+    serial::write(":");
+    two(now->minute);
+    serial::write(":");
+    two(now->second);
+    serial::write(" UTC, Unix time ");
+    serial::write_dec(static_cast<std::uint64_t>(aios::kernel::time::unix_seconds(*now)));
+    serial::write("\n");
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -1296,6 +1332,7 @@ extern "C" [[noreturn]] void kmain() {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
+    report_rtc();
     if (!frame_selftest()) {
         serial::write("AIOS kernel: frame allocator self-check failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
