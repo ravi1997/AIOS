@@ -1,8 +1,10 @@
 // M5.39/M5.40: held-out evaluation of the intent classifier, slot tagger and command completer, with
 // pinned accuracy floors.
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -89,4 +91,29 @@ TEST_CASE("evaluate_completer_file scores native and GGUF completer files throug
     const auto gguf = save_gguf(trained, GgufWeights::Q8_0);
     const std::vector<std::uint8_t> cut(gguf.begin(), gguf.begin() + 100);
     CHECK(evaluate_completer_file(cut).error() == ModelFileRegistration::Malformed);
+}
+
+TEST_CASE("the intent bench times the classifier and slot tagger per held-out input beside their scores (M5.96)") {
+    const std::vector<IntentEvalCost> costs = measure_intent_eval(2);
+    const std::vector<EvalScore> scores = evaluate_default_models();
+    REQUIRE(costs.size() == 2);
+    // The same scores as --eval, for the same two models in the same order.
+    for (std::size_t i = 0; i < costs.size(); ++i) {
+        CAPTURE(i);
+        CHECK(costs[i].score.model == scores[i].model);
+        CHECK(costs[i].score.correct == scores[i].correct);
+        CHECK(costs[i].score.total == scores[i].total);
+        CHECK(costs[i].score.floor == scores[i].floor);
+        CHECK(costs[i].worst_ns > 0);
+        CHECK(costs[i].total_ns >= costs[i].worst_ns);
+    }
+    CHECK(costs[0].inputs == 36);  // one classify() per held-out sentence
+    CHECK(costs[1].inputs == 20);  // one tag() per held-out sentence (scored per token)
+    CHECK_THROWS_AS((void)measure_intent_eval(0), std::invalid_argument);
+
+    const std::string json = to_json(costs);
+    CHECK(json.starts_with(R"({"intent":[{"model":"intent_classifier","correct":)"));
+    CHECK(json.find(R"("model":"slot_tagger")") != std::string::npos);
+    CHECK(json.find(R"("inputs":36,"worst_ns":)") != std::string::npos);
+    CHECK(json.find(R"("passes":true)") != std::string::npos);
 }
