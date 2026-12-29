@@ -1298,7 +1298,7 @@ std::string Shell::help() {
            "was last read, "
            "in one line\n"
            "  scopes count by use by notes [under <scope>] [since <tick>]  the same, in the other order\n"
-           "  scopes count by use [under <scope> | since <tick>]  how many open scopes were read and how many never, "
+           "  scopes count by use [under <scope>] [since <tick>]  how many open scopes were read and how many never, "
            "in one line\n"
            "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
            "retraction count, with "
@@ -4807,19 +4807,21 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
-    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "under" || w[4] == "since"))) && w[2] == "by" && w[3] == "use") {
+    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "under" || w[4] == "since")) ||
+         (w.size() == 8 && w[4] == "under" && w[6] == "since")) &&
+        w[2] == "by" && w[3] == "use") {
         // `scopes count by use` (M2.422): how many open scopes were read and how many never, in one
-        // line; one subtree's scopes only (M2.424), or counting a scope as read only if it was read
-        // from a tick on (M2.425). Asking for a scope's activity is not a read of it.
+        // line; one subtree's scopes only (M2.424), counting a scope as read only if it was read
+        // from a tick on (M2.425), or both (M2.440). Asking for a scope's activity is not a read of it.
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 6 && w[4] == "since") {
-            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        if ((w.size() == 6 && w[4] == "since") || w.size() == 8) {
+            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
         }
         if (!since) {
-            return "usage: scopes count by use [under <scope> | since <tick>]\n";
+            return "usage: scopes count by use [under <scope>] [since <tick>]\n";
         }
         std::vector<core::ObjectId> scopes;
-        if (w.size() == 6 && w[4] == "under") {
+        if (w.size() > 4 && w[4] == "under") {
             const auto under = scope_ref(w[5]);
             if (!under) {
                 return under.error();
