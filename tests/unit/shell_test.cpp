@@ -3918,8 +3918,8 @@ TEST_CASE("scopes count under <scope> counts the open scopes of one subtree (M2.
     CHECK(sh.handle("scopes count under kitchen") == "1 open knowledge scope at or under scope#2002 \"kitchen\"\n");
     CHECK(has(sh.handle("scopes count under nowhere"), "no knowledge scope is named"));
     CHECK(has(sh.handle("scopes count extra"),
-              "usage: scopes count [under <scope> | by notes [under <scope> | since <tick>] | by retractions [under "
-              "<scope> | since <tick>]]"));
+              "usage: scopes count [under <scope> | by notes [under <scope>] [since <tick>] | by retractions [under "
+              "<scope>] [since <tick>]]"));
 }
 
 TEST_CASE("scopes count by retractions since <tick> counts only retractions from a tick on (M2.387)") {
@@ -3971,7 +3971,7 @@ TEST_CASE("scopes count by retractions prints each scope's retraction and note c
 
 TEST_CASE("scopes count by notes since <tick> counts only the notes written from a tick on (M2.364)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by notes since <tick>"));
+    CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] since <tick>"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips"), "created"));
     REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // tick 0
@@ -4089,8 +4089,8 @@ TEST_CASE("scopes count by notes prints each open scope's note count in one line
     CHECK(sh.handle("scopes count by notes") ==
           "2 open knowledge scopes: scope#2001 \"plans\" 2, scope#2002 \"trips\" 0\n");
     CHECK(has(sh.handle("scopes count by kind"),
-              "usage: scopes count [under <scope> | by notes [under <scope> | since <tick>] | by retractions [under "
-              "<scope> | since <tick>]]"));
+              "usage: scopes count [under <scope> | by notes [under <scope>] [since <tick>] | by retractions [under "
+              "<scope>] [since <tick>]]"));
 }
 
 TEST_CASE("scopes count prints only how many open scopes you can read (M2.332)") {
@@ -4438,6 +4438,21 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("scopes count by notes under <scope> since <tick> counts one subtree's later notes (M2.442)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] since <tick>"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("scope other"), "created"));
+    REQUIRE(has(sh.handle("note trips alpha"), "noted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("note trips beta"), "noted"));
+    REQUIRE(has(sh.handle("note other gamma"), "noted"));
+    CHECK(sh.handle("scopes count by notes under trips since 1") == "1 open knowledge scope: scope#2001 \"trips\" 1\n");
+    CHECK(sh.handle("scopes count by notes under trips since x") ==
+          "usage: scopes count [under <scope> | by notes [under <scope>] [since <tick>] | by retractions [under "
+          "<scope>] [since <tick>]]\n");
 }
 
 TEST_CASE("scopes count by retractions under <scope> since <tick> takes both filters (M2.441)") {
