@@ -4285,9 +4285,19 @@ TEST_CASE("audit by verdict <contract> since <tick> counts one contract's decisi
               "usage: audit by verdict [<contract> | denied] [since <tick>]"));
 }
 
+TEST_CASE("audit count by contract since <tick> counts only the decisions from a tick on (M2.362)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));   // tick 1
+    CHECK(sh.handle("audit count by contract since 1") ==
+          "3 decisions recorded since tick 1 in the audit log: memory.record 1, object.read 2\n");
+    CHECK(sh.handle("audit count by contract since 0") == sh.handle("audit count by contract"));
+    CHECK(has(sh.handle("audit count by contract since x"), "usage: audit count"));
+}
+
 TEST_CASE("audit count by contract prints the total and each contract's count in one line (M2.361)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "audit count by contract"));
+    CHECK(has(sh.handle("help"), "audit count by contract [since <tick>]"));
     CHECK(sh.handle("audit count by contract") == "0 decisions in the audit log\n");
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     const auto line = sh.handle("audit count by contract");
@@ -4354,10 +4364,12 @@ TEST_CASE("audit count since <tick> counts only the decisions recorded from a ti
     CHECK(has(recent, " for knowledge.assert recorded since tick 1 in the audit log\n"));
     CHECK_FALSE(has(recent, "0 decisions"));
     CHECK(sh.handle("audit count since 1 knowledge.assert") == recent);  // either order
-    CHECK(has(sh.handle("audit count since x"),
-              "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict [since <tick>]"));
-    CHECK(has(sh.handle("audit count oops"),
-              "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict [since <tick>]"));
+    CHECK(has(
+        sh.handle("audit count since x"),
+        "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict|contract [since <tick>]"));
+    CHECK(has(
+        sh.handle("audit count oops"),
+        "usage: audit count [refused] [<contract>] [since <tick>] | audit count by verdict|contract [since <tick>]"));
 }
 
 TEST_CASE("audit count [<contract>] prints only how many decisions the audit log holds (M2.328)") {
