@@ -137,8 +137,9 @@ run clock-no-rtc "qemu-exit clock-no-rtc" 33 \
 
 # The keyboard driver domain sets up the i8042 and decodes what QEMU types once it is ready
 # (roadmap M14.1b2b): IRQ 1 through the I/O APIC to its endpoint, scan codes through its port caps.
-AIOS_SENDKEYS="AIOS user: keyboard ready|h i shift-1 ret" run keyboard "qemu-exit keyboard" 33 \
-  "AIOS user: keyboard ready" "AIOS user: keyboard typed 'hi!'" \
+# It edits the line as it goes (M14.1c1): the x is erased with Backspace, a Ctrl+U line is dropped.
+AIOS_SENDKEYS="AIOS user: keyboard ready|q q ctrl-u h x backspace i shift-1 ret" run keyboard "qemu-exit keyboard" 33 \
+  "AIOS user: keyboard ready" "hx"$'\b'" "$'\b'"i!" "AIOS user: keyboard typed 'hi!'" \
   "AIOS kernel: the keyboard domain read a line typed on IRQ 1" "AIOS kernel: ready"
 
 run breakpoint "qemu-exit selftest-int3" 33 \
