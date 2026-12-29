@@ -8,6 +8,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/io.hpp"
+#include "aios/kernel/arch/x86_64/ioapic.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
@@ -21,6 +22,8 @@
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
+#include "aios/kernel/time/rtc.hpp"
+#include "aios/kernel/time/tsc.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 
 // Defined only in kernel images built with a test suite (kernel/CMakeLists.txt).
@@ -40,6 +43,8 @@ extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
 extern "C" const std::byte aios_stack_image_start[];
 extern "C" const std::byte aios_stack_image_end[];
+extern "C" const std::byte aios_clock_image_start[];
+extern "C" const std::byte aios_clock_image_end[];
 extern "C" const std::byte aios_classify_image_start[];
 extern "C" const std::byte aios_classify_image_end[];
 extern "C" const std::byte aios_intent_image_start[];
@@ -366,6 +371,45 @@ bool run_stack_domains() noexcept {
         return false;
     }
     aios::kernel::serial::write("AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow\n");
+    return true;
+}
+
+/// What the clock domain should find: kClockAbsent (no clock), 0 (a clock without wall time) or the
+/// RTC's Unix seconds when the clock started.
+constexpr std::uint64_t kClockAbsent = ~std::uint64_t{0};
+std::uint64_t g_clock_expect = kClockAbsent;
+
+// Domain 51 reads the clock through the Clock system call (roadmap M14.2c). It is told what the
+// kernel's clock should give (g_clock_expect) and exits with 0 when the readings match it: NoClock
+// without a clock; otherwise readings that move forward, with a wall time from the RTC's boot time
+// on, or 0 when there was no RTC.
+bool run_clock_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpace = 51;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto domain = aios::kernel::create_domain(51, kSpace, aios_clock_image_start,
+                                              image_size(aios_clock_image_start, aios_clock_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, g_clock_expect, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    (void)t.remove(cap::kBootRootSpace, *sc);
+    const auto ended = aios::kernel::exit_of(51);
+    if (ended.faulted || ended.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: the clock domain failed check ");
+        aios::kernel::serial::write_dec(ended.status);
+        aios::kernel::serial::write("\n");
+        return false;
+    }
+    aios::kernel::serial::write(
+        g_clock_expect == kClockAbsent ? "AIOS kernel: a user domain was told there is no clock\n"
+        : g_clock_expect == 0          ? "AIOS kernel: a user domain read a monotonic clock without a wall time\n"
+                                       : "AIOS kernel: a user domain read a monotonic clock with the wall time\n");
     return true;
 }
 
@@ -1093,6 +1137,137 @@ void acpi_reboot(bool controller_only) noexcept {
     serial::write("AIOS kernel: the machine is still running after the reset\n");
 }
 
+/// The TSC when report_rtc() read the RTC: the monotonic clock's origin, so that the wall time it
+/// adds is the RTC's at that same moment.
+std::uint64_t g_rtc_tsc = 0;
+
+/// Prints the CMOS real-time clock as a UTC date and time, and as Unix seconds, which it returns.
+std::optional<std::int64_t> report_rtc() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    const auto now = aios::kernel::time::read_rtc(ports);
+    g_rtc_tsc = __builtin_ia32_rdtsc();  // before any logging, so the clock's origin matches the RTC
+    if (!now) {
+        serial::write("AIOS kernel: RTC unreadable\n");
+        return std::nullopt;
+    }
+    auto two = [](unsigned v) {
+        const char digits[3] = {static_cast<char>('0' + v / 10 % 10), static_cast<char>('0' + v % 10), '\0'};
+        aios::kernel::serial::write(digits);
+    };
+    serial::write("AIOS kernel: RTC wall clock ");
+    serial::write_dec(now->year);
+    serial::write("-");
+    two(now->month);
+    serial::write("-");
+    two(now->day);
+    serial::write(" ");
+    two(now->hour);
+    serial::write(":");
+    two(now->minute);
+    serial::write(":");
+    two(now->second);
+    serial::write(" UTC, Unix time ");
+    const std::int64_t seconds = aios::kernel::time::unix_seconds(*now);
+    serial::write_dec(static_cast<std::uint64_t>(seconds));
+    serial::write("\n");
+    return seconds;
+}
+
+/// The TSC frequency in Hz, from report_tsc(); 0 when calibration failed.
+std::uint64_t g_tsc_hz = 0;
+
+/// Calibrates the TSC against PIT channel 2 and prints its frequency and whether it is invariant.
+void report_tsc() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        // lfence on both sides keeps the read between the port accesses around it.
+        std::uint64_t rdtsc() const noexcept {
+            asm volatile("lfence" ::: "memory");
+            const std::uint64_t t = __builtin_ia32_rdtsc();
+            asm volatile("lfence" ::: "memory");
+            return t;
+        }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    std::uint32_t eax = 0x80000000;
+    std::uint32_t ebx = 0;
+    std::uint32_t ecx = 0;
+    std::uint32_t edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    bool invariant = false;
+    if (eax >= 0x80000007) {
+        eax = 0x80000007;
+        ecx = 0;
+        asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+        invariant = aios::kernel::time::invariant_tsc(edx);
+    }
+    const auto hz = aios::kernel::time::calibrate_tsc(ports);
+    if (!hz) {
+        serial::write(hz.error() == aios::kernel::time::TscError::Timeout
+                          ? "AIOS kernel: TSC calibration timed out\n"
+                          : "AIOS kernel: TSC calibration unstable, no countdown was bracketed tightly\n");
+        return;
+    }
+    g_tsc_hz = *hz;
+    serial::write("AIOS kernel: TSC calibrated at ");
+    serial::write_dec(*hz / 1'000'000);
+    serial::write(invariant ? " MHz, invariant\n" : " MHz, not invariant\n");
+}
+
+/// The MADT, from report_acpi(); unset without ACPI.
+std::optional<aios::kernel::acpi::Madt> g_madt;
+
+/// The vector ISA IRQ 1 (the PS/2 keyboard) is routed to (roadmap M14.1b1).
+constexpr std::uint8_t kKeyboardVector = 0x31;
+
+/// Routes ISA IRQ 1 through its I/O APIC to kKeyboardVector on the boot CPU, masked until a
+/// keyboard driver domain takes it (roadmap M14.1b2), and prints where it went.
+void route_keyboard_irq(const aios::kernel::acpi::Madt& madt) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace ioapic = aios::kernel::arch::ioapic;
+    const auto route = ioapic::isa_route(madt, 1);
+    const auto pin = ioapic::io_apic_for(madt, route.gsi);
+    auto window =
+        pin ? aios::kernel::mm::map_mmio(aios::kernel::mm::PhysAddr{madt.io_apics[pin->index].address})
+            : std::expected<void*, aios::kernel::mm::MmError>(std::unexpected(aios::kernel::mm::MmError::OutOfMemory));
+    if (!window) {
+        serial::write("AIOS kernel: no I/O APIC for the keyboard's IRQ 1\n");
+        return;
+    }
+    struct Regs {
+        volatile std::uint32_t* base;
+        void select(std::uint8_t reg) noexcept { base[0] = reg; }
+        [[nodiscard]] std::uint32_t read() const noexcept { return base[4]; }  // IOWIN at +0x10
+        void write(std::uint32_t v) noexcept { base[4] = v; }
+    } regs{static_cast<volatile std::uint32_t*>(*window)};
+    // The local APIC is not mapped yet: CPUID leaf 1 gives this CPU's initial APIC id.
+    std::uint32_t eax = 1;
+    std::uint32_t ebx = 0;
+    std::uint32_t ecx = 0;
+    std::uint32_t edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    const auto boot_apic_id = static_cast<std::uint8_t>(ebx >> 24U);
+    const auto entry = ioapic::redirection_entry(kKeyboardVector, boot_apic_id, route, true);
+    if (!ioapic::program(regs, pin->pin, entry)) {
+        serial::write("AIOS kernel: the keyboard's I/O APIC pin does not exist\n");
+        return;
+    }
+    serial::write("AIOS kernel: ISA IRQ 1 routed to I/O APIC ");
+    serial::write_dec(madt.io_apics[pin->index].id);
+    serial::write(" pin ");
+    serial::write_dec(pin->pin);
+    serial::write(", vector 0x31, masked\n");
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -1143,6 +1318,7 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write(", local APIC at ");
     serial::write_hex(madt->lapic_address);
     serial::write("\n");
+    g_madt = *madt;
     return report_pci(*tables);
 }
 
@@ -1296,12 +1472,27 @@ extern "C" [[noreturn]] void kmain() {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
+    const auto wall = report_rtc();
+    report_tsc();
+    // Test flags: clock-no-tsc leaves the clock unstarted, clock-no-rtc starts it without a wall time.
+    const bool no_tsc = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-tsc");
+    const auto clock_wall = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-rtc") ? std::nullopt : wall;
+    if (!no_tsc &&
+        aios::kernel::system_clock().start(clock_wall ? g_rtc_tsc : __builtin_ia32_rdtsc(), g_tsc_hz, clock_wall)) {
+        serial::write("AIOS kernel: monotonic clock started for user domains\n");
+        g_clock_expect = clock_wall && *clock_wall > 0 ? static_cast<std::uint64_t>(*clock_wall) : 0;
+    } else {
+        serial::write("AIOS kernel: no monotonic clock for user domains\n");
+    }
     if (!frame_selftest()) {
         serial::write("AIOS kernel: frame allocator self-check failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
+    if (g_madt) {
+        route_keyboard_irq(*g_madt);  // needs the frame allocator for the window's page table
+    }
     const bool reboot_kbc = aios::kernel::cmdline::has_flag(info.cmdline, "reboot-kbc");
     if (reboot_kbc || aios::kernel::cmdline::has_flag(info.cmdline, "reboot")) {
         acpi_reboot(reboot_kbc);
@@ -1351,9 +1542,9 @@ extern "C" [[noreturn]] void kmain() {
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
-        !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
-        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() ||
-        !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
+        !run_clock_domain() || !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() ||
+        !run_complete_domain() || !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() ||
+        !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
