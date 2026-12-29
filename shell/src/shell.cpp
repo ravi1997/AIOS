@@ -1230,7 +1230,8 @@ std::string Shell::help() {
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
            "do, in one line\n"
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
-           "  shares count by expiry by principal  each principal's ending and lasting grant counts, in one line\n"
+           "  shares count by expiry by principal [since <tick>]  each principal's ending and lasting grant counts, in "
+           "one line\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
@@ -2828,9 +2829,19 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
     // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
     constexpr const char* kUsage =
         "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]\n";
-    if (w.size() == 6 && w[2] == "by" && w[3] == "expiry" && w[4] == "by" && w[5] == "principal") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[3] == "expiry" && w[4] == "by" &&
+        w[5] == "principal") {
         // `shares count by expiry by principal` (M2.392): each principal's ending and lasting live
-        // grant counts, in one line, principals by id. Reading grants notes no recall, so this is not use.
+        // grant counts, in one line, principals by id; only grants made from a tick on (M2.396).
+        // Reading grants notes no recall, so this is not use.
+        core::Instant since = 0;
+        if (w.size() == 8) {
+            const auto tick = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
+            if (!tick) {
+                return kUsage;
+            }
+            since = core::Instant{*tick};
+        }
         std::size_t total = 0;
         std::string each;
         for (const services::Exposure& e :
@@ -2839,7 +2850,7 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
             std::size_t lasting = 0;
             for (const services::GrantEntry& g :
                  memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
-                if (live_grant(g.until)) {
+                if (live_grant(g.until) && (since == 0 || (g.granted_at && *g.granted_at >= since))) {
                     ++(g.until ? ending : lasting);
                 }
             }
@@ -2849,7 +2860,8 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                 total += ending + lasting;
             }
         }
-        return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") + each + "\n";
+        return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") +
+               (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) + each + "\n";
     }
     if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since") || (w.size() == 7 && w[5] == "since")) &&
         w[2] == "by" && w[3] == "expiry") {
