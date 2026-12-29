@@ -457,7 +457,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.364 Shell `scopes count by notes since <tick>` prints each open scope's count of notes written from a tick on, in one line
 - [x] M2.365 Shell `shares count by expiry since <tick>` splits only the grants made from a tick on
 - [x] M2.366 Shell `audit count by contract refused` prints each contract's Denied count in one line
-- [ ] M2.367 Shell `retractions count by scope` prints each readable scope's retraction count in one line
+- [x] M2.367 Shell `retractions count by scope` prints each readable scope's retraction count in one line
 - [ ] M2.368 Shell `records count by use` prints how many live records were recalled and how many never were, in one line
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
