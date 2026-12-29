@@ -730,12 +730,8 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 1) {
             return shares();
         }
-        if ((w.size() == 2 || w.size() == 3) && w[1] == "count") {  // M2.322; one principal M2.325
-            const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
-            if (w.size() == 3 && !with) {
-                return "usage: shares count [<principal>]\n";
-            }
-            return shares_count(with ? std::optional<core::PrincipalId>{core::PrincipalId{*with}} : std::nullopt);
+        if (w.size() >= 2 && w[1] == "count") {
+            return shares_count_command(w);  // M2.322, M2.325, M2.338
         }
         if (w.size() == 3 && w[1] == "by" && w[2] == "use") {
             return shares(std::nullopt, true);
@@ -1240,6 +1236,7 @@ std::string Shell::help() {
            "  shares by age since <tick>  the same, only the grants made at or after a tick\n"
            "  shares count           only how many live grants you made, and to how many principals\n"
            "  shares count <principal>  only how many live grants you made to one principal\n"
+           "  shares count [<principal>] since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
@@ -2629,7 +2626,30 @@ bool Shell::live_grant(const std::optional<core::Instant>& until) const {
     return !until || now_ < *until;
 }
 
-std::string Shell::shares_count(std::optional<core::PrincipalId> only) const {
+std::string Shell::shares_count_command(const std::vector<std::string_view>& w) const {
+    // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
+    constexpr const char* kUsage = "usage: shares count [<principal>] [since <tick>]\n";
+    std::size_t end = w.size();
+    core::Instant since = 0;
+    if (end >= 4 && w[end - 2] == "since") {
+        const auto tick = w[end - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[end - 1]);
+        if (!tick) {
+            return kUsage;
+        }
+        since = core::Instant{*tick};
+        end -= 2;
+    }
+    if (end > 3) {
+        return kUsage;
+    }
+    const auto with = end == 3 ? number(w[2]) : std::nullopt;
+    if (end == 3 && !with) {
+        return kUsage;
+    }
+    return shares_count(with ? std::optional<core::PrincipalId>{core::PrincipalId{*with}} : std::nullopt, since);
+}
+
+std::string Shell::shares_count(std::optional<core::PrincipalId> only, core::Instant since) const {
     // `shares count` (M2.322): only how many live grants the user made, and to how many
     // principals. Reading grants notes no recall, so this is not use.
     std::size_t grants = 0;
@@ -2641,16 +2661,20 @@ std::string Shell::shares_count(std::optional<core::PrincipalId> only) const {
         }
         const auto live = static_cast<std::size_t>(std::ranges::count_if(
             memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{}),
-            [this](const services::GrantEntry& g) { return live_grant(g.until); }));
+            [&](const services::GrantEntry& g) {
+                // `since <tick>` (M2.338): only grants made at or after it; an unknown time is older.
+                return live_grant(g.until) && (since == 0 || (g.granted_at && *g.granted_at >= since));
+            }));
         grants += live;
         principals += live > 0 ? 1 : 0;
     }
+    const std::string from = since > 0 ? " made since tick " + std::to_string(since) : std::string{};
     if (only) {
-        return std::to_string(grants) + " live grant" + (grants == 1 ? "" : "s") + " to principal#" +
+        return std::to_string(grants) + " live grant" + (grants == 1 ? "" : "s") + from + " to principal#" +
                std::to_string(only->v) + "\n";
     }
-    return std::to_string(grants) + " live grant" + (grants == 1 ? "" : "s") + " to " + std::to_string(principals) +
-           " principal" + (principals == 1 ? "" : "s") + "\n";
+    return std::to_string(grants) + " live grant" + (grants == 1 ? "" : "s") + from + " to " +
+           std::to_string(principals) + " principal" + (principals == 1 ? "" : "s") + "\n";
 }
 
 std::string Shell::shares_by_principal(std::optional<core::Instant> since, bool by_use) const {

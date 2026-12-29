@@ -3735,6 +3735,20 @@ TEST_CASE("audit refused by contract counts the Denied decisions per contract (M
               "usage: audit refused [since <tick>] [<contract>] | by reason | by contract"));
 }
 
+TEST_CASE("shares count since <tick> counts only the live grants made from a tick on (M2.338)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count [<principal>] since <tick>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));     // granted at tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    CHECK(sh.handle("shares count since 2") == "2 live grants made since tick 2 to 2 principals\n");
+    CHECK(sh.handle("shares count 7 since 2") == "1 live grant made since tick 2 to principal#7\n");
+    CHECK(sh.handle("shares count since 0") == "3 live grants to 2 principals\n");
+    CHECK(has(sh.handle("shares count since x"), "usage: shares count [<principal>] [since <tick>]"));
+}
+
 TEST_CASE("shares count <principal> counts the live grants made to one principal (M2.325)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares count <principal>"));
@@ -3746,7 +3760,7 @@ TEST_CASE("shares count <principal> counts the live grants made to one principal
     CHECK(sh.handle("shares count 7") == "2 live grants to principal#7\n");
     CHECK(sh.handle("shares count 8") == "1 live grant to principal#8\n");
     CHECK(sh.handle("shares count 9") == "0 live grants to principal#9\n");
-    CHECK(has(sh.handle("shares count x"), "usage: shares count [<principal>]"));
+    CHECK(has(sh.handle("shares count x"), "usage: shares count [<principal>] [since <tick>]"));
 }
 
 TEST_CASE("shares count prints only how many live grants you made, and to how many principals (M2.322)") {
