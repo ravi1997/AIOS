@@ -1,10 +1,13 @@
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 #include "aios/kernel/acpi/acpi.hpp"
+#include "aios/kernel/acpi/power.hpp"
 #include "aios/kernel/arch/x86_64/cpu.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/io.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
@@ -43,8 +46,16 @@ extern "C" const std::byte aios_intent_image_start[];
 extern "C" const std::byte aios_intent_image_end[];
 extern "C" const std::byte aios_complete_image_start[];
 extern "C" const std::byte aios_complete_image_end[];
+extern "C" const std::byte aios_complete_client_image_start[];
+extern "C" const std::byte aios_complete_client_image_end[];
+extern "C" const std::byte aios_intent_client_image_start[];
+extern "C" const std::byte aios_intent_client_image_end[];
 extern "C" const std::byte aios_pingpong_image_start[];
 extern "C" const std::byte aios_pingpong_image_end[];
+extern "C" const std::byte aios_beside_lock_image_start[];
+extern "C" const std::byte aios_beside_lock_image_end[];
+extern "C" const std::byte aios_blkclient_image_start[];
+extern "C" const std::byte aios_blkclient_image_end[];
 extern "C" const std::byte aios_dma_image_start[];
 extern "C" const std::byte aios_dma_image_end[];
 extern "C" const std::byte aios_waiter_image_start[];
@@ -358,6 +369,68 @@ bool run_stack_domains() noexcept {
     return true;
 }
 
+// Domain 40 runs 40 times in a row (roadmap M6.18a): more than the kernel has thread slots, so each
+// run must reuse the slot of a domain that was torn down. It has no console capability, so
+// kernel/user/hello.cpp fails to print and exits with 1.
+bool run_slot_reuse() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr int kRuns = 40;
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!sc) {
+        return false;
+    }
+    for (int i = 0; i < kRuns; ++i) {
+        auto domain = aios::kernel::create_domain(40, 40, aios_hello_image_start,
+                                                  image_size(aios_hello_image_start, aios_hello_image_end));
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc) || aios::kernel::run_until_idle() != 0) {
+            aios::kernel::serial::write("AIOS kernel: run of domain 40 could not start\n");
+            return false;
+        }
+        const auto exit = aios::kernel::exit_of(40);
+        if (exit.faulted || exit.status != 1) {
+            return false;
+        }
+    }
+    // A record that a later run of the same id replaced must not come back once that later run's
+    // slot is reused: fill every slot so that domain 41's first run sits in the last one, run it
+    // again (another program with another exit code, in slot 0), then let domain 43 take slot 0.
+    const auto hello_size = image_size(aios_hello_image_start, aios_hello_image_end);
+    for (int i = 0; i < 16; ++i) {
+        const std::uint32_t id = i < 15 ? 42 : 41;
+        auto domain =
+            aios::kernel::create_domain(id, static_cast<cap::SpaceId>(id), aios_hello_image_start, hello_size);
+        if (!domain || !aios::kernel::spawn(*domain, 0, 0, *sc)) {
+            return false;
+        }
+    }
+    auto again = aios::kernel::create_domain(41, 41, aios_stack_image_start,
+                                             image_size(aios_stack_image_start, aios_stack_image_end));
+    auto other = aios::kernel::create_domain(43, 43, aios_hello_image_start, hello_size);
+    if (aios::kernel::run_until_idle() != 0 || aios::kernel::exit_of(41).status != 1 || !again ||
+        !aios::kernel::spawn(*again, 0, 1, *sc) || aios::kernel::run_until_idle() != 0 ||
+        aios::kernel::exit_of(41).status == 1 || !other || !aios::kernel::spawn(*other, 0, 0, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    const auto lost = aios::kernel::exit_of(41);
+    if (!lost.faulted || lost.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: an older run's exit record came back\n");
+        return false;
+    }
+    (void)cap::tables().remove(cap::kBootRootSpace, *sc);
+    aios::kernel::serial::write("AIOS kernel: 40 domains ran one after another in reused thread slots\n");
+    // Roadmap M6.18b: removing a SchedContext's last capability gives its slot back.
+    for (int i = 0; i < kRuns; ++i) {
+        auto again = aios::kernel::create_sched_context(1, 10, 10);
+        if (!again || !cap::tables().remove(cap::kBootRootSpace, *again)) {
+            aios::kernel::serial::write("AIOS kernel: SchedContext slots ran out\n");
+            return false;
+        }
+    }
+    aios::kernel::serial::write("AIOS kernel: 40 SchedContexts were created and dropped in reused slots\n");
+    return true;
+}
+
 // Domain 14 runs the native intent classifier (kernel/user/classify.cpp, roadmap M5.24c) on a fixed
 // request: floating-point inference in an unprivileged domain, using only SSE state the kernel saves.
 // It exits with 40 + the intent kind; "cancel the running job" is Cancel (4).
@@ -381,10 +454,10 @@ bool run_classify_domain() noexcept {
     return !exit.faulted && exit.status == kExpectedStatus;
 }
 
-// Domain 16 reads a whole request natively (kernel/user/intent.cpp, roadmap M5.35): the intent
-// classifier and the slot tagger find "cancel" and goal 42 in "cancel goal 42". It exits with
-// 1000 * kind + goal, so 4042. Its image is 9 pages; user images may have up to 16, and a 17-page
-// image is refused before anything is allocated.
+// Domain 16 reads whole requests natively (kernel/user/intent.cpp, roadmap M5.35, M5.51): the
+// intent classifier and the slot tagger serve lines over IPC, and client domain 21 finds "cancel"
+// and goal 42 in "cancel goal 42" through them, exiting with 1000 * kind + goal, so 4042. Its image is 9 pages; user
+// images may have up to 16, and a 17-page image is refused before anything is allocated.
 bool run_intent_domain() noexcept {
     namespace cap = aios::kernel::cap;
     namespace serial = aios::kernel::serial;
@@ -395,43 +468,81 @@ bool run_intent_domain() noexcept {
         return false;
     }
     serial::write("AIOS kernel: a 17-page user image was refused\n");
+    // Domain 16 serves intent reading on endpoint 6 (roadmap M5.51); domain 21
+    // (kernel/user/intent_client.cpp) reads "cancel goal 42" through it and exits 1000 * kind + goal.
+    constexpr cap::SpaceId kClient = 21;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 6};
     constexpr std::uint64_t kExpectedStatus = 4042;
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
-    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto domain = aios::kernel::create_domain(16, kSpace, aios_intent_image_start,
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_console = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Receive) : ep;
+    auto client_console = console ? t.delegate(cap::kBootRootSpace, *console, kClient, cap::KRights::Write) : console;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kClient, cap::KRights::Send) : ep;
+    auto server = aios::kernel::create_domain(16, kSpace, aios_intent_image_start,
                                               image_size(aios_intent_image_start, aios_intent_image_end));
-    auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
-        aios::kernel::run_until_idle() != 0) {
-        return false;
+    auto client = aios::kernel::create_domain(21, kClient, aios_intent_client_image_start,
+                                              image_size(aios_intent_client_image_start, aios_intent_client_image_end));
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops both if the server never answers.
+    const bool ok = server_console && server_ep && client_console && client_ep && server && client && server_sc &&
+                    client_sc && aios::kernel::spawn(*server, *server_console, *server_ep, *server_sc) &&
+                    aios::kernel::spawn(*client, *client_console, *client_ep, *client_sc) &&
+                    aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
+    if (console) {
+        (void)t.remove(cap::kBootRootSpace, *console);
     }
-    (void)t.remove(cap::kBootRootSpace, *console);
-    const auto exit = aios::kernel::exit_of(16);
-    return !exit.faulted && exit.status == kExpectedStatus;
+    if (ep) {
+        (void)t.remove(cap::kBootRootSpace, *ep);
+    }
+    const auto s = aios::kernel::exit_of(16);
+    const auto c = aios::kernel::exit_of(21);
+    return ok && !s.faulted && s.status == 0 && !c.faulted && c.status == kExpectedStatus;
 }
 
-// Domain 17 runs the native command completer (kernel/user/complete.cpp, roadmap M5.43): it completes
-// "hist" to "history" with the baked CommandCompleter and exits with 1700 + the characters it added.
+// Domain 17 serves the native command completer (kernel/user/complete.cpp, roadmap M5.43/M5.45) on
+// endpoint 5; domain 20 (kernel/user/complete_client.cpp) asks it to complete "hist", checks its
+// refusals, stops it, and exits with 1700 + the characters added (1703 for "ory").
 bool run_complete_domain() noexcept {
     namespace cap = aios::kernel::cap;
-    constexpr cap::SpaceId kSpace = 17;
+    constexpr cap::SpaceId kServer = 17;
+    constexpr cap::SpaceId kClient = 20;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 5};
     constexpr std::uint64_t kExpectedStatus = 1703;
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
-    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto domain = aios::kernel::create_domain(17, kSpace, aios_complete_image_start,
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_console = console ? t.delegate(cap::kBootRootSpace, *console, kServer, cap::KRights::Write) : console;
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kServer, cap::KRights::Receive) : ep;
+    auto client_console = console ? t.delegate(cap::kBootRootSpace, *console, kClient, cap::KRights::Write) : console;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kClient, cap::KRights::Send) : ep;
+    auto server = aios::kernel::create_domain(17, kServer, aios_complete_image_start,
                                               image_size(aios_complete_image_start, aios_complete_image_end));
-    auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, 0, *sc) ||
-        aios::kernel::run_until_idle() != 0) {
-        return false;
+    auto client =
+        aios::kernel::create_domain(20, kClient, aios_complete_client_image_start,
+                                    image_size(aios_complete_client_image_start, aios_complete_client_image_end));
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops both if the server never answers.
+    const bool ok = server_console && server_ep && client_console && client_ep && server && client && server_sc &&
+                    client_sc && aios::kernel::spawn(*server, *server_console, *server_ep, *server_sc) &&
+                    aios::kernel::spawn(*client, *client_console, *client_ep, *client_sc) &&
+                    aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
+    if (console) {
+        (void)t.remove(cap::kBootRootSpace, *console);
     }
-    (void)t.remove(cap::kBootRootSpace, *console);
-    const auto exit = aios::kernel::exit_of(17);
-    return !exit.faulted && exit.status == kExpectedStatus;
+    if (ep) {
+        (void)t.remove(cap::kBootRootSpace, *ep);
+    }
+    const auto s = aios::kernel::exit_of(17);
+    const auto c = aios::kernel::exit_of(20);
+    return ok && !s.faulted && s.status == 0 && !c.faulted && c.status == kExpectedStatus;
 }
 
 // Domain 11 runs the same C++ program on application processor 1: its creator picked that CPU in
@@ -509,6 +620,138 @@ bool run_cross_cpu_ipc() noexcept {
         return false;
     }
     serial::write("AIOS kernel: IPC across CPUs wakes the other CPU at once\n");
+    return true;
+}
+
+// Domains 44 (CPU 1) and 45 (CPU 0) run kernel/user/beside_lock.cpp (roadmap M6.16j2c2): 44 makes
+// IPC calls while 45 makes system calls that take the big kernel lock. IPC runs without that lock,
+// so some of 44's calls must go through while CPU 0 holds it.
+bool run_ipc_beside_kernel_lock() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, 45, cap::KRights::Write) : console;
+    const auto size = image_size(aios_beside_lock_image_start, aios_beside_lock_image_end);
+    auto ipc_side = aios::kernel::create_domain(44, 44, aios_beside_lock_image_start, size);
+    auto locked_side = aios::kernel::create_domain(45, 45, aios_beside_lock_image_start, size);
+    auto ipc_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    auto locked_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
+    const std::uint64_t before = aios::kernel::ipc_ops_beside_kernel_lock();
+    const std::uint64_t copies_before = aios::kernel::ipc_copies_beside_kernel_lock();
+    if (!mine || !ipc_side || !locked_side || !ipc_sc || !locked_sc || !aios::kernel::spawn(*ipc_side, 0, 0, *ipc_sc) ||
+        !aios::kernel::spawn(*locked_side, *mine, 1, *locked_sc) || aios::kernel::run_until_idle() != 0) {
+        serial::write("AIOS kernel: could not run the IPC-beside-the-lock domains\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const std::uint64_t beside = aios::kernel::ipc_ops_beside_kernel_lock() - before;
+    const std::uint64_t copies = aios::kernel::ipc_copies_beside_kernel_lock() - copies_before;
+    const auto a = aios::kernel::exit_of(44);
+    const auto b = aios::kernel::exit_of(45);
+    serial::write("AIOS kernel: ");
+    serial::write_dec(beside);
+    serial::write(" IPC calls ran while another CPU held the kernel lock; ");
+    serial::write_dec(copies);
+    serial::write(" copied their message in meanwhile\n");
+    if (a.faulted || a.status != 0 || b.faulted || b.status != 0 || aios::kernel::cpu_of(44) != 1 ||
+        aios::kernel::cpu_of(45) != 0 || beside == 0) {
+        return false;
+    }
+    serial::write("AIOS kernel: IPC system calls run without the big kernel lock\n");
+    if (copies == 0) {
+        return false;
+    }
+    serial::write("AIOS kernel: IPC system calls check and copy without the big kernel lock\n");
+    return true;
+}
+
+// Domains 46 (server, CPU 0, spawned first so it has the lower thread slot) and 47 (client, CPU 1)
+// play IPC ping-pong (roadmap M6.16j2c2). The client's unlocked Call blocks it and wakes the server
+// while CPU 0 may be deciding whether anything can still run; both must finish normally.
+bool run_reverse_cross_cpu_ipc() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 2};  // idle after run_cross_cpu_ipc
+    auto& t = cap::tables();
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 46, cap::KRights::Receive) : ep;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 47, cap::KRights::Send) : ep;
+    const auto size = image_size(aios_pingpong_image_start, aios_pingpong_image_end);
+    auto server = aios::kernel::create_domain(46, 46, aios_pingpong_image_start, size);
+    auto client = aios::kernel::create_domain(47, 47, aios_pingpong_image_start, size);
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    if (!server_ep || !client_ep || !server || !client || !server_sc || !client_sc ||
+        !aios::kernel::spawn(*server, *server_ep, 0, *server_sc) ||
+        !aios::kernel::spawn(*client, *client_ep, 1, *client_sc)) {
+        serial::write("AIOS kernel: could not create the reverse ping-pong domains\n");
+        return false;
+    }
+    const std::uint32_t blocked = aios::kernel::run_until_idle();
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    const auto s = aios::kernel::exit_of(46);
+    const auto c = aios::kernel::exit_of(47);
+    if (blocked != 0 || s.faulted || s.status != 0 || c.faulted || c.status != 0 || aios::kernel::cpu_of(46) != 0 ||
+        aios::kernel::cpu_of(47) != 1) {
+        return false;
+    }
+    serial::write("AIOS kernel: unlocked IPC wake-ups never look idle to the boot CPU\n");
+    return true;
+}
+
+// Domains 48 (server) and 49 (client) play 5000 rounds of IPC ping-pong on CPU 1 while domain 50 on
+// CPU 0 makes system calls (roadmap M6.16j2c3b). Every round blocks both ends. Once, from a timer
+// tick, CPU 0 holds the big kernel lock for a bounded time: blocking (and CPU 1's own ticks) never
+// take that lock, so CPU 1's scheduler must take the CPU back 64 times meanwhile. A hand-off that
+// needed the lock would leave the count at zero.
+bool run_blocking_beside_kernel_lock() noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 2};  // idle after run_cross_cpu_ipc
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto server_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 48, cap::KRights::Receive) : ep;
+    auto client_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, 49, cap::KRights::Send) : ep;
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, 50, cap::KRights::Write) : console;
+    const auto pp_size = image_size(aios_pingpong_image_start, aios_pingpong_image_end);
+    const auto bl_size = image_size(aios_beside_lock_image_start, aios_beside_lock_image_end);
+    auto server = aios::kernel::create_domain(48, 48, aios_pingpong_image_start, pp_size);
+    auto client = aios::kernel::create_domain(49, 49, aios_pingpong_image_start, pp_size);
+    auto locked_side = aios::kernel::create_domain(50, 50, aios_beside_lock_image_start, bl_size);
+    auto server_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, 1);
+    auto locked_sc = aios::kernel::create_sched_context(1, 10, 10, 0);
+    aios::kernel::hold_kernel_lock_once();
+    if (!server_ep || !client_ep || !mine || !server || !client || !locked_side || !server_sc || !client_sc ||
+        !locked_sc || !aios::kernel::spawn(*server, *server_ep, 2, *server_sc) ||
+        !aios::kernel::spawn(*client, *client_ep, 3, *client_sc) ||
+        !aios::kernel::spawn(*locked_side, *mine, 1, *locked_sc) || aios::kernel::run_until_idle() != 0) {
+        serial::write("AIOS kernel: could not run the blocking-beside-the-lock domains\n");
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *ep);
+    (void)t.remove(cap::kBootRootSpace, *console);
+    const std::uint64_t blocks = aios::kernel::handoffs_while_kernel_lock_held();
+    serial::write("AIOS kernel: CPU 1 gave its CPU back ");
+    serial::write_dec(blocks);
+    serial::write(" times while CPU 0 held the kernel lock\n");
+    for (const std::uint32_t id : {48U, 49U, 50U}) {
+        const auto e = aios::kernel::exit_of(id);
+        if (e.faulted || e.status != 0) {
+            return false;
+        }
+    }
+    if (aios::kernel::cpu_of(48) != 1 || aios::kernel::cpu_of(49) != 1 || aios::kernel::cpu_of(50) != 0 ||
+        blocks < 64) {
+        return false;
+    }
+    serial::write("AIOS kernel: blocking IPC hands the CPU over without the big kernel lock\n");
     return true;
 }
 
@@ -606,7 +849,7 @@ bool run_virtio_blk_domain() noexcept {
     const auto rw = cap::KRights::Read | cap::KRights::Write;
     auto& t = cap::tables();
     // Delegated in this order, so the driver finds them at handles 0, 1, 2, 3..., then the endpoint.
-    cap::CapHandle roots[4 + kMaxBarPages] = {};
+    cap::CapHandle roots[5 + kMaxBarPages] = {};
     std::size_t root_count = 0;
     bool ok = true;
     auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
@@ -629,11 +872,26 @@ bool run_virtio_blk_domain() noexcept {
     give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
                   cap::KRights::Receive | cap::KRights::Delegate),
          cap::KRights::Receive);
+    // The driver serves block reads on endpoint 4 (Receive); domain 15, on CPU 1, is its client.
+    constexpr std::uint32_t kServiceEndpoint = 4;
+    constexpr cap::SpaceId kClientSpace = 15;
+    auto service =
+        t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
+                 cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    give(service, cap::KRights::Receive);
+    auto client_service =
+        service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
+    auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
+    auto client = aios::kernel::create_domain(15, kClientSpace, aios_blkclient_image_start,
+                                              image_size(aios_blkclient_image_start, aios_blkclient_image_end));
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, aios::kernel::arch::smp::cpus_online() > 1 ? 1 : 0);
     auto domain = aios::kernel::create_domain(10, kSpace, aios_virtio_blk_image_start,
                                               image_size(aios_virtio_blk_image_start, aios_virtio_blk_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
     // The deadline (5 s) stops the driver if its interrupt never comes.
-    if (!ok || !domain || !sc || !aios::kernel::spawn(*domain, pages, bar, *sc) ||
+    if (!ok || !domain || !sc || !client_service || !client_console || !client || !client_sc ||
+        !aios::kernel::spawn(*domain, pages, bar, *sc) ||
+        !aios::kernel::spawn(*client, *client_console, *client_service, *client_sc) ||
         aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) != 0) {
         return false;
     }
@@ -643,7 +901,8 @@ bool run_virtio_blk_domain() noexcept {
     }
     (void)mm::frames().free(mm::PhysAddr{dma_phys});
     const auto exit = aios::kernel::exit_of(10);
-    return !exit.faulted && exit.status == 0;
+    const auto client_exit = aios::kernel::exit_of(15);
+    return !exit.faulted && exit.status == 0 && !client_exit.faulted && client_exit.status == 0;
 }
 
 // Provoke CPU exceptions on request so kernel-tests.sh can check the handlers.
@@ -769,6 +1028,71 @@ bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
     return true;
 }
 
+/// How to power the machine off, from report_acpi(); unset when ACPI gave no usable \_S5.
+std::optional<acpi::PowerOff> g_power_off;
+
+/// ACPI soft power-off (S5). Enters ACPI mode first when the firmware left the machine in legacy
+/// mode. Returns only if the machine is still running afterwards.
+void acpi_power_off() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    if (!g_power_off) {
+        serial::write("AIOS kernel: no ACPI S5 power-off on this machine\n");
+        return;
+    }
+    struct Ports {
+        std::uint16_t inw(std::uint16_t port) const noexcept { return arch::inw(port); }
+        void outw(std::uint16_t port, std::uint16_t v) noexcept { arch::outw(port, v); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    serial::write("AIOS kernel: powering off through ACPI S5\n");
+    asm volatile("cli");
+    if (acpi::power_off(*g_power_off, ports) == acpi::PowerOffResult::NotInAcpiMode) {
+        serial::write("AIOS kernel: ACPI mode could not be entered, so nothing was written to PM1 control\n");
+        return;
+    }
+    for (int i = 0; i < 100'000'000; ++i) {
+        asm volatile("pause");
+    }
+    serial::write("AIOS kernel: the machine is still on after ACPI S5\n");
+}
+
+/// The FADT's reset register, from report_acpi(); unset when there is none.
+std::optional<acpi::ResetRegister> g_reset;
+
+/// Resets the machine: the ACPI reset register, then the keyboard controller (only the controller
+/// when `controller_only`). Returns only if the machine is still running afterwards.
+void acpi_reboot(bool controller_only) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+        void falling_back() noexcept {
+            serial::write(
+                "AIOS kernel: the ACPI reset register did not reset the machine, trying the "
+                "keyboard controller\n");
+        }
+        bool write_memory(std::uint64_t address, std::uint8_t v) noexcept {
+            namespace mm = aios::kernel::mm;
+            auto page = mm::map_mmio(mm::PhysAddr{address & ~std::uint64_t{mm::kPageSize - 1}});
+            if (!page) {
+                return false;
+            }
+            auto* reg = static_cast<volatile std::uint8_t*>(*page) + (address & (mm::kPageSize - 1));
+            *reg = v;
+            return true;
+        }
+    } ports;
+    serial::write(g_reset && !controller_only ? "AIOS kernel: rebooting through the ACPI reset register\n"
+                                              : "AIOS kernel: rebooting through the keyboard controller\n");
+    asm volatile("cli");
+    acpi::reboot(controller_only ? std::nullopt : g_reset, ports);
+    serial::write("AIOS kernel: the machine is still running after the reset\n");
+}
+
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
 bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     namespace serial = aios::kernel::serial;
@@ -783,6 +1107,29 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
         serial::write_dec(static_cast<std::uint64_t>(madt.error()));
         serial::write("\n");
         return false;
+    }
+    if (auto plan = acpi::power_off_plan(*tables); plan) {
+        g_power_off = *plan;
+        serial::write("AIOS kernel: ACPI S5: PM1a control at port 0x");
+        write_hex_digits(plan->pm1a_control, 4);
+        serial::write(", sleep type ");
+        serial::write_dec(plan->sleep_type_a);
+        serial::write("\n");
+    } else {
+        serial::write("AIOS kernel: no ACPI S5 power-off, error ");
+        serial::write_dec(static_cast<std::uint64_t>(plan.error()));
+        serial::write("\n");
+    }
+    if (auto reset = acpi::read_reset_register(*tables); reset && *reset) {
+        g_reset = **reset;
+        serial::write(g_reset->space == acpi::kSystemIo ? "AIOS kernel: ACPI reset register: I/O port 0x"
+                                                        : "AIOS kernel: ACPI reset register: memory at 0x");
+        write_hex_digits(g_reset->address, g_reset->space == acpi::kSystemIo ? 4 : 16);
+        serial::write(", value 0x");
+        write_hex_digits(g_reset->value, 2);
+        serial::write("\n");
+    } else {
+        serial::write("AIOS kernel: no ACPI reset register\n");
     }
     serial::write("AIOS kernel: ACPI MADT: ");
     serial::write_dec(madt->cpu_count);
@@ -955,6 +1302,17 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
+    const bool reboot_kbc = aios::kernel::cmdline::has_flag(info.cmdline, "reboot-kbc");
+    if (reboot_kbc || aios::kernel::cmdline::has_flag(info.cmdline, "reboot")) {
+        acpi_reboot(reboot_kbc);
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
+    if (aios::kernel::cmdline::has_flag(info.cmdline, "acpi-poweroff")) {
+        acpi_power_off();
+        aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
+        halt();
+    }
 
     namespace lapic = aios::kernel::arch::lapic;
     constexpr std::uint32_t kTickHz = 1000;
@@ -993,8 +1351,9 @@ extern "C" [[noreturn]] void kmain() {
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
         !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
-        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() ||
-        !run_ap_domain() || !run_cross_cpu_ipc()) {
+        !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
+        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() ||
+        !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
