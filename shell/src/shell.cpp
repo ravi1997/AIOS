@@ -1839,13 +1839,17 @@ std::map<std::string, std::pair<std::size_t, std::size_t>> Shell::command_counts
 
 std::string Shell::history_count_command(const std::vector<std::string_view>& w) const {
     // `history count [refused] [since <tick>]` (M2.326, M2.337), parsed apart from handle().
-    if ((w.size() == 5 || (w.size() == 7 && w[5] == "since")) && w[2] == "by" && w[3] == "command" &&
-        w[4] == "refused") {
+    if (w.size() >= 5 && w[2] == "by" && w[3] == "command" &&
+        (w.size() == 5
+             ? w[4] == "refused"
+             : w.size() == 7 && ((w[4] == "refused" && w[5] == "since") || (w[4] == "since" && w[6] == "refused")))) {
         // `history count by command refused` (M2.356): each command's refused count in one line,
-        // only the commands with any, as `history by command` counts them; from a tick on (M2.372).
+        // only the commands with any, as `history by command` counts them; from a tick on (M2.372),
+        // with `refused` before or after `since <tick>` (M2.383).
         std::optional<std::uint64_t> since{0};
         if (w.size() == 7) {
-            since = w[6] == "0" ? std::optional<std::uint64_t>{0} : number(w[6]);
+            const std::string_view tick = w[4] == "since" ? w[5] : w[6];
+            since = tick == "0" ? std::optional<std::uint64_t>{0} : number(tick);
         }
         if (!since) {
             return "usage: history count by command refused [since <tick>]\n";

@@ -4271,6 +4271,20 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("history count by command since <tick> refused takes refused after the tick as well (M2.383)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));      // tick 1
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(sh.handle("history count by command since 1 refused") ==
+          sh.handle("history count by command refused since 1"));
+    CHECK(sh.handle("history count by command since 1 refused") == "1 typed command refused since tick 1: note 1\n");
+    CHECK(has(sh.handle("history count by command since x refused"), "usage: history count by command refused"));
+}
+
 TEST_CASE("history count by command refused since <tick> counts only the refusals from a tick on (M2.372)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
