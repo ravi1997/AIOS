@@ -4440,6 +4440,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help count lists each count command once, not its other order (M2.443)") {
+    Shell sh;
+    const auto all = sh.handle("help count");
+    CHECK(has(all, "records count by kind by use"));
+    CHECK_FALSE(has(all, "records count by use by kind"));
+    CHECK_FALSE(has(all, "the same, in the other order"));
+    CHECK(has(all, "(each `by A by B` form also takes `by B by A`)\n"));
+    CHECK(has(sh.handle("help"), "records count by use by kind"));  // the full help still lists it
+    const auto one = sh.handle("help shares count");
+    CHECK(has(one, "shares count by principal by use"));
+    CHECK_FALSE(has(one, "shares count by use by principal"));
+    CHECK_FALSE(has(sh.handle("help ls count"), "by B by A"));
+}
+
 TEST_CASE("scopes count by notes under <scope> since <tick> counts one subtree's later notes (M2.442)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] since <tick>"));
@@ -4921,7 +4935,7 @@ TEST_CASE("help <command> count lists one command's count forms only (M2.415)") 
     CHECK(has(out, "  records count by kind by use"));
     CHECK_FALSE(has(out, "  audit count"));
     for (std::size_t at = 0; at < out.size(); at = out.find('\n', at) + 1) {
-        CHECK(out.compare(at, 16, "  records count ") == 0);
+        CHECK((out.compare(at, 16, "  records count ") == 0 || out.compare(at, 3, "  (") == 0));  // note (M2.443)
     }
     CHECK(sh.handle("help ls count") == "no count command for ls; type help count\n");
 }
@@ -4942,7 +4956,7 @@ TEST_CASE("help count lists every count command in one place (M2.413)") {
     CHECK_FALSE(has(out, "  help "));
     for (std::size_t at = 0; at < out.size(); at = out.find('\n', at) + 1) {
         const auto line = out.substr(at, out.find('\n', at) - at);
-        CHECK(line.find(" count") == line.find(' ', 2));
+        CHECK((line.find(" count") == line.find(' ', 2) || line.starts_with("  (")));  // note (M2.443)
     }
 }
 

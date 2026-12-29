@@ -1134,9 +1134,11 @@ std::string Shell::help(std::string_view command) {
 
 std::string Shell::help_count(std::string_view command) {
     // `help count` (M2.413): every `<command> count ...` line of the full help, in its order; with
-    // a command, that command's count forms only (M2.415).
+    // a command, that command's count forms only (M2.415). A form that is only another order of
+    // the line before it is listed once, with one note at the end (M2.443).
     const std::string all = help();
     std::string out;
+    bool other_order = false;
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
         const std::string line = all.substr(at, end - at);
@@ -1144,11 +1146,18 @@ std::string Shell::help_count(std::string_view command) {
         const std::size_t space = line.find(' ', word);
         if (word == 2 && space != std::string::npos && line.compare(space, 7, " count ") == 0 &&
             !line.starts_with("  help ") && (command.empty() || line.substr(2, space - 2) == command)) {
-            out += line + "\n";
+            if (line.ends_with("  the same, in the other order")) {
+                other_order = true;
+            } else {
+                out += line + "\n";
+            }
         }
         at = end == std::string::npos ? all.size() : end + 1;
     }
-    return out.empty() ? "no count command for " + std::string(command) + "; type help count\n" : out;
+    if (out.empty()) {
+        return "no count command for " + std::string(command) + "; type help count\n";
+    }
+    return other_order ? out + "  (each `by A by B` form also takes `by B by A`)\n" : out;
 }
 
 std::string Shell::help() {
