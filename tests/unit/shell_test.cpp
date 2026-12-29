@@ -4440,6 +4440,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("scopes count by use by notes is the same command in the other order (M2.433)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by use by notes [under <scope> | since <tick>]"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("note trips alpha"), "noted"));
+    const auto other = sh.handle("scopes count by use by notes");
+    CHECK(has(other, "\"trips\""));
+    // Counting reads each scope, so compare two calls made after that first read.
+    CHECK(sh.handle("scopes count by notes by use") == sh.handle("scopes count by use by notes"));
+    CHECK(sh.handle("scopes count by use by notes since 0") == sh.handle("scopes count by notes by use since 0"));
+    CHECK(sh.handle("scopes count by use by notes under trips") ==
+          sh.handle("scopes count by notes by use under trips"));
+}
+
 TEST_CASE("shares count by use by expiry is the same command in the other order (M2.432)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares count by use by expiry [since <tick>]"));
