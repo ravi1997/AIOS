@@ -1,5 +1,7 @@
 // M5.34: the freestanding slot tagger matches the hosted SlotTagger token for token.
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -79,6 +81,47 @@ TEST_CASE("freestanding tags and slots equal the hosted SlotTagger") {
         CHECK(got.has_goal == slots.goal.has_value());
         if (slots.goal) {
             CHECK(got.goal == *slots.goal);
+        }
+    }
+}
+
+TEST_CASE("slot confidences equal the hosted SlotTagger's, bit for bit (M5.61)") {
+    const SlotTagger& hosted = SlotTagger::default_model();
+    for (const std::string& t : texts()) {
+        CAPTURE(t);
+        std::array<fs::TextSpan, kCap> toks{};
+        std::array<std::uint8_t, kCap> tags{};
+        std::array<float, kCap> conf{};
+        const std::size_t n = fs::tag_slots(t.data(), t.size(), toks.data(), tags.data(), kCap, conf.data());
+        const auto want = hosted.confidences(t);
+        REQUIRE(n == want.size());
+        for (std::size_t i = 0; i < n; ++i) {
+            CHECK(std::bit_cast<std::uint32_t>(conf.at(i)) == std::bit_cast<std::uint32_t>(want[i]));
+            CHECK(conf.at(i) > 0.0F);
+            CHECK(conf.at(i) <= 1.0F);
+        }
+        fs::SlotSpans got;
+        REQUIRE(fs::extract_slots(t.data(), t.size(), toks.data(), tags.data(), kCap, got, conf.data()));
+        const IntentSlots slots = hosted.extract(t);
+        CHECK(std::bit_cast<std::uint32_t>(got.object_confidence) ==
+              std::bit_cast<std::uint32_t>(slots.object_confidence));
+        CHECK(std::bit_cast<std::uint32_t>(got.destination_confidence) ==
+              std::bit_cast<std::uint32_t>(slots.destination_confidence));
+        CHECK(std::bit_cast<std::uint32_t>(got.goal_confidence) == std::bit_cast<std::uint32_t>(slots.goal_confidence));
+        // A slot's confidence is its least sure token's; an absent slot has none.
+        CHECK((slots.object.empty() ? slots.object_confidence == 0.0F : slots.object_confidence > 0.0F));
+        CHECK((slots.destination.empty() ? slots.destination_confidence == 0.0F : slots.destination_confidence > 0.0F));
+        CHECK((slots.goal ? slots.goal_confidence > 0.0F : slots.goal_confidence == 0.0F));
+        // The object's confidence is the least of its first run's token confidences.
+        const auto tags_hosted = hosted.tag(t);
+        const auto first = std::find(tags_hosted.begin(), tags_hosted.end(), SlotTag::Object);
+        if (first != tags_hosted.end()) {
+            auto i = static_cast<std::size_t>(first - tags_hosted.begin());
+            float least = want[i];
+            for (; i < tags_hosted.size() && tags_hosted[i] == SlotTag::Object; ++i) {
+                least = std::min(least, want[i]);
+            }
+            CHECK(std::bit_cast<std::uint32_t>(slots.object_confidence) == std::bit_cast<std::uint32_t>(least));
         }
     }
 }
