@@ -1298,7 +1298,8 @@ std::string Shell::help() {
            "  retractions count by scope under <scope>  the same, for one subtree's scopes only\n"
            "  retractions count by reason [since <tick>]  how many claims are retracted (from a tick on) in every "
            "scope you can read, per reason, in one line\n"
-           "  retractions count by reason under <scope>  the same, for one scope and the scopes under it\n"
+           "  retractions count by reason under <scope> [since <tick>]  the same, for one scope and the scopes under "
+           "it\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
            "  retractions by reason <scope> [since <tick>]  the same counts for one scope (from a tick on)\n"
@@ -4673,19 +4674,20 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
                " retracted in the knowledge scopes you can read" +
                (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + each + "\n";
     }
-    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "since" || w[4] == "under"))) && w[1] == "count" && w[2] == "by" &&
-        w[3] == "reason") {
+    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "since" || w[4] == "under")) ||
+         (w.size() == 8 && w[4] == "under" && w[6] == "since")) &&
+        w[1] == "count" && w[2] == "by" && w[3] == "reason") {
         // `retractions count by reason` (M2.352): `retractions by reason` in one line, with the
-        // total; from a tick on (M2.357), or in one subtree only (M2.398).
+        // total; from a tick on (M2.357), in one subtree only (M2.398), or both (M2.400).
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 6 && w[4] == "since") {
-            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+        if ((w.size() == 6 && w[4] == "since") || w.size() == 8) {
+            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
         }
         if (!since) {
-            return "usage: retractions count by reason [since <tick> | under <scope>]\n";
+            return "usage: retractions count by reason [since <tick> | under <scope> [since <tick>]]\n";
         }
         std::optional<core::ObjectId> under;
-        if (w.size() == 6 && w[4] == "under") {
+        if (w.size() > 4 && w[4] == "under") {
             const auto scope = scope_ref(w[5]);
             if (!scope) {
                 return scope.error();
