@@ -855,27 +855,16 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() >= 2 && w[1] == "count") {
             return scopes_count(w);  // M2.332, M2.335
         }
-        if ((w.size() == 3 || (w.size() == 5 && w[3] == "under")) && w[1] == "empty" && w[2] == "count") {
-            // M2.318; `under <scope>` M2.319
-            std::optional<core::ObjectId> under;
-            if (w.size() == 5) {
-                const auto scope = scope_ref(w[4]);
-                if (!scope) {
-                    return scope.error();
-                }
-                under = *scope;
-            }
-            const std::string listed = scopes_empty(std::nullopt, under);
-            const auto n = listed.starts_with("  ") ? std::ranges::count(listed, '\n') : 0;
-            return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + " hold" + (n == 1 ? "s" : "") +
-                   " nothing but " + (n == 1 ? "its" : "their") + " name\n";
+        if (w.size() >= 3 && w[1] == "empty" && w[2] == "count") {
+            return scopes_empty_count(w);  // M2.318, M2.319, M2.342
         }
         if (w.size() >= 2 && w[1] == "empty") {
             // `since <tick>` (M2.240) and `under <scope>` (M2.244), alone or together in either
             // order (M2.249).
             // `by age` (M2.303) in any position among them.
             constexpr const char* kUsage =
-                "usage: scopes empty [count [under <scope>] | [by age] [since <tick>] [under <scope>]]\n";
+                "usage: scopes empty [count [since <tick>] [under <scope>] | [by age] [since <tick>] [under "
+                "<scope>]]\n";
             std::optional<core::Instant> since;
             std::optional<core::ObjectId> under;
             bool by_age = false;
@@ -1266,8 +1255,8 @@ std::string Shell::help() {
            "  scopes empty under <scope> list only the empty knowledge scopes in one subtree\n"
            "  scopes empty since <tick> under <scope>  both filters at once\n"
            "  scopes empty by age    the same, oldest first, with the tick each was created (filters may follow)\n"
-           "  scopes empty count [under <scope>]  only how many open scopes (in one subtree) hold nothing but their "
-           "name\n"
+           "  scopes empty count [since <tick>] [under <scope>]  only how many open scopes (created from a tick "
+           "on, in one subtree) hold nothing but their name\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
@@ -3869,6 +3858,39 @@ std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
     }
     const auto scope = scope_ref(w[1]);
     return scope ? notes(*scope, since) : scope.error();
+}
+
+std::string Shell::scopes_empty_count(const std::vector<std::string_view>& w) const {
+    // Only how many empty scopes (M2.318), in one subtree (M2.319), created from a tick on
+    // (M2.342); `since` and `under` in either order. Listing is not use.
+    constexpr const char* kUsage = "usage: scopes empty count [since <tick>] [under <scope>]\n";
+    std::optional<core::Instant> since;
+    std::optional<core::ObjectId> under;
+    for (std::size_t i = 3; i < w.size(); i += 2) {
+        if (i + 1 >= w.size()) {
+            return kUsage;
+        }
+        if (w[i] == "since" && !since) {
+            const auto tick = w[i + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[i + 1]);
+            if (!tick) {
+                return kUsage;
+            }
+            since = core::Instant{*tick};
+        } else if (w[i] == "under" && !under) {
+            const auto scope = scope_ref(w[i + 1]);
+            if (!scope) {
+                return scope.error();
+            }
+            under = *scope;
+        } else {
+            return kUsage;
+        }
+    }
+    const std::string listed = scopes_empty(since, under);
+    const auto n = listed.starts_with("  ") ? std::ranges::count(listed, '\n') : 0;
+    const std::string from = since && *since > 0 ? " created since tick " + std::to_string(*since) : std::string{};
+    return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + from + " hold" + (n == 1 ? "s" : "") +
+           " nothing but " + (n == 1 ? "its" : "their") + " name\n";
 }
 
 std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
