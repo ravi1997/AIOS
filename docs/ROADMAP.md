@@ -416,7 +416,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.90 Deterministic GGUF mutation test: truncations and single-byte flips of a valid Q8_0 completer file never crash parse_gguf or load_gguf_q8_transformer (ASan clean) and either load or return an error
 - [x] M5.91 `aios-nn-bench --eval <file>` also prints the candidate's complete/complete_k time on the M5.84 workloads, so a slower replacement is visible before `model use`
 - [x] M5.92 `completer-q8 <file>` records the source file's fnv1a64 as kCompleterQ8SourceHash (provenance), separate from kCompleterQ8FileHash (what the kernel verifies)
-- [ ] M5.93 `aios-nn-bench --completer` times the hosted Q8_0 completer on both backends (reference under avx2::ForceReference, and AVX2 when available) and checks their completions are identical
+- [x] M5.93 `aios-nn-bench --completer` times the hosted completer (F32 and Q8_0) on both backends (reference under avx2::ForceReference, and AVX2 when available) and checks their completions are identical
 - [ ] M5.94 A hosted Q4CommandCompleter (GGUF Q4_0 weights through q4_matmul) scored on the held-out lines with evaluate_completer; record its score (prerequisite for M5.85)
 - [ ] M5.95 Deterministic GGUF mutation test for Q4_0 completer files, as M5.90 does for Q8_0: truncations and single-byte flips never crash parse_gguf or the Q4_0 loader (ASan clean)
 - [ ] M5.96 `aios-nn-bench --intent` times the hosted intent classifier and slot tagger per utterance on the eval lines beside their scores, as `--completer` does for the completer
@@ -587,6 +587,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
   - [x] M14.1a Scan code set 1 decoder: make/break, 0xE0 extended keys, the pause sequence, fake shifts, Shift/Ctrl/Caps Lock, US-layout characters (hosted-tested)
   - [ ] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
+    - [x] M14.1b1 I/O APIC routing: ISA IRQs through the MADT's interrupt source overrides to a GSI, its I/O APIC and pin, and a redirection entry (hosted-tested); the kernel routes IRQ 1 to vector 0x31, masked
+    - [ ] M14.1b2 The keyboard driver domain: an IRQ capability that binds IRQ 1 to its endpoint and unmasks it, port 0x60 read through an I/O port capability, and the i8042 set up (self-test, translation on, IRQ 1 enabled)
   - [ ] M14.1c A console service: line editing over keyboard input, echoed to the serial port and the framebuffer if any
 - [x] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
   - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot

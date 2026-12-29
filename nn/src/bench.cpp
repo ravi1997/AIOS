@@ -1,10 +1,12 @@
 #include "aios/nn/bench.hpp"
 
 #include <algorithm>
+#include <bit>
 #include <chrono>
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -342,22 +344,94 @@ std::vector<CompletionCost> hosted_completion(const Completer& c, std::uint64_t 
 
 }  // namespace
 
-std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, std::size_t repeats,
-                                                      CompleterWeights weights) {
-    if (repeats == 0) {
-        throw std::invalid_argument("measure_hosted_completion: repeats must be at least 1");
-    }
+namespace {
+
+// Runs fn(completer, bytes, weights) on the hosted default completer with the chosen weights.
+template <typename Fn>
+auto with_hosted(CompleterWeights weights, const char* who, Fn&& fn) {
     const CommandCompleter f32 = CommandCompleter::train_default();
     const std::uint64_t bytes = completer_working_set_bytes(f32.model().config());
     if (weights == CompleterWeights::Q8_0) {
         auto q8 = load_gguf_q8_transformer(save_gguf(f32.model(), GgufWeights::Q8_0));
         if (!q8) {
-            throw std::logic_error("measure_hosted_completion: the default completer did not round-trip as Q8_0");
+            throw std::logic_error(std::string(who) + ": the default completer did not round-trip as Q8_0");
         }
         const Q8CommandCompleter c(std::move(*q8), fs::kCompleterQ8FileHash);
-        return hosted_completion(c, bytes, "q8_0", prefix, repeats);
+        return std::forward<Fn>(fn)(c, bytes, std::string_view("q8_0"));
     }
-    return hosted_completion(f32, bytes, "f32", prefix, repeats);
+    return std::forward<Fn>(fn)(f32, bytes, std::string_view("f32"));
+}
+
+std::string_view current_backend() noexcept {
+    return avx2::available() ? "avx2" : "reference";
+}
+
+// What a completer answers for `prefix`: complete() then complete_k(3); empty when it refuses.
+template <typename Completer>
+std::vector<CommandCompleter::Completion> answers(const Completer& c, std::string_view prefix) {
+    std::vector<CommandCompleter::Completion> out;
+    if (auto one = c.complete(prefix)) {
+        out.push_back(std::move(*one));
+    }
+    if (auto top = c.complete_k(prefix, 3)) {
+        out.insert(out.end(), top->begin(), top->end());
+    }
+    return out;
+}
+
+}  // namespace
+
+std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, std::size_t repeats,
+                                                      CompleterWeights weights) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_hosted_completion: repeats must be at least 1");
+    }
+    return with_hosted(weights, "measure_hosted_completion",
+                       [&](const auto& c, std::uint64_t bytes, std::string_view w) {
+                           auto costs = hosted_completion(c, bytes, w, prefix, repeats);
+                           for (CompletionCost& cost : costs) {
+                               cost.backend = current_backend();
+                           }
+                           return costs;
+                       });
+}
+
+bool same_completions(std::span<const CommandCompleter::Completion> a,
+                      std::span<const CommandCompleter::Completion> b) noexcept {
+    return std::ranges::equal(a, b, [](const auto& x, const auto& y) {
+        return x.text == y.text &&
+               std::bit_cast<std::uint32_t>(x.confidence) == std::bit_cast<std::uint32_t>(y.confidence);
+    });
+}
+
+std::vector<CompletionCost> measure_hosted_backends(std::string_view prefix, std::size_t repeats,
+                                                    CompleterWeights weights) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_hosted_backends: repeats must be at least 1");
+    }
+    return with_hosted(weights, "measure_hosted_backends", [&](const auto& c, std::uint64_t bytes, std::string_view w) {
+        std::vector<CompletionCost> costs;
+        std::vector<CommandCompleter::Completion> reference;
+        {
+            const avx2::ForceReference force;
+            reference = answers(c, prefix);
+            costs = hosted_completion(c, bytes, w, prefix, repeats);
+            for (CompletionCost& cost : costs) {
+                cost.backend = "reference";
+            }
+        }
+        if (avx2::available()) {
+            if (!same_completions(reference, answers(c, prefix))) {
+                throw std::logic_error("measure_hosted_backends: AVX2 and the reference backend answered differently");
+            }
+            auto fast = hosted_completion(c, bytes, w, prefix, repeats);
+            for (CompletionCost& cost : fast) {
+                cost.backend = "avx2";
+            }
+            costs.insert(costs.end(), fast.begin(), fast.end());
+        }
+        return costs;
+    });
 }
 
 std::vector<CompletionCost> measure_completer_file(const CompleterFile& file, std::string_view prefix,
@@ -374,7 +448,11 @@ std::vector<CompletionCost> measure_completer_file(const CompleterFile& file, st
         [[nodiscard]] auto complete(std::string_view p) const { return f->complete(p); }
         [[nodiscard]] auto complete_k(std::string_view p, std::size_t k) const { return f->complete_k(p, k); }
     };
-    return hosted_completion(Adapter{&file}, file.working_set_bytes, "file", prefix, repeats, "candidate");
+    auto costs = hosted_completion(Adapter{&file}, file.working_set_bytes, "file", prefix, repeats, "candidate");
+    for (CompletionCost& cost : costs) {
+        cost.backend = current_backend();
+    }
+    return costs;
 }
 
 std::string candidate_timing_json(std::span<const std::uint8_t> file, std::string_view prefix,
@@ -409,9 +487,9 @@ std::string to_json(const std::vector<CompletionCost>& costs) {
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const CompletionCost& c = costs[i];
         s += std::format(
-            R"({}{{"workload":"{}","weights":"{}","engine":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"memory_bytes":{},"saves":{}}})",
-            i == 0 ? "" : ",", c.workload, c.weights, c.engine, c.k, c.steps, c.naive_steps, c.ns, c.memory_bytes,
-            c.saves());
+            R"({}{{"workload":"{}","weights":"{}","engine":"{}","backend":"{}","k":{},"steps":{},"naive_steps":{},"ns":{},"memory_bytes":{},"saves":{}}})",
+            i == 0 ? "" : ",", c.workload, c.weights, c.engine, c.backend, c.k, c.steps, c.naive_steps, c.ns,
+            c.memory_bytes, c.saves());
     }
     return s + "]}";
 }
