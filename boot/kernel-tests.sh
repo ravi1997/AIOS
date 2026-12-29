@@ -38,6 +38,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
   "AIOS kernel: paging on, kernel page tables at 0x" \
   "AIOS kernel: ACPI S5: PM1a control at port 0x0604, sleep type 0" \
+  "AIOS kernel: no NVMe controller" \
   "AIOS kernel: RTC wall clock 20" \
   "AIOS kernel: TSC calibrated at " \
   "AIOS kernel: ISA IRQ 1 routed to I/O APIC 0 pin 1, vector 0x31, masked" \
@@ -170,6 +171,13 @@ run exec-data "qemu-exit selftest-exec-data" 35 \
 # A user-mode fault kills only the domain; the kernel carries on.
 run user-fault "qemu-exit selftest-user-fault" 33 \
   "AIOS kernel: domain 1 killed by #PF" "AIOS kernel: ready"
+
+# An NVMe controller next to the virtio disk (roadmap M14.4b): the kernel resets it, enables it
+# with an admin queue, identifies it and stops it again. Without one the boot only says so.
+printf 'AIOS nvme: namespace 1\n' >"${out}/nvme.img"
+truncate -s 1M "${out}/nvme.img"
+AIOS_NVME="${out}/nvme.img" run nvme "qemu-exit" 33 \
+  "AIOS kernel: NVMe controller \"QEMU NVMe Ctrl\"" "AIOS kernel: ready"
 
 # The core Governor suite (tests/unit/governor_test.cpp) compiled into a kernel image and run at boot.
 run_image "${kernel%.elf}-governor-tests.elf" governor-suite "qemu-exit" 33 \
