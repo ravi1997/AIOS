@@ -304,7 +304,8 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
         if (!fits_alphabet(q4->config())) {
             return std::unexpected(ModelFileRegistration::NotACompleter);
         }
-        return shared_judge(id, Q4CommandCompleter(std::move(*q4), id));
+        const std::uint64_t bytes = completer_working_set_bytes(q4->config());
+        return shared_judge(id, Q4CommandCompleter(std::move(*q4), id), bytes);
     }
     if (q4.error() != GgufModelError::WrongTensorType) {
         return std::unexpected(ModelFileRegistration::Malformed);
