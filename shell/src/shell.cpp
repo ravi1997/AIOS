@@ -1289,6 +1289,7 @@ std::string Shell::help() {
            "first, and why\n"
            "  retractions count <scope> [tree]  only how many claims of a scope (and the scopes under it) are "
            "retracted\n"
+           "  retractions count <scope> since <tick>  only how many of its claims were retracted at or after a tick\n"
            "  retractions by reason [since <tick>]  count the retractions (from a tick on) in every scope you can "
            "read, per reason\n"
            "  retractions by reason <scope> [since <tick>]  the same counts for one scope (from a tick on)\n"
@@ -3905,20 +3906,32 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
         return since ? retractions_by_scope(core::Instant{*since})
                      : "usage: retractions by scope [since <tick> | under <scope>]\n";
     }
-    if ((w.size() == 3 || (w.size() == 4 && w[3] == "tree")) && w[1] == "count") {
-        // Only how many (M2.321), in the scope and every scope under it (M2.336).
+    if (w.size() >= 3 && w.size() <= 5 && w[1] == "count") {
+        // Only how many (M2.321), in the scope and every scope under it (M2.336), or retracted
+        // from a tick on (M2.341).
+        const bool tree = w.size() == 4 && w[3] == "tree";
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 5 && w[3] == "since") {
+            since = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+        } else if (w.size() != 3 && !tree) {
+            since = std::nullopt;
+        }
+        if (!since) {
+            return "usage: retractions count <scope> [tree | since <tick>]\n";
+        }
         const auto scope = scope_ref(w[2]);
         if (!scope) {
             return scope.error();
         }
-        const bool tree = w.size() == 4;
         std::size_t n = 0;
         for (const core::ObjectId s : tree ? subtree(*scope) : std::vector<core::ObjectId>{*scope}) {
-            n +=
-                knowledge_.retractions(caps_, s, 0).transform(&std::vector<services::RetractedClaim>::size).value_or(0);
+            n += knowledge_.retractions(caps_, s, core::Instant{*since})
+                     .transform(&std::vector<services::RetractedClaim>::size)
+                     .value_or(0);
         }
         return std::to_string(n) + " claim" + (n == 1 ? " is" : "s are") + " retracted in " + scope_label(*scope) +
-               (tree ? " or under it" : "") + "\n";
+               (tree ? " or under it" : "") + (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) +
+               "\n";
     }
     if (w.size() >= 3 && w[1] == "by" && w[2] == "reason") {  // M2.287
         if (w.size() == 3) {
