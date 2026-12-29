@@ -1215,6 +1215,7 @@ std::string Shell::help() {
            "  shares count [<principal>] since <tick>  the same, only the grants made at or after a tick\n"
            "  shares count by principal [since <tick>]  how many live grants there are (made from a tick on), and to "
            "each principal, in one line\n"
+           "  shares count by expiry  how many live grants end and how many never do, in one line\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
@@ -2684,6 +2685,24 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
     // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
     constexpr const char* kUsage =
         "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]\n";
+    if (w.size() == 4 && w[2] == "by" && w[3] == "expiry") {
+        // `shares count by expiry` (M2.359): how many live grants end and how many never do, in
+        // one line. Reading grants notes no recall, so this is not use.
+        std::size_t ending = 0;
+        std::size_t lasting = 0;
+        for (const services::Exposure& e :
+             memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+            for (const services::GrantEntry& g :
+                 memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+                if (live_grant(g.until)) {
+                    ++(g.until ? ending : lasting);
+                }
+            }
+        }
+        const std::size_t total = ending + lasting;
+        return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") + ": " + std::to_string(ending) +
+               " with an end, " + std::to_string(lasting) + " without\n";
+    }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "principal") {
         // `shares count by principal` (M2.346): the total and each principal's live grant count,
         // in one line, principals by id; only grants made from a tick on (M2.354). Reading grants
