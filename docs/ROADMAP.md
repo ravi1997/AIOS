@@ -450,7 +450,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.357 Shell `retractions count by reason since <tick>` prints the one-line reason counts of the retractions from a tick on
 - [x] M2.358 Shell `scopes count by notes under <scope>` prints the one-line note counts of one subtree's scopes
 - [x] M2.359 Shell `shares count by expiry` prints how many live grants end and how many never do, in one line
-- [ ] M2.360 Shell `notes <scope> tree count by scope` prints each subtree scope's note count in one line
+- [x] M2.360 Shell `notes <scope> tree count by scope` prints each subtree scope's note count in one line
 - [ ] M2.361 Shell `audit count by contract` prints each contract's decision count in one line
 - [ ] M2.362 Shell `audit count by contract since <tick>` prints the one-line contract counts of the decisions from a tick on
 - [ ] M2.363 Shell `kinds count by records since <tick>` prints each kind's count of the records recorded from a tick on, in one line

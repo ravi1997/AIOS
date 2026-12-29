@@ -1255,6 +1255,7 @@ std::string Shell::help() {
            "  notes <scope> count [since <tick>]  only how many notes a scope believes (written from a tick on)\n"
            "  notes <scope> tree count [since <tick>]  only how many notes a scope and every scope under it believe "
            "(written from a tick on)\n"
+           "  notes <scope> tree count by scope  the same per scope of the tree, in one line\n"
            "  notes <scope> by age   the same, with how many ticks ago each note was written\n"
            "  notes <scope> by age since <tick>  the same, only the notes written at or after a tick\n"
            "  notes <scope> tree by age  the same for the scope and every scope under it\n"
@@ -3914,6 +3915,28 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
 
 // `notes ...` parsing (M2.210; `since <tick>` M2.214), kept out of handle() for its size (M2.305).
 std::string Shell::notes_command(const std::vector<std::string_view>& w) const {
+    if (w.size() == 6 && w[2] == "tree" && w[3] == "count" && w[4] == "by" && w[5] == "scope") {
+        // `notes <scope> tree count by scope` (M2.360): each subtree scope's believed note count in
+        // one line, root first; a read of each, as `notes` is.
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        std::size_t total = 0;
+        std::string each;
+        const char* sep = ": ";
+        for (const core::ObjectId s : subtree(*scope)) {
+            const std::size_t n =
+                knowledge_.query(caps_, s, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_})
+                    .transform(&std::vector<core::Claim>::size)
+                    .value_or(0);
+            each += sep + scope_label(s) + " " + std::to_string(n);
+            sep = ", ";
+            total += n;
+        }
+        return std::to_string(total) + " note" + (total == 1 ? " is" : "s are") + " believed in " +
+               scope_label(*scope) + " or under it" + each + "\n";
+    }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "tree" && w[3] == "count") {
         // Only how many, in the scope and every scope under it (M2.340), written from a tick on
         // (M2.347); a read of each, as `notes` is.
