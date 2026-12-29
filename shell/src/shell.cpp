@@ -266,6 +266,11 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() == 3 && w[2] == "count") {  // one command's count forms (M2.415)
             return help_count(w[1]);
         }
+        if (w.size() >= 3 && w[1] == "count") {  // count forms with these words (M2.444)
+            const std::string_view last = w.back();
+            return help_count(
+                {}, std::string_view{w[2].data(), static_cast<std::size_t>(last.data() + last.size() - w[2].data())});
+        }
         return w.size() == 2 ? help(w[1]) : help();
     }
     if (cmd == "ls") {
@@ -1132,10 +1137,11 @@ std::string Shell::help(std::string_view command) {
     return "no command " + std::string(command) + "; type help\n";
 }
 
-std::string Shell::help_count(std::string_view command) {
+std::string Shell::help_count(std::string_view command, std::string_view words) {
     // `help count` (M2.413): every `<command> count ...` line of the full help, in its order; with
     // a command, that command's count forms only (M2.415). A form that is only another order of
-    // the line before it is listed once, with one note at the end (M2.443).
+    // the line before it is listed once, with one note at the end (M2.443). With words, only the
+    // forms whose command text holds them (M2.444).
     const std::string all = help();
     std::string out;
     bool other_order = false;
@@ -1145,7 +1151,8 @@ std::string Shell::help_count(std::string_view command) {
         const std::size_t word = line.find_first_not_of(' ');
         const std::size_t space = line.find(' ', word);
         if (word == 2 && space != std::string::npos && line.compare(space, 7, " count ") == 0 &&
-            !line.starts_with("  help ") && (command.empty() || line.substr(2, space - 2) == command)) {
+            !line.starts_with("  help ") && (command.empty() || line.substr(2, space - 2) == command) &&
+            (words.empty() || line.substr(0, line.find("  ", 2)).find(words) != std::string::npos)) {
             if (line.ends_with("  the same, in the other order")) {
                 other_order = true;
             } else {
@@ -1153,6 +1160,9 @@ std::string Shell::help_count(std::string_view command) {
             }
         }
         at = end == std::string::npos ? all.size() : end + 1;
+    }
+    if (out.empty() && !words.empty()) {
+        return "no count command has \"" + std::string(words) + "\"; type help count\n";
     }
     if (out.empty()) {
         return "no count command for " + std::string(command) + "; type help count\n";
@@ -1428,6 +1438,7 @@ std::string Shell::help() {
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  help [<command>] count  every count command (or one command's), in one place\n"
+           "  help count <words>     only the count commands whose form holds the words\n"
            "  quit                   leave\n";
 }
 

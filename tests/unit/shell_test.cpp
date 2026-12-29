@@ -4440,6 +4440,22 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help count <words> lists only the count forms that hold the words (M2.444)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "  help count <words>     only the count commands whose form holds the words\n"));
+    const auto out = sh.handle("help count by use");
+    CHECK(has(out, "  records count by kind by use"));
+    CHECK(has(out, "  scopes count by use [under <scope>]"));
+    CHECK_FALSE(has(out, "  audit count"));
+    CHECK_FALSE(has(out, "  records count by kind [since"));
+    for (std::size_t at = 0; at < out.size(); at = out.find('\n', at) + 1) {
+        const auto line = out.substr(at, out.find('\n', at) - at);
+        CHECK((line.substr(0, line.find("  ", 2)).find("by use") != std::string::npos || line.starts_with("  (")));
+    }
+    CHECK(sh.handle("help count by nothing") == "no count command has \"by nothing\"; type help count\n");
+    CHECK(has(sh.handle("help count verdict"), "  history count by verdict [since <tick>]"));
+}
+
 TEST_CASE("help count lists each count command once, not its other order (M2.443)") {
     Shell sh;
     const auto all = sh.handle("help count");
