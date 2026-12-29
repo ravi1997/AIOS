@@ -143,11 +143,26 @@ constexpr Command read(std::uint16_t cid, std::uint32_t nsid, std::uint64_t lba,
             .cdw12 = (blocks - 1U) & 0xFFFFU};
 }
 
+// A queue holds 2..65536 entries (a zero-based 16-bit size, at least one slot left empty), so
+// 16-bit indices reach every slot.
+inline constexpr std::size_t kMinQueueEntries = 2;
+inline constexpr std::size_t kMaxQueueEntries = 65536;
+
+constexpr bool valid_queue_size(std::size_t entries) noexcept {
+    return entries >= kMinQueueEntries && entries <= kMaxQueueEntries;
+}
+
 /// The driver's side of a submission queue: commands go in at the tail; the controller reports how
 /// far it has read (the head) in each completion. One slot always stays empty.
 class SubmissionRing {
 public:
-    explicit SubmissionRing(std::span<Command> slots) noexcept : slots_(slots) {}
+    /// A ring over `slots`, which must hold kMinQueueEntries..kMaxQueueEntries entries.
+    static std::optional<SubmissionRing> over(std::span<Command> slots) noexcept {
+        if (!valid_queue_size(slots.size())) {
+            return std::nullopt;
+        }
+        return SubmissionRing(slots);
+    }
 
     /// Copies `command` in and returns the new tail to write to the doorbell, or nothing if full.
     std::optional<std::uint16_t> push(const Command& command) noexcept {
@@ -180,6 +195,8 @@ private:
         return (std::size_t{to} + slots_.size() - from) % slots_.size();
     }
 
+    explicit SubmissionRing(std::span<Command> slots) noexcept : slots_(slots) {}
+
     std::span<Command> slots_;
     std::uint16_t head_ = 0;
     std::uint16_t tail_ = 0;
@@ -189,7 +206,13 @@ private:
 /// matches the expected phase, which starts at 1 and flips each time the head wraps.
 class CompletionRing {
 public:
-    explicit CompletionRing(std::span<const Completion> slots) noexcept : slots_(slots) {}
+    /// A ring over `slots`, which must hold kMinQueueEntries..kMaxQueueEntries entries.
+    static std::optional<CompletionRing> over(std::span<const Completion> slots) noexcept {
+        if (!valid_queue_size(slots.size())) {
+            return std::nullopt;
+        }
+        return CompletionRing(slots);
+    }
 
     /// The next posted completion, or nothing. Advances the head (write it to the doorbell).
     std::optional<Completion> next() noexcept {
@@ -216,6 +239,8 @@ public:
     [[nodiscard]] std::uint16_t head() const noexcept { return head_; }
 
 private:
+    explicit CompletionRing(std::span<const Completion> slots) noexcept : slots_(slots) {}
+
     std::span<const Completion> slots_;
     std::uint16_t head_ = 0;
     std::uint32_t phase_ = 1;

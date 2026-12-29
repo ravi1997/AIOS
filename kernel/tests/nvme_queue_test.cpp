@@ -1,5 +1,7 @@
 #include <array>
 #include <cstdint>
+#include <span>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -60,7 +62,9 @@ TEST_CASE("commands are 64 bytes and put each field in its dword") {
 
 TEST_CASE("the submission ring refuses to overrun the head the controller reported") {
     std::array<Command, 4> slots{};
-    SubmissionRing ring(slots);
+    auto made = SubmissionRing::over(slots);
+    REQUIRE(made.has_value());
+    SubmissionRing& ring = *made;
     CHECK(ring.push(identify(1, kIdentifyController, 0, 0)) == 1);
     CHECK(ring.push(identify(2, kIdentifyController, 0, 0)) == 2);
     CHECK(ring.push(identify(3, kIdentifyController, 0, 0)) == 3);
@@ -75,7 +79,9 @@ TEST_CASE("the submission ring refuses to overrun the head the controller report
 
 TEST_CASE("the completion ring takes entries while the phase tag matches and flips it on wrap") {
     std::array<Completion, 2> slots{};
-    CompletionRing ring(slots);
+    auto made = CompletionRing::over(slots);
+    REQUIRE(made.has_value());
+    CompletionRing& ring = *made;
     CHECK_FALSE(ring.next().has_value());  // zeroed memory has phase 0: nothing posted
     slots[0] = Completion{.dw0 = 0, .dw1 = 0, .sq_head = 1, .sq_id = 0, .cid = 5, .status = 1};
     const auto first = ring.next();
@@ -93,4 +99,25 @@ TEST_CASE("the completion ring takes entries while the phase tag matches and fli
     CHECK_FALSE(ring.next().has_value());  // slot 0 still has the old phase 1; we now expect 0
     slots[0].status = 0;                   // the controller's second lap writes phase 0
     CHECK(ring.next().has_value());
+}
+
+TEST_CASE("rings refuse storage outside 2..65536 entries") {
+    CHECK_FALSE(SubmissionRing::over(std::span<Command>{}).has_value());
+    CHECK_FALSE(CompletionRing::over(std::span<const Completion>{}).has_value());
+    std::array<Command, 1> one{};
+    CHECK_FALSE(SubmissionRing::over(one).has_value());
+    std::vector<Completion> too_many(kMaxQueueEntries + 1);
+    CHECK_FALSE(CompletionRing::over(too_many).has_value());
+    std::vector<Command> most(kMaxQueueEntries);
+    auto ring = SubmissionRing::over(most);
+    REQUIRE(ring.has_value());
+    // Fill to the last usable slot: the tail reaches 65535 and one slot stays empty.
+    std::size_t pushed = 0;
+    while (ring->push(Command{})) {
+        ++pushed;
+    }
+    CHECK(pushed == kMaxQueueEntries - 1);
+    CHECK(ring->tail() == 65535);
+    CHECK(ring->consumed(65535));
+    CHECK(ring->push(Command{}) == 0);  // wraps to slot 0
 }
