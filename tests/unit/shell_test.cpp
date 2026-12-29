@@ -1381,6 +1381,16 @@ TEST_CASE("records count by kind since <tick> counts only the records from a tic
     CHECK(has(sh.handle("records count by kind since x"), "usage: records count by kind [since <tick>]"));
 }
 
+TEST_CASE("records count by use by kind is the same command in the other order (M2.408)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records count by use by kind [since <tick>]"));
+    const auto a = sh.handle("remember a");
+    REQUIRE(has(sh.handle("remember b"), "remembered"));
+    REQUIRE(has(sh.handle("recall " + a.substr(a.find("claim#") + 6, a.find('\n') - a.find("claim#") - 6)), "claim#"));
+    CHECK(sh.handle("records count by use by kind") == "2 live records, 1 recalled: 1 of 2 note\n");
+    CHECK(sh.handle("records count by use by kind since 0") == sh.handle("records count by kind by use since 0"));
+}
+
 TEST_CASE("records count by kind by use since <tick> counts only records from a tick on (M2.395)") {
     Shell sh;
     const auto a = sh.handle("remember a");             // tick 0
