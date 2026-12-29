@@ -4031,7 +4031,7 @@ TEST_CASE("scopes count by use since <tick> counts a scope as read only if read 
 
 TEST_CASE("scopes count by use under <scope> counts one subtree's scopes only (M2.424)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by use [under <scope> | since <tick>]"));
+    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>] [since <tick>]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips under plans"), "created"));
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4438,6 +4438,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("scopes count by use under <scope> since <tick> takes both filters (M2.440)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>] [since <tick>]"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("scope other"), "created"));
+    REQUIRE(has(sh.handle("scope spain under trips"), "created"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("notes trips"), "note"));
+    REQUIRE(has(sh.handle("notes other"), "note"));
+    CHECK(sh.handle("scopes count by use under trips since 1") ==
+          "2 open knowledge scopes: 1 read since tick 1, 1 not\n");
+    CHECK(has(sh.handle("scopes count by use under trips since x"), "usage: scopes count by use"));
 }
 
 TEST_CASE("scopes count by notes by use under <scope> since <tick> takes both filters (M2.439)") {

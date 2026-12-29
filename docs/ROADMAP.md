@@ -530,7 +530,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.437 Shell `shares count by expiry by use <principal> [since <tick>]` limits the ending/lasting recall split to one principal
 - [x] M2.438 Shell `history count by verdict <command> [since <tick>]` splits one command's typed entries by verdict
 - [x] M2.439 Shell `scopes count by notes by use under <scope> since <tick>` takes both filters at once (today they exclude each other)
-- [ ] M2.440 Shell `scopes count by use under <scope> since <tick>` takes both filters at once
+- [x] M2.440 Shell `scopes count by use under <scope> since <tick>` takes both filters at once
 - [ ] M2.441 Shell `scopes count by retractions under <scope> since <tick>` takes both filters at once
 - [ ] M2.442 Shell `scopes count by notes under <scope> since <tick>` counts one subtree's notes written from a tick on
 - [ ] M2.443 Shell `help count` lists each count command once even when it has an alias in the other order
