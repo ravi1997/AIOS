@@ -1,5 +1,6 @@
 // Roadmap M14.4b: NVMe controller bring-up (reset, admin queue, enable, Identify) against a fake
 // controller that lives in host memory.
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -7,6 +8,8 @@
 #include <map>
 #include <span>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 #include <doctest/doctest.h>
 
@@ -19,6 +22,8 @@ namespace {
 constexpr std::uint64_t kSubmissionPhys = 0x10000;
 constexpr std::uint64_t kCompletionPhys = 0x11000;
 constexpr std::uint64_t kIdentifyPhys = 0x12000;
+constexpr std::uint64_t kIoSubmissionPhys = 0x13000;
+constexpr std::uint64_t kIoCompletionPhys = 0x14000;
 
 /// A controller that becomes ready `latency` ticks after CC.EN changes and runs admin commands
 /// as soon as the submission doorbell is written.
@@ -45,6 +50,20 @@ struct FakeController {
     std::uint16_t phase = 1;
     std::uint16_t cq_head_doorbell = 0;
     std::map<std::size_t, int> writes;
+    // I/O queue 1, once created.
+    std::span<nvme::Command> io_sq;
+    std::span<nvme::Completion> io_cq;
+    bool io_cq_made = false;
+    bool io_sq_made = false;
+    bool refuse_io_sq = false;
+    bool refuse_delete_cq = false;
+    int deleted_cq = 0;
+    std::uint16_t io_sq_head = 0;
+    std::uint16_t io_cq_tail = 0;
+    std::uint16_t io_phase = 1;
+    std::uint64_t io_reads = 0;
+    std::uint64_t last_read_lba = 0;
+    std::uint8_t lbads = 9;
 
     std::uint32_t read32(std::size_t off) const {
         if (off == nvme::kRegStatus) {
@@ -75,6 +94,11 @@ struct FakeController {
             run_until(static_cast<std::uint16_t>(v));
         } else if (off == nvme::kDoorbellBase + 4) {
             cq_head_doorbell = static_cast<std::uint16_t>(v);
+        } else if (off == nvme::kDoorbellBase + 8) {
+            CHECK(io_sq_made);
+            run_io_until(static_cast<std::uint16_t>(v));
+        } else if (off == nvme::kDoorbellBase + 12) {
+            CHECK(io_cq_made);
         } else {
             FAIL("unexpected write32 at " << off);
         }
@@ -108,10 +132,51 @@ struct FakeController {
         while (sq_head != tail) {
             const nvme::Command c = sq[sq_head];
             sq_head = static_cast<std::uint16_t>((sq_head + 1U) % sq.size());
-            if ((c.cdw0 & 0xFFU) == nvme::kIdentify && c.prp1 == kIdentifyPhys && identify_page != nullptr) {
+            std::uint16_t status = fail_status;
+            const std::uint32_t opcode = c.cdw0 & 0xFFU;
+            if (opcode == nvme::kIdentify && c.prp1 == kIdentifyPhys && identify_page != nullptr) {
                 identify_page->fill(std::byte{' '});
-                const char* model = "QEMU NVMe Ctrl";
-                std::memcpy(identify_page->data() + 24, model, std::strlen(model));
+                if (c.cdw10 == nvme::kIdentifyController) {
+                    const char* model = "QEMU NVMe Ctrl";
+                    std::memcpy(identify_page->data() + 24, model, std::strlen(model));
+                } else {
+                    identify_page->fill(std::byte{0});
+                    const std::uint64_t blocks = 2048;
+                    std::memcpy(identify_page->data(), &blocks, sizeof blocks);
+                    (*identify_page)[25] = std::byte{1};               // two formats
+                    (*identify_page)[26] = std::byte{1};               // the second is in use
+                    (*identify_page)[128 + 4 + 2] = std::byte{lbads};  // LBAF1.LBADS
+                    (*identify_page)[128 + 2] = std::byte{12};         // LBAF0: 4 KiB, unused
+                }
+            } else if (opcode == nvme::kCreateIoCompletionQueue) {
+                CHECK(c.prp1 == kIoCompletionPhys);
+                CHECK((c.cdw10 & 0xFFFFU) == 1);
+                CHECK(((c.cdw10 >> 16) + 1U) == io_cq.size());
+                if (io_cq_made && status == 0) {
+                    status = 0x101;  // command specific: invalid queue identifier (already in use)
+                }
+                if (status == 0) {
+                    io_cq_made = true;
+                }
+            } else if (opcode == nvme::kCreateIoSubmissionQueue) {
+                CHECK(io_cq_made);
+                CHECK(c.prp1 == kIoSubmissionPhys);
+                CHECK((c.cdw11 >> 16) == 1);
+                if (refuse_io_sq && status == 0) {
+                    status = 0x01;  // invalid opcode, as good as any refusal
+                }
+                if (status == 0) {
+                    io_sq_made = true;
+                }
+            } else if (opcode == nvme::kDeleteIoCompletionQueue) {
+                CHECK((c.cdw10 & 0xFFFFU) == 1);
+                if (refuse_delete_cq && status == 0) {
+                    status = 0x01;
+                }
+                if (status == 0) {
+                    io_cq_made = false;
+                    ++deleted_cq;
+                }
             }
             if (!answer) {
                 continue;
@@ -121,10 +186,31 @@ struct FakeController {
             done.sq_head = sq_head;
             done.sq_id = 0;
             done.cid = static_cast<std::uint16_t>((c.cdw0 >> 16) + static_cast<std::uint32_t>(cid_offset));
-            done.status = static_cast<std::uint16_t>((fail_status << 1) | phase);
+            done.status = static_cast<std::uint16_t>((status << 1) | phase);
             cq_tail = static_cast<std::uint16_t>((cq_tail + 1U) % cq.size());
             if (cq_tail == 0) {
                 phase ^= 1U;
+            }
+        }
+    }
+
+    void run_io_until(std::uint16_t tail) {
+        while (io_sq_head != tail) {
+            const nvme::Command c = io_sq[io_sq_head];
+            io_sq_head = static_cast<std::uint16_t>((io_sq_head + 1U) % io_sq.size());
+            REQUIRE((c.cdw0 & 0xFFU) == nvme::kRead);
+            REQUIRE(c.prp1 == kIdentifyPhys);
+            last_read_lba = c.cdw10 | (std::uint64_t{c.cdw11} << 32);
+            ++io_reads;
+            identify_page->fill(std::byte{static_cast<std::uint8_t>(last_read_lba)});
+            nvme::Completion& done = io_cq[io_cq_tail];
+            done.sq_head = io_sq_head;
+            done.sq_id = 1;
+            done.cid = static_cast<std::uint16_t>(c.cdw0 >> 16);
+            done.status = io_phase;
+            io_cq_tail = static_cast<std::uint16_t>((io_cq_tail + 1U) % io_cq.size());
+            if (io_cq_tail == 0) {
+                io_phase ^= 1U;
             }
         }
     }
@@ -134,12 +220,22 @@ struct Fixture {
     std::array<nvme::Command, 8> sq{};
     std::array<nvme::Completion, 8> cq{};
     std::array<std::byte, 4096> page{};
+    std::array<nvme::Command, 4> io_sq{};
+    std::array<nvme::Completion, 4> io_cq{};
     FakeController fake;
 
     Fixture() {
         fake.sq = sq;
         fake.cq = cq;
+        fake.io_sq = io_sq;
+        fake.io_cq = io_cq;
         fake.identify_page = &page;
+    }
+    nvme::QueueMemory io_memory() {
+        return {.submission = io_sq,
+                .completion = io_cq,
+                .submission_phys = kIoSubmissionPhys,
+                .completion_phys = kIoCompletionPhys};
     }
     nvme::AdminMemory memory() {
         return {
@@ -268,4 +364,110 @@ TEST_CASE("disable clears CC.EN and waits until the controller is no longer read
     CHECK(nvme::disable(f.fake, admin->capabilities()).has_value());
     CHECK_FALSE(f.fake.ready);
     CHECK((f.fake.cc & 1U) == 0);
+}
+
+TEST_CASE("an I/O queue pair is created through the admin queue and polled reads go through it") {
+    Fixture f;
+    auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+    REQUIRE(admin.has_value());
+    auto io = admin->create_io_queue(1, f.io_memory());
+    REQUIRE(io.has_value());
+    CHECK(f.fake.io_sq_made);
+    for (std::uint64_t lba = 0; lba < 10; ++lba) {  // more than the 4-slot ring holds
+        auto done = io->run(nvme::read(0, 1, lba, 1, kIdentifyPhys));
+        REQUIRE(done.has_value());
+        CHECK(f.page[0] == std::byte{static_cast<std::uint8_t>(lba)});
+    }
+    CHECK(f.fake.io_reads == 10);
+}
+
+TEST_CASE("I/O queue creation refuses bad ids and rings, and undoes the completion queue on failure") {
+    SUBCASE("queue 0 is the admin queue") {
+        Fixture f;
+        auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+        CHECK(admin->create_io_queue(0, f.io_memory()).error() == nvme::BringUpError::QueueTooLarge);
+        CHECK_FALSE(f.fake.io_cq_made);
+    }
+    SUBCASE("rings of different sizes") {
+        Fixture f;
+        auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+        nvme::QueueMemory m = f.io_memory();
+        m.completion = m.completion.first(2);
+        CHECK(admin->create_io_queue(1, m).error() == nvme::BringUpError::QueueTooLarge);
+        CHECK_FALSE(f.fake.io_cq_made);
+    }
+    SUBCASE("submission queue refused") {
+        Fixture f;
+        auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+        f.fake.refuse_io_sq = true;
+        CHECK(admin->create_io_queue(1, f.io_memory()).error() == nvme::BringUpError::CommandFailed);
+        CHECK(f.fake.deleted_cq == 1);
+        CHECK_FALSE(f.fake.io_cq_made);
+        f.fake.refuse_io_sq = false;  // the id is free again
+        CHECK(admin->create_io_queue(1, f.io_memory()).has_value());
+    }
+    SUBCASE("submission queue refused and the completion queue cannot be deleted") {
+        Fixture f;
+        auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+        f.fake.refuse_io_sq = true;
+        f.fake.refuse_delete_cq = true;
+        CHECK(admin->create_io_queue(1, f.io_memory()).error() == nvme::BringUpError::QueueCleanupFailed);
+        CHECK(f.fake.io_cq_made);  // still there: the caller must disable the controller
+    }
+    SUBCASE("an id already in use is refused at the completion queue") {
+        Fixture f;
+        auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+        REQUIRE(admin->create_io_queue(1, f.io_memory()).has_value());
+        CHECK(admin->create_io_queue(1, f.io_memory()).error() == nvme::BringUpError::CommandFailed);
+    }
+}
+
+TEST_CASE("an I/O queue pair moves, never copies, and a moved-from handle runs nothing") {
+    static_assert(!std::is_copy_constructible_v<nvme::QueuePair<FakeController>>);
+    static_assert(!std::is_copy_assignable_v<nvme::QueuePair<FakeController>>);
+    static_assert(std::is_nothrow_move_constructible_v<nvme::QueuePair<FakeController>>);
+    Fixture f;
+    auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+    REQUIRE(admin.has_value());
+    auto io = admin->create_io_queue(1, f.io_memory());
+    REQUIRE(io.has_value());
+    nvme::QueuePair<FakeController> moved = std::move(*io);
+    // NOLINTNEXTLINE(bugprone-use-after-move,clang-analyzer-cplusplus.Move): the point of the test
+    CHECK(io->run(nvme::read(0, 1, 3, 1, kIdentifyPhys)).error() == nvme::BringUpError::ControllerFatal);
+    CHECK(f.fake.io_reads == 0);
+    REQUIRE(moved.run(nvme::read(0, 1, 4, 1, kIdentifyPhys)).has_value());
+    CHECK(f.page[0] == std::byte{4});
+}
+
+TEST_CASE("Identify Namespace gives the size and the block size of the format in use") {
+    Fixture f;
+    auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+    REQUIRE(admin->run(nvme::identify(0, nvme::kIdentifyNamespace, 1, kIdentifyPhys)).has_value());
+    auto ns = nvme::namespace_info(f.page);
+    REQUIRE(ns.has_value());
+    CHECK(ns->blocks == 2048);
+    CHECK(ns->block_size == 512);
+
+    SUBCASE("a format index past NLBAF is refused") {
+        f.page[26] = std::byte{2};
+        CHECK_FALSE(nvme::namespace_info(f.page).has_value());
+    }
+    SUBCASE("blocks larger than a page are refused") {
+        f.page[128 + 4 + 2] = std::byte{13};
+        CHECK_FALSE(nvme::namespace_info(f.page).has_value());
+    }
+    SUBCASE("4 KiB blocks with 8 bytes of extended metadata are refused") {
+        f.page[128 + 4 + 2] = std::byte{12};
+        f.page[128 + 4] = std::byte{8};  // LBAF1.MS
+        f.page[26] = std::byte{0x11};    // format 1, metadata at the end of each block
+        CHECK_FALSE(nvme::namespace_info(f.page).has_value());
+    }
+    SUBCASE("separate metadata is refused too") {
+        f.page[128 + 4 + 1] = std::byte{1};  // LBAF1.MS = 256
+        CHECK_FALSE(nvme::namespace_info(f.page).has_value());
+    }
+    SUBCASE("an inactive namespace (size 0) is refused") {
+        std::fill_n(f.page.begin(), 8, std::byte{0});
+        CHECK_FALSE(nvme::namespace_info(f.page).has_value());
+    }
 }
