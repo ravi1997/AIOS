@@ -302,6 +302,14 @@ TEST_CASE("the completer trains to the same bits on the reference backend and on
         const nn::avx2::ForceReference force;
         reference = nn::CommandCompleter::train_default().model_hash();
     }
-    CHECK(reference == completer().model_hash());
+    const std::uint64_t before = nn::avx2::matmul_kernel_calls();
+    CHECK(reference == nn::CommandCompleter::train_default().model_hash());
     CHECK(reference == 11862698832489997592ULL);
+    // Witness that the second training really ran the AVX2 row kernel (transformer forward and
+    // backward both multiply through mm() -> avx2::matmul), so the replay compares two backends.
+    if (nn::avx2::available()) {
+        CHECK(nn::avx2::matmul_kernel_calls() > before);
+    } else {
+        CHECK(nn::avx2::matmul_kernel_calls() == before);
+    }
 }
