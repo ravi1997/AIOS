@@ -43,6 +43,12 @@ public:
     /// Dismisses `item` in its review. False if that review is absent or does not have exactly
     /// this item pending (same kind, ids and `since`), e.g. it lapsed and was suggested anew.
     bool dismiss(const Item& item);
+    /// Dismisses `item` until `until` (M2.110): like `dismiss`, but at the first sweep at or after
+    /// `until` the dismissal lapses and the item is suggested again if still unused. Same
+    /// refusals as `dismiss`.
+    bool snooze(const Item& item, core::Instant until);
+    /// When the dismissal of `item` ends, if it was snoozed; nullopt if kept for good or not dismissed.
+    [[nodiscard]] std::optional<core::Instant> snoozed_until(const Item& item) const;
     /// Takes back the dismissal of `item` in its review. False if exactly this item is not
     /// dismissed there.
     bool reconsider(const Item& item);

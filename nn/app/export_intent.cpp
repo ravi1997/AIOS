@@ -184,8 +184,9 @@ bool shares_baked_f32(const aios::nn::Q8Transformer& m) {
 /// Writes a GGUF Q8_0 completer's matrices and a completer_q8_model() (M5.46c1; any file since M5.78).
 /// When its embeddings and gains are the baked F32 completer's (completer_model.hpp) it refers to those
 /// arrays; otherwise it writes its own kCompleterQ8* copies. kCompleterQ8FileHash is gguf_q8_file_hash of
-/// the baked weights, the hash the kernel recomputes, not of `file`'s own bytes (M5.78 review).
-int emit_completer_q8(const aios::nn::Q8Transformer& m) {
+/// the baked weights, the hash the kernel recomputes, not of `file`'s own bytes (M5.78 review);
+/// kCompleterQ8SourceHash is `source_hash`, the fnv1a64 of the bytes it was baked from (provenance, M5.92).
+int emit_completer_q8(const aios::nn::Q8Transformer& m, std::uint64_t source_hash) {
     const auto& c = m.config();
     const bool share = shares_baked_f32(m);
     const std::string f32 = share ? "kCompleter" : "kCompleterQ8";  // prefix of the F32 arrays used
@@ -231,7 +232,10 @@ int emit_completer_q8(const aios::nn::Q8Transformer& m) {
               << "/// kernel recomputes; by default save_gguf(CommandCompleter::train_default().model(), "
                  "GgufWeights::Q8_0)).\n"
               << std::format("inline constexpr std::uint64_t kCompleterQ8FileHash = 0x{:016x}ULL;\n\n",
-                             aios::nn::fs::gguf_q8_file_hash(hashed));
+                             aios::nn::fs::gguf_q8_file_hash(hashed))
+              << "/// fnv1a64 over every byte of the file this header was baked from (provenance, M5.92). It equals\n"
+              << "/// kCompleterQ8FileHash when that file is the canonical one; the kernel verifies only the latter.\n"
+              << std::format("inline constexpr std::uint64_t kCompleterQ8SourceHash = 0x{:016x}ULL;\n\n", source_hash);
     if (!share) {
         array(std::cout, "kCompleterQ8TokEmb", m.tok_emb().data());
         array(std::cout, "kCompleterQ8PosEmb", m.pos_emb().data());
@@ -346,7 +350,7 @@ int bake_completer_q8_file(const char* path) {
                   << ", below the floor of " << score->floor << "\n";
         return 1;
     }
-    return emit_completer_q8(*m);
+    return emit_completer_q8(*m, aios::nn::fnv1a64(*file));
 }
 
 int run(std::span<char*> args) {
@@ -359,9 +363,10 @@ int run(std::span<char*> args) {
     }
     if (args.size() == 2 && std::string_view(args[1]) == "completer-q8") {
         // The default completer, through the same GGUF Q8_0 bytes `model use` would load.
-        const auto m = load_q8_for_baking(
-            aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::Q8_0));
-        return m ? emit_completer_q8(*m) : 2;
+        const auto bytes =
+            aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::Q8_0);
+        const auto m = load_q8_for_baking(bytes);
+        return m ? emit_completer_q8(*m, aios::nn::fnv1a64(bytes)) : 2;
     }
     if (args.size() == 2 && std::string_view(args[1]) == "completer-gguf") {
         // The default completer as a GGUF Q8_0 file (M5.78), the bytes `completer-q8` bakes by default.
