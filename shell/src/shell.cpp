@@ -1152,7 +1152,8 @@ std::string Shell::help() {
            "tick\n"
            "  records count by kind [since <tick>]  how many live records there are (recorded from a tick on), and of "
            "each kind, in one line\n"
-           "  records count by use  how many live records you recalled and how many never, in one line\n"
+           "  records count by use [as <kind>]  how many live records (of one kind) you recalled and how many never, "
+           "in one line\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records by use [as <kind>] since <tick>  the same (or one kind), only the records recorded at or after a "
@@ -3855,17 +3856,30 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 // `records ...` parsing, kept out of handle() for its size (M2.302).
 std::string Shell::records_command(const std::vector<std::string_view>& w) const {
-    if (w.size() == 4 && w[1] == "count" && w[2] == "by" && w[3] == "use") {
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "as")) && w[1] == "count" && w[2] == "by" && w[3] == "use") {
         // `records count by use` (M2.368): how many live records the user recalled and how many
-        // never, in one line; recall_stats notes no recall, so this is not use.
+        // never, in one line; of one kind only (M2.369). recall_stats and list note no recall, so
+        // this is not use.
+        std::set<core::ClaimId> of_kind;
+        if (w.size() == 6) {
+            for (const services::RecordEntry& r :
+                 memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+                if (r.kind == w[5]) {
+                    of_kind.insert(r.id);
+                }
+            }
+        }
         std::size_t used = 0;
         std::size_t unused = 0;
         for (const services::RecallStat& r :
              memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
-            ++(r.last_recall ? used : unused);
+            if (w.size() == 4 || of_kind.contains(r.record)) {
+                ++(r.last_recall ? used : unused);
+            }
         }
         const std::size_t total = used + unused;
-        return std::to_string(total) + " live record" + (total == 1 ? "" : "s") + ": " + std::to_string(used) +
+        return std::to_string(total) + " live record" + (total == 1 ? "" : "s") +
+               (w.size() == 6 ? " of kind " + std::string(w[5]) : std::string{}) + ": " + std::to_string(used) +
                " recalled, " + std::to_string(unused) + " never\n";
     }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "kind") {
