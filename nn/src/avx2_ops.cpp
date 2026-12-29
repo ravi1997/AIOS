@@ -76,7 +76,6 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
     if (!available()) {
         return ref::matmul(a, b);
     }
-    matmul_kernel_count().fetch_add(1);
     if (a.shape().rank() != 2 || b.shape().rank() != 2) {
         return std::unexpected(TensorError::RankMismatch);
     }
@@ -105,6 +104,9 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
         for (; j < n; ++j) {
             z[(i * n) + j] = ref::dot_strided(x + (i * k), 1, y + j, n, k);
         }
+    }
+    if (n >= 8) {
+        matmul_kernel_count().fetch_add(1);  // at least one matmul_row8 ran
     }
     return c;
 }
