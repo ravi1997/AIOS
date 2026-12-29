@@ -1075,6 +1075,16 @@ void acpi_reboot(bool controller_only) noexcept {
                 "AIOS kernel: the ACPI reset register did not reset the machine, trying the "
                 "keyboard controller\n");
         }
+        bool write_memory(std::uint64_t address, std::uint8_t v) noexcept {
+            namespace mm = aios::kernel::mm;
+            auto page = mm::map_mmio(mm::PhysAddr{address & ~std::uint64_t{mm::kPageSize - 1}});
+            if (!page) {
+                return false;
+            }
+            auto* reg = static_cast<volatile std::uint8_t*>(*page) + (address & (mm::kPageSize - 1));
+            *reg = v;
+            return true;
+        }
     } ports;
     serial::write(g_reset && !controller_only ? "AIOS kernel: rebooting through the ACPI reset register\n"
                                               : "AIOS kernel: rebooting through the keyboard controller\n");
