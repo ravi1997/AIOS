@@ -2036,7 +2036,7 @@ TEST_CASE("retractions by reason <scope> counts one scope's retractions per reas
 
 TEST_CASE("retractions count by reason by scope is the same command in the other order (M2.431)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "retractions count by reason by scope [since <tick>]"));
+    CHECK(has(sh.handle("help"), "retractions count by reason by scope [since <tick> | under <scope> [since <tick>]]"));
     REQUIRE(has(sh.handle("scope trips"), "created"));
     const auto a = sh.handle("note trips alpha");
     REQUIRE(
@@ -2064,7 +2064,7 @@ TEST_CASE("retractions count by scope by reason since <tick> counts only retract
 
 TEST_CASE("retractions count by scope by reason prints each scope's retractions per reason (M2.427)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "retractions count by scope by reason [since <tick>]"));
+    CHECK(has(sh.handle("help"), "retractions count by scope by reason [since <tick> | under <scope> [since <tick>]]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips"), "created"));
     const auto a = sh.handle("note trips alpha");
@@ -4438,6 +4438,31 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("retractions count by scope by reason under <scope> counts one subtree per reason (M2.436)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions count by scope by reason [since <tick> | under <scope> [since <tick>]]"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("scope other"), "created"));
+    const auto id = [](const std::string& r) {
+        return r.substr(r.find("claim#") + 6, r.find('\n') - r.find("claim#") - 6);
+    };
+    const auto a = sh.handle("note trips alpha");
+    const auto b = sh.handle("note trips beta");
+    const auto c = sh.handle("note other gamma");
+    REQUIRE(has(sh.handle("retract " + id(a)), "retracted"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("retract " + id(b)), "retracted"));
+    REQUIRE(has(sh.handle("retract " + id(c)), "retracted"));
+    const auto all = sh.handle("retractions count by scope by reason under trips");
+    CHECK(all.starts_with("2 claims are retracted"));
+    CHECK(has(all, "\"trips\" 2 by you"));
+    CHECK_FALSE(has(all, "\"other\""));
+    const auto later = sh.handle("retractions count by reason by scope under trips since 1");
+    CHECK(has(later, "since tick 1"));
+    CHECK(has(later, "\"trips\" 1 by you"));
+    CHECK(has(sh.handle("retractions count by scope by reason under nowhere"), "no knowledge scope is named"));
 }
 
 TEST_CASE("shares count by use <principal> since <tick> counts one principal's grants from a tick on (M2.435)") {
