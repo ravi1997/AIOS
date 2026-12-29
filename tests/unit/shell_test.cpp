@@ -3539,7 +3539,20 @@ TEST_CASE("scopes count under <scope> counts the open scopes of one subtree (M2.
     CHECK(sh.handle("scopes count under home") == "2 open knowledge scopes at or under scope#2001 \"home\"\n");
     CHECK(sh.handle("scopes count under kitchen") == "1 open knowledge scope at or under scope#2002 \"kitchen\"\n");
     CHECK(has(sh.handle("scopes count under nowhere"), "no knowledge scope is named"));
-    CHECK(has(sh.handle("scopes count extra"), "usage: scopes count [under <scope>]"));
+    CHECK(has(sh.handle("scopes count extra"), "usage: scopes count [under <scope> | by notes]"));
+}
+
+TEST_CASE("scopes count by notes prints each open scope's note count in one line (M2.350)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by notes"));
+    CHECK(sh.handle("scopes count by notes") == "0 open knowledge scopes\n");
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));
+    REQUIRE(has(sh.handle("note plans beta"), "noted"));
+    CHECK(sh.handle("scopes count by notes") ==
+          "2 open knowledge scopes: scope#2001 \"plans\" 2, scope#2002 \"trips\" 0\n");
+    CHECK(has(sh.handle("scopes count by kind"), "usage: scopes count [under <scope> | by notes]"));
 }
 
 TEST_CASE("scopes count prints only how many open scopes you can read (M2.332)") {
