@@ -2,11 +2,12 @@
 // i8042 data port 0x60 (Read, Write), 2 its status and command port 0x64 (Read, Write), 3 the
 // endpoint the kernel notifies on IRQ 1 (Receive). It sets the controller up (devices off, output
 // flushed, self-test, first port's IRQ and scan code translation on, first port on), says it is
-// ready, then decodes scan codes on each interrupt until Enter and prints the line it got. Exits
-// 0, or the step that failed.
+// ready, then decodes scan codes on each interrupt and edits a line with them (roadmap M14.1c1:
+// echo, Backspace, Ctrl+U) until Enter, and prints the line it got. Exits 0, or the step that failed.
 
 #include <cstdint>
 
+#include "aios/kernel/input/line_editor.hpp"
 #include "aios/kernel/input/ps2_keyboard.hpp"
 #include "aios/user/sys.hpp"
 
@@ -80,8 +81,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t /*unused
         return 5;
     }
     aios::kernel::input::ScancodeDecoder decoder;
-    char line[64] = "AIOS user: keyboard typed '";
-    std::size_t at = sizeof "AIOS user: keyboard typed '" - 1;
+    aios::kernel::input::LineEditor<32> editor;
     user::Message note;
     while (true) {
         if (user::wait(kIrq, note) != user::SysError::Ok) {
@@ -96,15 +96,21 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t /*unused
             if (!key || key->ascii == 0) {
                 continue;
             }
-            if (key->ascii == '\n') {
+            const auto step = editor.feed(key->ascii);
+            if (!step.echo.empty() &&
+                user::debug_write(console, step.echo.data(), step.echo.size()) != user::SysError::Ok) {
+                return 8;
+            }
+            if (step.done) {
+                char line[64] = "AIOS user: keyboard typed '";
+                std::size_t at = sizeof "AIOS user: keyboard typed '" - 1;
+                for (const char c : editor.line()) {
+                    line[at++] = c;
+                }
                 line[at++] = '\'';
                 line[at++] = '\n';
-                return user::debug_write(console, line, at) == user::SysError::Ok ? 0 : 8;
+                return user::debug_write(console, line, at) == user::SysError::Ok ? 0 : 9;
             }
-            if (at + 3 > sizeof line) {
-                return 9;
-            }
-            line[at++] = key->ascii;
         }
     }
 }
