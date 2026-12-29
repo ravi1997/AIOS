@@ -428,7 +428,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.335 Shell `scopes count under <scope>` counts the open scopes of one subtree
 - [x] M2.336 Shell `retractions count <scope> tree` counts the retracted claims of a scope and every scope under it
 - [x] M2.337 Shell `history count since <tick>` counts only the typed commands from a tick on
-- [ ] M2.338 Shell `shares count since <tick>` counts only the live grants made at or after a tick
+- [x] M2.338 Shell `shares count since <tick>` counts only the live grants made at or after a tick
+- [ ] M2.339 Shell `records count as <kind> since <tick>` counts one kind's live records recorded at or after a tick
+- [ ] M2.340 Shell `notes <scope> tree count` counts the notes believed in a scope and every scope under it
+- [ ] M2.341 Shell `retractions count <scope> since <tick>` counts only the retractions made at or after a tick
+- [ ] M2.342 Shell `scopes empty count since <tick>` counts only the empty scopes created at or after a tick
+- [ ] M2.343 Shell `audit count by verdict` prints how many decisions each verdict has, in one line
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
