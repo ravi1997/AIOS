@@ -3016,6 +3016,20 @@ TEST_CASE("notes <scope> by age since <tick> keeps only the notes written from a
     CHECK(has(sh.handle("notes nowhere by age since 1"), "no knowledge scope is named"));
 }
 
+TEST_CASE("notes <scope> tree count counts the notes of a scope and its subtree (M2.340)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "notes <scope> tree count"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips under plans"), "created"));
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note plans alpha"), "noted"));
+    REQUIRE(has(sh.handle("note trips beta"), "noted"));
+    REQUIRE(has(sh.handle("note chores gamma"), "noted"));
+    CHECK(sh.handle("notes plans tree count") == "2 notes are believed in scope#2001 \"plans\" or under it\n");
+    CHECK(sh.handle("notes trips tree count") == "1 note is believed in scope#2002 \"trips\" or under it\n");
+    CHECK(has(sh.handle("notes nowhere tree count"), "no knowledge scope is named"));
+}
+
 TEST_CASE("notes <scope> count since <tick> counts only the notes written from a tick on (M2.331)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "notes <scope> count [since <tick>]"));
