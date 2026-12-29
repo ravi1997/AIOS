@@ -189,7 +189,7 @@ std::expected<EvalScore, ModelFileRegistration> evaluate_completer_file(std::spa
     if (!loaded) {
         return std::unexpected(loaded.error());
     }
-    return evaluate_completer([&loaded](std::string_view line) -> std::optional<std::string> {
+    EvalScore score = evaluate_completer([&loaded](std::string_view line) -> std::optional<std::string> {
         core::Claim typed{};
         typed.predicate = "command_prefix";
         typed.object = std::string(line);
@@ -198,6 +198,8 @@ std::expected<EvalScore, ModelFileRegistration> evaluate_completer_file(std::spa
         auto r = loaded->judge(view, CommandCompleter::kCost);
         return r ? std::optional<std::string>(std::move(r->value)) : std::nullopt;
     });
+    score.weights = loaded->weights;
+    return score;
 }
 
 std::uint64_t completer_eval_set_hash() noexcept {
@@ -274,8 +276,12 @@ std::string to_json(const std::vector<EvalScore>& scores) {
     std::string out = "{\"eval\":[";
     for (std::size_t i = 0; i < scores.size(); ++i) {
         const EvalScore& s = scores[i];
-        out += std::format(R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{}}})", i == 0 ? "" : ",",
+        out += std::format(R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{})", i == 0 ? "" : ",",
                            s.model, s.correct, s.total, s.floor, s.passes() ? "true" : "false");
+        if (!s.weights.empty()) {
+            out += std::format(R"(,"weights":"{}")", s.weights);
+        }
+        out += '}';
     }
     return out + "]}";
 }

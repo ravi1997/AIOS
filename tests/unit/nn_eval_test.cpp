@@ -83,6 +83,25 @@ TEST_CASE("evaluate_completer_file scores native and GGUF completer files throug
         CHECK(score->correct == 20);
         CHECK(score->passes());
     }
+    // M5.102: the score names the weight type of the engine that was scored.
+    const auto weights_of = [](const std::vector<std::uint8_t>& file) {
+        const auto score = evaluate_completer_file(file);
+        return score ? score->weights : std::string("<refused>");
+    };
+    CHECK(weights_of(save_model(trained)) == "f32");
+    CHECK(weights_of(save_gguf(trained, GgufWeights::F32)) == "f32");
+    CHECK(weights_of(save_gguf(trained, GgufWeights::Q8_0)) == "q8_0");
+    CHECK(weights_of(save_gguf(trained, GgufWeights::Q4_0)) == "q4_0");
+    const auto q8 = evaluate_completer_file(save_gguf(trained, GgufWeights::Q8_0));
+    REQUIRE(q8.has_value());
+    CHECK(to_json(std::vector{*q8}).find(R"("weights":"q8_0")") !=
+          std::string::npos);  // NOLINT(bugprone-unchecked-optional-access)
+    // The built-in models' scores carry no weight type, and their JSON is unchanged.
+    for (const EvalScore& s : evaluate_default_models()) {
+        CHECK(s.weights.empty());
+    }
+    CHECK(to_json(std::vector{EvalScore{.model = "m", .correct = 1, .total = 2, .floor = 1}}) ==
+          R"({"eval":[{"model":"m","correct":1,"total":2,"floor":1,"passes":true}]})");
     // Untrained weights load but fail the floor, like `model use` refuses them.
     const auto weak = evaluate_completer_file(save_gguf(TinyTransformer(trained.config(), 99), GgufWeights::Q8_0));
     REQUIRE(weak.has_value());

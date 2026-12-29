@@ -274,7 +274,8 @@ bool fits_alphabet(const TransformerConfig& c) noexcept {
 }
 
 template <typename Completer>
-CompleterFile shared_judge(std::uint64_t id, Completer completer, std::uint64_t working_set_bytes) {
+CompleterFile shared_judge(std::uint64_t id, Completer completer, std::uint64_t working_set_bytes,
+                           std::string_view weights = "f32") {
     // std::function needs a copyable callable; the completer is shared, never copied per call.
     auto shared = std::make_shared<const Completer>(std::move(completer));
     return CompleterFile{
@@ -282,7 +283,8 @@ CompleterFile shared_judge(std::uint64_t id, Completer completer, std::uint64_t 
         .judge = [shared](const core::ContextView& view, core::Budget budget) { return shared->judge(view, budget); },
         .complete = [shared](std::string_view prefix) { return shared->complete(prefix); },
         .complete_k = [shared](std::string_view prefix, std::size_t k) { return shared->complete_k(prefix, k); },
-        .working_set_bytes = working_set_bytes};
+        .working_set_bytes = working_set_bytes,
+        .weights = weights};
 }
 
 /// M5.73: a GGUF file (gguf_transformer.hpp) with Q8_0 matrices runs as a Q8CommandCompleter, one
@@ -296,7 +298,7 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
             return std::unexpected(ModelFileRegistration::NotACompleter);
         }
         const std::uint64_t bytes = completer_working_set_bytes(q8->config());
-        return shared_judge(id, Q8CommandCompleter(std::move(*q8), id), bytes);
+        return shared_judge(id, Q8CommandCompleter(std::move(*q8), id), bytes, "q8_0");
     }
     if (q8.error() != GgufModelError::WrongTensorType) {
         return std::unexpected(ModelFileRegistration::Malformed);
@@ -309,7 +311,7 @@ std::expected<CompleterFile, ModelFileRegistration> load_gguf_completer(std::spa
             return std::unexpected(ModelFileRegistration::NotACompleter);
         }
         const std::uint64_t bytes = completer_working_set_bytes(q4->config());
-        return shared_judge(id, Q4CommandCompleter(std::move(*q4), id), bytes);
+        return shared_judge(id, Q4CommandCompleter(std::move(*q4), id), bytes, "q4_0");
     }
     if (q4.error() != GgufModelError::WrongTensorType) {
         return std::unexpected(ModelFileRegistration::Malformed);
