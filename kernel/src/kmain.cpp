@@ -1,6 +1,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 
@@ -949,6 +950,11 @@ bool run_virtio_blk_domain() noexcept {
             ok = false;
             return;
         }
+        if (root_count == std::size(roots)) {  // a miscount fails closed, never past the array
+            (void)t.remove(cap::kBootRootSpace, *root);
+            ok = false;
+            return;
+        }
         roots[root_count++] = *root;
         ok = ok && t.delegate(cap::kBootRootSpace, *root, kSpace, rights).has_value();
     };
@@ -971,9 +977,6 @@ bool run_virtio_blk_domain() noexcept {
         t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
                  cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
     give(service, cap::KRights::Receive);
-    give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
-                  cap::KRights::Receive | cap::KRights::Delegate),
-         cap::KRights::Receive);
     auto client_service =
         service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
     auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
@@ -1560,6 +1563,11 @@ bool run_nvme_domain(const char* cmdline) noexcept {
     bool ok = true;
     auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
         if (!root) {
+            ok = false;
+            return;
+        }
+        if (root_count == std::size(roots)) {  // a miscount fails closed, never past the array
+            (void)t.remove(cap::kBootRootSpace, *root);
             ok = false;
             return;
         }
