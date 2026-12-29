@@ -1866,6 +1866,19 @@ TEST_CASE("retractions by reason <scope> counts one scope's retractions per reas
     CHECK(has(sh.handle("retractions by reason nowhere"), "no knowledge scope is named"));
 }
 
+TEST_CASE("retractions count by scope prints each scope's retraction count in one line (M2.367)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions count by scope"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    const auto a = sh.handle("note trips alpha");
+    REQUIRE(
+        has(sh.handle("retract " + a.substr(a.find("claim#") + 6, a.find('\n') - a.find("claim#") - 6)), "retracted"));
+    CHECK(
+        sh.handle("retractions count by scope") ==
+        "1 claim is retracted in the knowledge scopes you can read: scope#2001 \"plans\" 0, scope#2002 \"trips\" 1\n");
+}
+
 TEST_CASE("retractions count by reason since <tick> counts only the retractions from a tick on (M2.357)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
