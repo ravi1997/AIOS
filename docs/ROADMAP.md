@@ -476,7 +476,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.383 Shell `history count by command since <tick> refused` accepts `refused` after `since` as well as before
 - [x] M2.384 Shell `records count by use as <kind> since <tick>` counts one kind's recalled records from a tick on (plain `since` was M2.374)
 - [x] M2.385 Shell `shares count by expiry <principal> since <tick>` splits one principal's grants made from a tick on (plain `since` per reason was M2.357)
-- [ ] M2.386 Shell `shares count by principal by use since <tick>` counts only the grants made from a tick on
+- [x] M2.386 Shell `shares count by principal by use since <tick>` counts only the grants made from a tick on
 - [ ] M2.387 Shell `scopes count by retractions since <tick>` counts only retractions from a tick on per scope
 - [ ] M2.388 Shell `kinds count by use under <kind>`-style filter: `kinds count by use <kind>` prints one kind's recalled and live counts
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
