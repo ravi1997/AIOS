@@ -4553,6 +4553,21 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("count commands reject a repeated since with their usage (M2.416)") {
+    Shell sh;
+    for (const char* line :
+         {"records count since 1 since 2", "records count by use since 1 since 2",
+          "records count by kind since 1 since 2", "kinds count since 1 since 2",
+          "kinds count by records since 1 since 2", "shares count since 1 since 2",
+          "shares count by principal since 1 since 2", "scopes count by notes since 1 since 2",
+          "retractions count by scope since 1 since 2", "retractions count by reason since 1 since 2",
+          "history count since 1 since 2", "history count by command since 1 since 2", "audit count since 1 since 2",
+          "audit count by verdict since 1 since 2", "audit count by contract since 1 since 2"}) {
+        CAPTURE(line);
+        CHECK(sh.handle(line).starts_with("usage: "));
+    }
+}
+
 TEST_CASE("help <command> count lists one command's count forms only (M2.415)") {
     Shell sh;
     const auto out = sh.handle("help records count");
