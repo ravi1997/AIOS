@@ -2,6 +2,7 @@
 // permanent dismissal without its end time.
 
 #include <new>
+#include <utility>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -20,6 +21,7 @@ struct Unused {
 
     friend bool operator==(const Unused&, const Unused&) = default;
     friend auto operator<=>(const Unused&, const Unused&) = default;
+    friend auto order_key(const Unused& u) noexcept { return std::pair{u.since, u.thing}; }
 };
 
 class Toy : public aios::sim::Review<Toy, Unused> {

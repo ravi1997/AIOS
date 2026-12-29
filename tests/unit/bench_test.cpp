@@ -1,5 +1,7 @@
 #include "aios/nn/bench.hpp"
 
+#include <cstdint>
+#include <format>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -8,7 +10,11 @@
 
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/intent_classifier.hpp"
+#include "aios/nn/intent_parser.hpp"
 
 using namespace aios::nn;
 
@@ -68,13 +74,18 @@ TEST_CASE("a benchmark that cannot fit its context is refused") {
 
 TEST_CASE("judge cost measurement reports every judge against its declared kCost (M5.27)") {
     const std::vector<JudgeCost> costs = measure_judge_costs(1);
-    REQUIRE(costs.size() == 3);
+    REQUIRE(costs.size() == 4);
     CHECK(costs[1].judgments == kCommandAlphabet.size());  // the empty prefix and each character but newline
     CHECK(costs[0].judge == "intent_classifier");
     CHECK(costs[0].budget_ns == IntentClassifier::kCost.cpu_ns);
     CHECK(costs[1].judge == "command_completer");
     CHECK(costs[2].judge == "intent_parser");
     CHECK(costs[1].budget_ns == CommandCompleter::kCost.cpu_ns);
+    // M5.70: the kernel's freestanding intent service, over requests filling its whole text with
+    // words of every length, is held to the hosted parser's declared cost.
+    CHECK(costs[3].judge == "intent_service");
+    CHECK(costs[3].budget_ns == IntentParser::kCost.cpu_ns);
+    CHECK(costs[3].judgments == 12);
     for (const JudgeCost& c : costs) {
         CHECK(c.worst_ns > 0);
         CHECK(c.judgments >= 1);
@@ -84,4 +95,118 @@ TEST_CASE("judge cost measurement reports every judge against its declared kCost
     CHECK(json.find("\"judge\":\"intent_classifier\"") != std::string::npos);
     CHECK(json.find("\"within_budget\":") != std::string::npos);
     CHECK_THROWS_AS((void)measure_judge_costs(0), std::invalid_argument);
+}
+
+TEST_CASE("the completion bench counts the steps complete_k saves by reading the prompt once (M5.59)") {
+    const std::vector<CompletionCost> costs = measure_completion_steps("hist", 1);
+    REQUIRE(costs.size() == 4);
+    CHECK(costs[0].workload == "complete");
+    CHECK(costs[0].k == 1);
+    const std::size_t one = costs[0].steps;
+    CHECK(one > 4);  // the prompt and its continuation
+    for (std::size_t k = 1; k <= 3; ++k) {
+        const CompletionCost& c = costs[k];
+        CAPTURE(k);
+        CHECK(c.workload == "complete_k");
+        CHECK(c.k == k);
+        CHECK(c.naive_steps == k * one);  // k separate complete() calls
+        CHECK(c.steps <= c.naive_steps);
+        CHECK(c.ns > 0);
+    }
+    CHECK(costs[1].steps == one);                  // one alternative is one completion
+    CHECK(costs[3].steps < costs[3].naive_steps);  // the prompt is read once, not three times
+    const std::string json = to_json(costs);
+    CHECK(json.find("\"workload\":\"complete_k\"") != std::string::npos);
+    CHECK(json.find("\"naive_steps\":") != std::string::npos);
+    CHECK_THROWS_AS((void)measure_completion_steps("hist", 0), std::invalid_argument);
+    CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1), std::invalid_argument);  // outside the alphabet
+}
+
+TEST_CASE("the completion bench takes any prefix and flags a complete_k that costs more than k completions (M5.65)") {
+    for (const std::string_view prefix : {"hist", "s", "rem"}) {
+        CAPTURE(prefix);
+        const std::vector<CompletionCost> costs = measure_completion_steps(prefix, 1);
+        REQUIRE(costs.size() == 4);
+        CHECK(all_save(costs));
+        CHECK(costs[3].saves());
+    }
+    CompletionCost worse{.workload = "complete_k", .k = 2, .steps = 11, .naive_steps = 10, .ns = 1};
+    CHECK_FALSE(worse.saves());
+    CompletionCost even = worse;
+    even.steps = 10;
+    CHECK(even.saves());  // equal cost is not a regression
+    CHECK_FALSE(all_save({even, worse}));
+    CHECK(all_save({}));
+    CHECK(to_json(std::vector{worse}).find("\"saves\":false") != std::string::npos);
+    CHECK(to_json(std::vector{even}).find("\"saves\":true") != std::string::npos);
+}
+
+TEST_CASE("the completion bench measures the Q8_0 completer next to the F32 one (M5.71)") {
+    const std::vector<CompletionCost> f32 = measure_completion_steps("hist", 1);
+    const std::vector<CompletionCost> q8 = measure_completion_steps("hist", 1, CompleterWeights::Q8_0);
+    REQUIRE(q8.size() == 4);
+    for (std::size_t i = 0; i < 4; ++i) {
+        CAPTURE(i);
+        CHECK(f32[i].weights == "f32");
+        CHECK(q8[i].weights == "q8_0");
+        CHECK(q8[i].workload == f32[i].workload);
+        CHECK(q8[i].k == f32[i].k);
+        CHECK(q8[i].ns > 0);
+        CHECK(q8[i].saves());
+    }
+    // "hist" completes to "history" with either weights, so the step counts agree.
+    CHECK(q8[0].steps == f32[0].steps);
+    const std::string json = to_json(q8);
+    CHECK(json.find("\"weights\":\"q8_0\"") != std::string::npos);
+    CHECK_THROWS_AS((void)measure_completion_steps("HIST", 1, CompleterWeights::Q8_0), std::invalid_argument);
+}
+
+TEST_CASE("the completion bench times the hosted completer beside the freestanding one, F32 and Q8_0 (M5.84)") {
+    for (const CompleterWeights w : {CompleterWeights::F32, CompleterWeights::Q8_0}) {
+        const std::vector<CompletionCost> fs_costs = measure_completion_steps("hist", 1, w);
+        const std::vector<CompletionCost> hosted = measure_hosted_completion("hist", 1, w);
+        REQUIRE(hosted.size() == fs_costs.size());
+        for (std::size_t i = 0; i < hosted.size(); ++i) {
+            CAPTURE(i);
+            CHECK(fs_costs[i].engine == "freestanding");
+            CHECK(hosted[i].engine == "hosted");
+            CHECK(hosted[i].workload == fs_costs[i].workload);
+            CHECK(hosted[i].weights == fs_costs[i].weights);
+            CHECK(hosted[i].k == fs_costs[i].k);
+            CHECK(hosted[i].ns > 0);
+            CHECK(hosted[i].steps == 0);  // the hosted completer counts no steps
+            CHECK(hosted[i].saves());
+        }
+        CHECK_THROWS_AS((void)measure_hosted_completion("hist", 0, w), std::invalid_argument);
+        CHECK_THROWS_AS((void)measure_hosted_completion("HIST", 1, w), std::invalid_argument);
+    }
+    const std::string json = to_json(measure_hosted_completion("hist", 1));
+    CHECK(json.find("\"engine\":\"hosted\"") != std::string::npos);
+    CHECK(to_json(measure_completion_steps("hist", 1)).find("\"engine\":\"freestanding\"") != std::string::npos);
+}
+
+TEST_CASE("the completion bench reports each engine's working memory beside its time (M5.88)") {
+    namespace fs = aios::nn::fs;
+    const CommandCompleter f32 = CommandCompleter::train_default();
+    const std::uint64_t hosted_bytes = completer_working_set_bytes(f32.model().config());
+    REQUIRE(hosted_bytes > 0);
+    const std::uint64_t fs_f32 =
+        (fs::kv_floats(fs::completer_model()) + fs::complete_floats(fs::completer_model())) * sizeof(float);
+    const std::uint64_t fs_q8 =
+        (fs::kv_floats(fs::completer_q8_model()) + fs::complete_floats(fs::completer_q8_model())) * sizeof(float);
+    for (const CompleterWeights w : {CompleterWeights::F32, CompleterWeights::Q8_0}) {
+        CAPTURE(static_cast<int>(w));
+        for (const CompletionCost& c : measure_completion_steps("hist", 1, w)) {
+            // The freestanding engine holds one KV cache and its step buffers: what the kernel service
+            // keeps on its stack (fits_service_stack).
+            CHECK(c.memory_bytes == (w == CompleterWeights::F32 ? fs_f32 : fs_q8));
+            CHECK(c.memory_bytes <= fs::completion::kServiceBufferBytes);
+        }
+        for (const CompletionCost& c : measure_hosted_completion("hist", 1, w)) {
+            // The hosted engine is charged its judge's bound, two KV caches plus activations.
+            CHECK(c.memory_bytes == hosted_bytes);
+        }
+    }
+    CHECK(to_json(measure_completion_steps("hist", 1)).find(std::format("\"memory_bytes\":{}", fs_f32)) !=
+          std::string::npos);
 }
