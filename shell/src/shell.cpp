@@ -1202,7 +1202,8 @@ std::string Shell::help() {
            "  kinds count since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds count by records  each kind's live record count in one line, declared kinds with none included\n"
            "  kinds count by records since <tick>  the same, counting only records recorded at or after a tick\n"
-           "  kinds count by records by use  each kind's recalled-of-live record counts, declared kinds included\n"
+           "  kinds count by records by use [since <tick>]  each kind's recalled-of-live record counts, declared kinds "
+           "included\n"
            "  kinds count by use     each kind's count of live records you recalled, in one line\n"
            "  kinds count by use since <tick>  the same, counting only records recorded at or after a tick\n"
            "  kinds count by use <kind> [since <tick>]  one kind's recalled and live record counts, in one line\n"
@@ -4433,17 +4434,31 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
     // `kinds count [since <tick>]` (M2.333, M2.334) and `kinds count by records` (M2.349), parsed
     // apart from handle(). memory.list notes no recall, so this is not use.
     const auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
-    if (w.size() == 6 && w[2] == "by" && w[3] == "records" && w[4] == "by" && w[5] == "use") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[3] == "records" && w[4] == "by" &&
+        w[5] == "use") {
         // `kinds count by records by use` (M2.401): each kind's recalled-of-live record counts in
-        // one line, by name; declared kinds with none included. recall_stats notes no recall.
+        // one line, by name; declared kinds with none included; only records recorded from a tick
+        // on (M2.406). recall_stats notes no recall.
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 8) {
+            since = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
+        }
+        if (!since) {
+            return "usage: kinds count [since <tick> | by records [by use] [since <tick>] | by use [<kind>] [since "
+                   "<tick>]]\n";
+        }
         std::map<core::ClaimId, std::string> kind_of;
         std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> counts;  // recalled, live
         for (const std::string& kind : declared_kinds_) {
             counts.try_emplace(kind);
         }
         for (const services::RecordEntry& r : listed) {
-            kind_of.emplace(r.id, r.kind);
-            ++counts[r.kind].second;
+            if (r.recorded_at >= core::Instant{*since}) {
+                kind_of.emplace(r.id, r.kind);
+                ++counts[r.kind].second;
+            } else {
+                counts.try_emplace(r.kind);
+            }
         }
         for (const services::RecallStat& r :
              memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
