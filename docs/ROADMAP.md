@@ -422,8 +422,13 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.93 `aios-nn-bench --completer` times the hosted completer (F32 and Q8_0) on both backends (reference under avx2::ForceReference, and AVX2 when available) and checks their completions are identical
 - [x] M5.94 A hosted Q4CommandCompleter (GGUF Q4_0 weights through q4_matmul) scored on the held-out lines with evaluate_completer; record its score (prerequisite for M5.85). Recorded: 19/21, below the 20/21 floor, so a Q4_0 completer file loads but `model use` refuses it, and M5.85 must not serve today's Q4_0 weights
 - [x] M5.95 Deterministic GGUF mutation test for Q4_0 completer files, as M5.90 does for Q8_0: truncations and single-byte flips never crash parse_gguf or the Q4_0 loader (ASan clean)
-- [ ] M5.96 `aios-nn-bench --intent` times the hosted intent classifier and slot tagger per utterance on the eval lines beside their scores, as `--completer` does for the completer
+- [x] M5.96 `aios-nn-bench --intent` times the hosted intent classifier and slot tagger per utterance on the eval lines beside their scores, as `--completer` does for the completer
 - [x] M5.97 Replay test: on every held-out line the hosted completer's complete_k answers and scores are bit-identical under avx2::ForceReference and AVX2, F32 and Q8_0
+- [ ] M5.98 GGUF F32 completer files answer under their file id: a dense CommandCompleter loaded from GGUF names its native model hash in proposals while load_completer_file registers fnv1a64 of the file (found in the M5.94 review); give it the file id, as the Q8_0 and Q4_0 completers have
+- [ ] M5.99 Train or quantise a Q4_0 completer that passes the 20/21 floor (M5.94 records 19/21 for today's weights): try a Q4_0-aware fine-tune pass or keep the output projection F32, and record which choice passes
+- [ ] M5.100 `aios-nn-bench --intent` also times the freestanding intent service (fs::intent_service) on the same held-out sentences beside the hosted classifier, as M5.84 does for the completer
+- [ ] M5.101 Replay test for the intent classifier and slot tagger: every held-out sentence classifies and tags to the same bits under avx2::ForceReference and AVX2
+- [ ] M5.102 `aios-nn-bench --eval <file>` prints the candidate's weight type (f32, q8_0 or q4_0) in its score line, so a reader sees which engine was scored
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
@@ -609,6 +614,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
     - [x] M14.3c1 Find \_S5 by walking the DSDT's AML terms: Scope and Device bodies walked into, Method/If/Buffer/Field and the like stepped over whole (hosted-tested; QEMU's DSDT still powers off)
     - [x] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there (hosted-tested; QEMU's q35 reset register is an I/O port)
 - [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
+  - [x] M14.4a NVMe controller registers, admin and read commands, and submission/completion rings with phase tags (hosted-tested)
+  - [ ] M14.4b The kernel finds the NVMe controller on PCI, resets and enables it with an admin queue, and identifies it in QEMU (`-device nvme`)
+  - [ ] M14.4c An NVMe driver domain: one I/O queue pair, reads a sector through the block protocol (M7.3d) in QEMU
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
 - [ ] M14.7 Boot on one physical x86-64 machine from USB (UEFI); record what breaks in docs/hardware.md and fix it

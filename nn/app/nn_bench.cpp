@@ -1,6 +1,6 @@
 // aios-nn-bench: prints one JSON report of inference tokens per second (roadmap M5.22c).
-// Usage: aios-nn-bench [--quick | --judges | --completer [prefix] | --eval [file]]. Exits 1 if the backends' outputs
-// differ, with
+// Usage: aios-nn-bench [--quick | --judges | --intent | --completer [prefix] | --eval [file]]. Exits 1 if the backends'
+// outputs differ, with
 // --judges (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
 // (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
 // steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
@@ -8,6 +8,8 @@
 // with each engine's working memory in bytes (memory_bytes, M5.88); the hosted rows run on the reference backend
 // and, when the CPU has it, on AVX2 (backend, M5.93), exiting 1 if the two answer differently,
 // and exits 1 if complete_k(k) ever takes more steps than k separate completions.
+// --intent (M5.96) prints the intent classifier's and slot tagger's held-out scores beside the time of each
+// held-out input (worst and total, fastest of 20), and exits 1 if either is below its floor.
 // --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
 // 64 MiB, unreadable or not a completer. A second JSON line (M5.91) times the candidate on the --completer
@@ -88,12 +90,17 @@ int main(int argc, char** argv) {
                 const auto costs = aios::nn::measure_judge_costs(20);
                 std::cout << aios::nn::to_json(costs) << '\n';
                 return std::ranges::all_of(costs, [](const auto& c) { return c.within_budget(); }) ? 0 : 1;
+            } else if (std::string_view(arg) == "--intent") {
+                const auto costs = aios::nn::measure_intent_eval(20);  // M5.96
+                std::cout << aios::nn::to_json(costs) << '\n';
+                return std::ranges::all_of(costs, [](const auto& c) { return c.score.passes(); }) ? 0 : 1;
             } else if (std::string_view(arg) == "--eval") {
                 const auto scores = aios::nn::evaluate_default_models();
                 std::cout << aios::nn::to_json(scores) << '\n';
                 return std::ranges::all_of(scores, [](const auto& s) { return s.passes(); }) ? 0 : 1;
             } else {
-                std::cerr << "usage: aios-nn-bench [--quick | --judges | --completer [prefix] | --eval [file]]\n";
+                std::cerr
+                    << "usage: aios-nn-bench [--quick | --judges | --intent | --completer [prefix] | --eval [file]]\n";
                 return 2;
             }
         }
