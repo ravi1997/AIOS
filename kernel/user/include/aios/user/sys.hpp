@@ -47,6 +47,16 @@ inline SysError clock(kernel::sys::ClockReading& out) noexcept {
     return static_cast<SysError>(syscall(Number::Clock, reinterpret_cast<std::uint64_t>(&out)));
 }
 
+/// Reads a byte from the port that IoPort capability `port` names (needs Read).
+inline SysError port_in(std::uint64_t port, std::uint64_t& value) noexcept {
+    return static_cast<SysError>(syscall(Number::PortIn, port, reinterpret_cast<std::uint64_t>(&value)));
+}
+
+/// Writes a byte to the port that IoPort capability `port` names (needs Write).
+inline SysError port_out(std::uint64_t port, std::uint64_t value) noexcept {
+    return static_cast<SysError>(syscall(Number::PortOut, port, value));
+}
+
 using kernel::ipc::Message;
 
 /// Waits for a message on `endpoint` (needs Receive).

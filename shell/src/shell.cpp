@@ -40,6 +40,8 @@ constexpr core::ObjectId kKnowledgeRoot{1001};
 constexpr std::uint64_t kScopeBase = 2000;
 /// Knowledge Claim ids for the retractions a `drop` of a scope makes (M2.106b).
 constexpr std::uint64_t kRetractionClaims = std::uint64_t{1} << 44;
+/// Step and Knowledge Claim ids for `note` (M2.117).
+constexpr std::uint64_t kNotes = std::uint64_t{1} << 45;
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
@@ -194,7 +196,8 @@ std::string Shell::handle(std::string_view line) {
     }
     const std::string_view cmd = w[0];
     // yes and no answer the question just asked: anything that acts in between drops it.
-    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "scope") {
+    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
+        cmd == "scope") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -257,13 +260,19 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "outbox") {
         return outbox();
     }
-    if (cmd == "share") {
+    if (cmd == "share" || cmd == "unshare") {
         const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
         const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
         if (!claim || !with) {
-            return "usage: share <memory claim id> <principal id>\n";
+            return "usage: " + std::string(cmd) + " <memory claim id> <principal id>\n";
         }
-        return not_explained([&] { return share(core::ClaimId{*claim}, core::PrincipalId{*with}); });
+        return not_explained([&] {
+            return cmd == "share" ? share(core::ClaimId{*claim}, core::PrincipalId{*with})
+                                  : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
+        });
+    }
+    if (cmd == "shares") {
+        return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
     }
     if (cmd == "scope") {
         std::string name;
@@ -271,6 +280,24 @@ std::string Shell::handle(std::string_view line) {
             name += (i > 1 ? " " : "") + std::string(w[i]);
         }
         return name.empty() ? "usage: scope <name>\n" : not_explained([&] { return make_scope(name); });
+    }
+    if (cmd == "ask") {
+        const auto scope = w.size() == 2 ? number(w[1]) : std::nullopt;
+        if (!scope) {
+            return "usage: ask <scope id>\n";
+        }
+        return ask(core::ObjectId{*scope});
+    }
+    if (cmd == "note") {
+        const auto scope = w.size() >= 3 ? number(w[1]) : std::nullopt;
+        if (!scope) {
+            return "usage: note <scope id> <text>\n";
+        }
+        std::string text;
+        for (std::size_t i = 2; i < w.size(); ++i) {
+            text += (i > 2 ? " " : "") + std::string(w[i]);
+        }
+        return note(core::ObjectId{*scope}, text);
     }
     if (cmd == "reviews") {
         return w.size() == 1 ? reviews() : "usage: reviews (no arguments)\n";
@@ -338,7 +365,11 @@ std::string Shell::help() {
            "  audit                  verify the audit chain\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
+           "  unshare <claim> <principal>  stop sharing one record with a principal\n"
+           "  shares                 list what you share, with whom and since when\n"
            "  scope <name>           create a knowledge scope with that name\n"
+           "  note <scope> <text>    write a note into one of your scopes\n"
+           "  ask <scope>            list what a scope holds\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
            "  snooze <n> <ticks>     hide item n of reviews for that many ticks\n"
@@ -1133,6 +1164,38 @@ std::string Shell::not_explained(const std::function<std::string()>& typed) {
     return out;
 }
 
+std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
+    // Memory treats dropping a grant that is not there as done; say so rather than log a Step.
+    const auto granted = memory_.shared_with(caps_, kMemorySpace, with).value_or(std::vector<services::GrantEntry>{});
+    if (std::ranges::none_of(granted, [record](const services::GrantEntry& g) { return g.record == record; })) {
+        return "memory claim#" + std::to_string(record.v) + " is not shared with principal#" + std::to_string(with.v) +
+               "; nothing changed\n";
+    }
+    auto auth = typed_step(core::StepId{kShareSteps + ++next_share_}, "unshare a memory record",
+                           core::Effect{core::Operation::Write, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::share_payload(record, with)),
+                                        core::Reversibility::Reversible, core::kTrusted, "memory.unshare"});
+    if (!auth || !memory_.unshare(*auth, record, with)) {
+        return "unsharing memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
+           "\n";
+}
+
+std::string Shell::shares() const {
+    const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
+    std::string out;
+    for (const services::Exposure& e : exposed.value_or(std::vector<services::Exposure>{})) {
+        for (const services::GrantEntry& g :
+             memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+            out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
+                   ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
+                   "\n";
+        }
+    }
+    return out.empty() ? "nothing shared\n" : out;
+}
+
 std::string Shell::make_scope(const std::string& name) {
     // Both the shell and the scope review must hold the new root, or the scope could be created
     // but never named nor reviewed (review of #680): refuse before anything is created.
@@ -1141,11 +1204,8 @@ std::string Shell::make_scope(const std::string& name) {
     }
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
-    const auto step = [this, n](std::uint64_t k, const char* what, core::Effect effect) {
-        const core::StepSpec spec{core::StepId{kScopeSteps + (2 * n) + k}, what, {effect}, core::Budget{1, 0, 0}};
-        // Typed by the user at this console: their own approval, for this Step only.
-        return governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
-                                   caps_, kBudget, core::UserApproval{spec.id, kUser});
+    const auto step = [this, n](std::uint64_t k, const char* what, const core::Effect& effect) {
+        return typed_step(core::StepId{kScopeSteps + (2 * n) + k}, what, effect);
     };
     auto created = step(0, "create a knowledge scope",
                         core::Effect{core::Operation::Create, kKnowledgeRoot,
@@ -1180,6 +1240,51 @@ std::string Shell::make_scope(const std::string& name) {
         return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
     }
     return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
+}
+
+std::expected<core::Authorized<core::StepSpec>, core::Denial> Shell::typed_step(core::StepId id, const char* what,
+                                                                                const core::Effect& effect) {
+    const core::StepSpec spec{id, what, {effect}, core::Budget{1, 0, 0}};
+    // Typed by the user at this console: their own approval, for this Step only.
+    return governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}}, caps_,
+                               kBudget, core::UserApproval{spec.id, kUser});
+}
+
+std::string Shell::note(core::ObjectId scope, const std::string& text) {
+    const std::uint64_t n = ++next_note_;
+    core::Claim noted{};
+    noted.id = core::ClaimId{kNotes + n};
+    noted.subject = scope;
+    noted.predicate = "note";
+    noted.object = text;
+    noted.valid_from = now_;
+    noted.recorded_at = now_;
+    noted.status = core::EpistemicStatus::UserAsserted;
+    noted.owner = kUser;
+    noted.label = core::kTrusted;
+    auto auth = typed_step(core::StepId{kNotes + n}, "note in a knowledge scope",
+                           core::Effect{core::Operation::Create, scope,
+                                        core::ContentRef::of(services::KnowledgeService::payload_for(noted.id)),
+                                        core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
+    if (!auth || !knowledge_.assert_claim(*auth, noted)) {
+        return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
+}
+
+std::string Shell::ask(core::ObjectId scope) const {
+    const auto claims = knowledge_.query(caps_, scope, services::Pattern{}, services::AsOf{now_, now_});
+    if (!claims) {
+        return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    if (claims->empty()) {
+        return "knowledge scope#" + std::to_string(scope.v) + " holds nothing believed now\n";
+    }
+    std::string out;
+    for (const core::Claim& c : *claims) {
+        out += "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + "\n";
+    }
+    return out;
 }
 
 std::string Shell::outbox() const {
