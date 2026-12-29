@@ -1292,6 +1292,7 @@ std::string Shell::help() {
            "  scopes count by notes by use [under <scope> | since <tick>]  each open scope's note count beside when it "
            "was last read, "
            "in one line\n"
+           "  scopes count by use    how many open scopes were read and how many never, in one line\n"
            "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
            "retraction count, with "
            "its note count, in one line\n"
@@ -4738,6 +4739,19 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
             sep = ", ";
         }
         return out + "\n";
+    }
+    if (w.size() == 4 && w[2] == "by" && w[3] == "use") {
+        // `scopes count by use` (M2.422): how many open scopes were read and how many never, in one
+        // line. Asking for a scope's activity is not a read of it.
+        std::size_t read = 0;
+        std::size_t unread = 0;
+        for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
+            const auto activity = knowledge_.scope_activity(caps_, e.scope);
+            ++(activity && activity->last_read ? read : unread);
+        }
+        const std::size_t n = read + unread;
+        return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + ": " + std::to_string(read) +
+               " read, " + std::to_string(unread) + " never\n";
     }
     if ((w.size() == 6 || (w.size() == 8 && (w[6] == "under" || w[6] == "since"))) && w[2] == "by" && w[3] == "notes" &&
         w[4] == "by" && w[5] == "use") {
