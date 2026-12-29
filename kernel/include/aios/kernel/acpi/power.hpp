@@ -121,37 +121,46 @@ std::expected<Fadt, AcpiError> read_fadt(Tables<Env>& tables) {
     return f;
 }
 
-/// SLP_TYPa and SLP_TYPb from the `\_S5` package in `aml` (a DSDT body). NotFound when there is
-/// none; BadTable when the package is cut off, its first two elements are not integers from 0 to
-/// 7, or the AML holds more than one such declaration.
+/// SLP_TYPa and SLP_TYPb from the `\_S5` package in `aml` (a DSDT body), found by walking the
+/// AML's terms: Scope and Device bodies are walked into, and names are resolved against the
+/// scope that declares them, and Method, If, Buffer, Field and the like are stepped over whole, so bytes inside them
+/// never match. NotFound when there is none; BadTable when the package is cut off, its first two
+/// elements are not integers from 0 to 7, the AML declares \_S5 twice, or the walk meets a
+/// top-level term it cannot step over before finding it. A term it cannot step over inside a
+/// Scope or Device ends the walk of that body only. Wherever the walk stops early, the bytes it
+/// leaves unexamined must not spell `_S5_`: otherwise a second declaration may hide there and the
+/// result is BadTable. OperationRegion offsets and lengths may be
+/// constants or object names; expressions and method calls with arguments are not stepped over.
+/// The \_S5 package must end inside the scope that declares it.
 inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, std::size_t len) {
     auto at = [&](std::size_t i) { return std::to_integer<std::uint8_t>(aml[i]); };
     constexpr std::uint8_t kNameOp = 0x08;
     constexpr std::uint8_t kRootChar = 0x5C;
     constexpr std::uint8_t kPackageOp = 0x12;
-    // The package after a NameOp `_S5_` at i, read only within its own PkgLength.
-    auto parse = [&](std::size_t i) -> std::expected<SleepType, AcpiError> {
+    // The package after a NameOp `_S5_` at i, read only within its own PkgLength and before
+    // `limit`, the end of the scope that holds it.
+    auto parse = [&](std::size_t i, std::size_t limit) -> std::expected<SleepType, AcpiError> {
         std::size_t k = i + 4;
-        if (k >= len || at(k) != kPackageOp) {
+        if (k >= limit || at(k) != kPackageOp) {
             return std::unexpected(AcpiError::BadTable);
         }
         ++k;
         // PkgLength counts from its own first byte: bits 7..6 of the lead byte say how many more
         // bytes follow; with none, bits 5..0 are the length, else bits 3..0 are its low nibble.
         const std::size_t package = k;
-        if (k >= len) {
+        if (k >= limit) {
             return std::unexpected(AcpiError::BadTable);
         }
         const std::uint8_t lead = at(k++);
         const std::size_t extra = lead >> 6U;
         std::size_t length = extra == 0 ? (lead & 0x3FU) : (lead & 0x0FU);
         for (std::size_t b = 0; b < extra; ++b) {
-            if (k >= len) {
+            if (k >= limit) {
                 return std::unexpected(AcpiError::BadTable);
             }
             length |= static_cast<std::size_t>(at(k++)) << (4U + 8U * b);
         }
-        if (length > len - package) {
+        if (length > limit - package) {
             return std::unexpected(AcpiError::BadTable);
         }
         const std::size_t end = package + length;
@@ -186,26 +195,232 @@ inline std::expected<SleepType, AcpiError> s5_sleep_type(const std::byte* aml, s
         }
         return SleepType{.a = values[0], .b = values[1]};
     };
-    // TODO(roadmap M14.3): walk AML object boundaries and scopes instead of matching bytes. Until
-    // then a second match (say, inside a Buffer) is refused rather than guessed between.
+    // The walk over the AML's terms. Each scope's `level` is how many NameSegs it lies below the
+    // root (0 is the root), or kUnknownLevel; a name declares \_S5 when it resolves to the root's
+    // `_S5_` from there (`\_S5_` anywhere, `_S5_` in the root, `^_S5_` one level down, ...).
+    constexpr int kUnknownLevel = -1;
     std::size_t found = 0;
-    std::size_t where = 0;
-    for (std::size_t i = 1; i + 4 <= len; ++i) {
-        if (at(i) != '_' || at(i + 1) != 'S' || at(i + 2) != '5' || at(i + 3) != '_') {
-            continue;
+    std::optional<SleepType> s5;
+    bool bad = false;
+    auto pkg_end = [&](std::size_t k) -> std::optional<std::size_t> {  // PkgLength at k: its end
+        if (k >= len) {
+            return std::nullopt;
         }
-        if (at(i - 1) == kNameOp || (i >= 2 && at(i - 1) == kRootChar && at(i - 2) == kNameOp)) {
-            ++found;
-            where = i;
+        const std::uint8_t lead = at(k);
+        const std::size_t extra = lead >> 6U;
+        std::size_t length = extra == 0 ? (lead & 0x3FU) : (lead & 0x0FU);
+        for (std::size_t b = 0; b < extra; ++b) {
+            if (k + 1 + b >= len) {
+                return std::nullopt;
+            }
+            length |= static_cast<std::size_t>(at(k + 1 + b)) << (4U + 8U * b);
         }
-    }
-    if (found == 0) {
-        return std::unexpected(AcpiError::NotFound);
-    }
-    if (found > 1) {
+        if (length < 1 + extra || length > len - k) {
+            return std::nullopt;
+        }
+        return k + length;
+    };
+    // A NameString at k: where it ends, and whether it names \_S5_ from a scope that is (or is
+    // not) the root. Prefixes: '\' (root), '^' (parent); then a NameSeg, DualNamePrefix,
+    // MultiNamePrefix or NullName.
+    struct Name {
+        std::size_t end;
+        bool rooted;
+        std::size_t carets;  // '^' prefixes
+        std::size_t segments;
+        std::size_t last;  // where the last NameSeg starts
+    };
+    auto name = [&](std::size_t k, std::size_t limit) -> std::optional<Name> {
+        Name n{.end = k, .rooted = false, .carets = 0, .segments = 0, .last = k};
+        if (k < limit && at(k) == kRootChar) {
+            n.rooted = true;
+            ++k;
+        } else {
+            while (k < limit && at(k) == '^') {
+                ++n.carets;
+                ++k;
+            }
+        }
+        if (k >= limit) {
+            return std::nullopt;
+        }
+        if (at(k) == 0x00) {  // NullName
+            n.end = k + 1;
+            return n;
+        }
+        if (at(k) == 0x2E) {  // DualNamePrefix
+            n.segments = 2;
+            ++k;
+        } else if (at(k) == 0x2F) {  // MultiNamePrefix, SegCount
+            if (k + 1 >= limit) {
+                return std::nullopt;
+            }
+            n.segments = at(k + 1);
+            k += 2;
+        } else {
+            n.segments = 1;
+        }
+        if (n.segments * 4 > limit - k) {
+            return std::nullopt;
+        }
+        n.last = k + (n.segments == 0 ? 0 : (n.segments - 1) * 4);
+        n.end = k + n.segments * 4;
+        return n;
+    };
+    // The level of the scope a name lies in, plus its own segments: where it resolves from `level`.
+    auto resolve = [&](const Name& n, int level) {
+        if (n.rooted) {
+            return static_cast<int>(n.segments);
+        }
+        if (level == kUnknownLevel || n.carets > static_cast<std::size_t>(level)) {
+            return kUnknownLevel;
+        }
+        return level - static_cast<int>(n.carets) + static_cast<int>(n.segments);
+    };
+    auto is_s5 = [&](const Name& n, int level) {
+        return n.segments == 1 && resolve(n, level) == 1 && at(n.last) == '_' && at(n.last + 1) == 'S' &&
+               at(n.last + 2) == '5' && at(n.last + 3) == '_';
+    };
+    // A constant DataRefObject or TermArg at k (integers, strings, Buffer, Package): its end.
+    auto data = [&](std::size_t k, std::size_t limit) -> std::optional<std::size_t> {
+        if (k >= limit) {
+            return std::nullopt;
+        }
+        const std::uint8_t op = at(k);
+        if (op == 0x00 || op == 0x01 || op == 0xFF) {  // Zero, One, Ones
+            return k + 1;
+        }
+        if (op == 0x0A || op == 0x0B || op == 0x0C || op == 0x0E) {
+            const std::size_t width = op == 0x0A ? 1 : op == 0x0B ? 2 : op == 0x0C ? 4 : 8;
+            return width < limit - k ? std::optional<std::size_t>{k + 1 + width} : std::nullopt;
+        }
+        if (op == 0x0D) {  // String: bytes up to a NUL
+            for (std::size_t i = k + 1; i < limit; ++i) {
+                if (at(i) == 0x00) {
+                    return i + 1;
+                }
+            }
+            return std::nullopt;
+        }
+        if (op == 0x11 || op == 0x12 || op == 0x13) {  // Buffer, Package, VarPackage
+            return pkg_end(k + 1);
+        }
+        return std::nullopt;
+    };
+    // A TermArg that is a constant or names an object (a NameString: '\\', '^', a lead name
+    // character, DualNamePrefix or MultiNamePrefix). A name is taken as a reference with no
+    // arguments: a method call with arguments, or an expression such as Add, is not stepped over.
+    auto operand = [&](std::size_t k, std::size_t limit) -> std::optional<std::size_t> {
+        if (k >= limit) {
+            return std::nullopt;
+        }
+        const std::uint8_t c = at(k);
+        if (c == kRootChar || c == '^' || c == '_' || (c >= 'A' && c <= 'Z') || c == 0x2E || c == 0x2F) {
+            const auto n = name(k, limit);
+            return n ? std::optional<std::size_t>{n->end} : std::nullopt;
+        }
+        return data(k, limit);
+    };
+    // Where the walk stops early at k, the bytes up to `limit` are unexamined: if any of them
+    // spell `_S5_`, a declaration may hide there, so \_S5 cannot be called unique (BadTable).
+    auto stop = [&](std::size_t k, std::size_t limit) {
+        for (std::size_t i = k; i + 4 <= limit; ++i) {
+            if (at(i) == '_' && at(i + 1) == 'S' && at(i + 2) == '5' && at(i + 3) == '_') {
+                bad = true;
+                break;
+            }
+        }
+        return false;
+    };
+    // The terms in [k, limit). Returns false when it met a term it cannot step over; the caller
+    // then skips the rest of that scope (at the root, the walk ends there).
+    auto walk = [&](auto& self, std::size_t k, std::size_t limit, int level, int depth) -> bool {
+        while (k < limit && !bad) {
+            const std::uint8_t op = at(k);
+            std::optional<std::size_t> next;
+            if (op == kNameOp) {
+                const auto n = name(k + 1, limit);
+                if (!n) {
+                    return stop(k, limit);
+                }
+                if (is_s5(*n, level)) {
+                    ++found;
+                    auto parsed = parse(n->end - 4, limit);
+                    if (!parsed) {
+                        bad = true;
+                        return false;
+                    }
+                    s5 = *parsed;
+                }
+                next = data(n->end, limit);
+            } else if (op == 0x10 && depth < 16) {  // Scope: PkgLength NameString TermList
+                const auto end = pkg_end(k + 1);
+                if (!end || *end > limit) {
+                    bad = true;
+                    return false;
+                }
+                std::size_t body = k + 2 + (at(k + 1) >> 6U);
+                const auto n = name(body, *end);
+                if (!n) {
+                    return stop(k, limit);
+                }
+                self(self, n->end, *end, resolve(*n, level), depth + 1);
+                next = end;
+            } else if (op == 0x14 || op == 0x11 || op == 0x12 || op == 0x13 || op == 0xA0 || op == 0xA1 ||
+                       op == 0xA2) {  // Method, Buffer, Package, VarPackage, If, Else, While
+                next = pkg_end(k + 1);
+            } else if (op == 0x15) {  // External: NameString ObjectType ArgumentCount
+                const auto n = name(k + 1, limit);
+                next = n ? std::optional<std::size_t>{n->end + 2} : std::nullopt;
+            } else if (op == 0x06) {  // Alias: NameString NameString
+                const auto from = name(k + 1, limit);
+                const auto to = from ? name(from->end, limit) : std::nullopt;
+                next = to ? std::optional<std::size_t>{to->end} : std::nullopt;
+            } else if (op == 0x5B && k + 1 < limit) {
+                const std::uint8_t ext = at(k + 1);
+                if (ext == 0x82 && depth < 16) {  // Device: PkgLength NameString TermList
+                    const auto end = pkg_end(k + 2);
+                    if (!end || *end > limit) {
+                        bad = true;
+                        return false;
+                    }
+                    const auto n = name(k + 3 + (at(k + 2) >> 6U), *end);
+                    if (n) {
+                        self(self, n->end, *end, resolve(*n, level), depth + 1);
+                    }
+                    next = end;
+                } else if (ext == 0x81 || ext == 0x83 || ext == 0x84 || ext == 0x85 || ext == 0x86 ||
+                           ext == 0x87) {  // Field, Processor, PowerResource, ThermalZone, IndexField, BankField
+                    next = pkg_end(k + 2);
+                } else if (ext == 0x80) {  // OperationRegion: NameString RegionSpace Offset Length
+                    const auto n = name(k + 2, limit);
+                    const auto offset = n ? operand(n->end + 1, limit) : std::nullopt;
+                    next = offset ? operand(*offset, limit) : std::nullopt;
+                } else if (ext == 0x01) {  // Mutex: NameString SyncFlags
+                    const auto n = name(k + 2, limit);
+                    next = n ? std::optional<std::size_t>{n->end + 1} : std::nullopt;
+                } else if (ext == 0x02) {  // Event: NameString
+                    const auto n = name(k + 2, limit);
+                    next = n ? std::optional<std::size_t>{n->end} : std::nullopt;
+                }
+            }
+            if (!next || *next > limit) {
+                return stop(k, limit);
+            }
+            k = *next;
+        }
+        return true;
+    };
+    const bool complete = walk(walk, 0, len, 0, 0);
+    // A walk that stopped at a top-level term it cannot step over, before any \_S5, cannot say
+    // there is none.
+    if (bad || found > 1 || (!s5 && !complete)) {
         return std::unexpected(AcpiError::BadTable);
     }
-    return parse(where);
+    if (!s5) {
+        return std::unexpected(AcpiError::NotFound);
+    }
+    return *s5;
 }
 
 /// The power-off plan from the FADT and the DSDT's `\_S5`. BadTable when the FADT names no PM1a
