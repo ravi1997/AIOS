@@ -1258,7 +1258,8 @@ std::string Shell::help() {
            "  scopes count by notes [under <scope>]  each open scope's (in one subtree) believed note count, in one "
            "line\n"
            "  scopes count by notes since <tick>  the same, counting only notes written at or after a tick\n"
-           "  scopes count by notes by use  each open scope's note count beside when it was last read, in one line\n"
+           "  scopes count by notes by use [under <scope>]  each open scope's note count beside when it was last read, "
+           "in one line\n"
            "  scopes count by retractions [under <scope> | since <tick>]  each open scope's (or one subtree's) "
            "retraction count, with "
            "its note count, in one line\n"
@@ -4645,15 +4646,28 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
-    if (w.size() == 6 && w[2] == "by" && w[3] == "notes" && w[4] == "by" && w[5] == "use") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "under")) && w[2] == "by" && w[3] == "notes" && w[4] == "by" &&
+        w[5] == "use") {
         // `scopes count by notes by use` (M2.402): each open scope's believed note count beside
         // when it was last read, in one line, in listing order. The last read is taken before the
         // count, which is itself a read of each scope, as `notes` is.
+        // One subtree's scopes only (M2.405).
+        std::vector<core::ObjectId> scopes;
+        if (w.size() == 8) {
+            const auto under = scope_ref(w[7]);
+            if (!under) {
+                return under.error();
+            }
+            scopes = subtree(*under);
+        } else {
+            std::ranges::copy(knowledge_.list_scopes(caps_) | std::views::transform(&services::ScopeEntry::scope),
+                              std::back_inserter(scopes));
+        }
         std::string out;
         std::size_t n = 0;
         const char* sep = ": ";
-        for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_)) {
-            const auto activity = knowledge_.scope_activity(caps_, e.scope);
+        for (const core::ObjectId scope : scopes) {
+            const auto activity = knowledge_.scope_activity(caps_, scope);
             std::string when = " (never read)";
             if (activity) {
                 if (const std::optional<core::Instant>& at = activity->last_read) {
@@ -4661,10 +4675,10 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
                 }
             }
             const std::size_t notes =
-                knowledge_.query(caps_, e.scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_})
+                knowledge_.query(caps_, scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_})
                     .transform(&std::vector<core::Claim>::size)
                     .value_or(0);
-            out += sep + scope_label(e.scope) + " " + std::to_string(notes) + when;
+            out += sep + scope_label(scope) + " " + std::to_string(notes) + when;
             sep = ", ";
             ++n;
         }
