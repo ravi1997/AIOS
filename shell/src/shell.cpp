@@ -1167,6 +1167,7 @@ std::string Shell::help() {
            "  records count [as <kind>]  only how many live records you hold (of one kind)\n"
            "  records count [as <kind>] since <tick>  only how many of them (of one kind) were recorded at or after a "
            "tick\n"
+           "  records count by kind  how many live records there are, and of each kind, in one line\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records by use [as <kind>] since <tick>  the same (or one kind), only the records recorded at or after a "
@@ -3708,6 +3709,22 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 // `records ...` parsing, kept out of handle() for its size (M2.302).
 std::string Shell::records_command(const std::vector<std::string_view>& w) const {
+    if (w.size() == 4 && w[1] == "count" && w[2] == "by" && w[3] == "kind") {
+        // `records count by kind` (M2.345): the total and each kind's live record count, in one
+        // line, kinds by name; memory.list notes no recall, so this is not use.
+        const auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
+        std::map<std::string, std::size_t, std::less<>> counts;
+        for (const services::RecordEntry& r : listed) {
+            ++counts[std::string(r.kind)];
+        }
+        std::string out = std::to_string(listed.size()) + " live record" + (listed.size() == 1 ? "" : "s");
+        const char* sep = ": ";
+        for (const auto& [kind, n] : counts) {
+            out += sep + std::to_string(n) + " " + kind;
+            sep = ", ";
+        }
+        return out + "\n";
+    }
     if ((w.size() == 2 || (w.size() == 4 && (w[2] == "as" || w[2] == "since")) ||
          (w.size() == 6 && w[2] == "as" && w[4] == "since")) &&
         w[1] == "count") {
