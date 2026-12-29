@@ -15,6 +15,10 @@ namespace aios::nn::fs {
 /// kernel recomputes; by default save_gguf(CommandCompleter::train_default().model(), GgufWeights::Q8_0)).
 inline constexpr std::uint64_t kCompleterQ8FileHash = 0xceb6fb54f300bf1bULL;
 
+/// fnv1a64 over every byte of the file this header was baked from (provenance, M5.92). It equals
+/// kCompleterQ8FileHash when that file is the canonical one; the kernel verifies only the latter.
+inline constexpr std::uint64_t kCompleterQ8SourceHash = 0xceb6fb54f300bf1bULL;
+
 inline constexpr std::uint16_t kCompleterQ8L0WqScales[32] = {
     0x199b, 0x1a3f, 0x1a4d, 0x1a5e, 0x19ea, 0x1a6c, 0x1a53, 0x1b8c, 0x1a83, 0x1a7d, 0x1a9a, 0x1a4c, 0x1a48, 0x19d2, 0x195a, 0x1b0b,
     0x18d5, 0x1a09, 0x1b80, 0x1b0d, 0x1ab5, 0x1957, 0x19b5, 0x1ad4, 0x1a42, 0x19ad, 0x19be, 0x19ff, 0x1afc, 0x1aea, 0x1ad4, 0x19f2,
