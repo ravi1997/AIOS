@@ -235,11 +235,21 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.105 One sim::Review<Idle> base for the three reviews' scheduling, dismissal and saved state, replacing the three copies
 - [ ] M2.106 The shell's `drop <n>` proposes the Plan for item n of the last `reviews` (ReviewInbox::propose) and runs it through the shell's approve/cancel flow, one approved Step at a time
 - [x] M2.106a The shell's `drop <n>` proposes the Plan for a memory record of the last `reviews` (ReviewInbox::propose), shows what it forgets, and runs it only on `approve`, re-proposed and digest-checked first
-- [ ] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
-- [ ] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen
-- [ ] M2.108 The review sweeps count what they could not read (a capability lapsed mid-sweep) and ReviewInbox reports a partial review instead of a silently shorter list
+- [x] M2.106b `drop <n>` for idle grants and unused scopes, run through UnshareAllRunner and CloseTreeRunner one approved Step at a time
+- [x] M2.107 A Retention item's proposal tells the user what the cascade takes (RetentionReview::takes) in the text the approval shows, so no record is forgotten unseen (done in the shell's `drop`, M2.106a, which also refuses if the cascade changed)
+- [ ] M2.108 (deferred until services run concurrently, M3) Partial-review reporting: today each sweep lists and reads with the same capabilities in one single-threaded call sequence, so nothing can lapse mid-sweep; once services run concurrently, count what a sweep could not read and report a partial review
 - [x] M2.109 Review::update matches by sorted lookup in O(n log n) instead of linear scans (Idle is totally ordered); a unit test bounds the comparisons of a 20k-item sweep
-- [ ] M2.110 ReviewInbox::snooze(item, until): a dismissal that lapses at a time, kept in the saved State
+- [x] M2.110 ReviewInbox::snooze(item, until): a dismissal that lapses at a time (Review::snooze/snoozed_until), kept in the saved State
+- [x] M2.111 Shell commands to share a memory record with a principal and to create a Knowledge scope, so idle grants and unused scopes can show up in `reviews` (prerequisite for M2.106b)
+- [x] M2.112 Shell `snooze <n> <ticks>` (ReviewInbox::snooze) and `reviews` lists snoozed items with their end time
+- [ ] M2.113 The shell records inferred memories (run the ConsolidationSweep over the user's intents, so records cite records), then `reviews` shows each record's cascade (RetentionReview::takes) inline before any `drop`; today the shell only records user-asserted intents, so no cascade can arise there
+- [x] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
+- [ ] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
+- [ ] M2.116 Shell `kept` lists what the user kept or snoozed, and `reconsider <n>` takes a keep back (ReviewInbox::reconsider), so a keep is never permanent by accident
+- [ ] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
+- [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
+- [ ] M2.119 ReviewInbox::propose returns what each Step does (records unshared, scopes closed, Claims retracted) beside the Plan, so the shell shows it without asking the services a second time
+- [ ] M2.120 Shell `unshare <claim> <principal>` drops one grant as the user's own memory.unshare Step, and `shares` lists the user's grants with their grant times
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -403,9 +413,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M5.87 The kernel completer service and its client take any window whose replies fit kTopText (the client reads max_prefix from Info instead of pinning 22), so `aios-nn-export-intent completer-q8 <file>` can bake a passing completer with another window; until then it refuses one (exit 2)
 - [x] M5.88 `aios-nn-bench --completer` reports each engine's working memory (KV cache plus step buffers, in bytes) beside its time, F32 and Q8_0
 - [x] M5.89 AVX2 backend `q8_matmul` (sign-extend int8 with vpmovsxbd, fixed reduction order) bit-identical to the reference backend; aios-nn-bench reports both (already delivered by M5.25b, #151: kernels::dequantize_q8 uses _mm256_cvtepi8_epi32 = vpmovsxbd, avx2_test pins the bits against q8_matmul, and run_bench times decode_q8 on both backends with outputs_match)
-- [ ] M5.90 Deterministic GGUF mutation test: truncations and single-byte flips of a valid Q8_0 completer file never crash parse_gguf or load_gguf_q8_transformer (ASan clean) and either load or return an error
+- [x] M5.90 Deterministic GGUF mutation test: truncations and single-byte flips of a valid Q8_0 completer file never crash parse_gguf or load_gguf_q8_transformer (ASan clean) and either load or return an error
 - [x] M5.91 `aios-nn-bench --eval <file>` also prints the candidate's complete/complete_k time on the M5.84 workloads, so a slower replacement is visible before `model use`
-- [ ] M5.92 `completer-q8 <file>` records the source file's fnv1a64 as kCompleterQ8SourceHash (provenance), separate from kCompleterQ8FileHash (what the kernel verifies)
+- [x] M5.92 `completer-q8 <file>` records the source file's fnv1a64 as kCompleterQ8SourceHash (provenance), separate from kCompleterQ8FileHash (what the kernel verifies)
 - [x] M5.93 `aios-nn-bench --completer` times the hosted completer (F32 and Q8_0) on both backends (reference under avx2::ForceReference, and AVX2 when available) and checks their completions are identical
 - [ ] M5.94 A hosted Q4CommandCompleter (GGUF Q4_0 weights through q4_matmul) scored on the held-out lines with evaluate_completer; record its score (prerequisite for M5.85)
 - [ ] M5.95 Deterministic GGUF mutation test for Q4_0 completer files, as M5.90 does for Q8_0: truncations and single-byte flips never crash parse_gguf or the Q4_0 loader (ASan clean)
@@ -575,13 +585,19 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 ## M14. Drivers and real hardware (Hardware Abstraction Layer)
 
 - [ ] M14.1 PS/2 keyboard driver domain: a local console with keyboard input as well as serial
-- [ ] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
-- [ ] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
+  - [x] M14.1a Scan code set 1 decoder: make/break, 0xE0 extended keys, the pause sequence, fake shifts, Shift/Ctrl/Caps Lock, US-layout characters (hosted-tested)
+  - [ ] M14.1b i8042 controller setup and IRQ 1 delivered to a keyboard driver domain's endpoint; QEMU types keys into it (sendkey over the monitor)
+  - [ ] M14.1c A console service: line editing over keyboard input, echoed to the serial port and the framebuffer if any
+- [x] M14.2 RTC wall clock and TSC calibration; a monotonic clock service for user domains
+  - [x] M14.2a CMOS RTC wall clock: read outside update cycles until two reads agree, BCD and 12-hour decoding, Unix seconds (hosted-tested); the kernel prints it at boot
+  - [x] M14.2b Calibrate the TSC against the PIT or HPET and check it is invariant (CPUID 0x80000007): PIT channel 2 countdowns bracketed by ordered TSC reads, the tightest accepted one kept (hosted-tested); the kernel prints it at boot
+  - [x] M14.2c A monotonic clock for user domains: a syscall (or shared page) giving TSC-based nanoseconds since boot, plus the RTC's wall-clock offset; the Clock system call (hosted-tested; never decreases across CPUs), read by a user domain at boot, also without a TSC or an RTC
+- [x] M14.3 ACPI shutdown and reboot (FADT and the S5 sleep type)
   - [x] M14.3a ACPI power-off: FADT PM1 control ports and the DSDT's \_S5 sleep type (hosted-tested); the `acpi-poweroff` boot flag powers QEMU off
   - [x] M14.3b Reboot through the FADT reset register (generic address, reset value), with the keyboard controller as fallback
-  - [ ] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
+  - [x] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
     - [x] M14.3c1 Find \_S5 by walking the DSDT's AML terms: Scope and Device bodies walked into, Method/If/Buffer/Field and the like stepped over whole (hosted-tested; QEMU's DSDT still powers off)
-    - [ ] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there
+    - [x] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there (hosted-tested; QEMU's q35 reset register is an I/O port)
 - [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
