@@ -4553,6 +4553,20 @@ TEST_CASE("history by command <command> since <tick> counts one command's entrie
               "usage: history by command [<command> | refused] [since <tick>]"));
 }
 
+TEST_CASE("help count lists every count command in one place (M2.413)") {
+    Shell sh;
+    const auto out = sh.handle("help count");
+    CHECK(has(out, "  records count by kind by use"));
+    CHECK(has(out, "  audit count by contract by verdict"));
+    CHECK(has(out, "  scopes count by notes by use"));
+    CHECK_FALSE(has(out, "  records by kind"));
+    CHECK_FALSE(has(out, "  help "));
+    for (std::size_t at = 0; at < out.size(); at = out.find('\n', at) + 1) {
+        const auto line = out.substr(at, out.find('\n', at) - at);
+        CHECK(line.find(" count") == line.find(' ', 2));
+    }
+}
+
 TEST_CASE("history count by verdict by command is the same command in the other order (M2.412)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history count by verdict by command [since <tick>]"));

@@ -503,7 +503,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.410 Shell `audit count by verdict by contract` and `audit count by contract by verdict` share one counting helper, so both stay in step
 - [x] M2.411 Shell `scopes count by notes by use since <tick>` counts only notes written from a tick on
 - [x] M2.412 Shell `history count by verdict by command` is accepted as the other order of `history count by command by verdict`
-- [ ] M2.413 Shell `help count` lists every `count` command in one place
+- [x] M2.413 Shell `help count` lists every `count` command in one place
+- [ ] M2.414 Shell `help` names `help count` beside `help <command>`, so the count commands can be found
+- [ ] M2.415 Shell `help <command> count`, e.g. `help records count`, lists one command's count forms only
+- [ ] M2.416 Shell count commands reject a repeated `since` (`... since 1 since 2`) with their usage instead of reading the last one
+- [ ] M2.417 Shell `history count by verdict` prints how many typed commands were allowed and refused, in one line
+- [ ] M2.418 Shell `shares count by use` prints how many live grants were recalled and how many never, in one line
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

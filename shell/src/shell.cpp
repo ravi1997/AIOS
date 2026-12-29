@@ -1112,8 +1112,23 @@ std::string Shell::help(std::string_view command) {
                    "\ncontracts: " + std::string(h.contracts) + "\n";
         }
     }
-    // A command that changes nothing: its line from the full help.
     const std::string all = help();
+    if (command == "count") {
+        // `help count` (M2.413): every `<command> count ...` line of the full help, in its order.
+        std::string out;
+        for (std::size_t at = 0; at < all.size();) {
+            const std::size_t end = all.find('\n', at);
+            const std::string line = all.substr(at, end - at);
+            const std::size_t word = line.find_first_not_of(' ');
+            const std::size_t space = line.find(' ', word);
+            if (word == 2 && space != std::string::npos && line.compare(space, 7, " count ") == 0) {
+                out += line + "\n";
+            }
+            at = end == std::string::npos ? all.size() : end + 1;
+        }
+        return out;
+    }
+    // A command that changes nothing: its line from the full help.
     const std::string prefix = "  " + std::string(command) + " ";
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
