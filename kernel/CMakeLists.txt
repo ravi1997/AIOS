@@ -71,10 +71,13 @@ function(aios_user_image name)
 endfunction()
 
 aios_user_image(aios-user-hello user/hello.cpp)
+aios_user_image(aios-user-ports user/ports.cpp)
+aios_user_image(aios-user-keyboard user/keyboard.cpp)
 aios_user_image(aios-user-virtio-blk user/virtio_blk.cpp)
 aios_user_image(aios-user-pingpong user/pingpong.cpp)
 aios_user_image(aios-user-beside-lock user/beside_lock.cpp)
 aios_user_image(aios-user-stack user/stack.cpp)
+aios_user_image(aios-user-clock user/clock.cpp)
 aios_user_image(aios-user-blkclient user/blkclient.cpp)
 # The native intent classifier (roadmap M5.24c): user domains save SSE state but not AVX state.
 aios_user_image(aios-user-classify user/classify.cpp)
@@ -101,10 +104,13 @@ set_source_files_properties(src/user/cxx_images.cpp PROPERTIES
 # Every embedded user image, one per line so that adding one touches one line.
 set(aios_user_images
   aios-user-hello
+  aios-user-ports
+  aios-user-keyboard
   aios-user-virtio-blk
   aios-user-pingpong
   aios-user-beside-lock
   aios-user-stack
+  aios-user-clock
   aios-user-blkclient
   aios-user-classify
   aios-user-intent

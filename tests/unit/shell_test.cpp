@@ -164,9 +164,9 @@ TEST_CASE("keep refuses a suggestion that lapsed since reviews listed it (review
         REQUIRE(has(sh.handle("do read 1"), "waiting for approval"));  // the clock still moves
     }
     REQUIRE(has(sh.handle("reviews"), "2. memory claim#2 not recalled since 2"));
-    REQUIRE(has(sh.handle("approve"), "completed"));  // running the goal recalls claim#2 now
-    CHECK(has(sh.handle("keep 2"), "no longer suggested"));
-    CHECK(has(sh.handle("keep 1"), "kept item 1"));  // the numbering is still the listing's
+    REQUIRE(has(sh.handle("approve"), "completed"));       // running the goal recalls claim#2 now
+    CHECK(has(sh.handle("keep 2"), "run reviews again"));  // refused: it changed since the listing
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));        // the numbering is still the listing's
 }
 
 TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M2.100)") {
@@ -181,9 +181,358 @@ TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M
     CHECK(has(listed, "not recalled since 1"));
     CHECK(has(listed, "suggestions only"));
     CHECK(has(sh.handle("keep 1"), "kept item 1"));
-    CHECK(has(sh.handle("keep 1"), "no longer suggested"));
+    CHECK(has(sh.handle("keep 1"), "run reviews again"));
     CHECK_FALSE(has(sh.handle("reviews"), "since 1\n"));
     CHECK(has(sh.handle("keep 99"), "no item 99"));
     CHECK(has(sh.handle("keep x"), "usage"));
     CHECK(has(sh.handle("reviews now"), "usage"));
+}
+
+TEST_CASE("keep refuses a reviews listing made before the clock moved (M2.104)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // the system moved on since the listing
+    CHECK(has(sh.handle("keep 1"), "out of date"));
+    CHECK(has(sh.handle("keep 1"), "out of date"));  // still: only a new listing helps
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));
+}
+
+TEST_CASE("drop <n> forgets a suggested memory record, and only once approved (M2.106a)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "drop <n>"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. memory claim#"));
+    const auto from = listed.find("claim#") + 6;
+    const std::string claim = "claim#" + listed.substr(from, listed.find(' ', from) - from);
+
+    const auto shown = sh.handle("drop 1");
+    CHECK(has(shown, "forget memory " + claim));
+    CHECK(has(shown, "approve"));
+    CHECK(has(sh.handle("drop 1"), "waiting for approval"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("reviews"), "1. memory " + claim + " "));  // still there
+
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    CHECK(has(sh.handle("approve"), "forgot memory " + claim));
+    // explain shows the drop's own decisions, not the last read's (review of #676).
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "drop: forget memory " + claim));
+    CHECK(has(why, "memory.forget"));
+    CHECK_FALSE(has(why, "object.read"));
+    CHECK_FALSE(has(why, "context:"));
+    CHECK_FALSE(has(sh.handle("reviews"), claim + " "));
+    CHECK(has(sh.handle("audit"), "verified"));
+
+    CHECK(has(sh.handle("drop 99"), "no item 99"));
+    CHECK(has(sh.handle("drop x"), "usage"));
+}
+
+TEST_CASE("drop, like keep, refuses a reviews listing made before the clock moved (M2.106a)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("drop 1"), "out of date"));  // as keep: decide on what stands now
+}
+
+TEST_CASE("snooze <n> <ticks> hides a suggestion until then, and reviews lists it meanwhile (M2.112)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "snooze <n> <ticks>"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. memory claim#"));
+    const auto from = listed.find("claim#");
+    const std::string claim = listed.substr(from, listed.find(' ', from) - from);
+
+    const auto snoozed = sh.handle("snooze 1 2");
+    CHECK(has(snoozed, "snoozed item 1 until tick"));
+    const auto during = sh.handle("reviews");
+    CHECK_FALSE(has(during, "1. memory " + claim + " "));
+    CHECK(has(during, "snoozed: memory " + claim + " "));
+
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto after = sh.handle("reviews");
+    CHECK(has(after, "memory " + claim + " not recalled"));  // suggested again
+    CHECK_FALSE(has(after, "snoozed:"));
+
+    CHECK(has(sh.handle("snooze 1"), "usage"));
+    CHECK(has(sh.handle("snooze 1 0"), "usage"));
+}
+
+TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    sh.handle("share 1 7");
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+}
+
+TEST_CASE("explain does not list a later share or scope under the last goal (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto before = sh.handle("explain");
+    REQUIRE(has(before, "object.read"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(sh.handle("explain") == before);
+    CHECK_FALSE(has(sh.handle("explain"), "memory.share"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // a new goal explains its own decisions
+    CHECK(has(sh.handle("explain"), "object.read"));
+}
+
+TEST_CASE("explain does not list a cancelled drop's precheck under the last goal (review of #682)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto before = sh.handle("explain");
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    REQUIRE(has(sh.handle("cancel"), ""));
+    CHECK(sh.handle("explain") == before);
+    CHECK_FALSE(has(sh.handle("explain"), "memory.forget"));
+}
+
+TEST_CASE("explain keeps a goal's own decisions when a share comes while it waits (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));  // waits
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "memory.share"));
+}
+
+TEST_CASE("scope refuses before creating anything once no capability slot is left (review of #680)") {
+    Shell sh;
+    std::string out;
+    int made = 0;
+    for (int i = 0; i < 40; ++i) {
+        out = sh.handle("scope s" + std::to_string(i));
+        if (!has(out, "created")) {
+            break;
+        }
+        ++made;
+    }
+    CHECK(made > 0);
+    CHECK(has(out, "no room for another scope's capability"));
+    // Refused up front, so no further scope is created (and left unnamed) by retrying.
+    CHECK(has(sh.handle("scope again"), "no room for another scope's capability"));
+}
+
+TEST_CASE("share and scope make grants and scopes that reviews suggests once unused (M2.111)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "share <claim> <principal>"));
+    CHECK(has(help, "scope <name>"));
+    CHECK(has(sh.handle("share 1 7"), "refused"));  // nothing recorded yet
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("share 1 1"), "yourself"));
+    CHECK(has(sh.handle("share 1 7"), "shared memory claim#1 with principal#7"));
+    CHECK(has(sh.handle("scope project notes"), "created knowledge scope#"));
+    CHECK(has(sh.handle("reviews"), "nothing to review"));  // both are new
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    CHECK(has(listed, "grant of space#1000 to principal#7 not used since 1"));
+    CHECK(has(listed, "knowledge scope#2001 not used since 1"));
+    CHECK(has(sh.handle("audit"), "verified"));
+
+    CHECK(has(sh.handle("share 1"), "usage"));
+    CHECK(has(sh.handle("share x 7"), "usage"));
+    CHECK(has(sh.handle("share 99 7"), "refused"));
+    CHECK(has(sh.handle("scope"), "usage"));
+}
+
+TEST_CASE("drop <n> also stops an unused grant and closes an unused scope, once approved (M2.106b)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope project notes"), "created knowledge scope#2001"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(listed, "2. knowledge scope#2001"));
+
+    const auto unshare = sh.handle("drop 1");
+    CHECK(has(unshare, "stop sharing space#1000 with principal#7: claim#1"));
+    CHECK(has(unshare, "approve"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    CHECK(has(sh.handle("approve"), "stopped sharing space#1000 with principal#7"));
+    CHECK(has(sh.handle("explain"), "drop: stop sharing space#1000 with principal#7"));
+
+    listed = sh.handle("reviews");
+    CHECK_FALSE(has(listed, "grant of"));
+    REQUIRE(has(listed, "1. knowledge scope#2001"));
+    const auto close = sh.handle("drop 1");
+    CHECK(has(close, "close knowledge scope#2001"));
+    CHECK(has(close, "cannot be undone"));
+    CHECK(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("snooze refuses a duration past the clock's range and leaves the item suggested (review of #679)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    // The largest Instant would wrap to a deadline already past; one more does not even parse.
+    CHECK(has(sh.handle("snooze 1 18446744073709551615"), "nothing changed"));
+    CHECK(has(sh.handle("snooze 1 18446744073709551616"), "usage"));
+    CHECK(has(sh.handle("snooze 1 -1"), "usage"));
+    const auto still = sh.handle("reviews");
+    CHECK(has(still, "1. memory claim#"));
+    CHECK_FALSE(has(still, "snoozed:"));
+    // The longest representable snooze is taken.
+    CHECK(has(sh.handle("snooze 1 18446744073709551608"), "until tick 18446744073709551615"));
+    CHECK(has(sh.handle("reviews"), "back at tick 18446744073709551615"));
+}
+
+TEST_CASE("reviews starts with what the sweep did across all reviews (M2.115)") {
+    Shell sh;
+    CHECK(has(sh.handle("reviews"), "sweep at tick 0: 0 new, 0 lapsed, 0 back from snooze; 0 suggested, 0 kept"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    CHECK(has(sh.handle("reviews"), "sweep at tick 7: 2 new, 0 lapsed, 0 back from snooze; 2 suggested, 0 kept"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("snooze 2 1"), "snoozed item 2"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#2 back from snooze, claim#3 newly idle
+    CHECK(has(sh.handle("reviews"),
+              "sweep at tick 8: 2 new, 0 lapsed, 1 back from snooze; 2 suggested, 1 kept, 0 snoozed"));
+}
+
+TEST_CASE("kept lists what the user kept or snoozed, and reconsider takes one back (M2.116)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "reconsider <n>"));
+    CHECK(has(sh.handle("kept"), "nothing kept"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "2. memory claim#2"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("snooze 2 5"), "snoozed item 2"));
+    const auto kept = sh.handle("kept");
+    CHECK(has(kept, "1. memory claim#1 not recalled since 1\n"));
+    CHECK(has(kept, "2. memory claim#2 not recalled since 2, snoozed until tick 12\n"));
+
+    CHECK(has(sh.handle("reconsider 1"), "reconsidered item 1"));
+    CHECK(has(sh.handle("reconsider 1"), "run kept again"));                     // the listing still names it
+    CHECK(has(sh.handle("reviews"), "1. memory claim#1 not recalled since 1"));  // suggested again
+    REQUIRE(has(sh.handle("kept"), "1. memory claim#2"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("reconsider 1"), "out of date"));
+    CHECK(has(sh.handle("reconsider 9"), "no item 9"));
+    CHECK(has(sh.handle("reconsider x"), "usage"));
+}
+
+TEST_CASE("note writes into a scope and ask reads it, and both keep the scope in use (M2.117)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "note <scope> <text>"));
+    CHECK(has(help, "ask <scope>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope project notes"), "created knowledge scope#2001"));
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK(has(sh.handle("note 2001 ship the draft friday"), "noted in knowledge scope#2001"));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));  // written at tick 5: in use
+    const auto asked = sh.handle("ask 2001");
+    CHECK(has(asked, "scope.name: project notes"));
+    CHECK(has(asked, "note: ship the draft friday"));
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));  // read at tick 8: still in use
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    CHECK(has(sh.handle("reviews"), "knowledge scope#2001 not used since 8"));
+
+    CHECK(has(sh.handle("note 2001"), "usage"));
+    CHECK(has(sh.handle("note 9999 hello"), "refused"));
+    CHECK(has(sh.handle("ask 9999"), "refused"));
+    CHECK(has(sh.handle("ask"), "usage"));
+}
+
+TEST_CASE("unshare drops one grant and shares lists the user's grants (M2.120)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "unshare <claim> <principal>"));
+    CHECK(has(help, "shares"));
+    CHECK(has(sh.handle("shares"), "nothing shared"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    auto listed = sh.handle("shares");
+    CHECK(has(listed, "claim#1 with principal#7, granted at tick 2\n"));
+    CHECK(has(listed, "claim#2 with principal#7, granted at tick 2\n"));
+    CHECK(has(listed, "claim#2 with principal#8, granted at tick 2\n"));
+
+    CHECK(has(sh.handle("unshare 2 7"), "stopped sharing memory claim#2 with principal#7"));
+    listed = sh.handle("shares");
+    CHECK_FALSE(has(listed, "claim#2 with principal#7"));
+    CHECK(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "claim#2 with principal#8"));
+    CHECK(has(sh.handle("unshare 2 7"), "nothing changed"));  // nothing left to drop
+    CHECK(has(sh.handle("unshare 2"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("keep and snooze refuse a suggestion changed at the same tick, e.g. a grant made again (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7 not used since 1"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // granted again at tick 7: no longer idle
+    CHECK(has(sh.handle("keep 1"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("snooze 1 5"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("drop 1"), "changed since the reviews listing"));
+    CHECK_FALSE(has(sh.handle("reviews"), "principal#7"));
+}
+
+TEST_CASE("reconsider refuses a keep that lapsed at the same tick (review of #684)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("kept"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // granted again: the keep lapses
+    CHECK(has(sh.handle("reconsider 1"), "changed since the kept listing"));
+    CHECK(has(sh.handle("kept"), "nothing kept"));
 }

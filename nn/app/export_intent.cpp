@@ -3,32 +3,47 @@
 //   aios-nn-export-intent slots > nn/include/aios/nn/freestanding/slot_model.hpp
 //   aios-nn-export-intent completer > nn/include/aios/nn/freestanding/completer_model.hpp (M5.42b)
 //   aios-nn-export-intent completer-q8 > nn/include/aios/nn/freestanding/completer_q8_model.hpp (M5.46c1)
+//   aios-nn-export-intent completer-q8 better.gguf > .../completer_q8_model.hpp: bakes a GGUF Q8_0
+//     completer instead, only if it passes the held-out floor (M5.78). Regenerate completer_model.hpp first.
+//   aios-nn-export-intent completer-gguf > default.gguf: the default completer as that GGUF Q8_0 file.
 // Weights are written as hex float literals, so the blob holds the trained bits exactly.
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstddef>
 #include <exception>
+#include <expected>
 #include <format>
 #include <iostream>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/eval.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/gguf_hash.hpp"
 #include "aios/nn/freestanding/q8_transformer.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/model_file.hpp"
 #include "aios/nn/q8.hpp"
+#include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/reference_ops.hpp"
 #include "aios/nn/slot_tagger.hpp"
+#include "read_candidate.hpp"
 
 namespace {
 
 std::string hex_float(float v) {
-    std::string s = std::format("{:a}", v < 0.0F ? -v : v);  // e.g. 1.8p-3, 0p+0
-    return std::format("{}0x{}F", v < 0.0F || (v == 0.0F && std::signbit(v)) ? "-" : "", s);
+    // Digits of |v|, sign from the sign bit, so -0.0F is -0x0p+0F (M5.78 review).
+    std::string s = std::format("{:a}", std::fabs(v));  // e.g. 1.8p-3, 0p+0
+    return std::format("{}0x{}F", std::signbit(v) ? "-" : "", s);
 }
 
 void array(std::ostream& out, std::string_view name, std::span<const float> v) {
@@ -136,96 +151,206 @@ void q8_arrays(std::ostream& out, std::string_view name, const aios::nn::Q8Matri
     out << "};\n";
 }
 
-/// Writes the default CommandCompleter's matrices quantised as save_gguf(..., Q8_0) stores them (each
-/// [in, out] matrix transposed to one output per row, then quantize_q8_0) and a completer_q8_model()
-/// that shares completer_model.hpp's F32 embeddings and gains.
-int emit_completer_q8() {
-    const auto completer = aios::nn::CommandCompleter::train_default();
-    const auto& model = completer.model();
-    const auto& c = model.config();
-    const auto params = model.parameters();
-    const auto quantize = [](const aios::nn::Tensor& w) {
-        return aios::nn::quantize_q8_0(aios::nn::ref::transpose(w).value());
-    };
+/// True when `t` holds exactly the floats of `baked` (bit for bit, so -0 and NaN payloads count).
+bool same_bits(const aios::nn::Tensor& t, std::span<const float> baked) {
+    const auto d = t.data();
+    return d.size() == baked.size() && std::ranges::equal(d, baked, [](float a, float b) {
+               return std::bit_cast<std::uint32_t>(a) == std::bit_cast<std::uint32_t>(b);
+           });
+}
+
+/// True when every F32 tensor of `m` (embeddings and gains) equals the baked F32 completer's
+/// (completer_model.hpp), so the Q8 header can share those arrays instead of repeating them.
+bool shares_baked_f32(const aios::nn::Q8Transformer& m) {
+    namespace fs = aios::nn::fs;
+    const fs::TransformerRef b = fs::completer_model();
+    const auto& c = m.config();
+    if (c.vocab != b.vocab || c.d_model != b.d_model || c.n_heads != b.n_heads || c.d_ff != b.d_ff ||
+        c.n_layers != b.n_layers || c.max_seq != b.max_seq) {
+        return false;
+    }
+    const auto span = [](const float* p, std::size_t n) { return std::span<const float>(p, n); };
+    bool same = same_bits(m.tok_emb(), span(b.tok_emb, b.vocab * b.d_model)) &&
+                same_bits(m.pos_emb(), span(b.pos_emb, b.max_seq * b.d_model)) &&
+                same_bits(m.final_gain(), span(b.final_gain, b.d_model));
+    const auto layers = m.layers();
+    for (std::size_t l = 0; l < c.n_layers && same; ++l) {
+        same = same_bits(layers[l].attn_gain, span(b.layers[l].attn_gain, b.d_model)) &&
+               same_bits(layers[l].mlp_gain, span(b.layers[l].mlp_gain, b.d_model));
+    }
+    return same;
+}
+
+/// Writes a GGUF Q8_0 completer's matrices and a completer_q8_model() (M5.46c1; any file since M5.78).
+/// When its embeddings and gains are the baked F32 completer's (completer_model.hpp) it refers to those
+/// arrays; otherwise it writes its own kCompleterQ8* copies. kCompleterQ8FileHash is gguf_q8_file_hash of
+/// the baked weights, the hash the kernel recomputes, not of `file`'s own bytes (M5.78 review);
+/// kCompleterQ8SourceHash is `source_hash`, the fnv1a64 of the bytes it was baked from (provenance, M5.92).
+int emit_completer_q8(const aios::nn::Q8Transformer& m, std::uint64_t source_hash) {
+    const auto& c = m.config();
+    const bool share = shares_baked_f32(m);
+    const std::string f32 = share ? "kCompleter" : "kCompleterQ8";  // prefix of the F32 arrays used
     const auto ref = [](std::string_view name, const aios::nn::Q8Matrix& q) {
         return std::format("Q8Ref{{{0}Scales, {0}Values, {1}, {2}}}", name, q.rows, q.cols);
     };
-    std::cout
-        << "#pragma once\n\n#include <cstddef>\n#include <cstdint>\n\n"
-        << "#include \"aios/nn/freestanding/completer_model.hpp\"\n"
-        << "#include \"aios/nn/freestanding/q8_transformer.hpp\"\n\n"
-        << "// Generated by aios-nn-export-intent completer-q8 (nn/app/export_intent.cpp). Do not edit.\n"
-        << "// clang-format off\n"
-        << "// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)\n"
-        << "namespace aios::nn::fs {\n\n"
-        << "/// fnv1a64 over every byte of save_gguf(CommandCompleter::train_default().model(), GgufWeights::Q8_0).\n"
-        << std::format("inline constexpr std::uint64_t kCompleterQ8FileHash = 0x{:016x}ULL;\n\n",
-                       aios::nn::fnv1a64(aios::nn::save_gguf(model, aios::nn::GgufWeights::Q8_0)));
-    constexpr std::array<std::size_t, 6> matrices{1, 2, 3, 4, 6, 7};  // Wq Wk Wv Wo W1 W2 in a layer's 8
-    constexpr std::array<std::string_view, 8> names{"AttnGain", "Wq", "Wk", "Wv", "Wo", "MlpGain", "W1", "W2"};
-    // The same model as fs refs, to bake its q8_param_hash.
-    std::vector<aios::nn::Q8Matrix> kept;
-    kept.reserve((matrices.size() * c.n_layers) + 1);
+    // The same model as fs refs, to bake its gguf_q8_file_hash and q8_param_hash.
     const auto fs_ref = [](const aios::nn::Q8Matrix& q) {
         return aios::nn::fs::Q8Ref{
             .scales = q.scales.data(), .values = q.values.data(), .rows = q.rows, .cols = q.cols};
     };
     std::vector<aios::nn::fs::Q8LayerRef> fs_layers;
-    std::string layers;
-    for (std::size_t l = 0; l < c.n_layers; ++l) {
-        layers += std::format("    {{kCompleterL{}AttnGain", l);
-        std::array<aios::nn::fs::Q8Ref, 6> refs{};
-        std::size_t r = 0;
-        for (const std::size_t i : matrices) {
-            const std::string name = std::format("kCompleterQ8L{}{}", l, names.at(i));
-            kept.push_back(quantize(*params[2 + (8 * l) + i]));
-            q8_arrays(std::cout, name, kept.back());
-            refs.at(r++) = fs_ref(kept.back());
-            layers += ", " + ref(name, kept.back());
-            if (i == 4) {
-                layers += std::format(", kCompleterL{}MlpGain", l);
-            }
-        }
-        layers += "},\n";
-        fs_layers.push_back({.attn_gain = params[2 + (8 * l)]->data().data(),
-                             .wq = refs[0],
-                             .wk = refs[1],
-                             .wv = refs[2],
-                             .wo = refs[3],
-                             .mlp_gain = params[2 + (8 * l) + 5]->data().data(),
-                             .w1 = refs[4],
-                             .w2 = refs[5]});
+    for (const aios::nn::Q8TransformerLayer& layer : m.layers()) {
+        fs_layers.push_back({.attn_gain = layer.attn_gain.data().data(),
+                             .wq = fs_ref(layer.wq),
+                             .wk = fs_ref(layer.wk),
+                             .wv = fs_ref(layer.wv),
+                             .wo = fs_ref(layer.wo),
+                             .mlp_gain = layer.mlp_gain.data().data(),
+                             .w1 = fs_ref(layer.w1),
+                             .w2 = fs_ref(layer.w2)});
     }
-    kept.push_back(quantize(*params[2 + (8 * c.n_layers) + 1]));
-    const aios::nn::Q8Matrix& w_out = kept.back();
-    q8_arrays(std::cout, "kCompleterQ8WOut", w_out);
+    const aios::nn::Q8Matrix& w_out = m.w_out();
     const aios::nn::fs::Q8TransformerRef hashed{.vocab = c.vocab,
                                                 .d_model = c.d_model,
                                                 .n_heads = c.n_heads,
                                                 .d_ff = c.d_ff,
                                                 .n_layers = c.n_layers,
                                                 .max_seq = c.max_seq,
-                                                .tok_emb = params[0]->data().data(),
-                                                .pos_emb = params[1]->data().data(),
+                                                .tok_emb = m.tok_emb().data().data(),
+                                                .pos_emb = m.pos_emb().data().data(),
                                                 .layers = fs_layers.data(),
-                                                .final_gain = params[2 + (8 * c.n_layers)]->data().data(),
+                                                .final_gain = m.final_gain().data().data(),
                                                 .w_out = fs_ref(w_out)};
+    std::cout << "#pragma once\n\n#include <cstddef>\n#include <cstdint>\n\n"
+              << "#include \"aios/nn/freestanding/completer_model.hpp\"\n"
+              << "#include \"aios/nn/freestanding/q8_transformer.hpp\"\n\n"
+              << "// Generated by aios-nn-export-intent completer-q8 (nn/app/export_intent.cpp). Do not edit.\n"
+              << "// clang-format off\n"
+              << "// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)\n"
+              << "namespace aios::nn::fs {\n\n"
+              << "/// fnv1a64 over the canonical GGUF Q8_0 file of these weights (fs::gguf_q8_file_hash, which the\n"
+              << "/// kernel recomputes; by default save_gguf(CommandCompleter::train_default().model(), "
+                 "GgufWeights::Q8_0)).\n"
+              << std::format("inline constexpr std::uint64_t kCompleterQ8FileHash = 0x{:016x}ULL;\n\n",
+                             aios::nn::fs::gguf_q8_file_hash(hashed))
+              << "/// fnv1a64 over every byte of the file this header was baked from (provenance, M5.92). It equals\n"
+              << "/// kCompleterQ8FileHash when that file is the canonical one; the kernel verifies only the latter.\n"
+              << std::format("inline constexpr std::uint64_t kCompleterQ8SourceHash = 0x{:016x}ULL;\n\n", source_hash);
+    if (!share) {
+        array(std::cout, "kCompleterQ8TokEmb", m.tok_emb().data());
+        array(std::cout, "kCompleterQ8PosEmb", m.pos_emb().data());
+    }
+    std::string layers;
+    for (std::size_t l = 0; l < c.n_layers; ++l) {
+        const aios::nn::Q8TransformerLayer& layer = m.layers()[l];
+        if (!share) {
+            array(std::cout, std::format("kCompleterQ8L{}AttnGain", l), layer.attn_gain.data());
+        }
+        layers += std::format("    {{{}L{}AttnGain", f32, l);
+        const std::array<std::pair<std::string_view, const aios::nn::Q8Matrix*>, 6> matrices{{{"Wq", &layer.wq},
+                                                                                              {"Wk", &layer.wk},
+                                                                                              {"Wv", &layer.wv},
+                                                                                              {"Wo", &layer.wo},
+                                                                                              {"W1", &layer.w1},
+                                                                                              {"W2", &layer.w2}}};
+        for (const auto& [suffix, q] : matrices) {
+            const std::string name = std::format("kCompleterQ8L{}{}", l, suffix);
+            q8_arrays(std::cout, name, *q);
+            layers += ", " + ref(name, *q);
+            if (suffix == "Wo") {
+                if (!share) {
+                    array(std::cout, std::format("kCompleterQ8L{}MlpGain", l), layer.mlp_gain.data());
+                }
+                layers += std::format(", {}L{}MlpGain", f32, l);
+            }
+        }
+        layers += "},\n";
+    }
+    if (!share) {
+        array(std::cout, "kCompleterQ8FinalGain", m.final_gain().data());
+    }
+    q8_arrays(std::cout, "kCompleterQ8WOut", w_out);
     std::cout << "\n/// fs::q8_param_hash of completer_q8_model(), from the hosted quantisation (M5.46c3).\n"
               << std::format("inline constexpr std::uint64_t kCompleterQ8ParamHash = 0x{:016x}ULL;\n",
                              aios::nn::fs::q8_param_hash(hashed));
     std::cout << "\ninline constexpr Q8LayerRef kCompleterQ8Layers[" << c.n_layers << "] = {\n"
               << layers << "};\n\n"
-              << "/// The baked default completer with Q8_0 matrices (M5.46c1).\n"
+              << "/// The baked completer with Q8_0 matrices (M5.46c1; M5.78: any GGUF Q8_0 completer that passes).\n"
               << "[[nodiscard]] constexpr Q8TransformerRef completer_q8_model() noexcept {\n"
-              << std::format(
-                     "    return Q8TransformerRef{{{}, {}, {}, {}, {}, {}, kCompleterTokEmb, kCompleterPosEmb,\n",
-                     c.vocab, c.d_model, c.n_heads, c.d_ff, c.n_layers, c.max_seq)
-              << "                            kCompleterQ8Layers, kCompleterFinalGain, "
+              << std::format("    return Q8TransformerRef{{{}, {}, {}, {}, {}, {}, {}TokEmb, {}PosEmb,\n", c.vocab,
+                             c.d_model, c.n_heads, c.d_ff, c.n_layers, c.max_seq, f32, f32)
+              << "                            kCompleterQ8Layers, " << f32 << "FinalGain, "
               << ref("kCompleterQ8WOut", w_out) << "};\n}\n"
               << "\n}  // namespace aios::nn::fs\n"
               << "// NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)\n"
               << "// clang-format on\n";
     return 0;
+}
+
+/// Loads a GGUF Q8_0 completer whose weights and block scales are all finite (a NaN or infinity has no
+/// C++ float literal, M5.78 review), whose window is the baked completer's and whose buffers fit the
+/// kernel service's stack (fs::fits_service_stack); otherwise says why on stderr and returns nullopt.
+std::optional<aios::nn::Q8Transformer> load_q8_for_baking(std::span<const std::uint8_t> file) {
+    auto loaded = aios::nn::load_gguf_q8_transformer(file);
+    if (!loaded) {
+        std::cerr << "aios-nn-export-intent: not a GGUF completer with Q8_0 matrices\n";
+        return std::nullopt;
+    }
+    if (!loaded->weights_finite()) {
+        std::cerr << "aios-nn-export-intent: the model has a NaN or infinite weight or block scale\n";
+        return std::nullopt;
+    }
+    // The kernel completer service's replies and its client are sized for the baked window (kTopText,
+    // max_prefix 22), so another window could pass the floor here and still fail there (M5.78 review).
+    // TODO(roadmap M5.87): let the service and client take any window the IPC replies fit.
+    if (loaded->config().max_seq != aios::nn::fs::completer_model().max_seq) {
+        std::cerr << "aios-nn-export-intent: the model's window is " << loaded->config().max_seq
+                  << " positions; the kernel completer is built for " << aios::nn::fs::completer_model().max_seq
+                  << "\n";
+        return std::nullopt;
+    }
+    // The kernel service keeps the KV cache and step buffers on its stack (M5.78 review).
+    const auto& c = loaded->config();
+    aios::nn::fs::Q8TransformerRef shape{};  // only the dimensions: the buffer sizes depend on nothing else
+    shape.vocab = c.vocab;
+    shape.d_model = c.d_model;
+    shape.n_heads = c.n_heads;
+    shape.d_ff = c.d_ff;
+    shape.n_layers = c.n_layers;
+    shape.max_seq = c.max_seq;
+    if (!aios::nn::fs::completion::fits_service_stack(shape)) {
+        std::cerr << "aios-nn-export-intent: the model's buffers do not fit the kernel completer's "
+                  << aios::nn::fs::completion::kServiceBufferBytes << " bytes of stack\n";
+        return std::nullopt;
+    }
+    return std::move(*loaded);
+}
+
+/// `completer-q8 <file.gguf>` (M5.78): bakes a candidate GGUF Q8_0 completer, but only one that loads as
+/// a completer and passes the held-out floor, as `model use` requires. Exit 2: unreadable or not a
+/// completer; exit 1: below the floor (the score goes to stderr); nothing is written to stdout then.
+int bake_completer_q8_file(const char* path) {
+    const auto file = aios::nn::app::read_candidate(path);
+    if (!file) {
+        std::cerr << "aios-nn-export-intent: " << path << " is not a readable completer model file\n";
+        return 2;
+    }
+    // Format and finiteness first, so a broken file is exit 2 even when it also scores below the floor.
+    const auto m = load_q8_for_baking(*file);
+    if (!m) {
+        return 2;
+    }
+    const auto score = aios::nn::evaluate_completer_file(*file);
+    if (!score) {
+        std::cerr << "aios-nn-export-intent: " << path << " is not a readable completer model file\n";
+        return 2;
+    }
+    if (!score->passes()) {
+        std::cerr << "aios-nn-export-intent: " << path << " scores " << score->correct << "/" << score->total
+                  << ", below the floor of " << score->floor << "\n";
+        return 1;
+    }
+    return emit_completer_q8(*m, aios::nn::fnv1a64(*file));
 }
 
 int run(std::span<char*> args) {
@@ -237,10 +362,25 @@ int run(std::span<char*> args) {
         return emit_completer();
     }
     if (args.size() == 2 && std::string_view(args[1]) == "completer-q8") {
-        return emit_completer_q8();
+        // The default completer, through the same GGUF Q8_0 bytes `model use` would load.
+        const auto bytes =
+            aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::Q8_0);
+        const auto m = load_q8_for_baking(bytes);
+        return m ? emit_completer_q8(*m, aios::nn::fnv1a64(bytes)) : 2;
+    }
+    if (args.size() == 2 && std::string_view(args[1]) == "completer-gguf") {
+        // The default completer as a GGUF Q8_0 file (M5.78), the bytes `completer-q8` bakes by default.
+        const auto bytes =
+            aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::Q8_0);
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): ostream writes chars
+        std::cout.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return 0;
+    }
+    if (args.size() == 3 && std::string_view(args[1]) == "completer-q8") {
+        return bake_completer_q8_file(args[2]);
     }
     if (args.size() != 1) {
-        std::cerr << "usage: aios-nn-export-intent [slots | completer | completer-q8]\n";
+        std::cerr << "usage: aios-nn-export-intent [slots | completer | completer-q8 [file.gguf] | completer-gguf]\n";
         return 2;
     }
     const auto c = aios::nn::IntentClassifier::train_default();

@@ -26,8 +26,8 @@ namespace svc = aios::nn::fs::completion;
 // window fits: the KV cache is 4.5 KiB and the step buffers under 2 KiB.
 constexpr fs::Q8TransformerRef kModel = fs::completer_q8_model();
 static_assert(fs::q8_shapes_ok(kModel));
-constexpr std::size_t kStackBytes = (fs::kv_floats(kModel) + fs::complete_floats(kModel)) * sizeof(float);
-static_assert(kStackBytes <= 12 * 1024, "the completer's buffers must leave room for calls on the stack");
+static_assert(fs::completion::fits_service_stack(kModel),
+              "the completer's buffers must leave room for calls on the stack");
 
 }  // namespace
 

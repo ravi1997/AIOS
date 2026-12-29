@@ -3,11 +3,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -42,12 +44,15 @@ namespace aios::shell {
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
-/// approve, cancel, history, explain, audit, outbox, reviews, keep <n>, quit. `say` lets the nn IntentParser propose a
-/// reading of free text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records the intent
-/// or runs the command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never runs it;
-/// candidate completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b). `reviews` lists what
-/// the review sweeps suggest (idle grants, unused scopes, intents not used for a while) and `keep <n>` dismisses one
-/// (M2.100); nothing there is ever done without its own approved Step.
+/// approve, cancel, history, explain, audit, outbox, share <claim> <principal>, unshare <claim> <principal>, shares,
+/// scope <name>, note <scope> <text>, ask <scope>, reviews, keep <n>, snooze <n> <ticks>, drop <n>, quit. `say` lets
+/// the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns it into a question, and only the
+/// user's `yes` records the intent or runs the command. `complete` shows the nn CommandCompleter's suggestion for a
+/// line (M5.38b) and never runs it; candidate completers run beside it in shadow and `shadow` lists where they
+/// disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants, unused scopes, intents not used for
+/// a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that acts on one and runs it only after
+/// `approve`: forgetting a record (M2.106a), or stopping a grant or closing a scope through UnshareAllRunner and
+/// CloseTreeRunner (M2.106b). Nothing there is ever done without its own approved Step.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -99,16 +104,65 @@ private:
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;
+    /// `share <claim> <principal>`: shares one of the user's memory records with a principal, as
+    /// the user's own memory.share Step (M2.111). Unused grants then show up in `reviews`.
+    std::string share(core::ClaimId record, core::PrincipalId with);
+    /// `unshare <claim> <principal>`: drops one grant as the user's own memory.unshare Step (M2.120).
+    std::string unshare(core::ClaimId record, core::PrincipalId with);
+    /// `shares`: every grant of the user's space, by grantee then record, with when it was made.
+    std::string shares() const;
+    /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
+    /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
+    std::string not_explained(const std::function<std::string()>& typed);
+    std::string make_scope(const std::string& name);
+    /// `note <scope> <text>`: asserts the user's text as a Claim in one of their scopes (M2.117).
+    std::string note(core::ObjectId scope, const std::string& text);
+    /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
+    std::string ask(core::ObjectId scope) const;
+    /// A Step the user typed at this console, authorised with their own approval for it only.
+    std::expected<core::Authorized<core::StepSpec>, core::Denial> typed_step(core::StepId id, const char* what,
+                                                                             const core::Effect& effect);
     /// `reviews`: sweeps the reviews at the shell's clock and lists the inbox, numbered (M2.100).
     std::string reviews();
-    /// `keep <n>`: dismisses item n of the last `reviews` listing.
+    /// `keep <n>`: dismisses item n of the last `reviews` listing. Refused when the clock moved
+    /// since that listing (M2.104): the user decided on what was true then, so they list again.
     std::string keep(std::size_t n);
+    /// `kept`: sweeps the reviews and lists, numbered, what the user kept or snoozed (M2.116).
+    std::string kept();
+    /// `reconsider <n>`: takes back the keep or snooze of item n of the last `kept` listing
+    /// (ReviewInbox::reconsider); the next `reviews` suggests it again if still unused. Refused,
+    /// like `keep`, when the clock moved since that listing.
+    std::string reconsider(std::size_t n);
+    /// `snooze <n> <ticks>`: dismisses item n of the last `reviews` listing until `ticks` from now
+    /// (ReviewInbox::snooze, M2.112). Same freshness rule as `keep`.
+    std::string snooze(std::size_t n, core::Instant ticks);
+    /// `drop <n>`: shows the Plan that acts on item n of the last `reviews` listing
+    /// (ReviewInbox::propose) and waits for approve or cancel. Same freshness rule as `keep`.
+    std::string drop(std::size_t n);
+    /// Why item n of the last listing cannot be acted on now, or nullopt if it can: the clock
+    /// moved, or, swept again now, exactly that suggestion no longer stands.
+    std::optional<std::string> stale_item(std::size_t n);
+    /// Sweeps the three reviews at the shell's clock.
+    void sweep_reviews();
     /// Records a typed intent into the user's Memory space (an authorized memory.record).
     bool remember(const core::Claim& intent);
     /// The view a Judge sees for one intent: assembled by the Context service from Memory.
     std::optional<core::ContextView> view_of(core::ClaimId intent, core::GoalId goal);
     /// The user's destination Claim for an intent in intents_ (record_destination), or nullptr.
     const core::Claim* destination_of(core::ClaimId intent) const;
+
+    /// A `drop` waiting for approve or cancel (M2.106a).
+    struct PendingDrop {
+        sim::ReviewInbox::Item item;
+        core::GoalId goal;
+        core::StepId first;
+        core::ClaimId record;              ///< The record it forgets (Retention only).
+        std::vector<core::ClaimId> along;  ///< The records citing it, forgotten with it, as shown.
+        core::Digest shown;                ///< Digest of the Plan the user was shown.
+    };
+    /// `approve` for a waiting drop: proposes the item again, runs it only if it is still the
+    /// Plan the user was shown, each Step with the user's own approval.
+    std::string approve_drop(const PendingDrop& d);
 
     struct Pending {
         core::Goal goal;
@@ -143,12 +197,20 @@ private:
     };
     std::vector<ShadowDisagreement> shadow_log_;
     std::optional<Pending> pending_;
+    std::optional<PendingDrop> pending_drop_;
+    std::uint64_t next_drop_{0};
+    std::uint64_t next_share_{0};
+    std::uint64_t next_scope_{0};
+    std::uint64_t next_note_{0};
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;
     std::uint64_t next_goal_{1};
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    /// Audit ranges [first, last) since then that typed `share` or `scope` commands added, not the
+    /// goal's own (review of #680).
+    std::vector<std::pair<std::size_t, std::size_t>> explain_skip_;
     /// Why each Claim was in the last goal's context view (M2.14b).
     std::vector<services::ContextReason> last_context_;
     /// What the model proposed for the last goal and that the user confirmed it (M5.37); empty for `do`.
@@ -161,6 +223,9 @@ private:
     std::unique_ptr<sim::RetentionReview> retention_review_;
     std::unique_ptr<sim::ReviewInbox> inbox_;
     std::vector<sim::ReviewInbox::Item> last_reviews_;  ///< What `keep <n>` numbers.
+    core::Instant reviewed_at_{0};                      ///< The clock when `last_reviews_` was listed.
+    std::vector<sim::ReviewInbox::Item> last_kept_;     ///< What `reconsider <n>` numbers (M2.116).
+    core::Instant kept_at_{0};                          ///< The clock when `last_kept_` was listed.
     bool done_{false};
 };
 

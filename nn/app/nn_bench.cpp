@@ -4,12 +4,16 @@
 // --judges (roadmap M5.27) if any judge's worst observed judgment exceeds its declared kCost.cpu_ns, or with --eval
 // (M5.39) if a default model scores below its pinned held-out floor. --completer (M5.59) prints the model
 // steps and time of complete and complete_k (k = 1..3) for the baked completer on `prefix` (default "hist",
-// M5.65), for the F32 and the Q8_0 weights (M5.71), and exits 1 if complete_k(k) ever takes more steps than k
-// separate completions. --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
+// M5.65), for the F32 and the Q8_0 weights (M5.71), beside the hosted completer's time (engine "hosted", M5.84),
+// with each engine's working memory in bytes (memory_bytes, M5.88); the hosted rows run on the reference backend
+// and, when the CPU has it, on AVX2 (backend, M5.93), exiting 1 if the two answer differently,
+// and exits 1 if complete_k(k) ever takes more steps than k separate completions.
+// --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
 // lines as `model use` would, and exits 1 below the floor or 2 if the file is missing, not a regular file, over
-// 64 MiB, unreadable or not a completer.
+// 64 MiB, unreadable or not a completer. A second JSON line (M5.91) times the candidate on the --completer
+// workloads for "hist" beside the hosted default (engine "candidate" vs "hosted"), so a slower replacement
+// is visible; it is {"completions":[]} when the candidate refuses that prefix. Timing never changes the exit code.
 #include <algorithm>
-#include <cerrno>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -17,76 +21,16 @@
 #include <iostream>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include "aios/nn/bench.hpp"
 #include "aios/nn/eval.hpp"
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-
+#include "read_candidate.hpp"
 namespace {
 
-/// The largest candidate file --eval reads (M5.77 review): far above any completer that fits
-/// CommandCompleter::kCost, so only a wrong or hostile input reaches it.
-constexpr std::uintmax_t kMaxCandidateBytes = std::uintmax_t{64} << 20;
-
-/// Reads a candidate completer file: a regular file of at most kMaxCandidateBytes, read in full.
-/// Anything else (missing, a directory, a FIFO or device, too big, a short or failed read) is nullopt,
-/// so the caller reports it as exit 2 and never as a low score. The path is opened once, non-blocking
-/// (so a FIFO swapped in for the file cannot hang the open), and the type and size checks fstat that
-/// same descriptor, so the object that is checked is the object that is read (M5.77 review).
-std::optional<std::vector<std::uint8_t>> read_candidate(const char* path) noexcept {
-    try {
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg,hicpp-vararg): POSIX open
-        const int fd = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
-        if (fd < 0) {
-            return std::nullopt;
-        }
-        const class Closer {
-        public:
-            explicit Closer(int owned) noexcept : fd_(owned) {}
-            Closer(const Closer&) = delete;
-            Closer& operator=(const Closer&) = delete;
-            Closer(Closer&&) = delete;
-            Closer& operator=(Closer&&) = delete;
-            ~Closer() { ::close(fd_); }
-
-        private:
-            int fd_;
-        } closer(fd);
-        struct stat info{};
-        if (::fstat(fd, &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
-            static_cast<std::uintmax_t>(info.st_size) > kMaxCandidateBytes) {
-            return std::nullopt;
-        }
-        const auto size = static_cast<std::size_t>(info.st_size);
-        // One byte more than fstat reported, so a file that grew after the check is refused, not cut short.
-        std::vector<std::uint8_t> bytes(size + 1);
-        std::size_t got = 0;
-        while (got < bytes.size()) {
-            const ::ssize_t n = ::read(fd, bytes.data() + got, bytes.size() - got);
-            if (n < 0 && errno == EINTR) {
-                continue;
-            }
-            if (n < 0) {
-                return std::nullopt;
-            }
-            if (n == 0) {
-                break;
-            }
-            got += static_cast<std::size_t>(n);
-        }
-        if (got != size) {
-            return std::nullopt;
-        }
-        bytes.resize(size);
-        return bytes;
-    } catch (...) {
-        return std::nullopt;
-    }
-}
+using aios::nn::app::read_candidate;
 
 }  // namespace
 
@@ -99,6 +43,10 @@ int main(int argc, char** argv) {
             auto costs = aios::nn::measure_completion_steps(prefix, 20);
             const auto q8 = aios::nn::measure_completion_steps(prefix, 20, aios::nn::CompleterWeights::Q8_0);
             costs.insert(costs.end(), q8.begin(), q8.end());  // M5.71: the Q8_0 completer the kernel serves
+            for (const auto w : {aios::nn::CompleterWeights::F32, aios::nn::CompleterWeights::Q8_0}) {
+                const auto hosted = aios::nn::measure_hosted_backends(prefix, 20, w);  // M5.84, both backends M5.93
+                costs.insert(costs.end(), hosted.begin(), hosted.end());
+            }
             std::cout << aios::nn::to_json(costs) << '\n';
             return aios::nn::all_save(costs) ? 0 : 1;
         }
@@ -121,6 +69,13 @@ int main(int argc, char** argv) {
                 return 2;
             }
             std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
+            // Optional timing never changes the score's verdict (M5.91 review): it cannot throw.
+            const std::string timing = file ? aios::nn::candidate_timing_json(*file, "hist", 20) : std::string{};
+            if (timing.empty()) {
+                std::cerr << "aios-nn-bench: candidate timing unavailable\n";
+            } else {
+                std::cout << timing << '\n';
+            }
             return score->passes() ? 0 : 1;
         }
         for (const char* arg : args) {

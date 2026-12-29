@@ -13,7 +13,10 @@
         ".text\n")
 
 AIOS_USER_IMAGE("aios_hello_image", "aios-user-hello.bin");
+AIOS_USER_IMAGE("aios_ports_image", "aios-user-ports.bin");
+AIOS_USER_IMAGE("aios_keyboard_image", "aios-user-keyboard.bin");
 AIOS_USER_IMAGE("aios_stack_image", "aios-user-stack.bin");
+AIOS_USER_IMAGE("aios_clock_image", "aios-user-clock.bin");
 AIOS_USER_IMAGE("aios_virtio_blk_image", "aios-user-virtio-blk.bin");
 AIOS_USER_IMAGE("aios_pingpong_image", "aios-user-pingpong.bin");
 AIOS_USER_IMAGE("aios_beside_lock_image", "aios-user-beside-lock.bin");
