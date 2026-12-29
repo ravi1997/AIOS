@@ -1,10 +1,13 @@
-// NVMe driver domain (roadmap M14.4c2), polled. It holds only capabilities, by handle:
+// NVMe driver domain (roadmap M14.4c2, M14.4c3a), polled. It holds only capabilities, by handle:
 //   0 console (Write), 1..5 DMA pages (Read, Write): admin submission ring, admin completion
 //   ring, I/O submission ring, I/O completion ring, data page; 6.. the controller's BAR0 pages
-//   (Read, Write), `bar_pages` of them, as far as the doorbells of I/O queue 1.
+//   (Read, Write), `bar_pages` of them, as far as the doorbells of I/O queue 1; then the block
+//   service endpoint (Receive).
 // The kernel has turned on memory decoding and bus mastering and left the controller disabled.
 // The domain enables it with an admin queue, identifies the controller and namespace 1, creates
-// I/O queue pair 1, reads LBA 0 and prints its first line, then disables the controller.
+// I/O queue pair 1, reads LBA 0 and prints its first line. Then it serves 512-byte sector reads
+// over the block protocol (aios/user/block.hpp) until told to stop; the namespace is read-only to
+// it, so stage, write and flush are refused. Last it disables the controller.
 // Exits 0, or the step that failed.
 // TODO(roadmap M14.8): nothing confines the controller's DMA to the five DMA pages yet: the domain
 // programs queue and buffer addresses itself, so it is trusted for DMA until the IOMMU does that.
@@ -15,6 +18,7 @@
 #include <span>
 
 #include "aios/kernel/nvme/controller.hpp"
+#include "aios/user/block.hpp"
 #include "aios/user/sys.hpp"
 
 namespace {
@@ -72,6 +76,49 @@ struct Regs {
 
 std::byte* page(Dma which) noexcept {
     return reinterpret_cast<std::byte*>(kDma + which * kPage);
+}
+
+namespace block = aios::user::block;
+
+/// Serves the block protocol on `service` until a stop request. Sectors are 512 bytes, the
+/// namespace's block size; anything else was refused before. Returns 0, or why it stopped.
+std::uint64_t serve(std::uint64_t service, nvme::QueuePair<Regs>& io, std::uint64_t blocks,
+                    std::uint64_t data_phys) noexcept {
+    const auto* data = reinterpret_cast<const char*>(page(Data));
+    for (;;) {
+        user::Message request;
+        if (user::recv(service, request) != user::SysError::Ok) {
+            return 70;
+        }
+        user::SysError replied = user::SysError::Ok;
+        if (request.tag == block::kStopTag) {
+            (void)user::reply(user::Message::of(block::kStopTag, std::uint64_t{0}));
+            return 0;
+        }
+        if (request.tag == block::kStageTag || request.tag == block::kWriteTag || request.tag == block::kFlushTag) {
+            replied = user::reply(user::Message::of(request.tag, block::Status{.status = block::kReadOnly}));
+        } else {
+            block::ReadReply out{};
+            if (auto r = request.as<block::ReadRequest>(block::kReadTag); r) {
+                if (r->sector >= blocks) {
+                    out.status = block::kOutOfRange;
+                } else if (!io.run(nvme::read(0, kNamespace, r->sector, 1, data_phys))) {
+                    out.status = block::kDeviceError;
+                } else {
+                    out.status = block::kOk;
+                    out.checksum = block::checksum(data, 512);
+                    for (std::size_t i = 0; i < sizeof out.head; ++i) {
+                        out.head[i] = data[i];
+                    }
+                }
+            }
+            replied = user::reply(user::Message::of(block::kReadTag, out));
+        }
+        // Send and Call use the same right, so a one-way request has no caller; that is no failure.
+        if (replied != user::SysError::Ok && replied != user::SysError::NoCaller) {
+            return 71;
+        }
+    }
 }
 
 }  // namespace
@@ -134,6 +181,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t /*unus
             (void)user::print(kConsole, "AIOS user: NVMe LBA 0: ");
             (void)user::debug_write(kConsole, bytes, len);
             (void)user::print(kConsole, "\n");
+            failed = ns->block_size == 512 ? serve(kFirstBarCap + bar_pages, *io, ns->blocks, phys[Data]) : 72;
         }
     }
     // Stop the controller before the kernel takes the pages back.

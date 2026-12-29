@@ -19,6 +19,7 @@ AIOS_USER_IMAGE("aios_stack_image", "aios-user-stack.bin");
 AIOS_USER_IMAGE("aios_clock_image", "aios-user-clock.bin");
 AIOS_USER_IMAGE("aios_virtio_blk_image", "aios-user-virtio-blk.bin");
 AIOS_USER_IMAGE("aios_nvme_image", "aios-user-nvme.bin");
+AIOS_USER_IMAGE("aios_nvme_client_image", "aios-user-nvme-client.bin");
 AIOS_USER_IMAGE("aios_pingpong_image", "aios-user-pingpong.bin");
 AIOS_USER_IMAGE("aios_beside_lock_image", "aios-user-beside-lock.bin");
 AIOS_USER_IMAGE("aios_blkclient_image", "aios-user-blkclient.bin");
