@@ -424,7 +424,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.98 GGUF F32 completer files answer under their file id: a dense CommandCompleter loaded from GGUF names its native model hash in proposals while load_completer_file registers fnv1a64 of the file (found in the M5.94 review); give it the file id, as the Q8_0 and Q4_0 completers have
 - [ ] M5.99 Train or quantise a Q4_0 completer that passes the 20/21 floor (M5.94 records 19/21 for today's weights): try a Q4_0-aware fine-tune pass or keep the output projection F32, and record which choice passes
 - [ ] M5.100 `aios-nn-bench --intent` also times the freestanding intent service (fs::intent_service) on the same held-out sentences beside the hosted classifier, as M5.84 does for the completer
-- [ ] M5.101 Replay test for the intent classifier and slot tagger: every held-out sentence classifies and tags to the same bits under avx2::ForceReference and AVX2
+- [x] M5.101 Replay test for the intent classifier and slot tagger: every held-out sentence classifies and tags to the same bits under avx2::ForceReference and AVX2
 - [x] M5.102 `aios-nn-bench --eval <file>` prints the candidate's weight type (f32, q8_0 or q4_0) in its score line, so a reader sees which engine was scored
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set

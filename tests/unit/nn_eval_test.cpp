@@ -1,5 +1,7 @@
 // M5.39/M5.40: held-out evaluation of the intent classifier, slot tagger and command completer, with
 // pinned accuracy floors.
+#include <bit>
+#include <cstdint>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -8,10 +10,13 @@
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
 #include "aios/nn/gguf_transformer.hpp"
+#include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/model_file.hpp"
+#include "aios/nn/slot_tagger.hpp"
 
 using namespace aios::nn;
 
@@ -135,4 +140,60 @@ TEST_CASE("the intent bench times the classifier and slot tagger per held-out in
     CHECK(json.find(R"("model":"slot_tagger")") != std::string::npos);
     CHECK(json.find(R"("inputs":36,"worst_ns":)") != std::string::npos);
     CHECK(json.find(R"("passes":true)") != std::string::npos);
+}
+
+namespace {
+
+// What one held-out sentence comes to: the intent and its confidence bits, then each token's tag and
+// confidence bits (M5.101).
+struct SentenceBits {
+    std::size_t kind{0};
+    std::uint32_t confidence{0};
+    std::vector<std::size_t> tags;
+    std::vector<std::uint32_t> tag_confidences;
+    bool operator==(const SentenceBits&) const = default;
+};
+
+std::vector<SentenceBits> replay(const aios::nn::IntentClassifier& classifier, const aios::nn::SlotTagger& tagger,
+                                 const std::vector<std::string_view>& sentences) {
+    std::vector<SentenceBits> out;
+    for (const std::string_view text : sentences) {
+        SentenceBits bits;
+        const auto prediction = classifier.classify(text);
+        bits.kind = static_cast<std::size_t>(prediction.kind);
+        bits.confidence = std::bit_cast<std::uint32_t>(prediction.confidence);
+        for (const auto tag : tagger.tag(text)) {
+            bits.tags.push_back(static_cast<std::size_t>(tag));
+        }
+        for (const float c : tagger.confidences(text)) {
+            bits.tag_confidences.push_back(std::bit_cast<std::uint32_t>(c));
+        }
+        out.push_back(std::move(bits));
+    }
+    return out;
+}
+
+}  // namespace
+
+TEST_CASE("every held-out sentence classifies and tags to the same bits on both backends (M5.101)") {
+    using namespace aios::nn;
+    const std::vector<std::string_view> intents = intent_eval_inputs();
+    const std::vector<std::string_view> slots = slot_eval_inputs();
+    CHECK(intents.size() == 36);
+    CHECK_FALSE(slots.empty());
+    const IntentClassifier classifier = IntentClassifier::train_default();
+    const SlotTagger& tagger = SlotTagger::default_model();
+    for (const auto* sentences : {&intents, &slots}) {
+        std::vector<SentenceBits> reference;
+        {
+            const avx2::ForceReference force;
+            reference = replay(classifier, tagger, *sentences);
+        }
+        const std::vector<SentenceBits> fast = replay(classifier, tagger, *sentences);
+        CHECK(reference.size() == sentences->size());
+        CHECK(reference == fast);
+    }
+    if (!avx2::available()) {
+        MESSAGE("AVX2 unavailable here: both runs used the reference backend");
+    }
 }
