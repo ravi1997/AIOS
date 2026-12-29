@@ -6,6 +6,7 @@
 #include <span>
 #include <utility>
 
+#include "aios/nn/math.hpp"
 #include "aios/nn/tensor.hpp"
 
 namespace aios::nn {
@@ -311,9 +312,37 @@ std::vector<SlotTag> SlotTagger::tag(std::string_view text) const {
     return tags;
 }
 
+std::vector<float> SlotTagger::confidences(std::string_view text) const {
+    const auto tokens = slot_tokens(text);
+    std::vector<float> out;
+    if (tokens.empty()) {
+        return out;
+    }
+    const Tensor logits = net_.forward(features_of(tokens));
+    out.reserve(tokens.size());
+    for (std::size_t r = 0; r < tokens.size(); ++r) {
+        const auto row = logits.data().subspan(r * kSlotTags, kSlotTags);
+        const std::size_t best = argmax(row);
+        float s = 0.0F;
+        for (const float z : row) {
+            s = s + math::exp(z - row[best]);
+        }
+        out.push_back(1.0F / s);
+    }
+    return out;
+}
+
 IntentSlots SlotTagger::extract(std::string_view text) const {
     const auto tokens = slot_tokens(text);
     const auto tags = tag(text);
+    const auto conf = confidences(text);
+    const auto least = [&conf](std::size_t from, std::size_t to) {
+        float m = conf[from];
+        for (std::size_t k = from + 1; k < to; ++k) {
+            m = std::min(m, conf[k]);
+        }
+        return m;
+    };
     IntentSlots out;
     bool seen_object = false;
     bool seen_destination = false;
@@ -331,9 +360,11 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
         const std::string_view span = text.substr(begin, end - begin);
         if (t == SlotTag::Object && !seen_object) {
             out.object = std::string(span);
+            out.object_confidence = least(i, j);
             seen_object = true;
         } else if (t == SlotTag::Destination && !seen_destination) {
             out.destination = std::string(span);
+            out.destination_confidence = least(i, j);
             seen_destination = true;
         } else if (t == SlotTag::Goal && !seen_goal) {
             seen_goal = true;
@@ -345,6 +376,7 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
             const auto r = std::from_chars(digits.data(), digits.data() + digits.size(), id);
             if (all_digits(digits) && r.ec == std::errc{} && r.ptr == digits.data() + digits.size()) {
                 out.goal = id;
+                out.goal_confidence = least(i, j);
             }
         }
         i = j;

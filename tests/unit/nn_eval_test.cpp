@@ -8,6 +8,8 @@
 
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
+#include "aios/nn/gguf_transformer.hpp"
+#include "aios/nn/model_file.hpp"
 
 using namespace aios::nn;
 
@@ -65,4 +67,26 @@ TEST_CASE("any completer can be scored on the held-out lines, refusals counting 
 TEST_CASE("the completer eval set has a fixed hash, so an activation can name what it was scored on") {
     CHECK(completer_eval_set_hash() == completer_eval_set_hash());
     CHECK(completer_eval_set_hash() != 0);
+}
+
+TEST_CASE("evaluate_completer_file scores native and GGUF completer files through their judge (M5.77)") {
+    using namespace aios::nn;
+    const TinyTransformer trained = CommandCompleter::train_default().model();
+    for (const auto& file :
+         {save_model(trained), save_gguf(trained, GgufWeights::F32), save_gguf(trained, GgufWeights::Q8_0)}) {
+        const auto score = evaluate_completer_file(file);
+        REQUIRE(score.has_value());
+        CHECK(score->model == "command_completer");
+        CHECK(score->total == 21);
+        CHECK(score->correct == 20);
+        CHECK(score->passes());
+    }
+    // Untrained weights load but fail the floor, like `model use` refuses them.
+    const auto weak = evaluate_completer_file(save_gguf(TinyTransformer(trained.config(), 99), GgufWeights::Q8_0));
+    REQUIRE(weak.has_value());
+    CHECK_FALSE(weak->passes());
+    // A file that is no completer is refused before scoring.
+    const auto gguf = save_gguf(trained, GgufWeights::Q8_0);
+    const std::vector<std::uint8_t> cut(gguf.begin(), gguf.begin() + 100);
+    CHECK(evaluate_completer_file(cut).error() == ModelFileRegistration::Malformed);
 }
