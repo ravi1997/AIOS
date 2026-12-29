@@ -105,6 +105,7 @@ private:
     std::string share(core::ClaimId record, core::PrincipalId with);
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
+    void end_explained_goal();
     std::string make_scope(const std::string& name);
     /// `reviews`: sweeps the reviews at the shell's clock and lists the inbox, numbered (M2.100).
     std::string reviews();
@@ -185,6 +186,8 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    /// One past its last, once a typed `share` or `scope` decided something after it (review of #680).
+    std::optional<std::size_t> explain_to_;
     /// Why each Claim was in the last goal's context view (M2.14b).
     std::vector<services::ContextReason> last_context_;
     /// What the model proposed for the last goal and that the user confirmed it (M5.37); empty for `do`.

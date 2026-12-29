@@ -271,6 +271,48 @@ TEST_CASE("snooze <n> <ticks> hides a suggestion until then, and reviews lists i
     CHECK(has(sh.handle("snooze 1 0"), "usage"));
 }
 
+TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    sh.handle("share 1 7");
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+}
+
+TEST_CASE("explain does not list a later share or scope under the last goal (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto before = sh.handle("explain");
+    REQUIRE(has(before, "object.read"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(sh.handle("explain") == before);
+    CHECK_FALSE(has(sh.handle("explain"), "memory.share"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // a new goal explains its own decisions
+    CHECK(has(sh.handle("explain"), "object.read"));
+}
+
+TEST_CASE("scope refuses before creating anything once no capability slot is left (review of #680)") {
+    Shell sh;
+    std::string out;
+    int made = 0;
+    for (int i = 0; i < 40; ++i) {
+        out = sh.handle("scope s" + std::to_string(i));
+        if (!has(out, "created")) {
+            break;
+        }
+        ++made;
+    }
+    CHECK(made > 0);
+    CHECK(has(out, "no room for another scope's capability"));
+    // Refused up front, so no further scope is created (and left unnamed) by retrying.
+    CHECK(has(sh.handle("scope again"), "no room for another scope's capability"));
+}
+
 TEST_CASE("share and scope make grants and scopes that reviews suggests once unused (M2.111)") {
     Shell sh;
     const auto help = sh.handle("help");

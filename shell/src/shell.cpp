@@ -190,7 +190,7 @@ std::string Shell::handle(std::string_view line) {
     }
     const std::string_view cmd = w[0];
     // yes and no answer the question just asked: anything that acts in between drops it.
-    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
+    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "scope") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -507,6 +507,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     const core::GoalId goal_id{next_goal_++};
     pending_.reset();
     explain_from_ = log_.entries().size();
+    explain_to_.reset();
     last_context_.clear();
     last_proposal_.clear();
     core::Goal goal{goal_id, kUser};
@@ -758,11 +759,14 @@ std::string Shell::history() const {
 
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
-    if (explain_from_ >= entries.size()) {
+    // Only the last goal's range: a later `share` or `scope` decision is not one of its own
+    // (review of #680).
+    const std::size_t end = std::min(explain_to_.value_or(entries.size()), entries.size());
+    if (explain_from_ >= end) {
         return "no decisions recorded for the last goal\n";
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
-    for (std::size_t i = explain_from_; i < entries.size(); ++i) {
+    for (std::size_t i = explain_from_; i < end; ++i) {
         const auto& r = entries[i];
         out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
         if (r.reason != core::DenialReason::None) {
@@ -929,6 +933,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
+    explain_to_.reset();
     last_context_.clear();
     last_proposal_ = "drop: forget memory claim#" + std::to_string(d.record.v) + " (reviews item)";
     for (const core::StepSpec& step : plan->steps) {
@@ -953,6 +958,7 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
                                             core::ContentRef::of(services::MemoryService::share_payload(record, with)),
                                             core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
                               core::Budget{1, 0, 0}};
+    end_explained_goal();
     // Typed by the user at this console: their own approval, for this grant only.
     auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
                                     caps_, kBudget, core::UserApproval{spec.id, kUser});
@@ -962,7 +968,20 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
     return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
 }
 
+void Shell::end_explained_goal() {
+    // The last goal's decisions end here: what follows is not explained as part of it (review of #680).
+    if (!explain_to_) {
+        explain_to_ = log_.entries().size();
+    }
+}
+
 std::string Shell::make_scope(const std::string& name) {
+    // Both the shell and the scope review must hold the new root, or the scope could be created
+    // but never named nor reviewed (review of #680): refuse before anything is created.
+    if (caps_.full() || scope_review_->caps().full()) {
+        return "no room for another scope's capability; close a scope first\n";
+    }
+    end_explained_goal();
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
     const auto step = [this, n](std::uint64_t k, const char* what, core::Effect effect) {
@@ -982,8 +1001,9 @@ std::string Shell::make_scope(const std::string& name) {
     if (!root) {
         return "creating a knowledge scope was refused\n";
     }
-    caps_.add(*root);
-    scope_review_->read_with(*root);
+    if (!caps_.add(*root) || !scope_review_->read_with(*root)) {
+        return "creating a knowledge scope was refused\n";  // checked above; kept for safety
+    }
     // The scope's name is the user's first Claim in it, so the scope is in use from now on.
     core::Claim named{};
     named.id = core::ClaimId{kScopeBase + n};
