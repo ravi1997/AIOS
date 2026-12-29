@@ -1225,6 +1225,16 @@ TEST_CASE("records by use since <tick> lists records from a tick on, least recen
     CHECK(has(sh.handle("records by use since x"), "usage: records by use [as <kind>] since <tick>"));
 }
 
+TEST_CASE("records count by kind prints the total and each kind's count in one line (M2.345)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records count by kind"));
+    CHECK(sh.handle("records count by kind") == "0 live records\n");
+    REQUIRE(has(sh.handle("remember a"), "remembered"));
+    REQUIRE(has(sh.handle("remember b"), "remembered"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // an intent record
+    CHECK(sh.handle("records count by kind") == "3 live records: 1 intent, 2 note\n");
+}
+
 TEST_CASE("records count as <kind> since <tick> counts one kind's records from a tick on (M2.339)") {
     Shell sh;
     REQUIRE(has(sh.handle("remember a"), "remembered"));  // tick 0
