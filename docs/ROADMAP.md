@@ -444,7 +444,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.351 Shell `history count by command` prints each typed command's count in one line
 - [x] M2.352 Shell `retractions count by reason` prints each retraction reason's count over every readable scope in one line
 - [x] M2.353 Shell `records count by kind since <tick>` prints the one-line kind counts of the records recorded from a tick on
-- [ ] M2.354 Shell `shares count by principal since <tick>` prints the one-line principal counts of the grants made from a tick on
+- [x] M2.354 Shell `shares count by principal since <tick>` prints the one-line principal counts of the grants made from a tick on
 - [ ] M2.355 Shell `history count by command since <tick>` prints the one-line command counts of the commands typed from a tick on
 - [ ] M2.356 Shell `history count by command refused` prints each command's refused count in one line
 - [ ] M2.357 Shell `retractions count by reason since <tick>` prints the one-line reason counts of the retractions from a tick on
