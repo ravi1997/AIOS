@@ -484,7 +484,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.391 Shell `records count by kind by use` prints each kind's recalled-of-live counts in one line
 - [x] M2.392 Shell `shares count by expiry by principal` prints each principal's ending and lasting grant counts in one line
 - [x] M2.393 Shell `audit count by verdict by contract` prints each contract's denied count beside its total, in one line
-- [ ] M2.394 Shell `audit count by verdict by contract since <tick>` counts only decisions from a tick on
+- [x] M2.394 Shell `audit count by verdict by contract since <tick>` counts only decisions from a tick on
 - [ ] M2.395 Shell `records count by kind by use since <tick>` counts only records recorded from a tick on
 - [ ] M2.396 Shell `shares count by expiry by principal since <tick>` counts only grants made from a tick on
 - [ ] M2.397 Shell `history count by command by verdict` prints each command's refused count beside its total, in one line
