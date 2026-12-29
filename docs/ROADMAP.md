@@ -454,7 +454,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.361 Shell `audit count by contract` prints each contract's decision count in one line
 - [x] M2.362 Shell `audit count by contract since <tick>` prints the one-line contract counts of the decisions from a tick on
 - [x] M2.363 Shell `kinds count by records since <tick>` prints each kind's count of the records recorded from a tick on, in one line
-- [ ] M2.364 Shell `scopes count by notes since <tick>` prints each open scope's count of notes written from a tick on, in one line
+- [x] M2.364 Shell `scopes count by notes since <tick>` prints each open scope's count of notes written from a tick on, in one line
 - [ ] M2.365 Shell `shares count by expiry since <tick>` splits only the grants made from a tick on
 - [ ] M2.366 Shell `audit count by contract refused` prints each contract's Denied count in one line
 - [ ] M2.367 Shell `retractions count by scope` prints each readable scope's retraction count in one line
