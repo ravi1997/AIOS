@@ -1337,6 +1337,7 @@ std::string Shell::help() {
            "you can read, in one line\n"
            "  retractions count by scope under <scope>  the same, for one subtree's scopes only\n"
            "  retractions count by scope by reason [since <tick>]  each scope's retractions per reason, in one line\n"
+           "  retractions count by reason by scope [since <tick>]  the same, in the other order\n"
            "  retractions count by reason [since <tick>]  how many claims are retracted (from a tick on) in every "
            "scope you can read, per reason, in one line\n"
            "  retractions count by reason under <scope> [since <tick>]  the same, for one scope and the scopes under "
@@ -4914,8 +4915,9 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
 
 std::string Shell::retractions_command(const std::vector<std::string_view>& w) const {
     // Parsed apart from handle(), which is at its size limit.
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "scope" &&
-        w[4] == "by" && w[5] == "reason") {
+    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[1] == "count" && w[2] == "by" && w[4] == "by" &&
+        ((w[3] == "scope" && w[5] == "reason") || (w[3] == "reason" && w[5] == "scope"))) {
+        // `retractions count by reason by scope` is the same command in the other order (M2.431).
         // `retractions count by scope by reason` (M2.427): each readable open scope's retractions
         // per reason, in one line, in listing order; from a tick on (M2.430). Reading retractions
         // is not a use of a scope.

@@ -521,7 +521,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.428 Shell `shares count by expiry by use` prints how many ending and lasting grants were recalled, in one line
 - [x] M2.429 Shell `shares count by expiry by use since <tick>` counts only grants made from a tick on
 - [x] M2.430 Shell `retractions count by scope by reason since <tick>` counts only retractions from a tick on
-- [ ] M2.431 Shell `retractions count by reason by scope` is accepted as the other order of `retractions count by scope by reason`
+- [x] M2.431 Shell `retractions count by reason by scope` is accepted as the other order of `retractions count by scope by reason`
 - [ ] M2.432 Shell `shares count by use by expiry` is accepted as the other order of `shares count by expiry by use`
 - [ ] M2.433 Shell `scopes count by use by notes` is accepted as the other order of `scopes count by notes by use`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
