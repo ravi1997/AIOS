@@ -4622,6 +4622,20 @@ TEST_CASE("help count lists every count command in one place (M2.413)") {
     }
 }
 
+TEST_CASE("history count by verdict since <tick> counts only commands typed from a tick on (M2.420)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history count by verdict [since <tick>]"));
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("note chores sweep"), "refused"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));      // tick 1
+    CHECK(has(sh.handle("note chores dust"), "refused"));
+    CHECK(sh.handle("history count by verdict since 1") ==
+          "1 typed command in history since tick 1: 0 allowed, 1 refused\n");
+    CHECK(has(sh.handle("history count by verdict since x"), "usage: history count by verdict"));
+}
+
 TEST_CASE("history count by verdict prints how many typed commands were allowed and refused (M2.417)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history count by verdict "));
