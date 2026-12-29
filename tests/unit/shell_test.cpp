@@ -4440,6 +4440,21 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("shares count by expiry by use <principal> limits the recall split to one principal (M2.437)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by expiry by use [<principal>] [since <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8 until 50"), "shared"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 2 7 until 60"), "shared"));
+    CHECK(sh.handle("shares count by expiry by use 7") ==
+          "2 live grants to principal#7: 0 of 1 with an end recalled, 0 of 1 without recalled\n");
+    CHECK(sh.handle("shares count by use by expiry 7 since 2") ==
+          "1 live grant made since tick 2 to principal#7: 0 of 1 with an end recalled, 0 of 0 without recalled\n");
+    CHECK(has(sh.handle("shares count by expiry by use x"), "usage: shares count"));
+}
+
 TEST_CASE("retractions count by scope by reason under <scope> counts one subtree per reason (M2.436)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "retractions count by scope by reason [since <tick> | under <scope> [since <tick>]]"));
@@ -4517,7 +4532,7 @@ TEST_CASE("scopes count by use by notes is the same command in the other order (
 
 TEST_CASE("shares count by use by expiry is the same command in the other order (M2.432)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by use by expiry [since <tick>]"));
+    CHECK(has(sh.handle("help"), "shares count by use by expiry [<principal>] [since <tick>]"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("share 1 7"), "shared"));
     REQUIRE(has(sh.handle("share 1 8 until 50"), "shared"));
@@ -4539,7 +4554,7 @@ TEST_CASE("shares count by expiry by use since <tick> counts only grants made fr
 
 TEST_CASE("shares count by expiry by use prints how many ending and lasting grants were recalled (M2.428)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by expiry by use [since <tick>]"));
+    CHECK(has(sh.handle("help"), "shares count by expiry by use [<principal>] [since <tick>]"));
     CHECK(sh.handle("shares count by expiry by use") ==
           "0 live grants: 0 of 0 with an end recalled, 0 of 0 without recalled\n");
     REQUIRE(has(sh.handle("do read 1"), "completed"));
