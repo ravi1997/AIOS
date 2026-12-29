@@ -443,7 +443,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.350 Shell `scopes count by notes` prints each open scope's believed note count in one line
 - [x] M2.351 Shell `history count by command` prints each typed command's count in one line
 - [x] M2.352 Shell `retractions count by reason` prints each retraction reason's count over every readable scope in one line
-- [ ] M2.353 Shell `records count by kind since <tick>` prints the one-line kind counts of the records recorded from a tick on
+- [x] M2.353 Shell `records count by kind since <tick>` prints the one-line kind counts of the records recorded from a tick on
+- [ ] M2.354 Shell `shares count by principal since <tick>` prints the one-line principal counts of the grants made from a tick on
+- [ ] M2.355 Shell `history count by command since <tick>` prints the one-line command counts of the commands typed from a tick on
+- [ ] M2.356 Shell `history count by command refused` prints each command's refused count in one line
+- [ ] M2.357 Shell `retractions count by reason since <tick>` prints the one-line reason counts of the retractions from a tick on
+- [ ] M2.358 Shell `scopes count by notes under <scope>` prints the one-line note counts of one subtree's scopes
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

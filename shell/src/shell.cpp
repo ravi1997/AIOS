@@ -1150,7 +1150,8 @@ std::string Shell::help() {
            "  records count [as <kind>]  only how many live records you hold (of one kind)\n"
            "  records count [as <kind>] since <tick>  only how many of them (of one kind) were recorded at or after a "
            "tick\n"
-           "  records count by kind  how many live records there are, and of each kind, in one line\n"
+           "  records count by kind [since <tick>]  how many live records there are (recorded from a tick on), and of "
+           "each kind, in one line\n"
            "  records [<kind>]       list your memory records (or one kind): kind, when, size, expiry, shares\n"
            "  records [<kind>] by use  list your memory records (or one kind), least recently recalled first\n"
            "  records by use [as <kind>] since <tick>  the same (or one kind), only the records recorded at or after a "
@@ -3729,15 +3730,27 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 // `records ...` parsing, kept out of handle() for its size (M2.302).
 std::string Shell::records_command(const std::vector<std::string_view>& w) const {
-    if (w.size() == 4 && w[1] == "count" && w[2] == "by" && w[3] == "kind") {
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[1] == "count" && w[2] == "by" && w[3] == "kind") {
         // `records count by kind` (M2.345): the total and each kind's live record count, in one
-        // line, kinds by name; memory.list notes no recall, so this is not use.
-        const auto listed = memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{});
-        std::map<std::string, std::size_t, std::less<>> counts;
-        for (const services::RecordEntry& r : listed) {
-            ++counts[std::string(r.kind)];
+        // line, kinds by name; from a tick on (M2.353). memory.list notes no recall, so this is not use.
+        std::optional<std::uint64_t> since{0};
+        if (w.size() == 6) {
+            since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
         }
-        std::string out = std::to_string(listed.size()) + " live record" + (listed.size() == 1 ? "" : "s");
+        if (!since) {
+            return "usage: records count by kind [since <tick>]\n";
+        }
+        std::map<std::string, std::size_t, std::less<>> counts;
+        std::size_t total = 0;
+        for (const services::RecordEntry& r :
+             memory_.list(caps_, kMemorySpace).value_or(std::vector<services::RecordEntry>{})) {
+            if (r.recorded_at >= core::Instant{*since}) {
+                ++counts[std::string(r.kind)];
+                ++total;
+            }
+        }
+        std::string out = std::to_string(total) + " live record" + (total == 1 ? "" : "s") +
+                          (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{});
         const char* sep = ": ";
         for (const auto& [kind, n] : counts) {
             out += sep + std::to_string(n) + " " + kind;
