@@ -409,6 +409,16 @@ TEST_CASE("Identify Namespace gives the size and the block size of the format in
         f.page[128 + 4 + 2] = std::byte{13};
         CHECK_FALSE(nvme::namespace_info(f.page).has_value());
     }
+    SUBCASE("4 KiB blocks with 8 bytes of extended metadata are refused") {
+        f.page[128 + 4 + 2] = std::byte{12};
+        f.page[128 + 4] = std::byte{8};  // LBAF1.MS
+        f.page[26] = std::byte{0x11};    // format 1, metadata at the end of each block
+        CHECK_FALSE(nvme::namespace_info(f.page).has_value());
+    }
+    SUBCASE("separate metadata is refused too") {
+        f.page[128 + 4 + 1] = std::byte{1};  // LBAF1.MS = 256
+        CHECK_FALSE(nvme::namespace_info(f.page).has_value());
+    }
     SUBCASE("an inactive namespace (size 0) is refused") {
         std::fill_n(f.page.begin(), 8, std::byte{0});
         CHECK_FALSE(nvme::namespace_info(f.page).has_value());
