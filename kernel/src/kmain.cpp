@@ -41,6 +41,8 @@ extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
+extern "C" const std::byte aios_ports_image_start[];
+extern "C" const std::byte aios_ports_image_end[];
 extern "C" const std::byte aios_stack_image_start[];
 extern "C" const std::byte aios_stack_image_end[];
 extern "C" const std::byte aios_clock_image_start[];
@@ -308,6 +310,41 @@ bool run_device_domain() noexcept {
         return false;
     }
     serial::write("AIOS kernel: domain 8 used its DMA page and read the host bridge's vendor id\n");
+    return true;
+}
+
+// Domain 52 uses I/O port capabilities (roadmap M14.1b2a): it may read the i8042 status port 0x64
+// and write the POST diagnostic port 0x80, and exits with 0 when the kernel let it do just that.
+bool run_ports_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpace = 52;
+    constexpr auto kRw = cap::KRights::Read | cap::KRights::Write | cap::KRights::Delegate;
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x3F8}, kRw);
+    auto status = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x64}, kRw);
+    auto post = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x80}, kRw);
+    if (!console || !status || !post || !t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) ||
+        !t.delegate(cap::kBootRootSpace, *status, kSpace, cap::KRights::Read) ||
+        !t.delegate(cap::kBootRootSpace, *post, kSpace, cap::KRights::Write)) {
+        return false;
+    }
+    auto domain = aios::kernel::create_domain(52, kSpace, aios_ports_image_start,
+                                              image_size(aios_ports_image_start, aios_ports_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!domain || !sc || !aios::kernel::spawn(*domain, 0, 0, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    for (const auto handle : {*console, *status, *post, *sc}) {
+        (void)t.remove(cap::kBootRootSpace, handle);
+    }
+    const auto ended = aios::kernel::exit_of(52);
+    if (ended.faulted || ended.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: the I/O port domain failed check ");
+        aios::kernel::serial::write_dec(ended.status);
+        aios::kernel::serial::write("\n");
+        return false;
+    }
+    aios::kernel::serial::write("AIOS kernel: a user domain used its I/O port capabilities and was refused the rest\n");
     return true;
 }
 
@@ -1541,10 +1578,11 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
-        !run_clock_domain() || !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() ||
-        !run_complete_domain() || !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() ||
-        !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
+        !check_sched_context_slots() || !run_device_domain() || !run_ports_domain() || !run_cxx_domain() ||
+        !run_stack_domains() || !run_clock_domain() || !run_slot_reuse() || !run_classify_domain() ||
+        !run_intent_domain() || !run_complete_domain() || !run_virtio_blk_domain() || !run_ap_domain() ||
+        !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() ||
+        !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
