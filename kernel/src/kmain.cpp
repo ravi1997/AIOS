@@ -397,6 +397,7 @@ bool run_clock_domain() noexcept {
         return false;
     }
     (void)t.remove(cap::kBootRootSpace, *console);
+    (void)t.remove(cap::kBootRootSpace, *sc);
     const auto ended = aios::kernel::exit_of(51);
     if (ended.faulted || ended.status != 0) {
         aios::kernel::serial::write("AIOS kernel: the clock domain failed check ");
@@ -1135,6 +1136,10 @@ void acpi_reboot(bool controller_only) noexcept {
     serial::write("AIOS kernel: the machine is still running after the reset\n");
 }
 
+/// The TSC when report_rtc() read the RTC: the monotonic clock's origin, so that the wall time it
+/// adds is the RTC's at that same moment.
+std::uint64_t g_rtc_tsc = 0;
+
 /// Prints the CMOS real-time clock as a UTC date and time, and as Unix seconds, which it returns.
 std::optional<std::int64_t> report_rtc() noexcept {
     namespace serial = aios::kernel::serial;
@@ -1145,6 +1150,7 @@ std::optional<std::int64_t> report_rtc() noexcept {
         void pause() noexcept { asm volatile("pause"); }
     } ports;
     const auto now = aios::kernel::time::read_rtc(ports);
+    g_rtc_tsc = __builtin_ia32_rdtsc();  // before any logging, so the clock's origin matches the RTC
     if (!now) {
         serial::write("AIOS kernel: RTC unreadable\n");
         return std::nullopt;
@@ -1424,7 +1430,8 @@ extern "C" [[noreturn]] void kmain() {
     // Test flags: clock-no-tsc leaves the clock unstarted, clock-no-rtc starts it without a wall time.
     const bool no_tsc = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-tsc");
     const auto clock_wall = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-rtc") ? std::nullopt : wall;
-    if (!no_tsc && aios::kernel::system_clock().start(__builtin_ia32_rdtsc(), g_tsc_hz, clock_wall)) {
+    if (!no_tsc &&
+        aios::kernel::system_clock().start(clock_wall ? g_rtc_tsc : __builtin_ia32_rdtsc(), g_tsc_hz, clock_wall)) {
         serial::write("AIOS kernel: monotonic clock started for user domains\n");
         g_clock_expect = clock_wall && *clock_wall > 0 ? static_cast<std::uint64_t>(*clock_wall) : 0;
     } else {

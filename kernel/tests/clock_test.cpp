@@ -1,6 +1,11 @@
 #include "aios/kernel/time/clock.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cstddef>
 #include <cstdint>
+#include <thread>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -78,4 +83,41 @@ TEST_CASE("the clock starts only once") {
     REQUIRE(clock.start(kOrigin, kHz, kBootUnix));
     CHECK_FALSE(clock.start(kOrigin + kHz, kHz / 2, 0));
     CHECK(clock.read(kOrigin + kHz)->monotonic_ns == kNs);
+}
+
+TEST_CASE("readers on several threads never see the clock go backwards") {
+    MonotonicClock clock;
+    REQUIRE(clock.start(kOrigin, kHz, kBootUnix));
+    constexpr int kThreads = 4;
+    constexpr std::uint64_t kReads = 20'000;
+    std::array<bool, kThreads> monotonic{};
+    std::array<std::uint64_t, kThreads> highest{};
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t) {
+        threads.emplace_back([&, t] {
+            // Each thread's counter runs at its own offset, as unsynchronised TSCs would.
+            const auto skew = static_cast<std::uint64_t>(t) * 7'919;
+            std::uint64_t last = 0;
+            bool ok = true;
+            for (std::uint64_t i = 0; i < kReads; ++i) {
+                const std::uint64_t ns = clock.read(kOrigin + i * 1'000 + skew)->monotonic_ns;
+                ok = ok && ns >= last;
+                last = ns;
+            }
+            monotonic[static_cast<std::size_t>(t)] = ok;
+            highest[static_cast<std::size_t>(t)] = last;
+        });
+    }
+    for (auto& th : threads) {
+        th.join();
+    }
+    std::uint64_t top = 0;
+    for (int t = 0; t < kThreads; ++t) {
+        CHECK(monotonic[static_cast<std::size_t>(t)]);
+        top = std::max(top, highest[static_cast<std::size_t>(t)]);
+    }
+    const std::uint64_t largest = tsc_to_ns((kReads - 1) * 1'000 + (kThreads - 1) * 7'919, kHz);
+    CHECK(top == largest);
+    CHECK(clock.read(kOrigin)->monotonic_ns == largest);
 }
