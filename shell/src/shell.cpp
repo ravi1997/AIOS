@@ -1228,6 +1228,7 @@ std::string Shell::help() {
            "  shares count           only how many live grants you made, and to how many principals\n"
            "  shares count <principal>  only how many live grants you made to one principal\n"
            "  shares count [<principal>] since <tick>  the same, only the grants made at or after a tick\n"
+           "  shares count by principal  how many live grants there are, and to each principal, in one line\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
@@ -2652,7 +2653,24 @@ bool Shell::live_grant(const std::optional<core::Instant>& until) const {
 
 std::string Shell::shares_count_command(const std::vector<std::string_view>& w) const {
     // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
-    constexpr const char* kUsage = "usage: shares count [<principal>] [since <tick>]\n";
+    constexpr const char* kUsage = "usage: shares count [<principal>] [since <tick>] | shares count by principal\n";
+    if (w.size() == 4 && w[2] == "by" && w[3] == "principal") {
+        // `shares count by principal` (M2.346): the total and each principal's live grant count,
+        // in one line, principals by id. Reading grants notes no recall, so this is not use.
+        std::size_t total = 0;
+        std::string each;
+        for (const services::Exposure& e :
+             memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+            const auto live = static_cast<std::size_t>(std::ranges::count_if(
+                memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{}),
+                [&](const services::GrantEntry& g) { return live_grant(g.until); }));
+            if (live > 0) {
+                each += (total == 0 ? ": " : ", ") + std::to_string(live) + " to principal#" + std::to_string(e.with.v);
+                total += live;
+            }
+        }
+        return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") + each + "\n";
+    }
     std::size_t end = w.size();
     core::Instant since = 0;
     if (end >= 4 && w[end - 2] == "since") {
