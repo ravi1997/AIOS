@@ -1264,9 +1264,10 @@ std::string Shell::help() {
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
            "  shares count by expiry by principal [since <tick>]  each principal's ending and lasting grant counts, in "
            "one line\n"
-           "  shares count by expiry by use [since <tick>]  how many ending and lasting grants were recalled, in one "
+           "  shares count by expiry by use [<principal>] [since <tick>]  how many ending and lasting grants were "
+           "recalled, in one "
            "line\n"
-           "  shares count by use by expiry [since <tick>]  the same, in the other order\n"
+           "  shares count by use by expiry [<principal>] [since <tick>]  the same, in the other order\n"
            "  shares count by principal by expiry [since <tick>]  the same, in the other order\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
@@ -2945,15 +2946,23 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
     // `shares count [<principal>] [since <tick>]` (M2.322, M2.325, M2.338), parsed apart from handle().
     constexpr const char* kUsage =
         "usage: shares count [<principal>] [since <tick>] | shares count by principal [since <tick>]\n";
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
-        ((w[3] == "expiry" && w[5] == "use") || (w[3] == "use" && w[5] == "expiry"))) {
+    if ((w.size() == 6 || w.size() == 7 || (w.size() == 8 && w[6] == "since") || (w.size() == 9 && w[7] == "since")) &&
+        w[2] == "by" && w[4] == "by" && ((w[3] == "expiry" && w[5] == "use") || (w[3] == "use" && w[5] == "expiry"))) {
         // `shares count by use by expiry` is the same command in the other order (M2.432).
         // `shares count by expiry by use` (M2.428): how many ending and how many lasting live
-        // grants were recalled, in one line; only grants made from a tick on (M2.429). Reading
-        // grants notes no recall, so this is not use.
+        // grants were recalled, in one line; only grants made from a tick on (M2.429), to one
+        // principal only (M2.437), or both. Reading grants notes no recall, so this is not use.
+        std::optional<core::PrincipalId> only;
+        if (w.size() == 7 || w.size() == 9) {
+            const auto with = number(w[6]);
+            if (!with) {
+                return kUsage;
+            }
+            only = core::PrincipalId{*with};
+        }
         core::Instant since = 0;
-        if (w.size() == 8) {
-            const auto tick = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
+        if (w.size() == 8 || w.size() == 9) {
+            const auto tick = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
             if (!tick) {
                 return kUsage;
             }
@@ -2962,6 +2971,9 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
         std::array<std::size_t, 4> n{};  // ending recalled, ending, lasting recalled, lasting
         for (const services::Exposure& e :
              memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
+            if (only && e.with != *only) {
+                continue;
+            }
             for (const services::GrantEntry& g :
                  memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
                 if (live_grant(g.until) && (since == 0 || (g.granted_at && *g.granted_at >= since))) {
@@ -2973,7 +2985,8 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
         }
         const std::size_t total = n[1] + n[3];
         return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") +
-               (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) + ": " + std::to_string(n[0]) +
+               (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) +
+               (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(n[0]) +
                " of " + std::to_string(n[1]) + " with an end recalled, " + std::to_string(n[2]) + " of " +
                std::to_string(n[3]) + " without recalled\n";
     }
