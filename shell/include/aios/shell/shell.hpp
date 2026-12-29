@@ -92,7 +92,7 @@ private:
     /// `help <command>` (M2.137): usage, what it changes and its contracts, or its help line.
     static std::string help(std::string_view command);
     /// `help [<command>] count` (M2.413, M2.415): the count commands' help lines.
-    static std::string help_count(std::string_view command);
+    static std::string help_count(std::string_view command, std::string_view words = {});
     std::string list() const;
     std::string run(std::string_view verb, std::string_view object);
     /// Plans and runs an intent already recorded in intents_ as the user's own.
