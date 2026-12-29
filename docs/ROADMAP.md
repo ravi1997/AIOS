@@ -245,7 +245,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M2.113 The shell records inferred memories (run the ConsolidationSweep over the user's intents, so records cite records), then `reviews` shows each record's cascade (RetentionReview::takes) inline before any `drop`; today the shell only records user-asserted intents, so no cascade can arise there
 - [x] M2.114 ReviewInbox::propose prechecks the Plan with Governor::check, so a proposal the user cannot approve (missing capability, too large) is refused up front
 - [x] M2.115 Per-sweep counts (suggested, kept, snoozed, lapsed) on each review, shown as the header of the shell's `reviews`
-- [ ] M2.116 Shell `kept` lists what the user kept or snoozed, and `reconsider <n>` takes a keep back (ReviewInbox::reconsider), so a keep is never permanent by accident
+- [x] M2.116 Shell `kept` lists what the user kept or snoozed, and `reconsider <n>` takes a keep back (ReviewInbox::reconsider), so a keep is never permanent by accident
 - [ ] M2.117 Shell `note <scope> <text>` asserts a user Claim into a scope and `ask <scope>` queries it, so scope use (writes and reads) is something the user can do and `reviews` reflects it
 - [ ] M2.118 A `drop` that stops part-way (a grant or scope refused mid-run) lists what is still shared or open (UnshareAllRunner::pending_records, CloseTreeRunner::pending_scopes) instead of a bare refusal
 - [ ] M2.119 ReviewInbox::propose returns what each Step does (records unshared, scopes closed, Claims retracted) beside the Plan, so the shell shows it without asking the services a second time
