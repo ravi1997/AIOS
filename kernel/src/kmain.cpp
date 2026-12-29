@@ -1140,7 +1140,13 @@ void report_tsc() noexcept {
     struct Ports {
         std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
         void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
-        std::uint64_t rdtsc() const noexcept { return __builtin_ia32_rdtsc(); }
+        // lfence on both sides keeps the read between the port accesses around it.
+        std::uint64_t rdtsc() const noexcept {
+            asm volatile("lfence" ::: "memory");
+            const std::uint64_t t = __builtin_ia32_rdtsc();
+            asm volatile("lfence" ::: "memory");
+            return t;
+        }
         void pause() noexcept { asm volatile("pause"); }
     } ports;
     std::uint32_t eax = 0x80000000;
@@ -1157,7 +1163,9 @@ void report_tsc() noexcept {
     }
     const auto hz = aios::kernel::time::calibrate_tsc(ports);
     if (!hz) {
-        serial::write("AIOS kernel: TSC calibration timed out\n");
+        serial::write(hz.error() == aios::kernel::time::TscError::Timeout
+                          ? "AIOS kernel: TSC calibration timed out\n"
+                          : "AIOS kernel: TSC calibration unstable, no countdown was bracketed tightly\n");
         return;
     }
     g_tsc_hz = *hz;

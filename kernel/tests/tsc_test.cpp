@@ -20,6 +20,8 @@ struct FakePit {
     int count_bytes = 0;
     std::uint8_t mode = 0;
     int runs = 0;
+    std::uint64_t gate_delay = 0;  // cycles lost while raising the gate (a descheduled vCPU, an SMI)
+    int delayed_runs = 0;          // how many runs, from the first, lose them
     std::uint8_t inb(std::uint16_t port) {
         if (port != 0x61) {
             return 0;
@@ -44,6 +46,9 @@ struct FakePit {
             if (rising) {
                 left = polls;
                 ++runs;
+                if (runs <= delayed_runs) {
+                    tsc += gate_delay;
+                }
             }
         }
     }
@@ -62,12 +67,45 @@ TEST_CASE("CPUID 0x80000007 EDX bit 8 says the TSC is invariant") {
 TEST_CASE("the TSC is calibrated against a 10 ms PIT channel 2 countdown") {
     FakePit pit;
     pit.per_poll = 10'000;
-    pit.polls = 3'000;  // 30 million cycles in 10 ms: 3 GHz
+    pit.polls = 3'000;  // 30 million cycles over 11931 PIT ticks: 3.0002 GHz
     const std::uint64_t hz = calibrate_tsc(pit).value();
-    CHECK(hz == 3'000'000'000ULL);
+    const std::uint64_t truth = 30'000'000ULL * 1'193'182ULL / 11'931ULL;
+    CHECK(hz > truth - truth / 1000);
+    CHECK(hz < truth + truth / 1000);
     CHECK(pit.mode == 0xB0);     // channel 2, lo/hi byte, mode 0
     CHECK(pit.count == 11'931);  // 1.193182 MHz for 10 ms
-    CHECK(pit.runs == 3);        // the shortest of three windows is kept
+    CHECK(pit.runs == 3);
+}
+
+TEST_CASE("a window whose start was delayed is rejected, not taken as a short one") {
+    // 9 ms of a 3 GHz TSC lost between raising the gate and reading the counter would leave a
+    // window of 1 ms: about 300 MHz if it were trusted.
+    FakePit pit;
+    pit.per_poll = 10'000;
+    pit.polls = 3'000;
+    pit.gate_delay = 27'000'000;
+    pit.delayed_runs = 2;
+    const std::uint64_t hz = calibrate_tsc(pit).value();
+    const std::uint64_t truth = 30'000'000ULL * 1'193'182ULL / 11'931ULL;
+    CHECK(hz > truth - truth / 1000);
+    CHECK(hz < truth + truth / 1000);
+    CHECK(pit.runs == 5);  // two rejected, then three good windows
+}
+
+TEST_CASE("a TSC that never gives a tight window is unstable, not a frequency") {
+    FakePit pit;
+    pit.per_poll = 10'000;
+    pit.polls = 3'000;
+    pit.gate_delay = 1'000'000;
+    pit.delayed_runs = 1'000;
+    CHECK(calibrate_tsc(pit).error() == TscError::Unstable);
+}
+
+TEST_CASE("polls too coarse to bound the end of the window are rejected") {
+    FakePit pit;
+    pit.per_poll = 1'000'000;  // each poll costs 1/30 of the window
+    pit.polls = 30;
+    CHECK(calibrate_tsc(pit).error() == TscError::Unstable);
 }
 
 TEST_CASE("a PIT whose output never rises is a timeout, not a frequency") {
