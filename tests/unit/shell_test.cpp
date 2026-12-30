@@ -4440,6 +4440,23 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names refused lists only the names with refused entries (M2.513)") {
+    Shell sh;
+    CHECK(sh.handle("history names refused") == "no refused typed commands in history\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "close"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history names refused") == "  note: 1 refused kept, 0 let go\n");
+    REQUIRE(has(sh.handle("scope trips"), "scope#2002"));
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history names refused") == "  note: 0 refused kept, 1 let go\n");
+    CHECK(has(sh.handle("help history"), "  history names refused "));
+}
+
 TEST_CASE("complete reads optional parts and placeholders in earlier words (M2.512)") {
     Shell sh;
     // `history count [refused [<command>]] [since <tick>]` also allows `since` right away.

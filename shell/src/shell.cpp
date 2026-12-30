@@ -334,8 +334,8 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() >= 2 && w[1] == "count") {
             return history_count_command(w);  // M2.326; `since <tick>` M2.337
         }
-        if (w.size() == 2 && w[1] == "names") {
-            return history_names();  // M2.508
+        if (w.size() >= 2 && w.size() <= 3 && w[1] == "names" && (w.size() == 2 || w[2] == "refused")) {
+            return history_names(w.size() == 3);  // M2.508, M2.513
         }
         if (w.size() >= 3 && w[1] == "by" && w[2] == "verdict") {
             return history_by_verdict_command(w);  // M2.484-M2.491
@@ -1522,6 +1522,7 @@ std::string Shell::help() {
            "  history count by verdict [since <tick>]  how many typed commands were allowed and refused, in one line\n"
            "  history count by verdict <command> [since <tick>]  the same, for one command only\n"
            "  history names          the command names history holds, with how many entries are kept and let go\n"
+           "  history names refused  only the command names with refused entries, and how many, kept and let go\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
@@ -2262,21 +2263,30 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
     return order;
 }
 
-std::string Shell::history_names() const {
+std::string Shell::history_names(bool refused_only) const {
     // `history names` (M2.508): each command name history holds, with how many of its entries are
-    // kept (as `history by command` counts them) and how many were let go.
+    // kept (as `history by command` counts them) and how many were let go. `history names refused`
+    // (M2.513): only the names with refused entries, counting only those, kept or let go.
     std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> per;
     for (const auto& [name, c] : command_counts(std::nullopt)) {
-        per[name].first = c.first;
+        if (const std::size_t n = refused_only ? c.second : c.first; n > 0 || !refused_only) {
+            per[name].first = n;
+        }
     }
-    for (const auto& [name, n] : typed_dropped_by_command_) {
-        per[name].second = n;
+    for (const auto& [name, n] : refused_only ? typed_dropped_refused_by_command_ : typed_dropped_by_command_) {
+        if (n > 0 || !refused_only) {
+            per[name].second = n;
+        }
     }
     std::string out;
     for (const auto& [name, c] : per) {
-        out += "  " + name + ": " + std::to_string(c.first) + " kept, " + std::to_string(c.second) + " let go\n";
+        out.append("  ").append(name).append(": ").append(std::to_string(c.first));
+        out.append(refused_only ? " refused kept, " : " kept, ").append(std::to_string(c.second)).append(" let go\n");
     }
-    return out.empty() ? "no typed commands in history\n" : out;
+    if (out.empty()) {
+        return refused_only ? "no refused typed commands in history\n" : "no typed commands in history\n";
+    }
+    return out;
 }
 
 std::string Shell::command_names() const {
