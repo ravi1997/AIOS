@@ -1742,6 +1742,20 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
             words.push_back(std::move(word));
         }
     }
+    // After `help `, each heading of the full help may come next too, as `help <heading>:` takes it
+    // (M2.516); a heading of several words is offered whole.
+    if (prefix == "help ") {
+        for (std::size_t at = 0; at < all.size();) {
+            const std::size_t end = all.find('\n', at);
+            std::string line = all.substr(at, end - at);
+            at = end == std::string::npos ? all.size() : end + 1;
+            // A heading with no lines of its own (as `help headings` leaves out) is not offered.
+            if (line.ends_with(':') && !line.starts_with(' ') && line.starts_with(partial) &&
+                all.compare(at, 2, "  ") == 0) {
+                words.push_back(std::move(line));
+            }
+        }
+    }
     // A `<placeholder>` is not a word to type: it is named apart from the literal words (M2.510).
     std::string literal;
     std::string placeholders;

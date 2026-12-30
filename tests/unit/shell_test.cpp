@@ -4440,6 +4440,14 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete help offers the help headings (M2.516)") {
+    Shell sh;
+    CHECK(has(sh.handle("complete help "),
+              ", goals and models:, memory:, knowledge:, reviews:, history:, audit:, session:;"));
+    CHECK(has(sh.handle("complete help h"), "\nwords from help that finish \"h\": history:\n"));
+    CHECK_FALSE(has(sh.handle("complete history "), "memory:"));  // only after help
+}
+
 TEST_CASE("help headings names each heading's first form (M2.515)") {
     Shell sh;
     const auto headings = sh.handle("help headings");
@@ -4522,7 +4530,9 @@ TEST_CASE("complete names placeholders apart from words to type (M2.510)") {
     CHECK(has(sh.handle("complete history "),
               "\nnext words from help: since, refused, count, names, by; or one of your own: <n>, <command>\n"));
     CHECK(has(sh.handle("complete history count "), "\nnext words from help: refused, since, by\n"));
-    CHECK(has(sh.handle("complete help "), "\nnext words from help: command, count; or one of your own: <command>\n"));
+    CHECK(has(sh.handle("complete help "),
+              "\nnext words from help: command, count, goals and models:, memory:, knowledge:, reviews:, history:, "
+              "audit:, session:; or one of your own: <command>\n"));
 }
 
 TEST_CASE("complete offers the next words the help lines allow (M2.509)") {
