@@ -451,7 +451,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.108 `aios-nn-bench --intent` also scores the hosted SlotTagger::extract per slot (the M5.106 rule), so the hosted and kernel slot scores sit side by side and a divergence shows as two numbers
 - [x] M5.109 Replay test over the slot tagger's held-out set: every fs::intent_service reply's slot confidence bits equal SlotTagger::extract's, under avx2::ForceReference and on AVX2
 - [ ] M5.110 kSlotServiceFloor is bound into the slot eval set hash (or a service eval hash) so an activation payload changes when the service floor moves; agree the hash change with the core thread first
-- [ ] M5.111 `aios-nn-bench --completer` also times the freestanding completer service (fs::complete_service) on the completer's held-out lines, scored against the same floor, as M5.100 does for intent
+- [x] M5.111 `aios-nn-bench --completer` also times the freestanding completer service (fs::complete_service) on the completer's held-out lines, scored against the same floor, as M5.100 does for intent
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
