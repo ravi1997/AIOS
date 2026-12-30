@@ -4440,6 +4440,41 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("every history form the shell handles has a help line, by verdict last (M2.488)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    const auto help = sh.handle("help history");
+    // Each form typed, and the start of its help line.
+    const std::vector<std::pair<std::string, std::string>> forms{
+        {"history 1", "  history [<n>]"},
+        {"history scope", "  history <command> [since <tick>]"},
+        {"history since 0", "  history since <tick>"},
+        {"history refused", "  history refused [since <tick>]"},
+        {"history refused scope", "  history refused <command>"},
+        {"history refused 1", "  history refused <n>"},
+        {"history count", "  history count [refused] [since <tick>]"},
+        {"history count refused scope", "  history count refused <command>"},
+        {"history count by command", "  history count by command [since <tick>]"},
+        {"history count by command refused", "  history count by command refused"},
+        {"history count by command by verdict", "  history count by command by verdict"},
+        {"history count by verdict by command", "  history count by verdict by command"},
+        {"history count by verdict", "  history count by verdict [since <tick>]"},
+        {"history count by verdict scope", "  history count by verdict <command>"},
+        {"history by command", "  history by command "},
+        {"history by command since 0", "  history by command since <tick>"},
+        {"history by command scope", "  history by command <command>"},
+        {"history by command refused", "  history by command refused"},
+        {"history by verdict", "  history by verdict [<command>] [since <tick>]"},
+    };
+    for (const auto& [typed, line] : forms) {
+        CAPTURE(typed);
+        CHECK_FALSE(sh.handle(typed).starts_with("usage:"));
+        CHECK(has(help, line));
+    }
+    // `history by verdict` is listed with the list forms, after `history by command refused`.
+    CHECK(help.find("  history by verdict ") > help.find("  history by command refused"));
+}
+
 TEST_CASE("history by verdict shows a refused command's decisions and reasons (M2.487)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
