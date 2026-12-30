@@ -126,6 +126,27 @@ TEST_CASE("slot confidences equal the hosted SlotTagger's, bit for bit (M5.61)")
     }
 }
 
+TEST_CASE("features carried along the sentence equal the per-token scan (M5.120)") {
+    const std::string t = "copy scan.pdf INTO ./archive under Docs onto x";
+    std::array<fs::TextSpan, kCap> toks{};
+    const std::size_t n = fs::slot_tokens(t.data(), t.size(), toks.data(), toks.size());
+    REQUIRE(n == 8);
+    bool carried = false;
+    for (std::size_t i = 0; i < n; ++i) {
+        CAPTURE(i);
+        CHECK(fs::after_preposition(t.data(), toks.data(), i) == carried);
+        std::array<float, fs::kSlotFeatures> scanned{};
+        std::array<float, fs::kSlotFeatures> walked{};
+        fs::slot_features(t.data(), toks.data(), n, i, scanned.data());
+        fs::slot_features(t.data(), toks.data(), n, i, carried, walked.data());
+        CHECK(std::ranges::equal(scanned, walked));
+        const std::string_view word = std::string_view(t).substr(toks.at(i).begin, toks.at(i).len);
+        carried = carried || word == "INTO" || word == "under" || word == "onto";
+    }
+    CHECK(!fs::after_preposition(t.data(), toks.data(), 2));
+    CHECK(fs::after_preposition(t.data(), toks.data(), 4));
+}
+
 TEST_CASE("the baked slot blob is exactly the trained tagger") {
     const fs::SlotModel m = fs::slot_model();
     CHECK(fs::param_hash(&m.layers[0], fs::SlotModel::kLayers) == SlotTagger::default_model().model_hash());
