@@ -4440,11 +4440,26 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help headings names each heading's first form (M2.515)") {
+    Shell sh;
+    const auto headings = sh.handle("help headings");
+    CHECK(has(headings, "  session: "));
+    CHECK(has(headings, " lines (first: help [command])\n"));
+    // The first form is the start of the first line `help <heading>` lists.
+    const auto history = sh.handle("help history:");
+    const auto line = history.substr(history.find('\n') + 3);
+    const auto at = headings.find("  history: ");
+    REQUIRE(at != std::string::npos);
+    const auto form = headings.substr(headings.find("(first: ", at) + 8);
+    CHECK(line.starts_with(form.substr(0, form.find(")\n"))));
+    CHECK(has(sh.handle("help count headings"), " count forms (first: records count [as <kind>])\n"));
+}
+
 TEST_CASE("help count headings counts the count forms under each help heading (M2.514)") {
     Shell sh;
     const std::string out = sh.handle("help count headings");
     CHECK(out.starts_with("  memory: "));  // goals and models has no count form, so it is left out
-    CHECK(has(out, " count forms\n"));
+    CHECK(has(out, " count forms ("));
     CHECK_FALSE(has(out, "session:"));  // help's own count lines are not count forms
     // The numbers add up to the lines `help count` lists.
     const std::string all = sh.handle("help count");
@@ -4457,7 +4472,7 @@ TEST_CASE("help count headings counts the count forms under each help heading (M
         at = end == std::string::npos ? all.size() : end + 1;
     }
     std::size_t counted = 0;
-    for (std::size_t at = out.find(": "); at != std::string::npos; at = out.find(": ", at + 1)) {
+    for (std::size_t at = out.find(": "); at != std::string::npos; at = out.find(": ", out.find('\n', at))) {
         counted += std::stoul(out.substr(at + 2));
     }
     CHECK(counted == listed);

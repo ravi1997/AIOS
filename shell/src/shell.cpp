@@ -1205,17 +1205,20 @@ std::string Shell::help(std::string_view command, std::string_view words) {
 }
 
 std::string Shell::help_headings(bool count_forms) {
-    // `help headings` (M2.501): each heading of the full help and how many lines it holds.
+    // `help headings` (M2.501): each heading of the full help and how many lines it holds, with
+    // its first form (M2.515).
     // `help count headings` (M2.514): only the count forms (as `help count` lists them) under each
     // heading, leaving out the headings with none.
     const std::string all = help();
     std::string out;
     std::string heading;
     std::size_t lines = 0;
+    std::string first;  // the heading's first form, so a reader sees what it starts with (M2.515)
     const auto flush = [&] {
         if (lines > 0) {
             out.append("  ").append(heading).append(" ").append(std::to_string(lines));
-            out.append(count_forms ? " count form" : " line").append(lines == 1 ? "" : "s").append("\n");
+            out.append(count_forms ? " count form" : " line").append(lines == 1 ? "" : "s");
+            out.append(" (first: ").append(first).append(")\n");
         }
     };
     for (std::size_t at = 0; at < all.size();) {
@@ -1226,12 +1229,17 @@ std::string Shell::help_headings(bool count_forms) {
             flush();
             heading = line;
             lines = 0;
+            first.clear();
         } else if (!heading.empty() && line.starts_with("  ")) {
             const std::size_t space = line.find(' ', 2);
             const bool is_count = line[2] != ' ' && space != std::string::npos &&
                                   line.compare(space, 7, " count ") == 0 && !line.starts_with("  help ") &&
                                   !line.ends_with("  the same, in the other order");  // as help count
-            lines += !count_forms || is_count ? 1 : 0;
+            if (!count_forms || is_count) {
+                if (lines++ == 0) {
+                    first = line.substr(2, line.find("  ", 2) - 2);
+                }
+            }
         }
     }
     flush();
