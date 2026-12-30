@@ -1433,14 +1433,16 @@ std::string Shell::help() {
            "  audit count by verdict [since <tick>]  how many decisions there are (from a tick on), and of each "
            "verdict, in one line\n"
            "  audit count by verdict <contract> [since <tick>]  the same, for one contract's decisions only\n"
-           "  audit count by verdict by contract [<prefix>] [since <tick>]  each contract's Denied count beside its "
+           "  audit count by verdict by contract [<prefix>] [since <tick>] [denied]  each contract's Denied count "
+           "beside its "
            "decision "
            "count, in one line\n"
            "  audit count by contract [since <tick>]  how many decisions there are (from a tick on), and for each "
            "contract, in one line\n"
            "  audit count by contract refused [since <tick>]  how many Denied decisions there are (from a tick "
            "on), and for each contract, in one line\n"
-           "  audit count by contract by verdict [<prefix>] [since <tick>]  each contract's verdict counts, in one "
+           "  audit count by contract by verdict [<prefix>] [since <tick>] [denied]  each contract's verdict counts, "
+           "in one "
            "line\n"
            "  audit [contract|prefix.]  verify the audit chain, or list a contract's (or prefix's) decisions\n"
            "  audit <contract|prefix.> since <tick>  the same decisions, only those recorded at or after a tick\n"
@@ -2406,23 +2408,26 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
-    if ((w.size() == 6 || (w.size() == 7 && w[6] != "since") || (w.size() == 8 && w[6] == "since") ||
-         (w.size() == 9 && w[6] != "since" && w[7] == "since")) &&
+    const bool with_denied = w.size() > 6 && w.back() == "denied";  // M2.458
+    const std::size_t md = w.size() - (with_denied ? 1 : 0);
+    if ((md == 6 || (md == 7 && w[6] != "since") || (md == 8 && w[6] == "since") ||
+         (md == 9 && w[6] != "since" && w[7] == "since")) &&
         w[2] == "by" && w[4] == "by" &&
         ((w[3] == "verdict" && w[5] == "contract") || (w[3] == "contract" && w[5] == "verdict"))) {
-        // Either order also takes a contract prefix (M2.445), as `audit <prefix>` does.
+        // Either order also takes a contract prefix (M2.445), as `audit <prefix>` does, and a
+        // trailing `denied` that lists only contracts with a Denied decision (M2.458).
         // `audit count by verdict by contract` (M2.393): each contract's Denied count beside its
         // decision count; `audit count by contract by verdict` (M2.403): each contract's verdict
         // counts, verdicts in their declared order. Both in one line, contracts by name, from a tick
         // on (M2.394, M2.404), from one count so they stay in step (M2.410). Read from the log.
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 8 || w.size() == 9) {
-            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
+        if (md == 8 || md == 9) {
+            since = w[md - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[md - 1]);
         }
         if (!since) {
             return kUsage;
         }
-        const std::string_view prefix = w.size() == 7 || w.size() == 9 ? w[6] : std::string_view{};
+        const std::string_view prefix = md == 7 || md == 9 ? w[6] : std::string_view{};
         std::map<std::string, std::map<core::Verdict, std::size_t>, std::less<>> counts;
         std::size_t n = 0;
         for (const core::AuditRecord& r : log_.entries()) {
@@ -2438,6 +2443,9 @@ std::string Shell::audit_count(const std::vector<std::string_view>& w) const {
         const bool denied_only = w[3] == "verdict";
         const char* sep = ": ";
         for (const auto& [contract, verdicts] : counts) {
+            if (with_denied && !verdicts.contains(core::Verdict::Denied)) {
+                continue;
+            }
             if (denied_only) {
                 std::size_t all = 0;
                 for (const auto& [verdict, k] : verdicts) {
