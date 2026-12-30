@@ -121,6 +121,8 @@ private:
         const std::optional<std::string>& only, std::optional<core::Instant> since = std::nullopt) const;
     /// `history refused by reason` (M2.495).
     [[nodiscard]] std::string history_refused_by_reason(const std::vector<std::string_view>& w) const;
+    /// `history names` (M2.508).
+    [[nodiscard]] std::string history_names() const;
     /// The command names history holds, as " a, b," (M2.504).
     [[nodiscard]] std::string command_names() const;
     /// Parses `history by verdict ...` apart from handle().
