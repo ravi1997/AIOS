@@ -4440,6 +4440,26 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help headings count gives how many headings and forms the help has (M2.540)") {
+    Shell sh;
+    const auto out = sh.handle("help headings count");
+    CHECK(out.ends_with(" forms in all\n"));
+    // As many headings as `help headings` lists, and as many forms as the full help's form lines.
+    const auto headings = sh.handle("help headings");
+    const auto all = sh.handle("help");
+    std::size_t lines = 0;
+    for (std::size_t at = 0; at < all.size();) {
+        if (all.compare(at, 2, "  ") == 0) {
+            ++lines;
+        }
+        const std::size_t end = all.find('\n', at);
+        at = end == std::string::npos ? all.size() : end + 1;
+    }
+    CHECK(out == std::to_string(std::ranges::count(headings, '\n')) + " headings, " + std::to_string(lines) +
+                     " forms in all\n");
+    CHECK(has(sh.handle("help session:"), "  help headings count "));
+}
+
 TEST_CASE("history names count since <tick> counts the names with kept entries from a tick on (M2.539)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0

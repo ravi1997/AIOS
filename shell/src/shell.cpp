@@ -273,7 +273,7 @@ std::string Shell::handle(std::string_view line) {
             ((w[1] == "count" && w[2] == "headings") || (w.size() == 4 && w[2] == "count" && w[3] == "headings"))) {
             return help_count_headings_command(w);  // M2.514, M2.519, M2.535
         }
-        if (w.size() >= 3 && (w[1] == "count" || w[2] == "count")) {
+        if (w.size() >= 3 && (w[1] == "count" || w[2] == "count") && w[1] != "headings") {
             // One command's count forms (M2.415), count forms with these words (M2.444), or both
             // (M2.447).
             const bool all = w[1] == "count";
@@ -1182,6 +1182,19 @@ std::string Shell::help(std::string_view command, std::string_view words) {
     if (command == "count") {
         return help_count({});
     }
+    if (command == "headings" && words == "count") {
+        // `help headings count` (M2.540): how many headings and forms the help has, in one line
+        // (`help count headings` counts the count forms under each).
+        std::size_t headings = 0;
+        std::size_t forms = 0;
+        const std::string listed = help_headings(false);
+        for (std::size_t at = listed.find(": "); at != std::string::npos;
+             at = listed.find(": ", listed.find('\n', at))) {
+            ++headings;
+            forms += std::stoul(listed.substr(at + 2));
+        }
+        return std::format("{} headings, {} forms in all\n", headings, forms);
+    }
     if (command == "headings") {  // `help headings [<words>]` (M2.501, M2.522)
         return help_headings(false, {}, words);
     }
@@ -1643,6 +1656,7 @@ std::string Shell::help() {
            "  help [<command>] count <words>  only the count commands whose form holds the words\n"
            "  help headings [<words>]  each heading of this list, how many forms it holds (that hold the words) and "
            "its first\n"
+           "  help headings count    only how many headings and forms this list has, in one line\n"
            "  help [<command>] count headings  how many count forms (of one command) each heading of this list holds\n"
            "  help count headings <words>  the same, counting only the count forms that hold the words\n"
            "  help <heading>: count [<words>]  only the count forms under one heading of this list (that hold the "
