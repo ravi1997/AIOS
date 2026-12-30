@@ -113,6 +113,8 @@ private:
     /// `only`: one typed command's entries (M2.177).
     /// `since`: typed commands from that tick on (M2.181).
     /// `refused`: only typed commands with at least one Denied decision (M2.196).
+    /// "; K earlier let go: A allowed, R refused (audit has them)" for `history count by verdict` (M2.469).
+    [[nodiscard]] std::string let_go_by_verdict(const std::optional<std::string>& only, bool since) const;
     [[nodiscard]] std::string history_count_command(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string history_count(bool refused_only, core::Instant since = 0) const;
     /// Per command name: (typed commands that reached the Governor, how many it refused).

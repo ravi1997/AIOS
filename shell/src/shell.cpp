@@ -1966,6 +1966,27 @@ std::map<std::string, std::pair<std::size_t, std::size_t>> Shell::command_counts
     return counts;
 }
 
+std::string Shell::let_go_by_verdict(const std::optional<std::string>& only, bool since) const {
+    // The commands the bounded history let go, allowed and refused apart (M2.469); a count from a
+    // tick on leaves them out, as their ticks are no longer known.
+    if (since) {
+        return {};
+    }
+    std::size_t dropped = typed_dropped_;
+    std::size_t refused = typed_dropped_refused_;
+    if (only) {
+        const auto all = typed_dropped_by_command_.find(*only);
+        const auto denied = typed_dropped_refused_by_command_.find(*only);
+        dropped = all == typed_dropped_by_command_.end() ? 0 : all->second;
+        refused = denied == typed_dropped_refused_by_command_.end() ? 0 : denied->second;
+    }
+    if (dropped == 0) {
+        return {};
+    }
+    return "; " + std::to_string(dropped) + " earlier let go: " + std::to_string(dropped - refused) + " allowed, " +
+           std::to_string(refused) + " refused (audit has them)";
+}
+
 std::string Shell::history_count_command(const std::vector<std::string_view>& w) const {
     // `history count [refused] [since <tick>]` (M2.326, M2.337), parsed apart from handle().
     if ((w.size() == 4 || (w.size() == 5 && w[4] != "since" && w[4] != "by") || (w.size() == 6 && w[4] == "since") ||
@@ -1994,7 +2015,8 @@ std::string Shell::history_count_command(const std::vector<std::string_view>& w)
         return std::to_string(total) + " typed " + (only ? *only + " " : std::string{}) + "command" +
                (total == 1 ? "" : "s") + " in history" +
                (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + ": " +
-               std::to_string(total - refused) + " allowed, " + std::to_string(refused) + " refused\n";
+               std::to_string(total - refused) + " allowed, " + std::to_string(refused) + " refused" +
+               let_go_by_verdict(only, *since > 0) + "\n";
     }
     if ((w.size() == 6 || (w.size() == 7 && w[6] == "refused") || (w.size() == 8 && w[6] == "since") ||
          (w.size() == 9 && ((w[6] == "refused" && w[7] == "since") || (w[6] == "since" && w[8] == "refused")))) &&
