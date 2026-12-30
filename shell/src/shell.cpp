@@ -1793,6 +1793,20 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
         }
         return {};
     }
+    // A `<command>` stands for one of the shell's command names: they are named beside it, in
+    // help order (M2.520).
+    if (std::ranges::find(words, "<command>") != words.end()) {
+        std::string names;
+        std::set<std::string, std::less<>> seen;
+        for (const std::string& form : forms) {
+            const std::string name = form.substr(0, form.find(' '));
+            if (!name.empty() && !name.ends_with(':') && seen.insert(name).second) {
+                names.append(names.empty() ? "" : ", ").append(name);
+            }
+        }
+        const std::size_t at = placeholders.find("<command>") + 9;
+        placeholders.insert(at, " (one of: " + names + ")");
+    }
     std::string out = partial.empty() ? std::string("next words from help: ")
                                       : std::format("words from help that finish \"{}\": ", partial);
     out.append(literal.empty() ? "(none)" : literal);
