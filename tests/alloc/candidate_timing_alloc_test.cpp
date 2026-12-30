@@ -38,3 +38,20 @@ TEST_CASE("candidate timing survives an allocation failure anywhere and reports 
         CHECK((out.empty() || out == R"({"completions":[]})"));
     }
 }
+
+TEST_CASE("naming the CPU on the optional timing line survives an allocation failure (M5.114 review)") {
+    const std::string timing = R"({"completions":[]})";
+    const std::string full = try_with_cpu(timing, "Some CPU");
+    REQUIRE(full == R"({"completions":[],"cpu":"Some CPU"})");
+    for (std::size_t n = 0; n < 4; ++n) {
+        CAPTURE(n);
+        std::string out = "unset";
+        {
+            const FailAllocation fail(n);
+            CHECK_NOTHROW(out = try_with_cpu(timing, "Some CPU"));
+        }
+        // Either the decorated line or nothing, so the caller prints the plain timing line instead.
+        CHECK((out.empty() || out == full));
+    }
+    CHECK(try_with_cpu("not json", "x").empty());  // never throws, even on a malformed line
+}
