@@ -2189,6 +2189,14 @@ std::string Shell::history_by_command(std::optional<core::Instant> since, const 
     // Governor and how many of them it refused in whole or part, as `history` counts them.
     // `since` counts only the commands typed from that tick on (M2.258).
     std::map<std::string, std::pair<std::size_t, std::size_t>> counts = command_counts(since);
+    // Without a tick, a command whose entries were all let go still has its line, and each line
+    // says how many of its entries were let go (M2.474).
+    const bool show_dropped = !since && !refused_only;
+    for (const auto& [name, dropped] : typed_dropped_by_command_) {
+        if (show_dropped) {
+            counts.try_emplace(name, std::pair<std::size_t, std::size_t>{0, 0});
+        }
+    }
     if (only) {  // one command's entries only (M2.279)
         std::erase_if(counts, [&](const auto& c) { return c.first != *only; });
     }
@@ -2204,8 +2212,13 @@ std::string Shell::history_by_command(std::optional<core::Instant> since, const 
     std::string out;
     for (const auto& [command, n] : order) {
         const auto [all, refused] = n;
+        const auto dropped = show_dropped ? typed_dropped_by_command_.find(command) : typed_dropped_by_command_.end();
         out += "  " + command + ": " + std::to_string(all) + " command" + (all == 1 ? "" : "s") + ", " +
-               (refused == 0 ? std::string("none") : std::to_string(refused)) + " refused\n";
+               (refused == 0 ? std::string("none") : std::to_string(refused)) + " refused" +
+               (dropped != typed_dropped_by_command_.end()
+                    ? "; " + std::to_string(dropped->second) + " earlier let go (audit has them)"
+                    : std::string{}) +
+               "\n";
     }
     if (out.empty() && only) {
         return "no " + *only + " commands reached the Governor\n";
