@@ -4440,6 +4440,30 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help count headings counts the count forms under each help heading (M2.514)") {
+    Shell sh;
+    const std::string out = sh.handle("help count headings");
+    CHECK(out.starts_with("  memory: "));  // goals and models has no count form, so it is left out
+    CHECK(has(out, " count forms\n"));
+    CHECK_FALSE(has(out, "session:"));  // help's own count lines are not count forms
+    // The numbers add up to the lines `help count` lists.
+    const std::string all = sh.handle("help count");
+    std::size_t listed = 0;  // the form lines, not the notes in parentheses at the end
+    for (std::size_t at = 0; at < all.size();) {
+        if (all.compare(at, 2, "  ") == 0 && all.compare(at, 3, "  (") != 0) {
+            ++listed;
+        }
+        const std::size_t end = all.find('\n', at);
+        at = end == std::string::npos ? all.size() : end + 1;
+    }
+    std::size_t counted = 0;
+    for (std::size_t at = out.find(": "); at != std::string::npos; at = out.find(": ", at + 1)) {
+        counted += std::stoul(out.substr(at + 2));
+    }
+    CHECK(counted == listed);
+    CHECK(has(sh.handle("help session:"), "  help count headings "));
+}
+
 TEST_CASE("history names refused lists only the names with refused entries (M2.513)") {
     Shell sh;
     CHECK(sh.handle("history names refused") == "no refused typed commands in history\n");
