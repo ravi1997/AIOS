@@ -118,7 +118,7 @@ private:
     /// `history by verdict` (M2.484): kept typed commands, allowed then refused.
     /// Kept refused typed commands per denial reason, most first (M2.495, M2.502).
     [[nodiscard]] std::vector<std::pair<std::string, std::size_t>> refused_reasons(
-        const std::optional<std::string>& only) const;
+        const std::optional<std::string>& only, std::optional<core::Instant> since = std::nullopt) const;
     /// `history refused by reason` (M2.495).
     [[nodiscard]] std::string history_refused_by_reason(const std::vector<std::string_view>& w) const;
     /// Parses `history by verdict ...` apart from handle().
