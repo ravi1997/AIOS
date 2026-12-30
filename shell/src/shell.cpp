@@ -3850,7 +3850,7 @@ void Shell::push_typed(Typed entry) {
     // Only the last kMaxTyped named commands are kept, so a long session's record stays bounded;
     // history says how many were let go (M2.142). Unnamed range markers take no slot of their own
     // (M2.467), but the whole record stays under twice the bound. The audit log keeps everything.
-    std::size_t named =
+    auto named =
         static_cast<std::size_t>(std::ranges::count_if(typed_, [](const Typed& t) { return !t.what.empty(); }));
     std::size_t cut_at = 0;
     while (cut_at + 1 < typed_.size() && (named > kMaxTyped || typed_.size() - cut_at > 2 * kMaxTyped)) {
