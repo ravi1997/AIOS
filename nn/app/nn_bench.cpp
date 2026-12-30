@@ -37,10 +37,15 @@ namespace {
 
 using aios::nn::app::read_candidate;
 
+/// The CPU every report line names (M5.114).
+const std::string& cpu() {
+    static const std::string brand = aios::nn::cpu_brand();
+    return brand;
+}
+
 /// Prints one JSON report line naming the CPU it was measured on (M5.114).
 void emit(const std::string& json) {
-    static const std::string cpu = aios::nn::cpu_brand();
-    std::cout << aios::nn::with_cpu(json, cpu) << '\n';
+    std::cout << aios::nn::with_cpu(json, cpu()) << '\n';
 }
 
 }  // namespace
@@ -88,7 +93,10 @@ int main(int argc, char** argv) {
             if (timing.empty()) {
                 std::cerr << "aios-nn-bench: candidate timing unavailable\n";
             } else {
-                emit(timing);
+                // Optional, like the timing itself (M5.114 review): a line that cannot name the CPU is
+                // printed plain, never turned into an error exit.
+                const std::string line = aios::nn::try_with_cpu(timing, cpu());
+                std::cout << (line.empty() ? timing : line) << '\n';
             }
             return score->passes() ? 0 : 1;
         }

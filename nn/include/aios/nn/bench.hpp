@@ -141,5 +141,8 @@ enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
 /// escaped so any brand string stays one valid line. Throws std::invalid_argument unless `json` is an
 /// object ({...}).
 [[nodiscard]] std::string with_cpu(std::string_view json, std::string_view cpu);
+/// with_cpu for an optional line (M5.114 review): never throws, and returns an empty string when the
+/// line cannot be decorated, so a caller prints the undecorated line and keeps its exit code.
+[[nodiscard]] std::string try_with_cpu(std::string_view json, std::string_view cpu) noexcept;
 
 }  // namespace aios::nn

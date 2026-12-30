@@ -549,4 +549,12 @@ std::string with_cpu(std::string_view json, std::string_view cpu) {
     return out + "\"}";
 }
 
+std::string try_with_cpu(std::string_view json, std::string_view cpu) noexcept {
+    try {
+        return with_cpu(json, cpu);
+    } catch (...) {  // NOLINT(bugprone-empty-catch): the caller prints the plain line instead
+    }
+    return {};
+}
+
 }  // namespace aios::nn
