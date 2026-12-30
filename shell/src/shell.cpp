@@ -2087,10 +2087,22 @@ std::string Shell::history_count_command(const std::vector<std::string_view>& w)
         if (!since) {
             return "usage: history count by command [since <tick>]\n";
         }
+        // Without a tick, each command's let-go entries stand beside its kept count, so a command
+        // whose entries were all let go still has its line (M2.470).
+        std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> kept_and_dropped;
+        for (const auto& [name, c] : command_counts(*since > 0 ? std::optional{core::Instant{*since}} : std::nullopt)) {
+            kept_and_dropped[name].first = c.first;
+        }
+        for (const auto& [name, dropped] : typed_dropped_by_command_) {
+            if (*since == 0) {
+                kept_and_dropped[name].second = dropped;
+            }
+        }
         std::size_t total = 0;
         std::string each;
-        for (const auto& [name, c] : command_counts(*since > 0 ? std::optional{core::Instant{*since}} : std::nullopt)) {
-            each += (total == 0 ? ": " : ", ") + name + " " + std::to_string(c.first);
+        for (const auto& [name, c] : kept_and_dropped) {
+            each += (each.empty() ? ": " : ", ") + name + " " + std::to_string(c.first) +
+                    (c.second > 0 ? " (+" + std::to_string(c.second) + " let go)" : std::string{});
             total += c.first;
         }
         const std::string let_go = *since == 0 && typed_dropped_ > 0
