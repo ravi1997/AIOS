@@ -1654,22 +1654,39 @@ std::vector<std::string> split_words(std::string_view text) {
     return out;
 }
 
+// Whether the typed words match the form's first words: each the same word, or a
+// `<placeholder>` unless it is itself one of the help's literal words (so "history by " is not
+// read as a <n>).
+bool typed_match(const std::vector<std::string>& words, const std::vector<std::string>& typed,
+                 const std::set<std::string, std::less<>>& literal) {
+    if (words.size() < typed.size()) {
+        return false;
+    }
+    for (std::size_t i = 0; i < typed.size(); ++i) {
+        if (words[i] != typed[i] && (!words[i].starts_with('<') || literal.contains(typed[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // The word a form allows after the typed words of `head` (every one of them finished), or "" if
-// the form does not start with them. A typed word matches the same word, or a `<placeholder>`
-// unless it is itself one of the help's literal words (so "history by " is not read as a <n>).
+// the form does not start with them.
 std::string word_after(std::string_view form, std::string_view head,
                        const std::set<std::string, std::less<>>& literal) {
     const auto typed = split_words(head);
     auto words = split_words(form);
-    if (words.size() <= typed.size()) {
+    if (words.size() <= typed.size() || !typed_match(words, typed, literal)) {
         return {};
     }
-    for (std::size_t i = 0; i < typed.size(); ++i) {
-        if (words[i] != typed[i] && (!words[i].starts_with('<') || literal.contains(typed[i]))) {
-            return {};
-        }
-    }
     return std::move(words[typed.size()]);
+}
+
+// Whether the typed words of `head` are the whole form (M2.518).
+bool whole_form(std::string_view form, std::string_view head, const std::set<std::string, std::less<>>& literal) {
+    const auto typed = split_words(head);
+    const auto words = split_words(form);
+    return !typed.empty() && words.size() == typed.size() && typed_match(words, typed, literal);
 }
 
 }  // namespace
@@ -1765,6 +1782,11 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
         into.append(into.empty() ? "" : ", ").append(word);
     }
     if (literal.empty() && placeholders.empty()) {
+        // The typed words are a whole form that nothing may follow (M2.518).
+        if (partial.empty() &&
+            std::ranges::any_of(forms, [&](const std::string& f) { return whole_form(f, prefix, literal_words); })) {
+            return "no form continues here: the typed words are a whole help form\n";
+        }
         return {};
     }
     std::string out = partial.empty() ? std::string("next words from help: ")
