@@ -334,6 +334,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() >= 2 && w[1] == "count") {
             return history_count_command(w);  // M2.326; `since <tick>` M2.337
         }
+        if (w.size() == 2 && w[1] == "names") {
+            return history_names();  // M2.508
+        }
         if (w.size() >= 3 && w[1] == "by" && w[2] == "verdict") {
             return history_by_verdict_command(w);  // M2.484-M2.491
         }
@@ -1518,6 +1521,7 @@ std::string Shell::help() {
            "line\n"
            "  history count by verdict [since <tick>]  how many typed commands were allowed and refused, in one line\n"
            "  history count by verdict <command> [since <tick>]  the same, for one command only\n"
+           "  history names          the command names history holds, with how many entries are kept and let go\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
@@ -2130,6 +2134,23 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
     std::vector<std::pair<std::string, std::size_t>> order(per_reason.begin(), per_reason.end());
     std::ranges::stable_sort(order, std::greater<>{}, [](const auto& r) { return r.second; });
     return order;
+}
+
+std::string Shell::history_names() const {
+    // `history names` (M2.508): each command name history holds, with how many of its entries are
+    // kept (as `history by command` counts them) and how many were let go.
+    std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> per;
+    for (const auto& [name, c] : command_counts(std::nullopt)) {
+        per[name].first = c.first;
+    }
+    for (const auto& [name, n] : typed_dropped_by_command_) {
+        per[name].second = n;
+    }
+    std::string out;
+    for (const auto& [name, c] : per) {
+        out += "  " + name + ": " + std::to_string(c.first) + " kept, " + std::to_string(c.second) + " let go\n";
+    }
+    return out.empty() ? "no typed commands in history\n" : out;
 }
 
 std::string Shell::command_names() const {
