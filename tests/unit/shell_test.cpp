@@ -4440,6 +4440,15 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete says when the typed words are a whole form that nothing may follow (M2.518)") {
+    Shell sh;
+    CHECK(has(sh.handle("complete history names refused since 3 "),
+              "\nno form continues here: the typed words are a whole help form\n"));
+    CHECK(has(sh.handle("complete quit "), "\nno form continues here"));
+    CHECK_FALSE(has(sh.handle("complete history "), "no form continues"));  // `history` is whole, yet more may follow
+    CHECK_FALSE(has(sh.handle("complete zebra "), "no form continues"));    // not a form at all
+}
+
 TEST_CASE("history names since <tick> counts only the kept entries typed from a tick on (M2.517)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
