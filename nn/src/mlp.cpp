@@ -30,8 +30,8 @@ Tensor unwrap(std::expected<Tensor, TensorError> t, const char* what) {
 /// x * w + b, b broadcast over rows. The product goes through avx2::matmul, which is bit-identical to
 /// ref::matmul and falls back to it without AVX2 (M5.101).
 Tensor affine(const Tensor& x, const Dense& layer, bool sparse = false) {
-    // On the reference backend a sparse input skips its zero terms, to the same bits (M5.125).
-    Tensor z = unwrap(sparse && !avx2::available() ? ref::sparse_matmul(x, layer.w) : avx2::matmul(x, layer.w),
+    // A sparse input skips its zero terms, to the same bits, on either backend (M5.125, M5.126).
+    Tensor z = unwrap(sparse ? avx2::sparse_matmul(x, layer.w) : avx2::matmul(x, layer.w),
                       "aios::nn::Mlp: input width does not match the layer");
     const std::size_t cols = z.shape()[1];
     if (layer.b.shape().rank() != 1 || layer.b.shape()[0] != cols) {
