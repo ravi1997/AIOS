@@ -1612,6 +1612,72 @@ std::string Shell::complete(std::string_view prefix) {
            next;
 }
 
+namespace {
+
+// The words of a line, split at spaces.
+std::vector<std::string> split_words(std::string_view text) {
+    std::vector<std::string> out;
+    for (std::size_t at = 0; at < text.size();) {
+        const std::size_t end = std::min(text.find(' ', at), text.size());
+        if (end > at) {
+            out.emplace_back(text.substr(at, end - at));
+        }
+        at = end + 1;
+    }
+    return out;
+}
+
+// The word a form allows after the typed words of `head` (every one of them finished), or "" if
+// the form does not start with them. A typed word matches the same word, or a `<placeholder>`
+// unless it is itself one of the help's literal words (so "history by " is not read as a <n>).
+std::string word_after(std::string_view form, std::string_view head,
+                       const std::set<std::string, std::less<>>& literal) {
+    const auto typed = split_words(head);
+    auto words = split_words(form);
+    if (words.size() <= typed.size()) {
+        return {};
+    }
+    for (std::size_t i = 0; i < typed.size(); ++i) {
+        if (words[i] != typed[i] && (!words[i].starts_with('<') || literal.contains(typed[i]))) {
+            return {};
+        }
+    }
+    return std::move(words[typed.size()]);
+}
+
+}  // namespace
+
+std::vector<std::string> Shell::help_form_variants(std::string_view form) {
+    // Every way to read a help form's optional `[...]` parts: the first part is read with its
+    // words (its own optional parts read the same way), then without it, and so on (M2.512).
+    std::vector<std::string> out;
+    std::vector<std::string> todo{std::string(form)};  // a stack, so the "with" reading comes out first
+    while (!todo.empty()) {
+        std::string f = std::move(todo.back());
+        todo.pop_back();
+        const std::size_t open = f.find('[');
+        std::size_t close = open;
+        for (std::size_t depth = 0; close < f.size(); ++close) {
+            if (f[close] == '[') {
+                ++depth;
+            } else if (f[close] == ']' && --depth == 0) {
+                break;
+            }
+        }
+        if (open == std::string::npos || close >= f.size()) {
+            out.push_back(std::move(f));  // no optional part left (or an unclosed one: read as it is)
+            continue;
+        }
+        std::string without = f.substr(0, open);
+        without.append(f, close + 1);
+        std::string with = f.substr(0, open);
+        with.append(f, open + 1, close - open - 1).append(f, close + 1);
+        todo.push_back(std::move(without));
+        todo.push_back(std::move(with));
+    }
+    return out;
+}
+
 std::string Shell::next_words_from_help(std::string_view prefix) {
     // Each help line's command text (before its two-space gap) that starts with the prefix gives
     // the word after it; listed once each, in help order (M2.509). Only for a prefix ending in a
@@ -1624,26 +1690,30 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
     const std::string_view partial = prefix.substr(cut);
     prefix = prefix.substr(0, cut);
     const std::string all = help();
-    std::vector<std::string> words;
+    std::vector<std::string> forms;
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
         const std::string line = all.substr(at, end - at);
         at = end == std::string::npos ? all.size() : end + 1;
-        if (!line.starts_with("  ")) {
-            continue;
+        if (line.starts_with("  ")) {
+            // Each form counts once with and once without each optional `[...]` part (M2.512).
+            std::ranges::move(help_form_variants(line.substr(2, line.find("  ", 2) - 2)), std::back_inserter(forms));
         }
-        const std::string text = line.substr(2, line.find("  ", 2) - 2);
-        if (!text.starts_with(prefix) || text.size() == prefix.size()) {
-            continue;
+    }
+    std::set<std::string, std::less<>> literal_words;
+    for (const std::string& form : forms) {
+        for (std::string& w : split_words(form)) {
+            if (!w.starts_with('<')) {
+                literal_words.insert(std::move(w));
+            }
         }
-        std::string word = text.substr(prefix.size(), text.find(' ', prefix.size()) - prefix.size());
-        // An optional word in brackets is still a word that may come next (M2.510).
-        if (word.size() > 2 && word.front() == '[' && word.back() == ']') {
-            word = word.substr(1, word.size() - 2);
-        }
+    }
+    std::vector<std::string> words;
+    for (const std::string& form : forms) {
+        std::string word = word_after(form, prefix, literal_words);
         const bool unfinished_match = partial.empty() || (word.starts_with(partial) && !word.starts_with('<'));
         if (!word.empty() && unfinished_match && std::ranges::find(words, word) == words.end()) {
-            words.push_back(word);
+            words.push_back(std::move(word));
         }
     }
     // A `<placeholder>` is not a word to type: it is named apart from the literal words (M2.510).
