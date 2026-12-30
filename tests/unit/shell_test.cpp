@@ -4440,6 +4440,23 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history by verdict <n> keeps the last n of each section (M2.491)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history by verdict 1") ==
+          "allowed (3):\n"
+          "  (2 earlier not shown; history by verdict lists them)\n"
+          "  tick 0 close: knowledge scope#2001\n"
+          "refused (1):\n"
+          "  tick 0 note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n");
+    CHECK(sh.handle("history by verdict 9") == sh.handle("history by verdict"));
+    CHECK(has(sh.handle("history by verdict 0"), "usage: history by verdict"));
+}
+
 TEST_CASE("history by verdict refused lists only the refused commands, grouped by command (M2.490)") {
     Shell sh;
     CHECK(sh.handle("history by verdict refused") == "refused (0):\n");
