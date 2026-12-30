@@ -4440,6 +4440,14 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("the shell's setup writes no audit record, so audit counts start at the first command (M2.482)") {
+    Shell sh;
+    CHECK(sh.handle("audit count by contract") == "0 decisions in the audit log\n");
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    CHECK(sh.handle("audit count by contract") ==
+          "2 decisions in the audit log: knowledge.assert 1, knowledge.create_scope 1\n");
+}
+
 TEST_CASE("help <command> <words> lists only that command's forms holding the words (M2.481)") {
     Shell sh;
     const auto refused = sh.handle("help history refused");
