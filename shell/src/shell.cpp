@@ -2189,6 +2189,12 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     if (refused && typed_dropped_refused_ > 0) {  // `history refused` counts the refused ones let go (M2.235)
         typed = "  (" + std::to_string(typed_dropped_refused_) + " earlier refused command" +
                 (typed_dropped_refused_ == 1 ? "" : "s") + " not kept; audit has them)\n";
+    } else if (!refused && only) {  // `history <command>` counts that command's entries let go (M2.466)
+        const auto dropped = typed_dropped_by_command_.find(*only);
+        if (dropped != typed_dropped_by_command_.end() && !since) {
+            typed = "  (" + std::to_string(dropped->second) + " earlier " + *only + " command" +
+                    (dropped->second == 1 ? "" : "s") + " not kept; audit has them)\n";
+        }
     } else if (!refused && typed_dropped_ > 0) {
         typed = "  (" + std::to_string(typed_dropped_) + " earlier typed command" + (typed_dropped_ == 1 ? "" : "s") +
                 " not kept; audit has them)\n";
@@ -2211,7 +2217,7 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
         if (since) {
             return "no " + *only + " commands since tick " + std::to_string(*since) + "\n";
         }
-        return "no " + *only + " commands in history\n";
+        return "no " + *only + " commands in history\n" + typed;
     }
     if (refused && lines.empty()) {
         return "the Governor refused none of your typed commands" +
@@ -3851,6 +3857,7 @@ void Shell::push_typed(Typed entry) {
                 continue;
             }
             ++typed_dropped_;
+            ++typed_dropped_by_command_[typed_[i].what.substr(0, typed_[i].what.find(':'))];
             // A dropped entry's range ends where the next kept or dropped one starts (M2.235).
             const std::size_t to = std::min(typed_[i + 1].audit_from, entries.size());
             for (std::size_t k = typed_[i].audit_from; k < to; ++k) {
