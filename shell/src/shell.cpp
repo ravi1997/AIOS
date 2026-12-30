@@ -398,9 +398,12 @@ std::string Shell::handle(std::string_view line) {
             since = core::Instant{*tick};
             end -= 2;
         }
-        // `history refused <command>` (M2.227): that command's refused entries only.
-        const bool refused = w[1] == "refused";
-        const std::size_t from = refused ? 2 : 1;
+        // `history refused <command>` (M2.227): that command's refused entries only; `refused`
+        // may also follow the command (M2.497).
+        const bool after = w[1] != "refused" && end > 2 && w[end - 1] == "refused";
+        end -= after ? 1 : 0;
+        const bool refused = w[1] == "refused" || after;
+        const std::size_t from = w[1] == "refused" ? 2 : 1;
         std::string only;
         for (std::size_t i = from; i < end; ++i) {
             only += (i > from ? " " : "") + std::string(w[i]);
