@@ -4440,6 +4440,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names count gives how many command names history holds (M2.533)") {
+    Shell sh;
+    CHECK(sh.handle("history names count") == "0 command names in history: 0 with kept entries, 0 with let-go ones\n");
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history names count") == "2 command names in history: 1 with kept entries, 2 with let-go ones\n");
+    CHECK(has(sh.handle("help history"), "  history names count "));
+}
+
 TEST_CASE("complete help offers <heading>: once and names the headings on their own line (M2.532)") {
     Shell sh;
     const auto out = sh.handle("complete help ");

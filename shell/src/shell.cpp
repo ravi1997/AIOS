@@ -1573,6 +1573,7 @@ std::string Shell::help() {
            "  history names refused  only the command names with refused entries, and how many, kept and let go\n"
            "  history names [refused] since <tick>  the same, counting only the kept entries typed at or after a tick\n"
            "  history names by verdict  each command name's kept entries the Governor allowed and refused\n"
+           "  history names count    only how many command names history holds, kept and let go, in one line\n"
            "  history names refused <command>  one command's refused entries, kept and let go\n"
            "  history names <command> [since <tick>]  one command's kept and let-go entries (kept ones from a tick "
            "on)\n"
@@ -2393,7 +2394,8 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
 
 std::string Shell::history_names_command(const std::vector<std::string_view>& w) const {
     // `history names [refused] [since <tick>]` (M2.508, M2.513, M2.517).
-    if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[2] != "refused" && w[2] != "since" && w[2] != "by") {
+    if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[2] != "refused" && w[2] != "since" && w[2] != "by" &&
+        w[2] != "count") {
         // `history names <command>` (M2.524): one command's kept and let-go entries; from a tick
         // on, its kept entries only (M2.525).
         std::optional<core::Instant> since;
@@ -2427,6 +2429,22 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& w)
             return all.substr(from, all.find('\n', from) + 1 - from);
         }
         return "no refused " + std::string(w[3]) + " commands in history\n";
+    }
+    if (w.size() == 3 && w[2] == "count") {
+        // `history names count` (M2.533): how many command names history holds, in one line.
+        std::set<std::string, std::less<>> all;
+        std::size_t kept = 0;
+        for (const auto& [name, c] : command_counts(std::nullopt)) {
+            all.insert(name);
+            kept += c.first > 0 ? 1 : 0;
+        }
+        std::size_t let_go = 0;
+        for (const auto& [name, n] : typed_dropped_by_command_) {
+            all.insert(name);
+            let_go += n > 0 ? 1 : 0;
+        }
+        return std::format("{} command name{} in history: {} with kept entries, {} with let-go ones\n", all.size(),
+                           all.size() == 1 ? "" : "s", kept, let_go);
     }
     if (w.size() == 4 && w[2] == "by" && w[3] == "verdict") {
         // `history names by verdict` (M2.521): each name's kept entries the Governor allowed and
