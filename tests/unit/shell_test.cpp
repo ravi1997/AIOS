@@ -4440,6 +4440,24 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help <command> <words> lists only that command's forms holding the words (M2.481)") {
+    Shell sh;
+    const auto refused = sh.handle("help history refused");
+    CHECK(refused.starts_with("  history refused "));
+    std::size_t at = 0;
+    while (at < refused.size()) {
+        const std::size_t end = refused.find('\n', at);
+        const std::string line = refused.substr(at, end - at);
+        CHECK(line.starts_with("  history "));
+        CHECK(has(line.substr(0, line.find("  ", 2)), "refused"));
+        at = end + 1;
+    }
+    CHECK_FALSE(has(refused, "history keeps your last"));
+    CHECK(has(sh.handle("help audit by verdict"), "  audit count by verdict "));
+    CHECK(sh.handle("help audit zebra") == "no audit form holds \"zebra\"; type help audit\n");
+    CHECK(has(sh.handle("help history count"), "  history count by verdict "));  // still the count forms
+}
+
 TEST_CASE("help <command> lists every form of a reader command (M2.480)") {
     Shell sh;
     for (const char* command : {"audit", "records", "shares", "scopes", "kinds", "retractions"}) {

@@ -279,6 +279,13 @@ std::string Shell::handle(std::string_view line) {
             }
             return help_count(all ? std::string_view{} : w[1], joined);
         }
+        if (w.size() >= 3) {  // one command's forms holding these words (M2.481)
+            std::string joined;
+            for (std::size_t k = 2; k < w.size(); ++k) {
+                joined += (joined.empty() ? "" : " ") + std::string(w[k]);
+            }
+            return help(w[1], joined);
+        }
         return w.size() == 2 ? help(w[1]) : help();
     }
     if (cmd == "ls") {
@@ -1121,9 +1128,9 @@ constexpr std::array<CommandHelp, 12> kCommandHelp{{
 
 }  // namespace
 
-std::string Shell::help(std::string_view command) {
+std::string Shell::help(std::string_view command, std::string_view words) {
     for (const CommandHelp& h : kCommandHelp) {
-        if (h.name == command) {
+        if (h.name == command && words.empty()) {
             return "usage: " + std::string(h.usage) + "\nchanges: " + std::string(h.changes) +
                    "\ncontracts: " + std::string(h.contracts) + "\n";
         }
@@ -1138,12 +1145,19 @@ std::string Shell::help(std::string_view command) {
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
         const std::string line = all.substr(at, end - at);
-        if (line.starts_with(prefix)) {
-            forms += line + "\n";  // every form of the command: history (M2.479), any reader (M2.480)
+        // Every form of the command: history (M2.479), any reader (M2.480); with words, only the
+        // forms whose command text holds them (M2.481).
+        if (line.starts_with(prefix) &&
+            (words.empty() || line.substr(0, line.find("  ", 2)).find(words) != std::string::npos)) {
+            forms += line + "\n";
         }
         at = end == std::string::npos ? all.size() : end + 1;
     }
-    if (!forms.empty() && command == "history") {  // with the bound on what history keeps (M2.473)
+    if (forms.empty() && !words.empty()) {
+        return "no " + std::string(command) + " form holds \"" + std::string(words) + "\"; type help " +
+               std::string(command) + "\n";
+    }
+    if (!forms.empty() && command == "history" && words.empty()) {  // with the bound on what history keeps (M2.473)
         return forms + "  (history keeps your last " + std::to_string(kMaxTyped) +
                " typed commands and says how many it let go; the audit log keeps every one)\n";
     }

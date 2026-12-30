@@ -571,7 +571,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.478 Shell `history count refused` without a tick lists which commands the let-go refused entries were (one line, by name)
 - [x] M2.479 Shell `help history` lists every `history` form (as `help count` does for counts), not only the first line
 - [x] M2.480 Shell `help <command>` lists every form of any reader command (audit, records, shares, scopes, kinds, retractions), as `help history` does
-- [ ] M2.481 Shell `help <command> <words>` lists only the forms of one command whose text holds the words, as `help count <words>` does
+- [x] M2.481 Shell `help <command> <words>` lists only the forms of one command whose text holds the words, as `help count <words>` does
 - [ ] M2.482 Shell `audit count by contract` says how many decisions the audit log holds before the shell's first typed command (the session's setup)
 - [ ] M2.483 Shell `history since <tick>` says when commands before that tick were let go, so a since-list never hides that it is partial
 - [ ] M2.484 Shell `history by verdict` lists each typed command's verdicts grouped as allowed / refused, the list form of `history count by verdict`
