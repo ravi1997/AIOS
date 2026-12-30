@@ -4440,6 +4440,28 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history by verdict <command> keeps one command's entries (M2.486)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history by verdict note") ==
+          "allowed (1):\n"
+          "  tick 0 note: in knowledge scope#2001\n"
+          "refused (1):\n"
+          "  tick 0 note: in knowledge scope#2001\n");
+    CHECK(sh.handle("history by verdict rename") == "no rename commands reached the Governor\n");
+    CHECK(sh.handle("history by verdict note since 1") == "no note commands reached the Governor since tick 1\n");
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history by verdict note") ==
+          "no note commands reached the Governor\n  (2 earlier let go: 1 allowed, 1 refused; audit has them)\n");
+}
+
 TEST_CASE("history by verdict since <tick> keeps the commands typed from a tick on (M2.485)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));   // tick 0
@@ -4450,8 +4472,8 @@ TEST_CASE("history by verdict since <tick> keeps the commands typed from a tick 
           "  tick 1 note: in knowledge scope#2001\n"
           "refused (0):\n");
     CHECK(sh.handle("history by verdict since 5") == "no typed commands reached the Governor since tick 5\n");
-    CHECK(sh.handle("history by verdict since x") == "usage: history by verdict [since <tick>]\n");
-    CHECK(sh.handle("history by verdict now") == "usage: history by verdict [since <tick>]\n");
+    CHECK(sh.handle("history by verdict since x") == "usage: history by verdict [<command>] [since <tick>]\n");
+    CHECK(sh.handle("history by verdict now 1") == "usage: history by verdict [<command>] [since <tick>]\n");
     for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
         REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));  // tick 1
     }
