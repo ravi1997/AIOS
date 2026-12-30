@@ -4440,6 +4440,22 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history refused by reason since <tick> keeps the commands typed from a tick on (M2.503)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));     // tick 1
+    REQUIRE(has(sh.handle("note 2001 lint"), "refused"));  // tick 1
+    CHECK(sh.handle("history refused by reason since 1") == "  MissingCapability: 1 command\n");
+    CHECK(sh.handle("history refused by reason note since 0") == "  MissingCapability: 2 commands\n");
+    CHECK(sh.handle("history refused by reason since 9") ==
+          "the Governor refused none of your typed commands still kept since tick 9\n");
+    CHECK(sh.handle("history refused by reason since x") ==
+          "usage: history refused by reason [<command>] [since <tick>]\n");
+}
+
 TEST_CASE("history count by reason counts the refusals of kept commands per reason in one line (M2.502)") {
     Shell sh;
     CHECK(sh.handle("history count by reason") == "0 refusals of typed commands still kept\n");
@@ -4536,7 +4552,8 @@ TEST_CASE("history refused by reason counts the kept refused commands per denial
     REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
     REQUIRE(has(sh.handle("note 2001 lint"), "refused"));
     CHECK(sh.handle("history refused by reason") == "  MissingCapability: 2 commands\n");
-    CHECK(sh.handle("history refused by reason x y") == "usage: history refused by reason [<command>]\n");
+    CHECK(sh.handle("history refused by reason x y") ==
+          "usage: history refused by reason [<command>] [since <tick>]\n");
     CHECK(has(sh.handle("help history"), "  history refused by reason "));
 }
 
