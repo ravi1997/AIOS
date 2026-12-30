@@ -4441,6 +4441,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help <command> count <words> filters one command's count forms by words (M2.447)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"),
+              "  help [<command>] count <words>  only the count commands whose form holds the words\n"));
+    const auto out = sh.handle("help shares count by use");
+    CHECK(has(out, "  shares count by use [since <tick>]"));
+    CHECK(has(out, "  shares count by principal by use"));
+    CHECK_FALSE(has(out, "  records count"));
+    CHECK_FALSE(has(out, "  shares count by expiry [since"));
+    CHECK(sh.handle("help records count by nothing") == "no count command has \"by nothing\"; type help count\n");
+    CHECK(sh.handle("help records count") == sh.handle("help records count "));
+}
+
 TEST_CASE("history count by command by verdict refused lists only the commands with a refusal (M2.446)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "history count by command by verdict [refused] [since <tick>]"));
@@ -4477,7 +4490,8 @@ TEST_CASE("audit count by verdict by contract <prefix> limits the line to contra
 
 TEST_CASE("help count <words> lists only the count forms that hold the words (M2.444)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "  help count <words>     only the count commands whose form holds the words\n"));
+    CHECK(has(sh.handle("help"),
+              "  help [<command>] count <words>  only the count commands whose form holds the words\n"));
     const auto out = sh.handle("help count by use");
     CHECK(has(out, "  records count by kind by use"));
     CHECK(has(out, "  scopes count by use [under <scope>]"));
