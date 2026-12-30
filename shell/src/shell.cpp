@@ -269,11 +269,8 @@ std::string Shell::handle(std::string_view line) {
         awaiting_.reset();
     }
     if (cmd == "help") {
-        if (w.size() == 3 && w[1] == "count" && w[2] == "headings") {
-            return help_headings(true);  // M2.514
-        }
-        if (w.size() == 4 && w[2] == "count" && w[3] == "headings") {
-            return help_headings(true, w[1]);  // M2.519
+        if (w.size() >= 3 && w.size() <= 4 && w.back() == "headings" && w[w.size() - 2] == "count") {
+            return help_headings(true, w.size() == 4 ? w[1] : std::string_view{});  // M2.514, M2.519
         }
         if (w.size() >= 3 && (w[1] == "count" || w[2] == "count")) {
             // One command's count forms (M2.415), count forms with these words (M2.444), or both
