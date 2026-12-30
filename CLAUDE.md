@@ -1,7 +1,9 @@
 # Working on AIOS
 
 AIOS is a research AI-first operating system in C++23. Design source of truth: the Phase Zero doc
-(link in docs/phase-zero.md). Plan of record: docs/ROADMAP.md.
+(link in docs/phase-zero.md). Plan of record: docs/ROADMAP.md. It is mirrored on GitHub (one milestone per Mn section, one issue
+per top-level item, closed when ticked) by scripts/roadmap_sync.py in the Roadmap sync workflow:
+change the roadmap file, never those issues by hand.
 
 ## Non-negotiable rules
 
@@ -29,10 +31,13 @@ AIOS is a research AI-first operating system in C++23. Design source of truth: t
 ## Automation
 
 The owner asked (2026-12-12) for continuous autonomous work on the whole OS without waiting on
-them, and approved Claude merging its own PRs once CI is green. A scheduled run every 4 hours:
-1. Fixes failing CI or answers review comments on open `roadmap/*` PRs first.
-2. Squash-merges its own `roadmap/*` PRs into main when every CI check on the head commit is
-   green and there is no merge conflict and no unresolved review comment from a person.
+them. On 2026-12-20 they confirmed that no person reviews PRs: Claude and ChatGPT open, fix and
+merge PRs themselves, and green CI is the only merge gate. The full protocol both agents follow
+is docs/merge-policy.md (AGENTS.md points ChatGPT/Codex at it). A scheduled run every 4 hours:
+1. Fixes failing CI, merge conflicts and bot review findings on open PRs first, its own and the
+   other agent's alike, oldest stack bottom first.
+2. Squash-merges any open PR into main that meets the merge gate in docs/merge-policy.md, then
+   retargets and updates the PRs stacked on it.
 3. Takes items only from the core workstream (see the Workstreams table in ROADMAP.md) and
    branches the next item from main (stack on an open roadmap branch only if it is not yet
    mergeable), then keeps taking items while time remains.

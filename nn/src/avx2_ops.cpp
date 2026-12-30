@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -24,7 +25,15 @@ std::atomic<int>& force_reference_count() noexcept {
     static std::atomic<int> count{0};
     return count;
 }
+std::atomic<std::uint64_t>& matmul_kernel_count() noexcept {
+    static std::atomic<std::uint64_t> count{0};
+    return count;
+}
 }  // namespace
+
+std::uint64_t matmul_kernel_calls() noexcept {
+    return matmul_kernel_count().load();
+}
 
 ForceReference::ForceReference() noexcept {
     force_reference_count().fetch_add(1);
@@ -95,6 +104,9 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
         for (; j < n; ++j) {
             z[(i * n) + j] = ref::dot_strided(x + (i * k), 1, y + j, n, k);
         }
+    }
+    if (n >= 8) {
+        matmul_kernel_count().fetch_add(1);  // at least one matmul_row8 ran
     }
     return c;
 }
