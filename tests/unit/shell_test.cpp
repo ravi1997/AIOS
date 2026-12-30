@@ -4440,6 +4440,22 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history by verdict refused lists only the refused commands, grouped by command (M2.490)") {
+    Shell sh;
+    CHECK(sh.handle("history by verdict refused") == "refused (0):\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("note 2001 lint"), "refused"));
+    CHECK(sh.handle("history by verdict refused") ==
+          "refused (2):\n"
+          "  note:\n"
+          "    tick 0 note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n"
+          "    tick 0 note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n");
+    CHECK(has(sh.handle("help history"), "  history by verdict refused "));
+}
+
 TEST_CASE("history count by verdict and history by verdict agree (M2.489)") {
     Shell sh;
     const auto agree = [&](const std::string& suffix) {
