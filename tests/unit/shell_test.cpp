@@ -4440,6 +4440,41 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count by verdict and history by verdict agree (M2.489)") {
+    Shell sh;
+    const auto agree = [&](const std::string& suffix) {
+        CAPTURE(suffix);
+        const auto list = sh.handle("history by verdict" + suffix);
+        const auto count = sh.handle("history count by verdict" + suffix);
+        std::size_t allowed = 0;
+        std::size_t refused = 0;
+        if (list.starts_with("allowed (")) {
+            allowed = std::stoul(list.substr(9));
+            const auto at = list.find("\nrefused (");
+            REQUIRE(at != std::string::npos);
+            refused = std::stoul(list.substr(at + 10));
+        }
+        CHECK(has(count, ": " + std::to_string(allowed) + " allowed, " + std::to_string(refused) + " refused"));
+    };
+    agree("");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // tick 1
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (const char* suffix : {"", " note", " scope", " since 1", " note since 1", " rename"}) {
+        agree(suffix);
+    }
+    for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    for (const char* suffix : {"", " note", " rename", " since 1"}) {
+        agree(suffix);
+    }
+}
+
 TEST_CASE("every history form the shell handles has a help line, by verdict last (M2.488)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));
