@@ -1559,6 +1559,7 @@ std::string Shell::help() {
            "  history names refused  only the command names with refused entries, and how many, kept and let go\n"
            "  history names [refused] since <tick>  the same, counting only the kept entries typed at or after a tick\n"
            "  history names by verdict  each command name's kept entries the Governor allowed and refused\n"
+           "  history names refused <command>  one command's refused entries, kept and let go\n"
            "  history names <command> [since <tick>]  one command's kept and let-go entries (kept ones from a tick "
            "on)\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
@@ -2386,6 +2387,16 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& w)
         return names.empty() ? std::string("no typed commands in history\n")
                              : "no " + std::string(w[2]) + " commands in history; it holds " +
                                    names.substr(1, names.size() - 2) + "\n";
+    }
+    if (w.size() == 4 && w[2] == "refused" && w[3] != "since") {
+        // `history names refused <command>` (M2.528): one command's refused kept and let-go entries.
+        const std::string line = "  " + std::string(w[3]) + ": ";
+        const std::string all = history_names(true);
+        if (const std::size_t at = all.starts_with(line) ? 0 : all.find("\n" + line); at != std::string::npos) {
+            const std::size_t from = at == 0 ? 0 : at + 1;
+            return all.substr(from, all.find('\n', from) + 1 - from);
+        }
+        return "no refused " + std::string(w[3]) + " commands in history\n";
     }
     if (w.size() == 4 && w[2] == "by" && w[3] == "verdict") {
         // `history names by verdict` (M2.521): each name's kept entries the Governor allowed and
