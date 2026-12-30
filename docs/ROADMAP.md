@@ -585,7 +585,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.492 Shell `audit by verdict` list form (dropped: `audit by verdict` already counts per verdict and `audit refused` lists the Denied decisions; a grouped list of every decision adds nothing a reader needs)
 - [x] M2.493 Shell `audit by verdict <contract>` list form (dropped with M2.492; `audit <contract>` lists one contract's decisions with their verdicts)
 - [x] M2.494 Shell `help audit` and `help history` both end with a pointer to the other (typed history vs. the full audit log)
-- [ ] M2.495 Shell `history refused by reason` counts the kept refused commands per denial reason, as `audit refused by reason` does for decisions
+- [x] M2.495 Shell `history refused by reason` counts the kept refused commands per denial reason, as `audit refused by reason` does for decisions
 - [ ] M2.496 Shell `history refused by reason <command>` keeps one command's refused entries
 - [ ] M2.497 Shell `history <command> refused` is accepted as `history refused <command>` (either order), as `history by command refused` already accepts both
 - [ ] M2.498 Shell `history by verdict` marks a command refused only in part (some Steps allowed) apart from one refused outright

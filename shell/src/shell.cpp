@@ -372,6 +372,9 @@ std::string Shell::handle(std::string_view line) {
             }
             return since ? history_by_command(core::Instant{*since}) : "usage: history by command [since <tick>]\n";
         }
+        if (w.size() >= 4 && w[1] == "refused" && w[2] == "by" && w[3] == "reason") {
+            return history_refused_by_reason(w);  // M2.495
+        }
         if (w.size() == 2 && w[1] == "refused") {
             return history(std::nullopt, std::nullopt, std::nullopt, true);  // M2.196
         }
@@ -1456,6 +1459,7 @@ std::string Shell::help() {
            "  history refused [since <tick>] list only the typed commands the Governor refused, in whole or part\n"
            "  history refused <command> list only the refused entries of one typed command\n"
            "  history refused <n>    list only the last n refused typed commands\n"
+           "  history refused by reason  count the kept refused typed commands per denial reason\n"
            "  history count [refused] [since <tick>]  only how many typed commands (or refused ones) reached the "
            "Governor (from a tick on)\n"
            "  history count refused <command> [since <tick>]  only how many of one command's entries were refused\n"
@@ -2021,6 +2025,39 @@ std::string Shell::let_go_by_verdict(const std::optional<std::string>& only, boo
     }
     return "; " + std::to_string(dropped) + " earlier let go: " + std::to_string(dropped - refused) + " allowed, " +
            std::to_string(refused) + " refused (audit has them)";
+}
+
+std::string Shell::history_refused_by_reason(const std::vector<std::string_view>& w) const {
+    // `history refused by reason` (M2.495): the kept typed commands the Governor refused, counted
+    // per denial reason (a command refused for two reasons counts under each), most first.
+    if (w.size() != 4) {
+        return "usage: history refused by reason\n";
+    }
+    const auto& entries = log_.entries();
+    std::map<std::string, std::size_t, std::less<>> per_reason;
+    for (std::size_t i = 0; i < typed_.size(); ++i) {
+        const std::size_t to =
+            std::min(i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size(), entries.size());
+        if (typed_[i].what.empty()) {
+            continue;
+        }
+        std::set<std::string, std::less<>> reasons;
+        for (std::size_t k = typed_[i].audit_from; k < to; ++k) {
+            if (entries[k].verdict == core::Verdict::Denied) {
+                reasons.emplace(name(entries[k].reason));
+            }
+        }
+        for (const auto& reason : reasons) {
+            ++per_reason[reason];
+        }
+    }
+    std::vector<std::pair<std::string, std::size_t>> order(per_reason.begin(), per_reason.end());
+    std::ranges::stable_sort(order, std::greater<>{}, [](const auto& r) { return r.second; });
+    std::string out;
+    for (const auto& [reason, n] : order) {
+        out += "  " + reason + ": " + std::to_string(n) + " command" + (n == 1 ? "" : "s") + "\n";
+    }
+    return out.empty() ? "the Governor refused none of your typed commands still kept\n" : out;
 }
 
 std::string Shell::history_by_verdict_command(const std::vector<std::string_view>& w) const {
