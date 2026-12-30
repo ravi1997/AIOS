@@ -143,8 +143,18 @@ inline constexpr std::uint64_t kPrime = 0x100000001b3ULL;
     return count;
 }
 
-/// The features of token i of tokens[0, count) into out[0, kSlotFeatures).
-inline void slot_features(const char* text, const TextSpan* tokens, std::size_t count, std::size_t i,
+/// Whether token i of tokens follows a preposition anywhere earlier in the sentence.
+[[nodiscard]] inline bool after_preposition(const char* text, const TextSpan* tokens, std::size_t i) noexcept {
+    bool after_prep = false;
+    for (std::size_t k = 0; k < i; ++k) {
+        after_prep = after_prep || slot_detail::preposition(text + tokens[k].begin, tokens[k].len);
+    }
+    return after_prep;
+}
+
+/// The features of token i of tokens[0, count) into out[0, kSlotFeatures), given whether an earlier
+/// token is a preposition (after_preposition), so a caller walking the sentence carries it (M5.120).
+inline void slot_features(const char* text, const TextSpan* tokens, std::size_t count, std::size_t i, bool after_prep,
                           float* out) noexcept {
     using namespace slot_detail;
     for (std::size_t k = 0; k < kSlotFeatures; ++k) {
@@ -177,15 +187,17 @@ inline void slot_features(const char* text, const TextSpan* tokens, std::size_t 
     }
     const bool path_start = s[0] == '~' || s[0] == '/' || (t.len >= 2 && s[0] == '.' && s[1] == '/');
     const bool number = all_digits(s, t.len) || (s[0] == '#' && all_digits(s + 1, t.len - 1));
-    bool after_prep = false;
-    for (std::size_t k = 0; k < i; ++k) {
-        after_prep = after_prep || preposition(text + tokens[k].begin, tokens[k].len);
-    }
     const bool shape[9] = {slash,  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
                            dot,   path_start, number, any_digit, t.len > 8, i == 0, i + 1 == count, after_prep};
     for (std::size_t k = 0; k < 9; ++k) {
         out[kSlotShapeAt + k] = shape[k] ? 1.0F : 0.0F;
     }
+}
+
+/// The features of token i of tokens[0, count) into out[0, kSlotFeatures).
+inline void slot_features(const char* text, const TextSpan* tokens, std::size_t count, std::size_t i,
+                          float* out) noexcept {
+    slot_features(text, tokens, count, i, after_preposition(text, tokens, i), out);
 }
 
 /// The trained SlotTagger as layer views over the baked blob, built on the stack.
@@ -213,8 +225,10 @@ struct SlotModel {
     float x[kSlotFeatures];
     float scratch[2 * kSlotHidden];
     float logits[kSlotTags];
+    bool after_prep = false;  // one pass over the sentence (M5.120), as the hosted features_of
     for (std::size_t i = 0; i < count; ++i) {
-        slot_features(text, tokens, count, i, x);
+        slot_features(text, tokens, count, i, after_prep, x);
+        after_prep = after_prep || slot_detail::preposition(text + tokens[i].begin, tokens[i].len);
         const bool ran = mlp_forward(m.layers, SlotModel::kLayers, Act::Tanh, x, scratch, 2 * kSlotHidden, logits);
         const std::size_t best = ran ? argmax(logits, kSlotTags) : 0;  // the baked shapes always run
         tags[i] = static_cast<std::uint8_t>(best);
