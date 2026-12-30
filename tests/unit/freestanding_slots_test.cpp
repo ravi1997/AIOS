@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -151,6 +152,15 @@ TEST_CASE("the baked slot blob is exactly the trained tagger") {
     const fs::SlotModel m = fs::slot_model();
     CHECK(fs::param_hash(&m.layers[0], fs::SlotModel::kLayers) == SlotTagger::default_model().model_hash());
     CHECK(fs::kSlotModelHash == SlotTagger::default_model().model_hash());
+}
+
+TEST_CASE("the baked slot weights are finite, so tag_slots may skip zero features (M5.121)") {
+    const fs::SlotModel m = fs::slot_model();
+    for (const fs::DenseRef& d : m.layers) {
+        for (std::size_t i = 0; i < d.in * d.out; ++i) {
+            CHECK(std::isfinite(d.w[i]));  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+        }
+    }
 }
 
 TEST_CASE("too many tokens for the caller's buffer is refused") {

@@ -145,6 +145,57 @@ inline void matvec(const float* x, std::size_t k, const float* w, std::size_t n,
     // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
 }
 
+/// matvec over a mostly-zero row, such as one-hot features (M5.121): only the terms rows[0, count)
+/// name are summed (ascending row indices), each in the block and lane matvec gives it. A lane is a
+/// sum that starts at +0 and never becomes -0 (round to nearest gives +0 on exact cancellation), and
+/// adding +-0 to it changes nothing, so when x is +-0 at every row not listed and those rows of w are
+/// finite (0 * inf would have been NaN), each out[j] is bit-identical to matvec's.
+inline void matvec_rows(const float* x, const std::uint16_t* rows, std::size_t count, const float* w, std::size_t n,
+                        float* out) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
+    std::size_t j = 0;
+    for (; j + 4 <= n; j += 4) {
+        detail::F4 total = {};
+        for (std::size_t r = 0; r < count;) {
+            const std::size_t begin = (rows[r] / kBlock) * kBlock;
+            detail::F4 lane[kLanes] = {};  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+            for (; r < count && rows[r] < begin + kBlock; ++r) {
+                const std::size_t i = rows[r];
+                const detail::F4 xi = {x[i], x[i], x[i], x[i]};
+                lane[(i - begin) % kLanes] = lane[(i - begin) % kLanes] + (xi * detail::load4(w + (i * n) + j));
+            }
+            for (std::size_t h = kLanes / 2; h >= 1; h /= 2) {
+                for (std::size_t l = 0; l < h; ++l) {
+                    lane[l] = lane[l] + lane[l + h];
+                }
+            }
+            total = total + lane[0];
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            out[j + c] = canonical_nan(total[c]);
+        }
+    }
+    for (; j < n; ++j) {
+        float total = 0.0F;
+        for (std::size_t r = 0; r < count;) {
+            const std::size_t begin = (rows[r] / kBlock) * kBlock;
+            float lane[kLanes] = {};  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+            for (; r < count && rows[r] < begin + kBlock; ++r) {
+                const std::size_t i = rows[r];
+                lane[(i - begin) % kLanes] = lane[(i - begin) % kLanes] + (x[i] * w[(i * n) + j]);
+            }
+            for (std::size_t h = kLanes / 2; h >= 1; h /= 2) {
+                for (std::size_t l = 0; l < h; ++l) {
+                    lane[l] = lane[l] + lane[l + h];
+                }
+            }
+            total = total + lane[0];
+        }
+        out[j] = canonical_nan(total);
+    }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
+}
+
 /// Floats of scratch mlp_forward needs: two buffers of the widest hidden layer.
 [[nodiscard]] constexpr std::size_t mlp_scratch_floats(const DenseRef* layers, std::size_t n) noexcept {
     std::size_t widest = 0;
