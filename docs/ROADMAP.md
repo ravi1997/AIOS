@@ -560,7 +560,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.467 The typed history bound counts named entries only: today each command's unnamed audit-range marker also takes a slot, so 256 slots keep about 128 commands
 - [x] M2.468 Shell `history refused <command>` says how many of that command's refused entries were let go
 - [x] M2.469 Shell `history count by verdict` says apart how many allowed and refused commands were let go
-- [ ] M2.470 Shell `history count by command` shows each command's let-go count beside its kept one, so a command whose entries were all let go still has a line
+- [x] M2.470 Shell `history count by command` shows each command's let-go count beside its kept one, so a command whose entries were all let go still has a line
 - [ ] M2.471 Shell `history count refused <command>` counts one command's refused entries, adding how many of them were let go
 - [ ] M2.472 Shell `history count by command by verdict` shows each command's let-go entries, allowed and refused apart
 - [ ] M2.473 Shell `help history` says how many typed commands the history keeps (kMaxTyped) and that the audit log keeps every one
