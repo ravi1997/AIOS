@@ -142,6 +142,29 @@ TEST_CASE("AVX2 matmul with an empty inner dimension gives zeros") {
     }
 }
 
+TEST_CASE("matmul_kernel_calls counts only matmuls that ran the AVX2 row kernel (M5.101)") {
+    const auto counted = [](const Tensor& a, const Tensor& b) {
+        const std::uint64_t before = avx2::matmul_kernel_calls();
+        (void)avx2::matmul(a, b);
+        return avx2::matmul_kernel_calls() - before;
+    };
+    // Never counted: under 8 output columns, an empty product or inner dimension, bad shapes.
+    CHECK(counted(Tensor(Shape{1, 1}), Tensor(Shape{1, 1})) == 0);
+    CHECK(counted(Tensor(Shape{2, 4}), Tensor(Shape{4, 7})) == 0);
+    CHECK(counted(Tensor(Shape{0, 4}), Tensor(Shape{4, 16})) == 0);
+    CHECK(counted(Tensor(Shape{3, 0}), Tensor(Shape{0, 10})) == 0);
+    CHECK(counted(Tensor(Shape{2, 4}), Tensor(Shape{5, 16})) == 0);
+    CHECK(counted(Tensor(Shape{4}), Tensor(Shape{4, 16})) == 0);
+    {
+        const avx2::ForceReference force;
+        CHECK(counted(Tensor(Shape{2, 4}), Tensor(Shape{4, 16})) == 0);
+    }
+    // Counted once per call when the kernel exists and is not forced off: 8 or more columns.
+    const std::uint64_t wide = counted(Tensor(Shape{2, 4}), Tensor(Shape{4, 8}));
+    CHECK(wide == (avx2::available() ? 1U : 0U));
+    CHECK(counted(Tensor(Shape{3, 5}), Tensor(Shape{5, 24})) == wide);
+}
+
 TEST_CASE("AVX2 RMSNorm and causal attention match the scalar reference bit for bit") {
     // Without AVX2 these fall back to the reference, so the checks hold on every CPU.
     const std::array<std::array<std::size_t, 3>, 7> dims{
@@ -302,4 +325,42 @@ TEST_CASE("AVX2 q4_matmul matches the reference bit for bit (M5.30c)") {
     Q4Matrix broken = w;
     broken.quants.pop_back();
     CHECK(avx2::q4_matmul(Tensor(Shape{2, 32}), broken).error() == TensorError::ShapeMismatch);
+}
+
+TEST_CASE("avx2::sparse_matmul equals matmul bit for bit and counts as a kernel call (M5.126)") {
+    struct Case {
+        std::size_t m, k, n;
+    };
+    SplitMix64 rng(126);
+    // n = 24 and 16 are the hosted hidden widths; 7, 9 and 17 leave scalar tails; k = 5000 crosses a block.
+    for (const Case c :
+         {Case{1, 128, 24}, Case{1, 201, 16}, Case{3, 37, 7}, Case{2, 5000, 9}, Case{4, 64, 17}, Case{1, 3, 8}}) {
+        CAPTURE(c.n);
+        Tensor a(Shape{c.m, c.k});
+        Tensor b(Shape{c.k, c.n});
+        for (float& v : a.data()) {
+            const float u = rng.uniform();
+            v = u < 0.83F ? (u < 0.41F ? -0.0F : 0.0F) : ((u * 2e3F) - 1.8e3F);
+        }
+        for (float& v : b.data()) {
+            v = (rng.uniform() * 2.0F) - 1.0F;
+        }
+        b.data()[0] = 1e30F;
+        a.data()[1] = std::numeric_limits<float>::quiet_NaN();  // a kept term, canonicalised
+        const std::uint64_t before = avx2::matmul_kernel_calls();
+        const auto sparse = avx2::sparse_matmul(a, b);
+        const std::uint64_t ran = avx2::matmul_kernel_calls() - before;
+        REQUIRE(sparse.has_value());
+        CHECK(bit_equal(*sparse, *ref::matmul(a, b)));
+        CHECK(ran == (avx2::available() && c.n >= 8 ? 1U : 0U));
+    }
+    // Empty shapes and shape errors behave as ref::sparse_matmul, and never count.
+    const std::uint64_t before = avx2::matmul_kernel_calls();
+    const auto one = *Tensor::from(Shape{1, 1}, {1.0F});
+    CHECK(bit_equal(*avx2::sparse_matmul(one, Tensor(Shape{1, 0})), Tensor(Shape{1, 0})));
+    CHECK(bit_equal(*avx2::sparse_matmul(Tensor(Shape{0, 4}), Tensor(Shape{4, 16})), Tensor(Shape{0, 16})));
+    CHECK(bit_equal(*avx2::sparse_matmul(Tensor(Shape{2, 4}), Tensor(Shape{4, 16})), Tensor(Shape{2, 16})));
+    CHECK(avx2::sparse_matmul(Tensor(Shape{2, 4}), Tensor(Shape{5, 16})).error() == TensorError::ShapeMismatch);
+    CHECK(avx2::sparse_matmul(Tensor(Shape{4}), Tensor(Shape{4, 16})).error() == TensorError::RankMismatch);
+    CHECK(avx2::matmul_kernel_calls() == before);
 }

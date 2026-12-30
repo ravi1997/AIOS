@@ -1,10 +1,16 @@
 #include "aios/nn/slot_tagger.hpp"
 
+#include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include <doctest/doctest.h>
+
+#include "aios/nn/avx2_ops.hpp"
 
 using namespace aios;
 
@@ -109,4 +115,82 @@ TEST_CASE("a slot spans adjacent tokens with the same tag, and only the first sp
 TEST_CASE("goal ids that do not fit 64 bits are not a goal") {
     const auto s = nn::SlotTagger::default_model().extract("cancel goal 99999999999999999999999");
     CHECK_FALSE(s.goal.has_value());
+}
+
+TEST_CASE("the slot tagger trains to the same bits on the reference backend and on AVX2 (M5.107)") {
+    std::uint64_t reference = 0;
+    {
+        const nn::avx2::ForceReference force;
+        reference = nn::SlotTagger::train_default().model_hash();
+    }
+    const std::uint64_t before = nn::avx2::matmul_kernel_calls();
+    CHECK(reference == nn::SlotTagger::train_default().model_hash());
+    CHECK(reference == 9447339422349903567ULL);
+    // Witness that the second training really ran the AVX2 row kernel, so the replay compares two
+    // backends and not the reference with itself.
+    if (nn::avx2::available()) {
+        CHECK(nn::avx2::matmul_kernel_calls() > before);
+    } else {
+        CHECK(nn::avx2::matmul_kernel_calls() == before);
+    }
+}
+
+TEST_CASE("extract's one forward pass agrees with tag() and confidences() (M5.116)") {
+    const auto& t = aios::nn::SlotTagger::default_model();
+    // The network runs once per extract (M5.116 review): on AVX2 its 24-wide hidden layer takes one row-kernel
+    // call per forward pass (the 4-wide output layer stays scalar), so a second pass would show as +2.
+    const std::uint64_t before = aios::nn::avx2::matmul_kernel_calls();
+    (void)t.extract("move report.pdf into the archive folder");
+    CHECK(aios::nn::avx2::matmul_kernel_calls() - before == (aios::nn::avx2::available() ? 1U : 0U));
+    const std::uint64_t blank = aios::nn::avx2::matmul_kernel_calls();
+    (void)t.extract("   ");  // no tokens, no forward pass
+    CHECK(aios::nn::avx2::matmul_kernel_calls() == blank);
+    constexpr std::array<std::string_view, 4> kSentences{"move report.pdf into the archive folder",
+                                                         "open ~/notes/todo.txt", "cancel goal 42", "   "};
+    for (const std::string_view s : kSentences) {
+        CAPTURE(s);
+        const auto tags = t.tag(s);
+        const auto conf = t.confidences(s);
+        const auto slots = t.extract(s);
+        REQUIRE(tags.size() == conf.size());
+        // Each extracted span's confidence is the least confidence of its tokens, as before.
+        for (const auto tag : {aios::nn::SlotTag::Object, aios::nn::SlotTag::Destination}) {
+            float least = 2.0F;
+            std::size_t i = 0;
+            while (i < tags.size() && tags[i] != tag) {
+                ++i;
+            }
+            for (std::size_t k = i; k < tags.size() && tags[k] == tag; ++k) {
+                least = std::min(least, conf[k]);
+            }
+            const auto& text = tag == aios::nn::SlotTag::Object ? slots.object : slots.destination;
+            const float got = tag == aios::nn::SlotTag::Object ? slots.object_confidence : slots.destination_confidence;
+            CHECK(text.empty() == (i == tags.size()));
+            if (!text.empty()) {
+                CHECK(got == least);
+            }
+        }
+    }
+}
+
+TEST_CASE("the slot tagger gives AVX2's bits on the reference backend, which skips zero features (M5.125)") {
+    const auto& t = nn::SlotTagger::default_model();
+    REQUIRE(t.net().first_layer_finite());
+    for (const std::string_view s : {"move report.pdf into the archive folder", "open ~/notes/todo.txt", "x"}) {
+        CAPTURE(s);
+        const auto fast = t.confidences(s);
+        const auto tags = t.tag(s);
+        std::vector<float> ref;
+        std::vector<nn::SlotTag> ref_tags;
+        {
+            const nn::avx2::ForceReference force;
+            ref = t.confidences(s);
+            ref_tags = t.tag(s);
+        }
+        REQUIRE(ref.size() == fast.size());
+        CHECK(ref_tags == tags);
+        for (std::size_t i = 0; i < ref.size(); ++i) {
+            CHECK(std::bit_cast<std::uint32_t>(ref[i]) == std::bit_cast<std::uint32_t>(fast[i]));
+        }
+    }
 }

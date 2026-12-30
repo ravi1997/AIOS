@@ -4,6 +4,7 @@
 #include <map>
 #include <set>
 #include <utility>
+#include <vector>
 
 namespace aios::sim {
 
@@ -56,24 +57,32 @@ void RetentionReview::sweep(core::Instant now) {
     for (const auto& [key, since] : unused) {
         found.push_back(Idle{key.first, key.second, since});
     }
-    update(now, found, [&](const Idle& i) { return cascade_idle(Key{i.space, i.record}); });
-    // What each suggestion would take along (M2.102), built aside and swapped in, so a failure
-    // here leaves the previous lists (and a failed restore can roll back cleanly, review of #678).
-    std::map<core::ClaimId, std::vector<core::ClaimId>> takes;
-    for (const Idle& i : pending()) {
-        std::set<core::ClaimId> along;
-        std::vector<Key> todo{Key{i.space, i.record}};
-        while (!todo.empty()) {
-            const Key k = todo.back();
-            todo.pop_back();
-            for (const core::ClaimId next : cited_by[k]) {
-                if (next != i.record && along.insert(next).second) {
-                    todo.emplace_back(k.first, next);
+    // Strong guarantee (review of #672): the cascade cache is built aside and published only once
+    // the lists are updated too, so a throw (allocation failure) leaves pending() and takes() as
+    // they were.
+    decltype(takes_) takes;
+    all_or_nothing([&] {
+        update(now, found, [&](const Idle& i) { return cascade_idle(Key{i.space, i.record}); });
+        // What each suggestion would take along (M2.102).
+        for (const Idle& i : pending()) {
+            std::set<core::ClaimId> along;
+            std::vector<Key> todo{Key{i.space, i.record}};
+            while (!todo.empty()) {
+                const Key k = todo.back();
+                todo.pop_back();
+                const auto cites = cited_by.find(k);
+                if (cites == cited_by.end()) {
+                    continue;
+                }
+                for (const core::ClaimId next : cites->second) {
+                    if (next != i.record && along.insert(next).second) {
+                        todo.emplace_back(k.first, next);
+                    }
                 }
             }
+            takes.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
         }
-        takes.emplace(i.record, std::vector<core::ClaimId>(along.begin(), along.end()));
-    }
+    });
     takes_.swap(takes);
 }
 

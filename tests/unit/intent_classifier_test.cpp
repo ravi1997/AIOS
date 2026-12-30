@@ -1,11 +1,15 @@
 #include "aios/nn/intent_classifier.hpp"
 
+#include <bit>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 
 #include <doctest/doctest.h>
 
 #include "aios/core/judge.hpp"
+#include "aios/nn/avx2_ops.hpp"
 
 using namespace aios;
 using nn::IntentKind;
@@ -111,4 +115,20 @@ TEST_CASE("memory is charged and input size is bounded before any feature extrac
 TEST_CASE("training is reproducible: the model hash is pinned") {
     CHECK(nn::IntentClassifier::train_default().model_hash() == classifier().model_hash());
     CHECK(classifier().model_hash() == 0x81d7a16ec3f631f3ULL);  // golden; changes only when the model or data changes
+}
+
+TEST_CASE("classify gives AVX2's bits on the reference backend, which skips zero features (M5.125)") {
+    const auto& c = classifier();
+    REQUIRE(c.net().first_layer_finite());
+    for (const std::string_view text : {"find my tax files", "what is running now", "stop goal 7", "", "x"}) {
+        CAPTURE(text);
+        const auto fast = c.classify(text);
+        nn::IntentClassifier::Prediction ref{};
+        {
+            const nn::avx2::ForceReference force;
+            ref = c.classify(text);
+        }
+        CHECK(ref.kind == fast.kind);
+        CHECK(std::bit_cast<std::uint32_t>(ref.confidence) == std::bit_cast<std::uint32_t>(fast.confidence));
+    }
 }

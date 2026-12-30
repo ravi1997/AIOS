@@ -1,5 +1,6 @@
 #include <array>
 #include <bit>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -86,5 +87,44 @@ TEST_CASE("freestanding classification agrees with the hosted classifier") {
         CAPTURE(t);
         const std::string_view s(t);
         CHECK(fs::classify_intent(s.data(), s.size()) == static_cast<std::size_t>(trained().classify(s).kind));
+    }
+}
+
+TEST_CASE("freestanding confidence is the hosted classifier's, bit for bit (M5.54)") {
+    for (const std::string_view t : {"stop doing that", "show me the memory usage", "", "zzz qqq", "cancel goal 42"}) {
+        CAPTURE(t);
+        float confidence = -1.0F;
+        const std::size_t kind = fs::classify_intent(t.data(), t.size(), &confidence);
+        const auto hosted = trained().classify(t);
+        CHECK(kind == static_cast<std::size_t>(hosted.kind));
+        CHECK(std::bit_cast<std::uint32_t>(confidence) == std::bit_cast<std::uint32_t>(hosted.confidence));
+    }
+}
+
+TEST_CASE("the baked intent weights are finite, so classify_intent may skip zero features (M5.123)") {
+    const fs::IntentModel m = fs::intent_model();
+    for (const fs::DenseRef& d : m.layers) {
+        for (std::size_t i = 0; i < d.in * d.out; ++i) {
+            CHECK(std::isfinite(d.w[i]));  // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic)
+        }
+    }
+}
+
+TEST_CASE("classify_intent's sparse first layer equals the dense mlp_forward bit for bit (M5.123)") {
+    const fs::IntentModel m = fs::intent_model();
+    for (const std::string_view text :
+         {"where did I put the tax forms", "", "x", "Move ~/a.pdf INTO ./b, please!", "cancel goal 42"}) {
+        CAPTURE(text);
+        std::array<float, fs::kIntentFeatures> x{};
+        fs::intent_features(text.data(), text.size(), x.data());
+        std::array<float, 2 * fs::kIntentHidden> scratch{};
+        std::array<float, fs::kIntentKinds> dense{};
+        REQUIRE(fs::mlp_forward(m.layers, fs::IntentModel::kLayers, fs::Act::Tanh, x.data(), scratch.data(),
+                                scratch.size(), dense.data()));
+        std::array<float, fs::kIntentKinds> sparse{};
+        fs::intent_logits(text.data(), text.size(), sparse.data());
+        for (std::size_t j = 0; j < fs::kIntentKinds; ++j) {
+            CHECK(std::bit_cast<std::uint32_t>(sparse.at(j)) == std::bit_cast<std::uint32_t>(dense.at(j)));
+        }
     }
 }
