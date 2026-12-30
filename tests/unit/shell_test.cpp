@@ -4440,6 +4440,15 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history <command> names the commands history holds for an unknown one (M2.505)") {
+    Shell sh;
+    CHECK(sh.handle("history zap") == "no zap commands in history\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    CHECK(sh.handle("history zap") == "no zap commands in history; it holds note, scope\n");
+    CHECK(has(sh.handle("history note"), "note: in knowledge scope#2001"));
+}
+
 TEST_CASE("history by verdict and by command name the commands history holds for an unknown one (M2.504)") {
     Shell sh;
     CHECK(sh.handle("history by verdict zap") == "no zap commands reached the Governor\n");  // history is empty
@@ -5042,7 +5051,7 @@ TEST_CASE("history <command> says how many of that command's entries were let go
     CHECK(sh.handle("history scope") ==
           "no scope commands in history\n  (1 earlier scope command not kept; audit has "
           "them)\n");
-    CHECK(sh.handle("history note") == "no note commands in history\n");
+    CHECK(sh.handle("history note") == "no note commands in history; it holds rename, scope\n");
 }
 
 TEST_CASE("history count and history count by command say how many typed commands were let go (M2.465)") {
