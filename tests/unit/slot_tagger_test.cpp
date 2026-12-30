@@ -135,6 +135,14 @@ TEST_CASE("the slot tagger trains to the same bits on the reference backend and 
 
 TEST_CASE("extract's one forward pass agrees with tag() and confidences() (M5.116)") {
     const auto& t = aios::nn::SlotTagger::default_model();
+    // The network runs once per extract (M5.116 review): on AVX2 its 24-wide hidden layer takes one row-kernel
+    // call per forward pass (the 4-wide output layer stays scalar), so a second pass would show as +2.
+    const std::uint64_t before = aios::nn::avx2::matmul_kernel_calls();
+    (void)t.extract("move report.pdf into the archive folder");
+    CHECK(aios::nn::avx2::matmul_kernel_calls() - before == (aios::nn::avx2::available() ? 1U : 0U));
+    const std::uint64_t blank = aios::nn::avx2::matmul_kernel_calls();
+    (void)t.extract("   ");  // no tokens, no forward pass
+    CHECK(aios::nn::avx2::matmul_kernel_calls() == blank);
     constexpr std::array<std::string_view, 4> kSentences{"move report.pdf into the archive folder",
                                                          "open ~/notes/todo.txt", "cancel goal 42", "   "};
     for (const std::string_view s : kSentences) {
