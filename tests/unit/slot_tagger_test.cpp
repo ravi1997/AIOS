@@ -2,9 +2,12 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string_view>
 
 #include <doctest/doctest.h>
+
+#include "aios/nn/avx2_ops.hpp"
 
 using namespace aios;
 
@@ -109,4 +112,22 @@ TEST_CASE("a slot spans adjacent tokens with the same tag, and only the first sp
 TEST_CASE("goal ids that do not fit 64 bits are not a goal") {
     const auto s = nn::SlotTagger::default_model().extract("cancel goal 99999999999999999999999");
     CHECK_FALSE(s.goal.has_value());
+}
+
+TEST_CASE("the slot tagger trains to the same bits on the reference backend and on AVX2 (M5.107)") {
+    std::uint64_t reference = 0;
+    {
+        const nn::avx2::ForceReference force;
+        reference = nn::SlotTagger::train_default().model_hash();
+    }
+    const std::uint64_t before = nn::avx2::matmul_kernel_calls();
+    CHECK(reference == nn::SlotTagger::train_default().model_hash());
+    CHECK(reference == 9447339422349903567ULL);
+    // Witness that the second training really ran the AVX2 row kernel, so the replay compares two
+    // backends and not the reference with itself.
+    if (nn::avx2::available()) {
+        CHECK(nn::avx2::matmul_kernel_calls() > before);
+    } else {
+        CHECK(nn::avx2::matmul_kernel_calls() == before);
+    }
 }

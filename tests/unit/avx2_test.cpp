@@ -142,6 +142,29 @@ TEST_CASE("AVX2 matmul with an empty inner dimension gives zeros") {
     }
 }
 
+TEST_CASE("matmul_kernel_calls counts only matmuls that ran the AVX2 row kernel (M5.101)") {
+    const auto counted = [](const Tensor& a, const Tensor& b) {
+        const std::uint64_t before = avx2::matmul_kernel_calls();
+        (void)avx2::matmul(a, b);
+        return avx2::matmul_kernel_calls() - before;
+    };
+    // Never counted: under 8 output columns, an empty product or inner dimension, bad shapes.
+    CHECK(counted(Tensor(Shape{1, 1}), Tensor(Shape{1, 1})) == 0);
+    CHECK(counted(Tensor(Shape{2, 4}), Tensor(Shape{4, 7})) == 0);
+    CHECK(counted(Tensor(Shape{0, 4}), Tensor(Shape{4, 16})) == 0);
+    CHECK(counted(Tensor(Shape{3, 0}), Tensor(Shape{0, 10})) == 0);
+    CHECK(counted(Tensor(Shape{2, 4}), Tensor(Shape{5, 16})) == 0);
+    CHECK(counted(Tensor(Shape{4}), Tensor(Shape{4, 16})) == 0);
+    {
+        const avx2::ForceReference force;
+        CHECK(counted(Tensor(Shape{2, 4}), Tensor(Shape{4, 16})) == 0);
+    }
+    // Counted once per call when the kernel exists and is not forced off: 8 or more columns.
+    const std::uint64_t wide = counted(Tensor(Shape{2, 4}), Tensor(Shape{4, 8}));
+    CHECK(wide == (avx2::available() ? 1U : 0U));
+    CHECK(counted(Tensor(Shape{3, 5}), Tensor(Shape{5, 24})) == wide);
+}
+
 TEST_CASE("AVX2 RMSNorm and causal attention match the scalar reference bit for bit") {
     // Without AVX2 these fall back to the reference, so the checks hold on every CPU.
     const std::array<std::array<std::size_t, 3>, 7> dims{
