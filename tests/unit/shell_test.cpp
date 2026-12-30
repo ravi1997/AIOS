@@ -4440,6 +4440,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help history lists every history form (M2.479)") {
+    Shell sh;
+    const auto help = sh.handle("help history");
+    CHECK(help.starts_with("  history [<n>]"));
+    CHECK(has(help, "\n  history refused <command> "));
+    CHECK(has(help, "\n  history count by verdict "));
+    CHECK(has(help, "\n  history by command "));
+    CHECK(help.ends_with("the audit log keeps every one)\n"));
+    CHECK_FALSE(has(help, "\n  audit "));
+}
+
 TEST_CASE("history <n> says how many commands were let go besides those not shown (M2.477)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));

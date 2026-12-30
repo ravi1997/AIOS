@@ -1134,17 +1134,20 @@ std::string Shell::help(std::string_view command) {
     // A command that changes nothing: its line from the full help.
     const std::string all = help();
     const std::string prefix = "  " + std::string(command) + " ";
+    std::string history_lines;
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
         const std::string line = all.substr(at, end - at);
-        if (line.starts_with(prefix)) {
-            if (command == "history") {  // the bound on what history keeps (M2.473)
-                return line + "\n  (history keeps your last " + std::to_string(kMaxTyped) +
-                       " typed commands and says how many it let go; the audit log keeps every one)\n";
-            }
+        if (line.starts_with(prefix) && command == "history") {
+            history_lines += line + "\n";  // every `history` form (M2.479)
+        } else if (line.starts_with(prefix)) {
             return line + "\n";
         }
         at = end == std::string::npos ? all.size() : end + 1;
+    }
+    if (!history_lines.empty()) {  // with the bound on what history keeps (M2.473)
+        return history_lines + "  (history keeps your last " + std::to_string(kMaxTyped) +
+               " typed commands and says how many it let go; the audit log keeps every one)\n";
     }
     return "no command " + std::string(command) + "; type help\n";
 }
