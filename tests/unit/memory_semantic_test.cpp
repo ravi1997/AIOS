@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -142,4 +143,29 @@ TEST_CASE("a forgotten record is never recalled by meaning") {
     REQUIRE(forget.has_value());
     REQUIRE(h.memory.forget(*forget, ClaimId{1}).has_value());
     CHECK(h.by_meaning(kAliceSpace, kAlice, "tea", 10) == std::vector<std::uint64_t>{2});
+}
+
+TEST_CASE("recall by meaning counts as the owner using exactly the records it returns (review of #659)") {
+    Harness h;
+    h.record(kAliceSpace, kAlice, episode(1, "visited paris in spring"));
+    h.record(kAliceSpace, kAlice, episode(2, "green tea every morning"));
+    h.record(kAliceSpace, kAlice, episode(3, "tea"));
+    const auto used = [&h](std::uint64_t id) {
+        const auto stats = h.memory.recall_stats(caps(kAliceSpace, Rights::Read, kAlice), kAliceSpace);
+        REQUIRE(stats.has_value());
+        const auto it = std::ranges::find(*stats, ClaimId{id}, &RecallStat::record);
+        REQUIRE(it != stats->end());
+        return it->last_recall;
+    };
+
+    CHECK(h.by_meaning(kAliceSpace, kAlice, "said tea", 0, 15).empty());
+    CHECK_FALSE(used(3).has_value());  // k = 0 returned nothing, so nothing was used
+
+    REQUIRE(h.by_meaning(kAliceSpace, kAlice, "said tea", 1, 20) == std::vector<std::uint64_t>{3});
+    CHECK(used(3) == Instant{20});
+    CHECK_FALSE(used(2).has_value());  // scored but not returned
+    CHECK_FALSE(used(1).has_value());
+
+    REQUIRE(h.by_meaning(kAliceSpace, kAlice, "said tea", 1, 12) == std::vector<std::uint64_t>{3});
+    CHECK(used(3) == Instant{20});  // an earlier tick never moves use backward
 }
