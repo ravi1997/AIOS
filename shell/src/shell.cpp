@@ -2444,9 +2444,13 @@ std::string Shell::history_names(bool refused_only, std::optional<core::Instant>
     // tick on (M2.517) only kept entries count, since history does not know when the let-go ones
     // were typed; a list that may be partial says so, as `history since` does.
     std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> per;
+    std::set<std::string, std::less<>> all_refused;  // every kept entry refused (M2.531)
     for (const auto& [name, c] : command_counts(since)) {
         if (const std::size_t n = refused_only ? c.second : c.first; n > 0 || (!refused_only && !since)) {
             per[name].first = n;
+        }
+        if (!refused_only && c.first > 0 && c.second == c.first) {
+            all_refused.insert(name);
         }
     }
     if (!since) {
@@ -2463,7 +2467,7 @@ std::string Shell::history_names(bool refused_only, std::optional<core::Instant>
         if (!since) {
             out.append(", ").append(std::to_string(c.second)).append(" let go");
         }
-        out.append("\n");
+        out.append(all_refused.contains(name) ? " (all refused)\n" : "\n");
     }
     if (since && typed_dropped_last_at_ && *typed_dropped_last_at_ >= *since) {
         out.append("  (commands typed up to tick ").append(std::to_string(*typed_dropped_last_at_));
