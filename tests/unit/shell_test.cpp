@@ -1052,7 +1052,7 @@ TEST_CASE("kinds count by use <kind> since <tick> counts only that kind's record
 
 TEST_CASE("kinds count by use by records is the same command in the other order (M2.409)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "kinds count by use by records [since <tick>]"));
+    CHECK(has(sh.handle("help"), "kinds count by use by records [since <tick>] [unused]"));
     REQUIRE(has(sh.handle("remember a"), "remembered"));
     REQUIRE(has(sh.handle("declare plans"), "declared"));
     CHECK(sh.handle("kinds count by use by records") == "3 kinds: intent 0 of 0, note 0 of 1, plans 0 of 0\n");
@@ -1071,7 +1071,7 @@ TEST_CASE("kinds count by records by use since <tick> counts only records from a
 
 TEST_CASE("kinds count by records by use prints each kind's recalled-of-live counts in one line (M2.401)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "kinds count by records by use [since <tick>]"));
+    CHECK(has(sh.handle("help"), "kinds count by records by use [since <tick>] [unused]"));
     const auto a = sh.handle("remember a");
     REQUIRE(has(sh.handle("remember b"), "remembered"));
     REQUIRE(has(sh.handle("declare plans"), "declared"));
@@ -4439,6 +4439,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("kinds count by records by use unused lists only kinds with a record never recalled (M2.453)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds count by records by use [since <tick>] [unused]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // an intent, which the goal recalls
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
+    const auto all = sh.handle("kinds count by records by use");
+    CHECK(has(all, "intent 1 of 1"));
+    CHECK(has(all, "note 0 of 1"));
+    const auto out = sh.handle("kinds count by records by use unused");
+    CHECK(out == all.substr(0, all.find(':')) + ": note 0 of 1\n");
+    CHECK(sh.handle("kinds count by use by records since 0 unused") == out);
 }
 
 TEST_CASE("every command that is not a reader drops a pending yes/no question (M2.452)") {
