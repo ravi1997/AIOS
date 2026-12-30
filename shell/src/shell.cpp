@@ -2176,7 +2176,10 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     // `history <n>`: only the last n typed commands, saying how many earlier ones it skipped (M2.146).
     const std::size_t skipped = last && *last < lines.size() ? lines.size() - *last : 0;
     std::string typed;
-    if (typed_dropped_ > 0) {
+    if (refused && typed_dropped_refused_ > 0) {  // `history refused` counts the refused ones let go (M2.235)
+        typed = "  (" + std::to_string(typed_dropped_refused_) + " earlier refused command" +
+                (typed_dropped_refused_ == 1 ? "" : "s") + " not kept; audit has them)\n";
+    } else if (!refused && typed_dropped_ > 0) {
         typed = "  (" + std::to_string(typed_dropped_) + " earlier typed command" + (typed_dropped_ == 1 ? "" : "s") +
                 " not kept; audit has them)\n";
     }
@@ -2202,7 +2205,12 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     }
     if (refused && lines.empty()) {
         return "the Governor refused none of your typed commands" +
-               (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n";
+               (since ? " since tick " + std::to_string(*since) : std::string{}) +
+               (typed_dropped_refused_ > 0 && !since && !only
+                    ? " still kept; " + std::to_string(typed_dropped_refused_) + " earlier refused command" +
+                          (typed_dropped_refused_ == 1 ? " was" : "s were") + " let go (audit has them)"
+                    : std::string{}) +
+               "\n";
     }
     if (since && lines.empty()) {
         return "no typed commands since tick " + std::to_string(*since) + "\n";
@@ -3826,10 +3834,23 @@ void Shell::push_typed(Typed entry) {
     // Only the last kMaxTyped ranges are kept, so a long session's record stays bounded; history
     // says how many typed commands were let go (M2.142). The audit log itself keeps everything.
     if (typed_.size() > kMaxTyped) {
-        const auto cut = typed_.begin() + static_cast<std::ptrdiff_t>(typed_.size() - kMaxTyped);
-        typed_dropped_ += static_cast<std::size_t>(
-            std::count_if(typed_.begin(), cut, [](const Typed& t) { return !t.what.empty(); }));
-        typed_.erase(typed_.begin(), cut);
+        const std::size_t cut_at = typed_.size() - kMaxTyped;
+        const auto& entries = log_.entries();
+        for (std::size_t i = 0; i < cut_at; ++i) {
+            if (typed_[i].what.empty()) {
+                continue;
+            }
+            ++typed_dropped_;
+            // A dropped entry's range ends where the next kept or dropped one starts (M2.235).
+            const std::size_t to = std::min(typed_[i + 1].audit_from, entries.size());
+            for (std::size_t k = typed_[i].audit_from; k < to; ++k) {
+                if (entries[k].verdict == core::Verdict::Denied) {
+                    ++typed_dropped_refused_;
+                    break;
+                }
+            }
+        }
+        typed_.erase(typed_.begin(), typed_.begin() + static_cast<std::ptrdiff_t>(cut_at));
     }
 }
 
