@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -119,6 +120,7 @@ private:
     std::string shares() const;
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
+    std::string not_explained(const std::function<std::string()>& typed);
     std::string make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit);
     /// `scopes` (M2.124): each Knowledge scope the user can read, its name, believed Claims and last use.
     /// `scopes [<scope>]`: every open scope as a tree, or `under` and its subtree only (M2.139).
@@ -292,6 +294,11 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
+    /// Audit ranges [first, last) since then that typed commands added without becoming what
+    /// `explain` shows, such as a `drop` shown but not approved (review of #680, #682).
+    std::vector<std::pair<std::size_t, std::size_t>> explain_skip_;
+    /// Set by explain_as: the typed command just run is now what `explain` shows (M2.121).
+    bool explain_moved_{false};
     /// Each typed command, in order (M2.136): when, what, and its first audit record. Its
     /// decisions run up to the next entry's first record; goals add entries with an empty `what`
     /// so their decisions are never counted as a typed command's.
@@ -301,6 +308,8 @@ private:
         std::size_t audit_from;
     };
     std::vector<Typed> typed_;
+    /// Names the audit range the current typed command opened (review of #701).
+    void name_range(std::string what);
     std::size_t typed_dropped_{0};  ///< Named entries let go from the front of typed_ (M2.142).
     void push_typed(Typed entry);
     /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
