@@ -120,7 +120,7 @@ TEST_CASE("evaluate_completer_file scores native and GGUF completer files throug
 TEST_CASE("the intent bench times the classifier and slot tagger per held-out input beside their scores (M5.96)") {
     const std::vector<IntentEvalCost> costs = measure_intent_eval(2);
     const std::vector<EvalScore> scores = evaluate_default_models();
-    REQUIRE(costs.size() == 3);
+    REQUIRE(costs.size() == 4);
     // The same scores as --eval, for the same two models in the same order.
     for (std::size_t i = 0; i < 2; ++i) {
         CAPTURE(i);
@@ -206,7 +206,7 @@ TEST_CASE("every held-out sentence classifies and tags to the same bits on both 
 
 TEST_CASE("the intent bench also times the freestanding intent service on the held-out sentences (M5.100)") {
     const std::vector<IntentEvalCost> costs = measure_intent_eval(1);
-    REQUIRE(costs.size() == 3);
+    REQUIRE(costs.size() == 4);
     const IntentEvalCost& service = costs[2];
     CHECK(service.score.model == "intent_service");
     CHECK(service.inputs == 36);  // one fs::intent_service::answer per held-out sentence
@@ -223,7 +223,7 @@ TEST_CASE("the intent bench also times the freestanding intent service on the he
 TEST_CASE("the intent bench names the backend each entry ran on (M5.105)") {
     const std::string hosted = aios::nn::avx2::available() ? "avx2" : "reference";
     std::vector<IntentEvalCost> costs = measure_intent_eval(1);
-    REQUIRE(costs.size() == 3);
+    REQUIRE(costs.size() == 4);
     CHECK(costs[0].backend == hosted);
     CHECK(costs[1].backend == hosted);
     CHECK(costs[2].backend == "scalar");  // the freestanding service never uses AVX2
@@ -238,4 +238,18 @@ TEST_CASE("the intent bench names the backend each entry ran on (M5.105)") {
     const auto first = json.find('}');
     REQUIRE(first != std::string::npos);
     CHECK(json.substr(0, first + 1).ends_with(R"(,"backend":"reference"})"));
+}
+
+TEST_CASE("the intent bench scores the intent service's slot spans on the slot tagger's held-out set (M5.106)") {
+    const std::vector<IntentEvalCost> costs = measure_intent_eval(1);
+    REQUIRE(costs.size() == 4);
+    const IntentEvalCost& slots = costs[3];
+    CHECK(slots.score.model == "intent_service_slots");
+    CHECK(slots.inputs == 20);       // one fs::intent_service::answer per held-out slot sentence
+    CHECK(slots.score.total == 60);  // object, destination and goal of each sentence
+    CHECK(slots.score.floor == 60);  // every labelled slot comes back exactly (span and goal id)
+    CHECK(slots.score.passes());
+    CHECK(slots.backend == "scalar");
+    CHECK(slots.total_ns >= slots.worst_ns);
+    CHECK(to_json(costs).find(R"({"model":"intent_service_slots","correct":60,"total":60,)") != std::string::npos);
 }
