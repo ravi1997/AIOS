@@ -251,6 +251,20 @@ EvalScore score_service_slots(const Judge& judge) {
     return score;
 }
 
+// M5.108: the hosted tagger's SlotTagger::extract on the same sentences, scored by the same per-slot rule
+// as score_service_slots, so the two numbers sit side by side.
+template <typename Judge>
+EvalScore score_slot_spans(const SlotTagger& tagger, const Judge& judge) {
+    EvalScore score{.model = "slot_spans", .correct = 0, .total = 3 * kSlotHeldOut.size(), .floor = kSlotServiceFloor};
+    for (const auto& c : kSlotHeldOut) {
+        const IntentSlots got = judge([&] { return tagger.extract(c.text); });
+        const LabelledSlots want = labelled_slots(c.text, c.tags);
+        score.correct += (got.object == want.object ? 1U : 0U) + (got.destination == want.destination ? 1U : 0U) +
+                         (got.goal == want.goal ? 1U : 0U);
+    }
+    return score;
+}
+
 constexpr auto kUntimed = [](const auto& once) { return once(); };
 
 }  // namespace
@@ -367,17 +381,19 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
             return result;
         };
     };
-    std::vector<IntentEvalCost> out(4);
+    std::vector<IntentEvalCost> out(5);
     const IntentClassifier classifier = IntentClassifier::train_default();
     out[0].score = score_intent(classifier, timed(out[0]));
     out[1].score = score_slots(SlotTagger::default_model(), timed(out[1]));
     out[2].score = score_service(timed(out[2]));
     out[3].score = score_service_slots(timed(out[3]));
+    out[4].score = score_slot_spans(SlotTagger::default_model(), timed(out[4]));
     const std::string hosted = avx2::available() ? "avx2" : "reference";
     out[0].backend = hosted;
     out[1].backend = hosted;
     out[2].backend = "scalar";
     out[3].backend = "scalar";
+    out[4].backend = hosted;
     return out;
 }
 

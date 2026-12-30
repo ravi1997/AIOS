@@ -475,14 +475,17 @@ bool run_timeout_domain() noexcept {
     constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 18};
     auto& t = cap::tables();
     auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
-    auto ep = t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Receive | cap::KRights::Delegate);
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
     auto my_console = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
-    auto my_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Receive) : ep;
+    auto my_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Send | cap::KRights::Receive) : ep;
+    // The same endpoint once more with Receive alone, which may wait there but not arm a timeout.
+    auto receive_only = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Receive) : ep;
     auto domain = aios::kernel::create_domain(56, kSpace, aios_timeout_image_start,
                                               image_size(aios_timeout_image_start, aios_timeout_image_end));
     auto sc = aios::kernel::create_sched_context(1, 10, 10);
-    const bool ran = my_console && my_ep && domain && sc && aios::kernel::spawn(*domain, *my_console, *my_ep, *sc) &&
-                     aios::kernel::run_until_idle() == 0;
+    const bool ran = my_console && my_ep && receive_only && *receive_only == *my_ep + 1 && domain && sc &&
+                     aios::kernel::spawn(*domain, *my_console, *my_ep, *sc) && aios::kernel::run_until_idle() == 0;
     for (auto* h : {&console, &ep}) {
         if (*h) {
             (void)t.remove(cap::kBootRootSpace, **h);
@@ -1637,9 +1640,10 @@ bool run_nvme_domain(const char* cmdline) noexcept {
         t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
                  cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
     give(service, cap::KRights::Receive);
+    // Send too, for the driver's own timeouts on it (roadmap M14.9c); only this driver holds it.
     give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
-                  cap::KRights::Receive | cap::KRights::Delegate),
-         cap::KRights::Receive);
+                  cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate),
+         cap::KRights::Send | cap::KRights::Receive);
     auto client_service =
         service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
     auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
