@@ -156,6 +156,29 @@ void matmul_row8(const float* a_row, const float* b, std::size_t k, std::size_t 
     _mm256_storeu_ps(out, total);
 }
 
+void axpy(float x, const float* w, float* acc, std::size_t n) noexcept {
+    const __m256 s = _mm256_set1_ps(x);
+    std::size_t j = 0;
+    for (; j + 8 <= n; j += 8) {
+        const __m256 prod = _mm256_mul_ps(s, _mm256_loadu_ps(w + j));
+        _mm256_storeu_ps(acc + j, _mm256_add_ps(_mm256_loadu_ps(acc + j), prod));
+    }
+    for (; j < n; ++j) {
+        const float prod = x * w[j];
+        acc[j] = acc[j] + prod;
+    }
+}
+
+void add_into(float* dst, const float* src, std::size_t n) noexcept {
+    std::size_t j = 0;
+    for (; j + 8 <= n; j += 8) {
+        _mm256_storeu_ps(dst + j, _mm256_add_ps(_mm256_loadu_ps(dst + j), _mm256_loadu_ps(src + j)));
+    }
+    for (; j < n; ++j) {
+        dst[j] = dst[j] + src[j];
+    }
+}
+
 void scale_gain(const float* in, float inv, const float* gain, float* out, std::size_t n) noexcept {
     const __m256 s = _mm256_set1_ps(inv);
     std::size_t c = 0;

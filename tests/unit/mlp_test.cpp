@@ -3,10 +3,12 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/rng.hpp"
 #include "aios/nn/tensor.hpp"
 
@@ -117,6 +119,35 @@ TEST_CASE("training is bit-for-bit reproducible from the seed") {
     CHECK(a.param_hash() == 0x574bcc9979c6dbf2ULL);
 }
 
+TEST_CASE("backprop runs its weight and input gradients on AVX2, to the reference's bits (M5.103)") {
+    const Mlp net(kXorSizes, Activation::Tanh, 5);
+    const Tensor x = xor_inputs();
+    const auto kernel_calls = [&](bool with_grads) {
+        const std::uint64_t before = avx2::matmul_kernel_calls();
+        if (with_grads) {
+            (void)net.gradients(x, kXorLabels);
+        } else {
+            (void)net.loss(x, kXorLabels);
+        }
+        return avx2::matmul_kernel_calls() - before;
+    };
+    const std::uint64_t forward = kernel_calls(false);
+    const std::uint64_t backward = kernel_calls(true) - forward;
+    if (avx2::available()) {
+        CHECK(forward == 1);   // the 8-wide hidden layer; the 2-wide output layer stays scalar
+        CHECK(backward == 2);  // dW of the hidden layer [2x4]x[4x8] and dA into it [4x2]x[2x8]
+    } else {
+        CHECK(forward + backward == 0);
+    }
+    std::uint64_t reference = 0;
+    {
+        const avx2::ForceReference force;
+        reference = train_xor(5, Activation::Tanh, 300).param_hash();
+    }
+    CHECK(reference == train_xor(5, Activation::Tanh, 300).param_hash());
+    CHECK(reference == 0x574bcc9979c6dbf2ULL);
+}
+
 TEST_CASE("cross-entropy stays accurate under a large common logit shift") {
     Mlp net(std::array<std::size_t, 2>{1, 2}, Activation::Tanh, 1);
     Dense& out = net.mutable_layers()[0];
@@ -137,4 +168,31 @@ TEST_CASE("malformed batches and parameters are rejected") {
     net.mutable_layers()[0].b = Tensor(Shape{1});
     const Tensor x(Shape{1, 2});
     CHECK_THROWS_AS((void)net.forward(x), std::invalid_argument);
+}
+
+TEST_CASE("forward_sparse skips zero inputs on the reference backend, to forward's bits (M5.125)") {
+    const std::array<std::size_t, 3> sizes{300, 24, 5};
+    Mlp net(sizes, Activation::Tanh, 125);
+    REQUIRE(net.first_layer_finite());
+    Tensor x(Shape{3, 300});
+    SplitMix64 rng(7);
+    for (float& v : x.data()) {
+        const float u = rng.uniform();
+        v = u < 0.9F ? 0.0F : 1.0F;  // binary hashed features, mostly zero
+    }
+    const Tensor dense = net.forward(x);
+    CHECK(bit_equal(net.forward_sparse(x), dense));
+    {
+        const avx2::ForceReference force;
+        CHECK(bit_equal(net.forward(x), dense));
+        CHECK(bit_equal(net.forward_sparse(x), dense));
+    }
+
+    net.mutable_layers()[0].w.data()[17] = std::numeric_limits<float>::infinity();
+    CHECK_FALSE(net.first_layer_finite());
+    net.mutable_layers()[0].w.data()[17] = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(net.first_layer_finite());
+    net.mutable_layers()[1].w.data()[0] = std::numeric_limits<float>::infinity();  // later layers don't count
+    net.mutable_layers()[0].w.data()[17] = 0.5F;
+    CHECK(net.first_layer_finite());
 }

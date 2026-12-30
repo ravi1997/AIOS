@@ -24,7 +24,7 @@ TEST_CASE("complete shows one suggestion with its confidence and model, and runs
     const auto out = sh.handle("complete hist");
     CHECK(has(out, "suggestion: history"));
     CHECK(has(out, "confidence 0."));
-    CHECK(has(out, "model a4f0735909d1bdcf"));  // 11885126242884763087
+    CHECK(has(out, "model a4a0c5bca401e518"));  // 11862698832489997592
     CHECK(has(out, "not run"));
     CHECK(has(sh.handle("history"), "no intents"));  // the suggestion was not stated as an intent
 }
