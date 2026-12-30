@@ -170,6 +170,19 @@ TEST_CASE("explain shows which Claims the goal was judged on and why") {
     CHECK_FALSE(has(next, "claim #1"));  // only the last goal's view
 }
 
+TEST_CASE("keep refuses a suggestion that lapsed since reviews listed it (review of #670)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#1
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));   // claim#2, waits
+    for (int i = 0; i < 5; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "waiting for approval"));  // the clock still moves
+    }
+    REQUIRE(has(sh.handle("reviews"), "2. memory claim#2 not recalled since 2"));
+    REQUIRE(has(sh.handle("approve"), "completed"));       // running the goal recalls claim#2 now
+    CHECK(has(sh.handle("keep 2"), "run reviews again"));  // refused: it changed since the listing
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));        // the numbering is still the listing's
+}
+
 TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M2.100)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "reviews"));
@@ -270,6 +283,86 @@ TEST_CASE("snooze <n> <ticks> hides a suggestion until then, and reviews lists i
 
     CHECK(has(sh.handle("snooze 1"), "usage"));
     CHECK(has(sh.handle("snooze 1 0"), "usage"));
+}
+
+TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    sh.handle("share 1 7");
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    // rename acts too, so it drops the question (review of #692).
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK_FALSE(has(sh.handle("history"), "move"));
+    // So do retract and restore (M2.130), and promote (M2.135).
+    for (const char* line : {"retract 1", "restore 1", "promote 1 2001"}) {
+        CAPTURE(line);
+        REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+        sh.handle(line);
+        CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    }
+}
+
+TEST_CASE("explain lists a later share or scope as its own, never under the last goal (review of #680, M2.121)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto before = sh.handle("explain");
+    REQUIRE(has(before, "object.read"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "scope: create knowledge scope \"notes\""));
+    CHECK_FALSE(has(why, "object.read"));
+    CHECK_FALSE(has(why, "memory.share"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // a new goal explains its own decisions
+    CHECK(has(sh.handle("explain"), "object.read"));
+}
+
+TEST_CASE("explain does not list a cancelled drop's precheck under the last goal (review of #682)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto before = sh.handle("explain");
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    REQUIRE(has(sh.handle("cancel"), ""));
+    CHECK(sh.handle("explain") == before);
+    CHECK_FALSE(has(sh.handle("explain"), "memory.forget"));
+}
+
+TEST_CASE("explain keeps a goal's own decisions when a share comes while it waits (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));  // waits
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "memory.share"));
+}
+
+TEST_CASE("scope refuses before creating anything once no capability slot is left (review of #680)") {
+    Shell sh;
+    std::string out;
+    int made = 0;
+    for (int i = 0; i < 40; ++i) {
+        out = sh.handle("scope s" + std::to_string(i));
+        if (!has(out, "created")) {
+            break;
+        }
+        ++made;
+    }
+    CHECK(made > 0);
+    CHECK(has(out, "no room for another scope's capability"));
+    // Refused up front, so no further scope is created (and left unnamed) by retrying.
+    CHECK(has(sh.handle("scope again"), "no room for another scope's capability"));
 }
 
 TEST_CASE("share and scope make grants and scopes that reviews suggests once unused (M2.111)") {
@@ -898,10 +991,21 @@ TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)
         CHECK(has(sh.handle("cancel"), "nothing ran"));
         CHECK(has(sh.handle("cancel"), "nothing is waiting"));
         CHECK(has(sh.handle("approve"), "nothing is waiting"));
-        REQUIRE(has(sh.handle(waiting), "approve"));  // nothing ran, so it can be asked again
-        CHECK_FALSE(has(sh.handle("approve"), "nothing is waiting"));
+        REQUIRE(has(sh.handle(waiting), "approve"));             // nothing ran, so it can be asked again
+        CHECK(sh.handle("approve").starts_with("approved; "));   // the re-asked one runs
         CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
     }
+}
+
+TEST_CASE("rename refuses a closed scope instead of calling it already named (review of #692)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(sh.handle("rename 2001 plans") == "knowledge scope#2001 is closed; nothing changed\n");
+    CHECK(sh.handle("rename 2001 trips") == "knowledge scope#2001 is closed; nothing changed\n");
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("rename 2002 notes"), "is already named \"notes\""));  // open: still a no-op
 }
 
 TEST_CASE("rename <scope> <name> retracts the old name and asserts the new one, as the user's Steps (M2.126)") {
@@ -1212,6 +1316,9 @@ TEST_CASE("history lists typed commands with their tick and the Governor's decis
 TEST_CASE("help <command> shows one command's usage, what it changes and its contracts (M2.137)") {
     Shell sh;
     CHECK(has(sh.handle("help nothing"), "no command nothing; type help"));
+    // Both aliases of the shared yes / no line have help (review fix).
+    CHECK(has(sh.handle("help yes"), "accept or drop the reading"));
+    CHECK(has(sh.handle("help no"), "accept or drop the reading"));
     CHECK(has(sh.handle("help ls"), "  ls "));  // a read-only command: its help line
     const auto rename = sh.handle("help rename");
     CHECK(has(rename, "usage: rename <scope> <name>"));
@@ -1256,6 +1363,9 @@ TEST_CASE("history never shows a later command's audit records under a typed com
     CHECK_FALSE(has(share, "Prechecked"));  // the drop's precheck is not the share's
     CHECK_FALSE(has(share, "model"));       // nor is the model activation
     CHECK_FALSE(has(share, ", "));          // one decision: the share's own
+    // The precheck and the activation reached the Governor, so each is listed as its own command.
+    CHECK(has(listed, "drop: check reviews item 1: Prechecked "));
+    CHECK(has(listed, "model: activate completer v1: "));
 }
 
 TEST_CASE("scopes shows a snoozed scope as snoozed until its tick, not as kept (review of #699)") {

@@ -6,6 +6,7 @@
 #include <span>
 #include <utility>
 
+#include "aios/nn/math.hpp"
 #include "aios/nn/tensor.hpp"
 
 namespace aios::nn {
@@ -165,7 +166,18 @@ bool all_digits(std::string_view s) {
     return !s.empty() && std::ranges::all_of(s, is_digit);
 }
 
-void token_features(std::span<const std::string_view> tokens, std::size_t i, std::span<float> f) {
+/// A preposition a destination follows (M5.36a), compared without case and without allocating (M5.119).
+bool is_preposition(std::string_view t) {
+    const auto equals = [t](std::string_view word) {
+        return t.size() == word.size() && std::ranges::equal(t, word, [](char a, char b) { return lower(a) == b; });
+    };
+    return equals("into") || equals("to") || equals("in") || equals("under") || equals("onto");
+}
+
+/// `after_prep`: a preposition came earlier in the sentence. A destination follows its preposition, often
+/// after "the" and more words, so the immediate neighbours do not show it (M5.36a); the caller carries the
+/// flag along the sentence in one pass (M5.119).
+void token_features(std::span<const std::string_view> tokens, std::size_t i, bool after_prep, std::span<float> f) {
     const std::string w = lowered(tokens[i]);
     f[fnv("w:" + w) % kSelf] = 1.0F;
     const std::string padded = " " + w + " ";
@@ -184,14 +196,6 @@ void token_features(std::span<const std::string_view> tokens, std::size_t i, std
     for (const char c : t) {
         has_digit = has_digit || is_digit(c);
     }
-    // A destination follows its preposition, often after "the" and more words, so the immediate
-    // neighbours do not show it (M5.36a).
-    bool after_prep = false;
-    for (std::size_t k = 0; k < i; ++k) {
-        const std::string before = lowered(tokens[k]);
-        after_prep =
-            after_prep || before == "into" || before == "to" || before == "in" || before == "under" || before == "onto";
-    }
     const std::array<bool, 9> shape{has_slash,
                                     has_dot,
                                     t.front() == '~' || t.front() == '/' || t.starts_with("./"),
@@ -208,8 +212,10 @@ void token_features(std::span<const std::string_view> tokens, std::size_t i, std
 
 Tensor features_of(std::span<const std::string_view> tokens) {
     Tensor x(Shape{tokens.size(), kSlotFeatures});
+    bool after_prep = false;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
-        token_features(tokens, i, x.data().subspan(i * kSlotFeatures, kSlotFeatures));
+        token_features(tokens, i, after_prep, x.data().subspan(i * kSlotFeatures, kSlotFeatures));
+        after_prep = after_prep || is_preposition(tokens[i]);
     }
     return x;
 }
@@ -222,6 +228,32 @@ std::size_t argmax(std::span<const float> v) {
         }
     }
     return best;
+}
+
+/// The highest-scoring tag of each of the first `rows` rows of a logits tensor.
+std::vector<SlotTag> tags_of(const Tensor& logits, std::size_t rows) {
+    std::vector<SlotTag> tags;
+    tags.reserve(rows);
+    for (std::size_t r = 0; r < rows; ++r) {
+        tags.push_back(static_cast<SlotTag>(argmax(logits.data().subspan(r * kSlotTags, kSlotTags))));
+    }
+    return tags;
+}
+
+/// The softmax probability of each row's highest-scoring tag.
+std::vector<float> confidences_of(const Tensor& logits, std::size_t rows) {
+    std::vector<float> out;
+    out.reserve(rows);
+    for (std::size_t r = 0; r < rows; ++r) {
+        const auto row = logits.data().subspan(r * kSlotTags, kSlotTags);
+        const std::size_t best = argmax(row);
+        float s = 0.0F;
+        for (const float z : row) {
+            s = s + math::exp(z - row[best]);
+        }
+        out.push_back(1.0F / s);
+    }
+    return out;
 }
 
 /// Splits "word|o" into ("word", Object); unannotated tokens are None.
@@ -299,21 +331,36 @@ const SlotTagger& SlotTagger::default_model() {
 
 std::vector<SlotTag> SlotTagger::tag(std::string_view text) const {
     const auto tokens = slot_tokens(text);
-    std::vector<SlotTag> tags;
     if (tokens.empty()) {
-        return tags;
+        return {};
     }
-    const Tensor logits = net_.forward(features_of(tokens));
-    tags.reserve(tokens.size());
-    for (std::size_t r = 0; r < tokens.size(); ++r) {
-        tags.push_back(static_cast<SlotTag>(argmax(logits.data().subspan(r * kSlotTags, kSlotTags))));
+    return tags_of(run_net(features_of(tokens)), tokens.size());
+}
+
+std::vector<float> SlotTagger::confidences(std::string_view text) const {
+    const auto tokens = slot_tokens(text);
+    if (tokens.empty()) {
+        return {};
     }
-    return tags;
+    return confidences_of(run_net(features_of(tokens)), tokens.size());
 }
 
 IntentSlots SlotTagger::extract(std::string_view text) const {
+    // One forward pass gives both the tags and their confidences (M5.116).
     const auto tokens = slot_tokens(text);
-    const auto tags = tag(text);
+    if (tokens.empty()) {
+        return {};
+    }
+    const Tensor logits = run_net(features_of(tokens));
+    const auto tags = tags_of(logits, tokens.size());
+    const auto conf = confidences_of(logits, tokens.size());
+    const auto least = [&conf](std::size_t from, std::size_t to) {
+        float m = conf[from];
+        for (std::size_t k = from + 1; k < to; ++k) {
+            m = std::min(m, conf[k]);
+        }
+        return m;
+    };
     IntentSlots out;
     bool seen_object = false;
     bool seen_destination = false;
@@ -331,9 +378,11 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
         const std::string_view span = text.substr(begin, end - begin);
         if (t == SlotTag::Object && !seen_object) {
             out.object = std::string(span);
+            out.object_confidence = least(i, j);
             seen_object = true;
         } else if (t == SlotTag::Destination && !seen_destination) {
             out.destination = std::string(span);
+            out.destination_confidence = least(i, j);
             seen_destination = true;
         } else if (t == SlotTag::Goal && !seen_goal) {
             seen_goal = true;
@@ -345,6 +394,7 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
             const auto r = std::from_chars(digits.data(), digits.data() + digits.size(), id);
             if (all_digits(digits) && r.ec == std::errc{} && r.ptr == digits.data() + digits.size()) {
                 out.goal = id;
+                out.goal_confidence = least(i, j);
             }
         }
         i = j;

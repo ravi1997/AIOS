@@ -49,3 +49,12 @@ TEST_CASE("judges respect their budget") {
     REQUIRE_FALSE(p.has_value());
     CHECK(p.error().code == core::JudgeErrorCode::OverBudget);
 }
+
+TEST_CASE("M1.5c2b3b1: the stale archiver holds its replacement content only while it lives") {
+    core::ContentStore content;
+    {
+        const sim::StaleArchiverJudge judge{core::JudgeId{1}, core::StepId{1}, content};
+        CHECK(content.holds(core::ContentRef::of("[archived]")) == 1);
+    }
+    CHECK(content.size() == 0);
+}

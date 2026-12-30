@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/model_file.hpp"
 #include "aios/shell/shell.hpp"
 
@@ -110,4 +111,85 @@ TEST_CASE("a passing activation records its score and the eval set in the Claim"
     CHECK(has(out, "scored 20/21"));
     CHECK(has(sh.handle("models"), "completer v2 activated by step "));
     CHECK(has(sh.handle("models"), "eval 20/21 floor 20 set "));
+}
+
+TEST_CASE("model use accepts a GGUF Q8_0 completer, scores it and activates it above the floor (M5.73)") {
+    Shell sh;
+    const auto gguf =
+        aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::Q8_0);
+    const auto added = sh.add_completer_file(2, gguf);
+    REQUIRE(added.has_value());
+    CHECK(added->v == aios::nn::fnv1a64(gguf));  // identified by the whole GGUF file
+    const auto out = sh.handle("model use completer 2");
+    CHECK(has(out, "completer v2 is active"));
+    CHECK(has(out, "scored 20/21"));
+    CHECK(has(sh.handle("complete hist"), "suggestion: history"));
+    // An F32 GGUF file of the same model loads too, under its own id.
+    const auto f32 =
+        aios::nn::save_gguf(aios::nn::CommandCompleter::train_default().model(), aios::nn::GgufWeights::F32);
+    CHECK(sh.add_completer_file(3, f32).has_value());
+    // Untrained weights as GGUF are refused by the eval gate, like native files.
+    const auto weak =
+        aios::nn::save_gguf(aios::nn::TinyTransformer(aios::nn::CommandCompleter::train_default().model().config(), 99),
+                            aios::nn::GgufWeights::Q8_0);
+    REQUIRE(sh.add_completer_file(4, weak).has_value());
+    CHECK(has(sh.handle("model use completer 4"), "not activated"));
+    // A GGUF file that is not a completer, or is cut short, is refused at load.
+    const auto other =
+        aios::nn::save_gguf(aios::nn::TinyTransformer(
+                                aios::nn::TransformerConfig{
+                                    .vocab = 7, .d_model = 32, .n_heads = 2, .d_ff = 32, .n_layers = 1, .max_seq = 8},
+                                5),
+                            aios::nn::GgufWeights::Q8_0);
+    CHECK(sh.add_completer_file(5, other).error() == aios::nn::ModelFileRegistration::NotACompleter);
+    const std::vector<std::uint8_t> cut(gguf.begin(), gguf.begin() + 100);
+    CHECK(sh.add_completer_file(6, cut).error() == aios::nn::ModelFileRegistration::Malformed);
+}
+
+TEST_CASE("a GGUF completer too big for the judge's budget is refused at load (M5.73 review)") {
+    using namespace aios::nn;
+    // Fits the alphabet and the context, but its KV caches alone pass CommandCompleter::kCost's 512 KiB.
+    const TransformerConfig big{
+        .vocab = kCommandAlphabet.size(), .d_model = 512, .n_heads = 8, .d_ff = 512, .n_layers = 4, .max_seq = 64};
+    CHECK(completer_working_set_bytes(big) > CommandCompleter::kCost.memory_bytes);
+    Shell sh;
+    CHECK(sh.add_completer_file(2, save_gguf(TinyTransformer(big, 3), GgufWeights::Q8_0)).error() ==
+          ModelFileRegistration::NotACompleter);
+    // The shipped shape is well inside both bounds.
+    const TransformerConfig shipped = CommandCompleter::train_default().model().config();
+    CHECK(completer_working_set_bytes(shipped) <= CommandCompleter::kCost.memory_bytes);
+    CHECK(completer_macs(shipped) <= kMaxCompleterMacs);
+    // So is a model that is only too slow: many layers of a wide FFN at the full context.
+    const TransformerConfig slow{
+        .vocab = kCommandAlphabet.size(), .d_model = 32, .n_heads = 4, .d_ff = 2048, .n_layers = 8, .max_seq = 64};
+    CHECK(completer_working_set_bytes(slow) <= CommandCompleter::kCost.memory_bytes);
+    CHECK(completer_macs(slow) > kMaxCompleterMacs);
+    CHECK(sh.add_completer_file(3, save_gguf(TinyTransformer(slow, 3), GgufWeights::Q8_0)).error() ==
+          ModelFileRegistration::NotACompleter);
+    // A declared shape whose products would wrap 64 bits is over budget, never small (review).
+    const TransformerConfig huge{.vocab = kCommandAlphabet.size(),
+                                 .d_model = std::size_t{1} << 40,
+                                 .n_heads = 8,
+                                 .d_ff = std::size_t{1} << 40,
+                                 .n_layers = std::size_t{1} << 30,
+                                 .max_seq = 64};
+    CHECK(completer_working_set_bytes(huge) > CommandCompleter::kCost.memory_bytes);
+    CHECK(completer_macs(huge) > kMaxCompleterMacs);
+}
+
+TEST_CASE("a native completer file over the judge's budget is refused at load like a GGUF one (M5.81)") {
+    using namespace aios::nn;
+    const TransformerConfig big{
+        .vocab = kCommandAlphabet.size(), .d_model = 512, .n_heads = 8, .d_ff = 512, .n_layers = 4, .max_seq = 64};
+    const TransformerConfig slow{
+        .vocab = kCommandAlphabet.size(), .d_model = 32, .n_heads = 4, .d_ff = 2048, .n_layers = 8, .max_seq = 64};
+    Shell sh;
+    const auto too_big = sh.add_completer_file(2, save_model(TinyTransformer(big, 3)));
+    REQUIRE_FALSE(too_big.has_value());
+    CHECK(too_big.error() == ModelFileRegistration::NotACompleter);
+    const auto too_slow = sh.add_completer_file(3, save_model(TinyTransformer(slow, 3)));
+    REQUIRE_FALSE(too_slow.has_value());
+    CHECK(too_slow.error() == ModelFileRegistration::NotACompleter);
+    // The shipped completer still loads from its native file.
+    CHECK(load_completer_file(save_model(CommandCompleter::train_default().model())).has_value());
 }
