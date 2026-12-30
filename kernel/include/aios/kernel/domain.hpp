@@ -13,6 +13,7 @@
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/cap/cap_table.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/time/clock.hpp"
 
 namespace aios::kernel {
 
@@ -66,8 +67,28 @@ arch::InterruptFrame* frame_to_resume(arch::InterruptFrame* frame) noexcept;
 /// device vectors are taken.
 std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::uint64_t bits) noexcept;
 
-/// The CPU the domain with `id` last ran on (0xFFFFFFFF if it never ran).
+/// How many interrupts arrived on a vector from bind_device_interrupt (0 for any other vector).
+std::uint64_t device_interrupt_count(std::uint8_t vector) noexcept;
+
+/// The CPU the domain with `id` last ran on (0xFFFFFFFF if it never ran). Like exit_of, it reads
+/// only the newest run of `id`, from that run's thread slot: once a later spawn reuses that slot,
+/// this is 0xFFFFFFFF too.
 std::uint32_t cpu_of(std::uint32_t id) noexcept;
+
+/// IPC engine operations that system calls ran while another CPU held or waited for the big kernel
+/// lock (roadmap M6.16j2c2): proof that IPC no longer serializes on it.
+std::uint64_t ipc_ops_beside_kernel_lock() noexcept;
+
+/// IPC system calls that copied their message in from user memory while another CPU held or waited
+/// for the big kernel lock (roadmap M6.16j2c3a): checks and copies no longer take it either.
+std::uint64_t ipc_copies_beside_kernel_lock() noexcept;
+
+/// Asks the boot CPU to hold the big kernel lock once, from its next timer tick while another CPU
+/// runs a thread, until other CPUs' schedulers have taken their CPU back 64 times or about 10^8 TSC
+/// cycles pass (roadmap M6.16j2c3b test probe). handoffs_while_kernel_lock_held() counts those hand-offs:
+/// a thread that needed the big kernel lock to block or be switched away from would add none.
+void hold_kernel_lock_once() noexcept;
+std::uint64_t handoffs_while_kernel_lock_held() noexcept;
 
 /// The big kernel lock: held by a CPU whenever it touches shared kernel state. Ring 3 runs without
 /// it, and so does a CPU waiting for an interrupt. The interrupt path takes it for every hardware
@@ -78,10 +99,17 @@ std::uint32_t cpu_of(std::uint32_t id) noexcept;
 bool interrupt_takes_kernel_lock(const arch::InterruptFrame& frame) noexcept;
 void lock_kernel() noexcept;
 
-/// How the domain with `id` ended, once run_until_idle has returned.
+/// How the domain with `id` ended, once run_until_idle has returned. Only the newest run of `id`
+/// counts: an older run's record is never reported once `id` has spawned again, even if it is still
+/// in its slot. The record lives in that newest run's thread slot, so it is gone once a later spawn
+/// reuses that slot (a fault with status 0).
 DomainExit exit_of(std::uint32_t id) noexcept;
 
 /// Called by the trap handler for an exception raised in ring 3: ends the current domain.
 [[noreturn]] void kill_current_domain(std::uint64_t vector) noexcept;
+
+/// The clock behind the Clock system call (roadmap M14.2c). kmain starts it once the TSC is
+/// calibrated, before any user domain runs.
+time::MonotonicClock& system_clock() noexcept;
 
 }  // namespace aios::kernel
