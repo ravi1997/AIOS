@@ -19,7 +19,9 @@
 
 namespace aios::core {
 
-enum class Verdict : std::uint8_t { Allowed, Denied, Approved, Committed, Aborted };
+/// `Prechecked` records a whole-Plan preflight that passed (Governor::check, M1.9). It grants
+/// nothing: the Plan and each of its Steps must still be authorised before anything runs.
+enum class Verdict : std::uint8_t { Allowed, Denied, Approved, Committed, Aborted, Prechecked };
 
 /// Why a request was denied. Kept here so audit records carry the reason as data.
 enum class DenialReason : std::uint8_t {

@@ -1,4 +1,4 @@
-// Entry of every C++ user program: the kernel starts it with rsp at the top of its stack page and
+// Entry of every C++ user program: the kernel starts it with rsp at the top of its stack (four pages) and
 // its two arguments in rdi and rsi. _start aligns the stack as a call would and calls aios_main,
 // then exits with what aios_main returned.
 
