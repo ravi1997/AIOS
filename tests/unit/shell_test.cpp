@@ -4440,6 +4440,13 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count by verdict <command> names the commands history holds for an unknown one (M2.507)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    CHECK(sh.handle("history count by verdict zap") == "no zap commands in history; it holds scope\n");
+    CHECK(sh.handle("history count by verdict scope") == "1 typed scope command in history: 1 allowed, 0 refused\n");
+}
+
 TEST_CASE("history refused by reason <command> names the commands history holds for an unknown one (M2.506)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4633,6 +4640,10 @@ TEST_CASE("history count by verdict and history by verdict agree (M2.489)") {
         CAPTURE(suffix);
         const auto list = sh.handle("history by verdict" + suffix);
         const auto count = sh.handle("history count by verdict" + suffix);
+        if (has(count, "; it holds ")) {  // an unknown command: both name what history holds (M2.507)
+            CHECK(list == count);
+            return;
+        }
         std::size_t allowed = 0;
         std::size_t refused = 0;
         if (list.starts_with("allowed (")) {
@@ -5522,7 +5533,7 @@ TEST_CASE("history count by verdict <command> splits one command's entries by ve
     CHECK(has(sh.handle("note chores dust"), "refused"));
     CHECK(sh.handle("history count by verdict note") == "2 typed note commands in history: 1 allowed, 1 refused\n");
     CHECK(sh.handle("history count by verdict nothing") ==
-          "0 typed nothing commands in history: 0 allowed, 0 refused\n");
+          "no nothing commands in history; it holds close, note, scope\n");
     CHECK(has(sh.handle("history count by verdict note since 0"), "2 typed note commands"));
     CHECK(has(sh.handle("history count by verdict note since x"), "usage: history count by verdict"));
 }

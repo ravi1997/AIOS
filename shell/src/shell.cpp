@@ -2303,6 +2303,11 @@ std::string Shell::history_count_command(const std::vector<std::string_view>& w)
                 refused += c.second;
             }
         }
+        if (const std::string names = command_names();
+            only && total == 0 && !names.empty() && !names.contains(" " + *only + ",")) {
+            return "no " + *only + " commands in history; it holds " + names.substr(1, names.size() - 2) +
+                   "\n";  // M2.507
+        }
         return std::to_string(total) + " typed " + (only ? *only + " " : std::string{}) + "command" +
                (total == 1 ? "" : "s") + " in history" +
                (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + ": " +
