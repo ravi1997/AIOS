@@ -287,6 +287,17 @@ private:
     std::vector<std::pair<std::size_t, std::size_t>> explain_skip_;
     /// Set by explain_as: the typed command just run is now what `explain` shows (M2.121).
     bool explain_moved_{false};
+    /// Each typed command, in order (M2.136): when, what, and its first audit record. Its
+    /// decisions run up to the next entry's first record; goals add entries with an empty `what`
+    /// so their decisions are never counted as a typed command's.
+    struct Typed {
+        core::Instant at;
+        std::string what;
+        std::size_t audit_from;
+    };
+    std::vector<Typed> typed_;
+    /// Names the audit range the current typed command opened (review of #701).
+    void name_range(std::string what);
     /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
     /// after typed commands ran while it waited skips their records.
     std::vector<std::pair<std::size_t, std::size_t>> explain_before_;
