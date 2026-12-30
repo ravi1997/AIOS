@@ -269,8 +269,8 @@ std::string Shell::handle(std::string_view line) {
         awaiting_.reset();
     }
     if (cmd == "help") {
-        if (w.size() == 3 && w[1] == "count" && w[2] == "headings") {
-            return help_headings(true);  // M2.514
+        if (w.size() >= 3 && w.size() <= 4 && w.back() == "headings" && w[w.size() - 2] == "count") {
+            return help_headings(true, w.size() == 4 ? w[1] : std::string_view{});  // M2.514, M2.519
         }
         if (w.size() >= 3 && (w[1] == "count" || w[2] == "count")) {
             // One command's count forms (M2.415), count forms with these words (M2.444), or both
@@ -1204,11 +1204,11 @@ std::string Shell::help(std::string_view command, std::string_view words) {
     return "no command " + std::string(command) + "; type help\n";
 }
 
-std::string Shell::help_headings(bool count_forms) {
+std::string Shell::help_headings(bool count_forms, std::string_view command) {
     // `help headings` (M2.501): each heading of the full help and how many lines it holds, with
     // its first form (M2.515).
     // `help count headings` (M2.514): only the count forms (as `help count` lists them) under each
-    // heading, leaving out the headings with none.
+    // heading, leaving out the headings with none; with a command, only its own (M2.519).
     const std::string all = help();
     std::string out;
     std::string heading;
@@ -1234,7 +1234,8 @@ std::string Shell::help_headings(bool count_forms) {
             const std::size_t space = line.find(' ', 2);
             const bool is_count = line[2] != ' ' && space != std::string::npos &&
                                   line.compare(space, 7, " count ") == 0 && !line.starts_with("  help ") &&
-                                  !line.ends_with("  the same, in the other order");  // as help count
+                                  !line.ends_with("  the same, in the other order") &&  // as help count
+                                  (command.empty() || line.substr(2, space - 2) == command);
             if (!count_forms || is_count) {
                 if (lines++ == 0) {
                     first = line.substr(2, line.find("  ", 2) - 2);
@@ -1243,6 +1244,9 @@ std::string Shell::help_headings(bool count_forms) {
         }
     }
     flush();
+    if (out.empty() && !command.empty()) {
+        return "no count command for " + std::string(command) + "; type help count\n";
+    }
     return out;
 }
 
@@ -1596,7 +1600,7 @@ std::string Shell::help() {
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  help [<command>] count  every count command (or one command's), in one place\n"
            "  help [<command>] count <words>  only the count commands whose form holds the words\n"
-           "  help count headings    how many count forms each heading of this list holds\n"
+           "  help [<command>] count headings  how many count forms (of one command) each heading of this list holds\n"
            "  quit                   leave\n";
 }
 

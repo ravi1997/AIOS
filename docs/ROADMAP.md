@@ -609,7 +609,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.516 Shell `complete help ` also offers the help headings (`memory:`, `history:` …) as next words
 - [x] M2.517 Shell `history names since <tick>` counts only the entries typed at or after a tick (and says the let-go part may miss some, as `history since` does)
 - [x] M2.518 Shell `complete` says "(no form continues here)" when the typed words match a whole help form and nothing may follow
-- [ ] M2.519 Shell `help <command> count headings` counts one command's count forms under each heading
+- [x] M2.519 Shell `help <command> count headings` counts one command's count forms under each heading
+- [ ] M2.520 Shell `complete` offers the words of a `<command>`-taking form's commands (e.g. after `help `, the command names) beside the placeholder
+- [ ] M2.521 Shell `history names by verdict` shows each command name's allowed and refused kept entries in one line
+- [ ] M2.522 Shell `help headings <word>` lists only the headings with a form holding the word, with how many such forms
+- [ ] M2.523 Shell `complete` with a prefix that matches no help form says "no help form starts with these words" instead of nothing
+- [ ] M2.524 Shell `history names <command>` shows one command's kept and let-go entries (and says when history holds none of it)
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

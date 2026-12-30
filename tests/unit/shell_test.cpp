@@ -4440,6 +4440,25 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help <command> count headings counts one command's count forms under each heading (M2.519)") {
+    Shell sh;
+    const std::string out = sh.handle("help history count headings");
+    CHECK(out.starts_with("  history: "));
+    CHECK(std::ranges::count(out, '\n') == 1);  // history's count forms all sit under history:
+    // The number matches the forms `help history count` lists.
+    const std::string listed = sh.handle("help history count");
+    std::size_t n = 0;
+    for (std::size_t at = 0; at < listed.size();) {
+        if (listed.compare(at, 10, "  history ") == 0) {
+            ++n;
+        }
+        const std::size_t end = listed.find('\n', at);
+        at = end == std::string::npos ? listed.size() : end + 1;
+    }
+    CHECK(out.starts_with("  history: " + std::to_string(n) + " count form"));
+    CHECK(sh.handle("help zebra count headings") == "no count command for zebra; type help count\n");
+}
+
 TEST_CASE("complete says when the typed words are a whole form that nothing may follow (M2.518)") {
     Shell sh;
     CHECK(has(sh.handle("complete history names refused since 3 "),
@@ -4512,7 +4531,7 @@ TEST_CASE("help count headings counts the count forms under each help heading (M
         counted += std::stoul(out.substr(at + 2));
     }
     CHECK(counted == listed);
-    CHECK(has(sh.handle("help session:"), "  help count headings "));
+    CHECK(has(sh.handle("help session:"), "  help [<command>] count headings "));
 }
 
 TEST_CASE("history names refused lists only the names with refused entries (M2.513)") {
