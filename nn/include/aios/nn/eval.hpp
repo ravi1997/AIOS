@@ -75,6 +75,12 @@ struct IntentEvalCost {
     std::size_t inputs{0};      ///< held-out sentences judged
     std::uint64_t worst_ns{0};  ///< the slowest input
     std::uint64_t total_ns{0};  ///< all inputs together
+    /// Each input's time in the order they were judged (M5.112): worst_ns is their maximum and total_ns
+    /// their sum.
+    std::vector<std::uint64_t> input_ns;
+    /// The median input time (the lower middle on an even count, so always a time some input took), or 0
+    /// before any input is timed. One slow outlier moves worst_ns but not this.
+    [[nodiscard]] std::uint64_t median_ns() const;
     /// What ran it (M5.105): "avx2" or "reference" for the hosted models, "scalar" for the freestanding
     /// intent service, which never uses AVX2.
     std::string backend;
@@ -87,15 +93,15 @@ struct IntentEvalCost {
 /// their held-out sentences and timed per sentence. Throws std::invalid_argument when repeats is 0.
 [[nodiscard]] std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats);
 
-/// One JSON object: {"intent":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, backend}...]}.
-/// `aios-nn-bench --completer`'s second line (M5.111): the hosted default completer ("command_completer",
-/// as --eval scores it) and the kernel completer service ("completer_service", fs::completion::answer over
-/// the baked Q8_0 blob, weights "q8_0", backend "scalar"), each scored on the completer's held-out lines
-/// against kCompleterFloor and timed per line. Throws std::invalid_argument when repeats is 0.
+/// One JSON object: {"intent":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, median_ns,
+/// backend}...]}. `aios-nn-bench --completer`'s second line (M5.111): the hosted default completer
+/// ("command_completer", as --eval scores it) and the kernel completer service ("completer_service",
+/// fs::completion::answer over the baked Q8_0 blob, weights "q8_0", backend "scalar"), each scored on the completer's
+/// held-out lines against kCompleterFloor and timed per line. Throws std::invalid_argument when repeats is 0.
 [[nodiscard]] std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats);
 
-/// One JSON object: {"<key>":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, backend}...]};
-/// key is "intent" for --intent and "completer_eval" for --completer's second line.
+/// One JSON object: {"<key>":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, median_ns,
+/// backend}...]}; key is "intent" for --intent and "completer_eval" for --completer's second line.
 [[nodiscard]] std::string to_json(const std::vector<IntentEvalCost>& costs, std::string_view key = "intent");
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.
