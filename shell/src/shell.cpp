@@ -2095,6 +2095,10 @@ std::string Shell::history_refused_by_reason(const std::vector<std::string_view>
     for (const auto& [reason, n] : refused_reasons(only, since)) {
         out += "  " + reason + ": " + std::to_string(n) + " command" + (n == 1 ? "" : "s") + "\n";
     }
+    if (const std::string names = command_names();
+        out.empty() && only && !names.empty() && !names.contains(" " + *only + ",")) {
+        return "no " + *only + " commands in history; it holds " + names.substr(1, names.size() - 2) + "\n";  // M2.506
+    }
     return out.empty()
                ? "the Governor refused none of your " + (only ? *only : std::string("typed")) + " commands still kept" +
                      (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n"
