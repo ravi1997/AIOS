@@ -145,6 +145,58 @@ inline void matvec(const float* x, std::size_t k, const float* w, std::size_t n,
     // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
 }
 
+namespace detail {
+/// matvec_rows for n = 4 * Groups columns (M5.128): each listed row is read once and added
+/// into all n / 4 column groups, instead of once per group. Each column still gets the same terms in
+/// the same lanes and order, the same 8-4-2-1 fold and the same block totals, so out is bit-identical.
+template <std::size_t Groups>
+inline void matvec_rows_wide(const float* x, const std::uint16_t* rows, std::size_t count, const float* w,
+                             float* out) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+    constexpr std::size_t groups = Groups;
+    constexpr std::size_t n = Groups * 4;
+    F4 total[Groups] = {};
+    for (std::size_t r = 0; r < count;) {
+        const std::size_t begin = (rows[r] / kBlock) * kBlock;
+        // The lanes are zeroed by stores of a +0 the compiler cannot see through: a plain = {} of
+        // this size becomes a memset call, which freestanding images do not have.
+        F4 zero = {};
+        asm("" : "+x"(zero));  // NOLINT(hicpp-no-assembler)
+        F4 lane[kLanes][Groups];
+        for (std::size_t l = 0; l < kLanes; ++l) {
+            for (std::size_t g = 0; g < groups; ++g) {
+                lane[l][g] = zero;
+            }
+        }
+        for (; r < count && rows[r] < begin + kBlock; ++r) {
+            const std::size_t i = rows[r];
+            const F4 xi = {x[i], x[i], x[i], x[i]};
+            F4* acc = lane[(i - begin) % kLanes];
+            const float* wi = w + (i * n);
+            for (std::size_t g = 0; g < groups; ++g) {
+                acc[g] = acc[g] + (xi * load4(wi + (g * 4)));
+            }
+        }
+        for (std::size_t h = kLanes / 2; h >= 1; h /= 2) {
+            for (std::size_t l = 0; l < h; ++l) {
+                for (std::size_t g = 0; g < groups; ++g) {
+                    lane[l][g] = lane[l][g] + lane[l + h][g];
+                }
+            }
+        }
+        for (std::size_t g = 0; g < groups; ++g) {
+            total[g] = total[g] + lane[0][g];
+        }
+    }
+    for (std::size_t g = 0; g < groups; ++g) {
+        for (std::size_t c = 0; c < 4; ++c) {
+            out[(g * 4) + c] = canonical_nan(total[g][c]);
+        }
+    }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index,cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+}
+}  // namespace detail
+
 /// matvec over a mostly-zero row, such as one-hot features (M5.121): only the terms rows[0, count)
 /// name are summed (ascending row indices), each in the block and lane matvec gives it. A lane is a
 /// sum that starts at +0 and never becomes -0 (round to nearest gives +0 on exact cancellation), and
@@ -154,6 +206,12 @@ inline void matvec_rows(const float* x, const std::uint16_t* rows, std::size_t c
                         float* out) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
     std::size_t j = 0;
+    switch (n) {  // the baked widths read each row once for all columns (M5.128)
+        case 16: detail::matvec_rows_wide<4>(x, rows, count, w, out); return;
+        case 24: detail::matvec_rows_wide<6>(x, rows, count, w, out); return;
+        case 32: detail::matvec_rows_wide<8>(x, rows, count, w, out); return;
+        default: break;
+    }
     for (; j + 4 <= n; j += 4) {
         detail::F4 total = {};
         for (std::size_t r = 0; r < count;) {
