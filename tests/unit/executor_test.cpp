@@ -290,3 +290,31 @@ TEST_CASE("a mixed local and outbound Step publishes only once") {
     CHECK(outbox.sent().front().effect.payload == body);
     CHECK(executor.effects_committed() == 2);
 }
+
+TEST_CASE("consumed authorisation membership preserves every token across a large history") {
+    constexpr core::PrincipalId kUser{1};
+    constexpr core::ObjectId kDoc{5};
+    sim::ObjectStore store;
+    sim::Outbox outbox;
+    core::AuditLog log;
+    const auto contracts = core::ContractRegistry::builtin();
+    core::CapTable table;
+    core::Governor gov{core::Policy{}, contracts, table, log};
+    sim::Executor executor{store, outbox, gov};
+    core::CapSet held;
+    held.add(*table.mint_root(kUser, kDoc, core::Rights::Read));
+    const core::Effect read{core::Operation::Read, kDoc, {}, core::Reversibility::Pure, core::kTrusted, "object.read"};
+    std::vector<core::Authorized<core::StepSpec>> tokens;
+    for (std::uint64_t id = 1; id <= 256; ++id) {
+        auto token = gov.authorize(proposal(core::StepId{id}, {read}), held, kPlenty);
+        REQUIRE(token.has_value());
+        tokens.push_back(*token);
+        REQUIRE(executor.run(tokens.back()).has_value());
+    }
+    for (auto it = tokens.rbegin(); it != tokens.rend(); ++it) {
+        auto replayed = executor.run(*it);
+        REQUIRE_FALSE(replayed.has_value());
+        CHECK(replayed.error() == sim::ExecError::InvalidAuthorization);
+    }
+    CHECK(executor.effects_committed() == tokens.size());
+}

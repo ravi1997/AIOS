@@ -122,7 +122,7 @@ bool Governor::validate_authorization(const Authorized<StepSpec>& authorized) {
         audit_abort(authorized, DenialReason::InvalidAuthorization);
         return false;
     }
-    if (std::ranges::find(consumed_, authorized.authorization_) != consumed_.end()) {
+    if (consumed_.contains(authorized.authorization_)) {
         audit_abort(authorized, DenialReason::InvalidAuthorization);
         return false;
     }
@@ -133,7 +133,7 @@ bool Governor::consume(const Authorized<StepSpec>& authorized) {
     if (!validate_authorization(authorized)) {
         return false;
     }
-    consumed_.push_back(authorized.authorization_);
+    consumed_.insert(authorized.authorization_);
     return true;
 }
 

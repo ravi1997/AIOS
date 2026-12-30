@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -157,7 +158,7 @@ public:
     /// consumed, or if another Governor minted it (even one sharing this audit log), so one
     /// authorisation commits at most once whichever component holds it. Call it after all
     /// fallible staging and immediately before the first change; it may throw std::bad_alloc,
-    /// changing nothing.
+    /// changing nothing. An exhausted audit log cannot record the refusal; it still refuses.
     /// The seen-set grows by one issuer-local id per committed authorisation. It is not on the
     /// allocation-free authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
     [[nodiscard]] bool consume(const Authorized<StepSpec>& authorized);
@@ -189,7 +190,7 @@ private:
 
     std::uint64_t instance_;
     std::uint64_t next_authorization_{1};
-    std::vector<std::uint64_t> consumed_;  ///< issuer-local ids already committed, append-only
+    std::set<std::uint64_t> consumed_;  ///< issuer-local ids already committed, append-only
 };
 
 }  // namespace aios::core

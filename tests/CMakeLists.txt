@@ -124,10 +124,28 @@ aios_add_test(nn_tests
   unit/freestanding_service_stats_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
-add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
 add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
-# Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
-add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
+# M5.115: one run of --all replaces the --eval, --intent and --completer runs and checks all of:
+# held-out accuracy of the default judges at or above its pinned floors (M5.39, exit code); both intent
+# held-out scores with their times (M5.96) and the freestanding intent service's (M5.100); the kernel
+# completer service and the hosted Q8_0 completer on the held-out lines (M5.111, M5.113); and every line
+# naming the CPU it was measured on, as its last member (M5.114).
+add_test(NAME nn_bench_all
+         COMMAND sh -c "out=\$(\"$0\" --all) && test \$(printf '%s\\n' \"\$out\" | grep -c ',\"cpu\":\"[^\"]*\"}$') -eq 4 && printf '%s' \"\$out\" | grep -q '^{\"eval\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service\",\"correct\":[0-9]*,\"total\":36,\"floor\":32,\"passes\":true,\"inputs\":36,' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service_slots\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,' && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_spans\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,' && printf '%s' \"\$out\" | grep -q '^{\"completer_eval\":\[{\"model\":\"command_completer\",.*{\"model\":\"completer_service\",\"correct\":[0-9]*,\"total\":21,\"floor\":20,\"passes\":true,\"inputs\":21,.*{\"model\":\"completer_q8\",\"correct\":[0-9]*,\"total\":21,\"floor\":20,\"passes\":true,\"inputs\":21,'"
+                 $<TARGET_FILE:aios-nn-bench>)
+# Each report still dispatches on its own flag (M5.115 review): --eval, --intent and --completer with no prefix
+# exit 0 and print their first line.
+add_test(NAME nn_bench_eval_dispatch
+         COMMAND sh -c "out=\$(\"$0\" --eval) && printf '%s' \"\$out\" | grep -q '^{\"eval\":\\[{\"model\":'" $<TARGET_FILE:aios-nn-bench>)
+add_test(NAME nn_bench_intent_dispatch
+         COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '^{\"intent\":\\[{\"model\":'" $<TARGET_FILE:aios-nn-bench>)
+add_test(NAME nn_bench_completer_dispatch
+         COMMAND sh -c "out=\$(\"$0\" --completer) && printf '%s' \"\$out\" | grep -q '^{\"completions\":\\[{\"workload\":\"complete\",\"weights\":\"f32\"' && printf '%s' \"\$out\" | grep -q '^{\"completer_eval\":'"
+                 $<TARGET_FILE:aios-nn-bench>)
+# Every bench line names the CPU it was measured on, as its last member (M5.114).
+add_test(NAME nn_bench_names_cpu
+         COMMAND sh -c "out=\$(\"$0\" --eval) && printf '%s\\n' \"\$out\" | grep -q ',\"cpu\":\"[^\"]*\"}$'"
+                 $<TARGET_FILE:aios-nn-bench>)
 # A missing or non-completer candidate file is refused, not scored (M5.77).
 # Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
 add_test(NAME nn_eval_file_refused
@@ -199,8 +217,9 @@ aios_set_warnings(nn_variant_blob_check)
 add_test(NAME nn_variant_blob_check COMMAND nn_variant_blob_check)
 # M5.91: --eval <file> also times the candidate beside the hosted default (a second JSON line). The
 # variant passes its floor, so the run must exit 0 and print both the passing score and a candidate row.
+# M5.102: the score line also names the variant's weight type, Q8_0.
 add_test(NAME nn_eval_file_timing
-         COMMAND sh -c "out=\$(\"$0\" --eval \"$1\") && printf '%s' \"\$out\" | grep -q '\"passes\":true' && printf '%s' \"\$out\" | grep -q '\"engine\":\"candidate\"'"
+         COMMAND sh -c "out=\$(\"$0\" --eval \"$1\") && printf '%s' \"\$out\" | grep -q '\"passes\":true' && printf '%s' \"\$out\" | grep -q '\"engine\":\"candidate\"' && printf '%s' \"\$out\" | grep -q '\"weights\":\"q8_0\"'"
                  $<TARGET_FILE:aios-nn-bench> ${aios_variant_dir}/variant.gguf)
 
 # Freestanding link check (M5.24a): the NN inference header linked with no C or C++ runtime at all.
@@ -235,9 +254,12 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/ps2_keyboard_test.cpp
   ../kernel/tests/tsc_test.cpp
   ../kernel/tests/ioapic_test.cpp
+  ../kernel/tests/nvme_queue_test.cpp
+  ../kernel/tests/nvme_controller_test.cpp
   ../kernel/tests/io_port_test.cpp
   ../kernel/tests/line_editor_test.cpp
   ../kernel/tests/clock_test.cpp
+  ../kernel/tests/timeouts_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp

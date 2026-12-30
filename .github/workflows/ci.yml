@@ -76,9 +76,9 @@ jobs:
       - name: Judge cost budgets (each judge's costliest input within its kCost)
         if: matrix.preset == 'ci-gcc'
         run: build/ci-gcc/nn/aios-nn-bench --judges | tee nn-judges.json
-      - name: Held-out accuracy of the judges (at or above the pinned floors)
+      - name: Held-out accuracy and per-input timings (--eval, --intent, --completer; all at or above their floors)
         if: matrix.preset == 'ci-gcc'
-        run: build/ci-gcc/nn/aios-nn-bench --eval | tee nn-eval.json
+        run: build/ci-gcc/nn/aios-nn-bench --all | tee nn-eval.json
       - name: Upload NN benchmark
         if: matrix.preset == 'ci-gcc'
         uses: actions/upload-artifact@v4

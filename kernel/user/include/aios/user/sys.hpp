@@ -64,6 +64,12 @@ inline SysError recv(std::uint64_t endpoint, Message& out) noexcept {
     return static_cast<SysError>(syscall(Number::Recv, endpoint, reinterpret_cast<std::uint64_t>(&out)));
 }
 
+/// Arms this thread's one timeout: after at least `ms` milliseconds the kernel notifies `endpoint`
+/// (on which the caller holds Receive) with `bits`. Arming again replaces it; bits 0 cancels it.
+inline SysError timeout(std::uint64_t endpoint, std::uint64_t bits, std::uint64_t ms) noexcept {
+    return static_cast<SysError>(syscall(Number::Timeout, endpoint, bits, ms));
+}
+
 /// Waits for notifications on `endpoint` (needs Receive), even while a reply is owed.
 inline SysError wait(std::uint64_t endpoint, Message& out) noexcept {
     return static_cast<SysError>(syscall(Number::Wait, endpoint, reinterpret_cast<std::uint64_t>(&out)));

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -43,16 +44,17 @@ namespace aios::shell {
 /// plan, approves what needs approval, and asks why. Every action goes through the same
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
-/// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
-/// approve, cancel, history, explain, audit, outbox, share <claim> <principal>, unshare <claim> <principal>, shares,
-/// scope <name>, note <scope> <text>, ask <scope>, reviews, keep <n>, snooze <n> <ticks>, drop <n>, quit. `say` lets
-/// the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns it into a question, and only the
-/// user's `yes` records the intent or runs the command. `complete` shows the nn CommandCompleter's suggestion for a
-/// line (M5.38b) and never runs it; candidate completers run beside it in shadow and `shadow` lists where they
-/// disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants, unused scopes, intents not used for
-/// a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that acts on one and runs it only after
-/// `approve`: forgetting a record (M2.106a), or stopping a grant or closing a scope through UnshareAllRunner and
-/// CloseTreeRunner (M2.106b). Nothing there is ever done without its own approved Step.
+/// Commands: help [command], ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes,
+/// no, approve, cancel, history, explain, audit [contract], outbox, share <claim> <principal>, unshare <claim>
+/// <principal>, shares, scope <name> [under <scope>] [limit <n>], scopes, rename <scope> <name>, note <scope> <text>,
+/// ask <scope> [<predicate>], why <claim>, forget <claim>, close <scope>, reviews, keep <n>, snooze <n> <ticks>, drop
+/// <n>, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns it into a
+/// question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
+/// CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate completers run beside it in shadow
+/// and `shadow` lists where they disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants,
+/// unused scopes, intents not used for a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that
+/// acts on one and runs it only after `approve`: forgetting a record (M2.106a), or stopping a grant or closing a scope
+/// through UnshareAllRunner and CloseTreeRunner (M2.106b). Nothing there is ever done without its own approved Step.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -82,8 +84,11 @@ public:
                                                                                std::span<const std::uint8_t> file);
 
 private:
+    friend struct ShellTestAccess;  ///< Tests act as another principal through it (M2.141).
     static core::ContractRegistry registry();
     static std::string help();
+    /// `help <command>` (M2.137): usage, what it changes and its contracts, or its help line.
+    static std::string help(std::string_view command);
     std::string list() const;
     std::string run(std::string_view verb, std::string_view object);
     /// Plans and runs an intent already recorded in intents_ as the user's own.
@@ -114,11 +119,36 @@ private:
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
     std::string not_explained(const std::function<std::string()>& typed);
-    std::string make_scope(const std::string& name);
+    std::string make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit);
+    /// `scopes` (M2.124): each Knowledge scope the user can read, its name, believed Claims and last use.
+    /// `scopes [<scope>]`: every open scope as a tree, or `under` and its subtree only (M2.139).
+    std::string scopes(std::optional<core::ObjectId> under = std::nullopt) const;
+    /// A scope by id, or by the name `scope` or `rename` gave it (M2.132); the refusal to show otherwise.
+    [[nodiscard]] std::expected<core::ObjectId, std::string> scope_ref(std::string_view word) const;
+    /// `rename <scope> <name>` (M2.126): retracts the scope's "scope.name" Claim and asserts the new one.
+    std::string rename(core::ObjectId scope, const std::string& name);
     /// `note <scope> <text>`: asserts the user's text as a Claim in one of their scopes (M2.117).
     std::string note(core::ObjectId scope, const std::string& text);
     /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
-    std::string ask(core::ObjectId scope) const;
+    /// With a predicate, only the Claims that have it (M2.140).
+    std::string ask(core::ObjectId scope, std::optional<std::string> predicate = std::nullopt) const;
+    /// `why <claim>` (M2.129): the Claim's evidence chain (knowledge.why) and any retraction's reason.
+    std::string why(core::ClaimId claim) const;
+    /// A Knowledge Claim the user can read, as `why` shows it, and its scope; nullopt otherwise.
+    using ScopedClaim = services::ScopedClaim;
+    std::optional<ScopedClaim> knowledge_claim(core::ClaimId claim) const;
+    /// `retract <claim>` and `restore <claim>` (M2.130): Compensable knowledge.retract and
+    /// knowledge.restore, each the user's own typed Step. A scope's name changes only by rename.
+    std::string retract(core::ClaimId claim);
+    std::string restore(core::ClaimId claim);
+    /// `promote <memory claim> <scope>` (M2.135): knowledge.promote of one of the user's records.
+    std::string promote(core::ClaimId record, core::ObjectId scope);
+    /// The refusal for forgetting `record` (and `along`) while Knowledge believes a promoted copy
+    /// of any of them; nullopt if none is.
+    [[nodiscard]] std::optional<std::string> promoted_block(core::ClaimId record,
+                                                            std::span<const core::ClaimId> along) const;
+    /// Starts `explain`'s window at this command, titled `what` (M2.121).
+    void explain_as(std::string what);
     /// A Step the user typed at this console, authorised with their own approval for it only.
     std::expected<core::Authorized<core::StepSpec>, core::Denial> typed_step(core::StepId id, const char* what,
                                                                              const core::Effect& effect);
@@ -164,10 +194,46 @@ private:
     /// Plan the user was shown, each Step with the user's own approval.
     std::string approve_drop(const PendingDrop& d);
 
+    /// A `forget <claim>` waiting for approve or cancel (M2.122).
+    struct PendingForget {
+        core::ClaimId record;
+        std::vector<core::ClaimId> along;  ///< The records citing it, forgotten with it, as shown.
+        core::StepId step;
+        std::vector<core::ClaimId> copies;  ///< Believed promoted copies, retracted first, as shown (M2.138).
+    };
+    /// `forget <claim>`: shows what forgetting one of the user's records takes with it and waits
+    /// for approve or cancel. Nothing is forgotten until then.
+    std::string forget(core::ClaimId record);
+    /// A `close <scope>` waiting for approve or cancel (M2.123).
+    struct PendingClose {
+        core::ObjectId scope;
+        core::GoalId goal;
+        core::StepId first;
+        core::Digest shown;  ///< Digest of the close_tree_plan the user was shown.
+    };
+    /// `close <scope>`: shows the close of a scope tree (close_tree_plan) and waits for approve.
+    std::string close(core::ObjectId scope);
+    /// Runs a scope tree's close through CloseTreeRunner, each Step with the user's approval.
+    std::string run_close(core::ObjectId scope, core::GoalId goal, core::StepId first, core::ClaimId retractions);
+    /// `approve` for a waiting forget: runs it only if the cascade is still what was shown.
+    std::string approve_forget(const PendingForget& f);
+    /// The believed Knowledge copies promoted from `record` or any of `along`, ascending (M2.138).
+    std::vector<core::ClaimId> promoted_copies(core::ClaimId record, std::span<const core::ClaimId> along) const;
+    /// Retracts one Knowledge Claim through a typed Step; nullopt once done, else why not.
+    std::optional<std::string> retract_typed(core::ClaimId claim, core::ObjectId scope);
+    /// The records citing `record` in the user's space, transitively, ascending; nullopt if the
+    /// space holds no such record.
+    std::optional<std::vector<core::ClaimId>> cascade_of(core::ClaimId record) const;
+
     struct Pending {
         core::Goal goal;
         core::ClaimId intent;  ///< In intents_.
         core::Digest shown;    ///< Digest of the plan the user was shown and is approving.
+        /// The goal's own audit records before it waited, [explain_from, explain_to), and what
+        /// the model proposed: `approve` restores them if a typed command moved explain meanwhile.
+        std::size_t explain_from{0};
+        std::size_t explain_to{0};
+        std::string proposal;
     };
 
     sim::ObjectStore store_;
@@ -196,11 +262,29 @@ private:
         std::string candidate_text;  ///< "(no answer)" when the candidate refused
     };
     std::vector<ShadowDisagreement> shadow_log_;
-    std::optional<Pending> pending_;
-    std::optional<PendingDrop> pending_drop_;
+    /// The one thing waiting for approve or cancel (M2.125): a goal, drop, forget or close. Every
+    /// command that would start another checks here, through refuse_if_waiting.
+    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose>;
+    Waiting waiting_;
+    /// The refusal for a command that would start something while anything waits; nullopt if none.
+    [[nodiscard]] std::optional<std::string> refuse_if_waiting() const;
+    std::uint64_t next_close_{0};
+    std::uint64_t next_forget_{0};
     std::uint64_t next_drop_{0};
     std::uint64_t next_share_{0};
     std::uint64_t next_scope_{0};
+    /// Each scope's current name and the "scope.name" Claim that holds it there (M2.124, M2.126).
+    struct ScopeName {
+        std::string name;  ///< Empty once a rename retracted the old name but the new one was refused.
+        core::ClaimId claim;
+    };
+    std::map<core::ObjectId, ScopeName> scope_names_;
+    std::uint64_t next_rename_{0};
+    std::uint64_t next_retract_{0};
+    std::uint64_t next_restore_{0};
+    std::uint64_t next_promote_{0};
+    /// Each promoted copy and the Memory record it came from (M2.135).
+    std::map<core::ClaimId, core::ClaimId> promoted_;
     std::uint64_t next_note_{0};
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;
@@ -208,9 +292,25 @@ private:
     core::IntentLog intents_;      ///< Every intent typed here, as UserAsserted Claims (M4.1).
     core::Instant now_{0};         ///< Logical clock: one tick per intent.
     std::size_t explain_from_{0};  ///< First audit record of the last goal.
-    /// Audit ranges [first, last) since then that typed `share` or `scope` commands added, not the
-    /// goal's own (review of #680).
+    /// Audit ranges [first, last) since then that typed commands added without becoming what
+    /// `explain` shows, such as a `drop` shown but not approved (review of #680, #682).
     std::vector<std::pair<std::size_t, std::size_t>> explain_skip_;
+    /// Set by explain_as: the typed command just run is now what `explain` shows (M2.121).
+    bool explain_moved_{false};
+    /// Each typed command, in order (M2.136): when, what, and its first audit record. Its
+    /// decisions run up to the next entry's first record; goals add entries with an empty `what`
+    /// so their decisions are never counted as a typed command's.
+    struct Typed {
+        core::Instant at;
+        std::string what;
+        std::size_t audit_from;
+    };
+    std::vector<Typed> typed_;
+    /// Names the audit range the current typed command opened (review of #701).
+    void name_range(std::string what);
+    /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
+    /// after typed commands ran while it waited skips their records.
+    std::vector<std::pair<std::size_t, std::size_t>> explain_before_;
     /// Why each Claim was in the last goal's context view (M2.14b).
     std::vector<services::ContextReason> last_context_;
     /// What the model proposed for the last goal and that the user confirmed it (M5.37); empty for `do`.

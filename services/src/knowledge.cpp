@@ -615,6 +615,14 @@ std::expected<std::vector<ClaimId>, KnowledgeError> KnowledgeService::dependents
     return out;
 }
 
+std::optional<ObjectId> KnowledgeService::scope_of(const core::CapSet& caps, ClaimId id) const {
+    const auto scope = scope_of_.find(id);
+    if (scope == scope_of_.end() || !grants_live(*caps_, caps, scope->second, Rights::Read)) {
+        return std::nullopt;
+    }
+    return scope->second;
+}
+
 std::optional<ScopedClaim> KnowledgeService::believed(const core::CapSet& caps, ClaimId id) const {
     const auto scope = scope_of_.find(id);
     if (scope == scope_of_.end() || !grants_live(*caps_, caps, scope->second, Rights::Read)) {

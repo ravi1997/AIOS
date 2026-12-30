@@ -38,6 +38,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: descriptor tables loaded" "AIOS kernel: C++ runtime ok (throw, catch, RTTI)" \
   "AIOS kernel: paging on, kernel page tables at 0x" \
   "AIOS kernel: ACPI S5: PM1a control at port 0x0604, sleep type 0" \
+  "AIOS kernel: no NVMe controller" \
   "AIOS kernel: RTC wall clock 20" \
   "AIOS kernel: TSC calibrated at " \
   "AIOS kernel: ISA IRQ 1 routed to I/O APIC 0 pin 1, vector 0x31, masked" \
@@ -59,7 +60,7 @@ run boot "qemu-exit" 33 \
   "AIOS kernel: the deadline stopped a spinning and a blocked domain" \
   "AIOS user: hello from C++ in domain 9" "AIOS kernel: domain 9 exited with code 1777" \
   "AIOS user: 'cancel the running job' is a cancel request" "AIOS kernel: domain 14 exited with code 44" \
-  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and knows the date" "AIOS kernel: a user domain read a monotonic clock with the wall time" "AIOS kernel: 40 domains ran one after another in reused thread slots" "AIOS kernel: 40 SchedContexts were created and dropped in reused slots" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
+  "AIOS user: 'cancel goal 42' is a cancel request for goal 42" "AIOS kernel: a 17-page user image was refused" "AIOS user: 12 KiB of stack used" "AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow" "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and knows the date" "AIOS kernel: a user domain read a monotonic clock with the wall time" "AIOS user: a timeout woke a wait no earlier than asked, and was replaced and cancelled" "AIOS kernel: a user domain's timeouts woke its waits" "AIOS kernel: 40 domains ran one after another in reused thread slots" "AIOS kernel: 40 SchedContexts were created and dropped in reused slots" "AIOS kernel: domain 16 exited with code 0" "AIOS kernel: domain 21 exited with code 4042" \
   "AIOS user: intent service: move '~/downloads/a.pdf' to '~/docs'" \
   "AIOS user: intent service runs the trained classifier and slot tagger (eval floors 32, 62)" \
   "AIOS user: intent service refused a line with too many words" \
@@ -130,7 +131,8 @@ run reboot-kbc "qemu-exit reboot-kbc" 0 \
 # the RTC's wall time (roadmap M14.2c).
 run clock-no-tsc "qemu-exit clock-no-tsc" 33 \
   "AIOS kernel: no monotonic clock for user domains" "AIOS user: the kernel has no clock and says so" \
-  "AIOS kernel: a user domain was told there is no clock" "AIOS kernel: ready"
+  "AIOS kernel: a user domain was told there is no clock" \
+  "AIOS kernel: no clock, so the timeout domain does not run" "AIOS kernel: ready"
 run clock-no-rtc "qemu-exit clock-no-rtc" 33 \
   "AIOS kernel: monotonic clock started for user domains" "AIOS user: the clock moves forward and has no wall time" \
   "AIOS kernel: a user domain read a monotonic clock without a wall time" "AIOS kernel: ready"
@@ -170,6 +172,33 @@ run exec-data "qemu-exit selftest-exec-data" 35 \
 # A user-mode fault kills only the domain; the kernel carries on.
 run user-fault "qemu-exit selftest-user-fault" 33 \
   "AIOS kernel: domain 1 killed by #PF" "AIOS kernel: ready"
+
+# An NVMe controller next to the virtio disk (roadmap M14.4b): the kernel resets it, enables it
+# with an admin queue, identifies it and stops it again. Then the polled driver domain (M14.4c2)
+# brings it up itself, reads LBA 0 through I/O queue 1 and serves the block protocol to domain 55
+# (M14.4c3a), whose client checks this image (so only with `nvme-test`). Without a controller the
+# boot only says so.
+printf 'AIOS nvme: namespace 1\n' >"${out}/nvme.img"
+truncate -s 1M "${out}/nvme.img"
+printf 'AIOS nvme: sector 1 served over IPC\n' | dd of="${out}/nvme.img" bs=512 seek=1 conv=notrunc status=none
+AIOS_NVME="${out}/nvme.img" run nvme "qemu-exit nvme-test" 33 \
+  "AIOS kernel: NVMe controller \"QEMU NVMe Ctrl\"" "AIOS user: NVMe driver domain enabled \"QEMU NVMe Ctrl\"" \
+  "AIOS user: NVMe LBA 0: AIOS nvme: namespace 1" "AIOS kernel: domain 54 exited with code 0" \
+  "AIOS user: NVMe client got sector 1: AIOS nvme: sector 1 served over IPC" \
+  "AIOS user: NVMe client: a sector past the end and a write were refused" \
+  "AIOS kernel: NVMe MSI-X interrupts delivered to endpoint 17: " \
+  "AIOS user: NVMe driver woke on an MSI-X notification" \
+  "AIOS kernel: the NVMe driver domain served a client, woken by MSI-X" "AIOS kernel: ready"
+# With MSI-X entry 0 masked no completion interrupt arrives: the driver's timeout (roadmap M14.9b)
+# ends its first read with CommandTimeout, so it stops the controller and exits with 50 (a failed
+# read) well before the domain deadline; its client, left without a driver, is stopped there and
+# the boot fails. QEMU posts the completion after the doorbell write returns, so the driver's first
+# look finds the ring empty and it does wait.
+AIOS_NVME="${out}/nvme.img" run nvme-msix-masked "qemu-exit nvme-test nvme-msix-masked" 35 \
+  "AIOS user: NVMe driver domain enabled \"QEMU NVMe Ctrl\"" \
+  "AIOS kernel: domain 54 exited with code 50" '!AIOS kernel: domain 54 stopped at its deadline' \
+  "AIOS kernel: the NVMe driver domain did not finish serving its client" \
+  '!AIOS user: NVMe LBA 0' '!AIOS kernel: the NVMe driver domain served a client'
 
 # The core Governor suite (tests/unit/governor_test.cpp) compiled into a kernel image and run at boot.
 run_image "${kernel%.elf}-governor-tests.elf" governor-suite "qemu-exit" 33 \

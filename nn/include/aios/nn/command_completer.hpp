@@ -40,6 +40,10 @@ public:
     /// vocabulary is kCommandAlphabet and its context holds a prompt and one more token (3 <= max_seq <= kMaxContext).
     explicit CommandCompleter(TinyTransformer model);
 
+    /// The same, but identified by `id` (for example fnv1a64 of the GGUF file it was read from, M5.98)
+    /// instead of the model_file_hash of its native file.
+    CommandCompleter(TinyTransformer model, std::uint64_t id);
+
     /// Completes `prefix` until the model ends the line or the context is full. nullopt when the prefix
     /// has a '\n' or a character outside kCommandAlphabet, or is longer than max_prefix().
     [[nodiscard]] std::optional<Completion> complete(std::string_view prefix) const;
@@ -55,7 +59,7 @@ public:
     [[nodiscard]] std::expected<core::Proposal<std::string>, core::JudgeError> judge(const core::ContextView& view,
                                                                                      core::Budget budget) const;
 
-    /// model_file_hash of the native model file. Also used as the JudgeId.
+    /// model_file_hash of the native model file, or the id it was given. Also used as the JudgeId.
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return hash_; }
     [[nodiscard]] const TinyTransformer& model() const noexcept { return model_; }
     /// Longest prefix completed: the prompt is '\n' + prefix and must leave room for one more token.
@@ -131,6 +135,8 @@ struct CompleterFile {
     std::function<std::optional<CommandCompleter::Completion>(std::string_view)> complete;
     std::function<std::optional<std::vector<CommandCompleter::Completion>>(std::string_view, std::size_t)> complete_k;
     std::uint64_t working_set_bytes{0};
+    /// The weight type of the engine that answers (M5.102): "f32", "q8_0" or "q4_0".
+    std::string_view weights{"f32"};
 };
 
 /// The bytes one complete_k call holds for a completer of this shape (M5.73 review): two KV caches (the

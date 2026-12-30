@@ -12,6 +12,7 @@
 #include <doctest/doctest.h>
 
 #include "aios/core/judge.hpp"
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/eval.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/model_file.hpp"
@@ -268,4 +269,47 @@ TEST_CASE("a Q4_0 completer file loads as a Q4CommandCompleter, not a dequantise
     CHECK(via_file->judge == file_id);                  // NOLINT(bugprone-unchecked-optional-access)
     CHECK(via_file->value == via_q4->value);            // NOLINT(bugprone-unchecked-optional-access)
     CHECK(via_file->confidence == via_q4->confidence);  // NOLINT(bugprone-unchecked-optional-access)
+}
+
+TEST_CASE("a dense F32 GGUF completer file answers under the file's id (M5.98)") {
+    const std::vector<std::uint8_t> file = nn::save_gguf(completer().model(), nn::GgufWeights::F32);
+    const core::JudgeId file_id{nn::fnv1a64(file)};
+    REQUIRE(file_id != core::JudgeId{completer().model_hash()});  // the two ids differ, so the check bites
+    const auto loaded = nn::load_completer_file(file);
+    REQUIRE(loaded.has_value());
+    CHECK(loaded->id == file_id);  // NOLINT(bugprone-unchecked-optional-access)
+    // Its proposals name the id it was registered under, as the Q8_0 and Q4_0 completers' do, and the
+    // answer is the native completer's: same weights, same decoding.
+    const core::ContextView view({prefix_claim("hist")}, kEnough);
+    const auto via_file = loaded->judge(view, kEnough);  // NOLINT(bugprone-unchecked-optional-access)
+    const auto native = completer().judge(view, kEnough);
+    REQUIRE(via_file.has_value());
+    REQUIRE(native.has_value());
+    CHECK(via_file->judge == file_id);                  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(via_file->value == native->value);            // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(via_file->confidence == native->confidence);  // NOLINT(bugprone-unchecked-optional-access)
+
+    // A hosted CommandCompleter can be given the id it is known by; without one it keeps its model hash.
+    auto model = nn::load_gguf_transformer(file);
+    REQUIRE(model.has_value());
+    const nn::CommandCompleter named(std::move(*model), file_id.v);  // NOLINT(bugprone-unchecked-optional-access)
+    CHECK(named.model_hash() == file_id.v);
+}
+
+TEST_CASE("the completer trains to the same bits on the reference backend and on AVX2 (M5.107)") {
+    std::uint64_t reference = 0;
+    {
+        const nn::avx2::ForceReference force;
+        reference = nn::CommandCompleter::train_default().model_hash();
+    }
+    const std::uint64_t before = nn::avx2::matmul_kernel_calls();
+    CHECK(reference == nn::CommandCompleter::train_default().model_hash());
+    CHECK(reference == 11862698832489997592ULL);
+    // Witness that the second training really ran the AVX2 row kernel (transformer forward and
+    // backward both multiply through mm() -> avx2::matmul), so the replay compares two backends.
+    if (nn::avx2::available()) {
+        CHECK(nn::avx2::matmul_kernel_calls() > before);
+    } else {
+        CHECK(nn::avx2::matmul_kernel_calls() == before);
+    }
 }
