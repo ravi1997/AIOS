@@ -4,6 +4,7 @@
 #include <array>
 #include <charconv>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -271,6 +272,14 @@ EvalScore score_slot_spans(const SlotTagger& tagger, const Judge& judge) {
 
 constexpr auto kUntimed = [](const auto& once) { return once(); };
 
+/// Records one input's best time on its bench entry (M5.112 keeps every time for median_ns()).
+void note_input(IntentEvalCost& cost, std::uint64_t ns) {
+    cost.input_ns.push_back(ns);
+    ++cost.inputs;
+    cost.worst_ns = std::max(cost.worst_ns, ns);
+    cost.total_ns += ns;
+}
+
 }  // namespace
 
 std::vector<EvalScore> evaluate_default_models() {
@@ -363,6 +372,16 @@ std::uint64_t slot_eval_set_hash() noexcept {
     return h.value();
 }
 
+std::uint64_t IntentEvalCost::median_ns() const {
+    if (input_ns.empty()) {
+        return 0;
+    }
+    std::vector<std::uint64_t> sorted = input_ns;
+    const auto mid = sorted.begin() + static_cast<std::ptrdiff_t>((sorted.size() - 1) / 2);
+    std::ranges::nth_element(sorted, mid);
+    return *mid;
+}
+
 std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
     if (repeats == 0) {
         throw std::invalid_argument("measure_intent_eval: repeats must be at least 1");
@@ -379,9 +398,7 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
                     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
                 best = std::min(best, static_cast<std::uint64_t>(std::max<std::int64_t>(ns.count(), 1)));
             }
-            ++cost.inputs;
-            cost.worst_ns = std::max(cost.worst_ns, best);
-            cost.total_ns += best;
+            note_input(cost, best);
             return result;
         };
     };
@@ -416,9 +433,7 @@ std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats) {
                     std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
                 best = std::min(best, static_cast<std::uint64_t>(std::max<std::int64_t>(ns.count(), 1)));
             }
-            ++cost.inputs;
-            cost.worst_ns = std::max(cost.worst_ns, best);
-            cost.total_ns += best;
+            note_input(cost, best);
             return result;
         };
     };
@@ -469,9 +484,9 @@ std::string to_json(const std::vector<IntentEvalCost>& costs, std::string_view k
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const IntentEvalCost& c = costs[i];
         out += std::format(
-            R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{},"backend":"{}"}})",
+            R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{},"median_ns":{},"backend":"{}"}})",
             i == 0 ? "" : ",", c.score.model, c.score.correct, c.score.total, c.score.floor,
-            c.score.passes() ? "true" : "false", c.inputs, c.worst_ns, c.total_ns, c.backend);
+            c.score.passes() ? "true" : "false", c.inputs, c.worst_ns, c.total_ns, c.median_ns(), c.backend);
     }
     return out + "]}";
 }
