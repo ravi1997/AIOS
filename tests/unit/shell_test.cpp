@@ -4440,6 +4440,31 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history by verdict lists the kept typed commands, allowed then refused (M2.484)") {
+    Shell sh;
+    CHECK(sh.handle("history by verdict") == "no typed commands reached the Governor\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history by verdict") ==
+          "allowed (3):\n"
+          "  tick 0 scope: create knowledge scope \"chores\"\n"
+          "  tick 0 note: in knowledge scope#2001\n"
+          "  tick 0 close: knowledge scope#2001\n"
+          "refused (1):\n"
+          "  tick 0 note: in knowledge scope#2001\n");
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    const auto later = sh.handle("history by verdict");
+    CHECK(has(later, "refused (0):\n"));
+    CHECK(has(later, " earlier let go: 4 allowed, 1 refused; audit has them)\n"));
+    CHECK(has(sh.handle("help history"), "  history by verdict "));
+}
+
 TEST_CASE("history since <tick> says when commands from that tick on were let go (M2.483)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));        // tick 0
