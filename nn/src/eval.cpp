@@ -10,6 +10,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "aios/nn/avx2_ops.hpp"
@@ -18,7 +19,9 @@
 #include "aios/nn/freestanding/completer_model.hpp"
 #include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/freestanding/intent_service.hpp"
+#include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
+#include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/slot_tagger.hpp"
 
 namespace aios::nn {
@@ -437,7 +440,7 @@ std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats) {
             return result;
         };
     };
-    std::vector<IntentEvalCost> out(2);
+    std::vector<IntentEvalCost> out(3);
     const CommandCompleter completer = CommandCompleter::train_default();
     const auto hosted = timed(out[0]);
     out[0].score = evaluate_completer([&](std::string_view line) -> std::optional<std::string> {
@@ -476,6 +479,25 @@ std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats) {
     out[1].score.model = "completer_service";
     out[1].score.weights = "q8_0";
     out[1].backend = "scalar";
+
+    // M5.113: the hosted completer over the GGUF Q8_0 file the kernel blob was baked from, so the
+    // hosted and kernel Q8_0 costs compare like for like.
+    auto loaded = load_gguf_q8_transformer(save_gguf(completer.model(), GgufWeights::Q8_0));
+    if (!loaded) {
+        throw std::logic_error("eval: the default completer does not load back as a Q8_0 GGUF file");
+    }
+    const Q8CommandCompleter q8(std::move(*loaded), fs::kCompleterQ8FileHash);
+    const auto hosted_q8 = timed(out[2]);
+    out[2].score = evaluate_completer([&](std::string_view line) -> std::optional<std::string> {
+        const auto done = hosted_q8([&] { return q8.complete(line); });
+        if (!done) {
+            throw std::logic_error(std::format("eval: the Q8_0 completer cannot read '{}'", line));
+        }
+        return done->text;
+    });
+    out[2].score.model = "completer_q8";
+    out[2].score.weights = "q8_0";
+    out[2].backend = out[0].backend;
     return out;
 }
 
