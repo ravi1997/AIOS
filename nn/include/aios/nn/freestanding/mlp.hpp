@@ -30,9 +30,9 @@ enum class Act : std::uint8_t { Relu, Tanh };
     return x != x ? __builtin_bit_cast(float, 0x7fc00000U) : x;
 }
 
-/// Canonical dot of n terms a[i * sa] * b[i * sb] (ref::dot_strided).
-[[nodiscard]] inline float dot_strided(const float* a, std::size_t sa, const float* b, std::size_t sb,
-                                       std::size_t n) noexcept {
+/// Canonical dot of n terms a[i * sa] * b[i * sb] (ref::dot_strided), one term at a time.
+[[nodiscard]] inline float dot_strided_scalar(const float* a, std::size_t sa, const float* b, std::size_t sb,
+                                              std::size_t n) noexcept {
     float total = 0.0F;
     for (std::size_t begin = 0; begin < n; begin += kBlock) {
         const std::size_t end = n - begin < kBlock ? n : begin + kBlock;
@@ -49,6 +49,100 @@ enum class Act : std::uint8_t { Relu, Tanh };
         total = total + lane[0];
     }
     return canonical_nan(total);
+}
+
+namespace detail {
+
+/// Four float lanes. GCC and Clang compile its + and * to SSE (no AVX needed, so kernel user
+/// programs can run it) as separate IEEE operations; -ffp-contract=off keeps them unfused.
+using F4 = float __attribute__((vector_size(16)));
+
+[[nodiscard]] inline F4 load4(const float* p) noexcept {
+    F4 v;
+    __builtin_memcpy(&v, p, sizeof v);
+    return v;
+}
+
+}  // namespace detail
+
+/// Canonical dot of n terms a[i * sa] * b[i * sb] (ref::dot_strided). Contiguous operands (sa ==
+/// sb == 1) run 16 lanes as four F4 accumulators (M5.74): lane l of the scalar order is element l % 4
+/// of accumulator l / 4, every term is added to its lane in the same order, and the lanes fold in the
+/// same tree (8, 4, 2, 1 apart), so the result equals dot_strided_scalar bit for bit.
+[[nodiscard]] inline float dot_strided(const float* a, std::size_t sa, const float* b, std::size_t sb,
+                                       std::size_t n) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
+    if (sa != 1 || sb != 1) {
+        return dot_strided_scalar(a, sa, b, sb, n);
+    }
+    float total = 0.0F;
+    for (std::size_t begin = 0; begin < n; begin += kBlock) {
+        const std::size_t end = n - begin < kBlock ? n : begin + kBlock;
+        detail::F4 acc[4] = {};  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+        std::size_t i = begin;
+        for (; i + kLanes <= end; i += kLanes) {
+            for (std::size_t q = 0; q < 4; ++q) {
+                acc[q] = acc[q] + (detail::load4(a + i + (4 * q)) * detail::load4(b + i + (4 * q)));
+            }
+        }
+        float lane[kLanes];  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+        for (std::size_t l = 0; l < kLanes; ++l) {
+            lane[l] = acc[l / 4][l % 4];
+        }
+        for (; i < end; ++i) {  // the last partial row of 16, lane by lane as the scalar order
+            const float t = a[i] * b[i];
+            lane[(i - begin) % kLanes] = lane[(i - begin) % kLanes] + t;
+        }
+        for (std::size_t h = kLanes / 2; h >= 1; h /= 2) {
+            for (std::size_t l = 0; l < h; ++l) {
+                lane[l] = lane[l] + lane[l + h];
+            }
+        }
+        total = total + lane[0];
+    }
+    return canonical_nan(total);
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
+}
+
+/// out[j] = x . w[:, j] for w row-major [k, n] (ref::matmul of a [1, k] row). Four columns at a time
+/// (M5.79): w[i, j..j+3] is contiguous, so one F4 product x[i] * w[i, j..j+3] feeds four columns, and
+/// each of the 16 lane accumulators holds that lane for the four columns. Every column sees the same
+/// adds in the same order as dot_strided_scalar (term i into lane (i - begin) % 16, the 8-4-2-1 fold,
+/// block totals in order), so each out[j] is bit-identical to the scalar canonical dot. The last
+/// n % 4 columns take dot_strided.
+inline void matvec(const float* x, std::size_t k, const float* w, std::size_t n, float* out) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
+    if (k == 0) {  // empty dots are +0; w may be null then, so no pointer arithmetic on it
+        for (std::size_t j = 0; j < n; ++j) {
+            out[j] = 0.0F;
+        }
+        return;
+    }
+    std::size_t j = 0;
+    for (; j + 4 <= n; j += 4) {
+        detail::F4 total = {};
+        for (std::size_t begin = 0; begin < k; begin += kBlock) {
+            const std::size_t end = k - begin < kBlock ? k : begin + kBlock;
+            detail::F4 lane[kLanes] = {};  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
+            for (std::size_t i = begin; i < end; ++i) {
+                const detail::F4 xi = {x[i], x[i], x[i], x[i]};
+                lane[(i - begin) % kLanes] = lane[(i - begin) % kLanes] + (xi * detail::load4(w + (i * n) + j));
+            }
+            for (std::size_t h = kLanes / 2; h >= 1; h /= 2) {
+                for (std::size_t l = 0; l < h; ++l) {
+                    lane[l] = lane[l] + lane[l + h];
+                }
+            }
+            total = total + lane[0];
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            out[j + c] = canonical_nan(total[c]);
+        }
+    }
+    for (; j < n; ++j) {
+        out[j] = dot_strided(x, 1, w + j, n, k);
+    }
+    // NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-pro-bounds-constant-array-index)
 }
 
 /// Floats of scratch mlp_forward needs: two buffers of the widest hidden layer.
@@ -79,8 +173,9 @@ enum class Act : std::uint8_t { Relu, Tanh };
         const DenseRef& d = layers[l];
         const bool last = l + 1 == n;
         float* out = last ? logits : scratch + ((l % 2) * half);
+        matvec(in, d.in, d.w, d.out, out);  // four columns at a time, each the canonical dot (M5.104)
         for (std::size_t j = 0; j < d.out; ++j) {
-            const float z = (d.in == 0 ? 0.0F : dot_strided(in, 1, d.w + j, d.out, d.in)) + d.b[j];
+            const float z = out[j] + d.b[j];
             if (last) {
                 out[j] = z;
             } else if (act == Act::Relu) {
