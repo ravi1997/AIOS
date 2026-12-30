@@ -282,6 +282,11 @@ TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
     REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
     sh.handle("share 1 7");
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    // rename acts too, so it drops the question (review of #692).
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK_FALSE(has(sh.handle("history"), "move"));
 }
 
 TEST_CASE("explain lists a later share or scope as its own, never under the last goal (review of #680, M2.121)") {
