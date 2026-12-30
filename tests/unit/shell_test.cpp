@@ -3971,7 +3971,7 @@ TEST_CASE("scopes count by retractions prints each scope's retraction and note c
 
 TEST_CASE("scopes count by notes since <tick> counts only the notes written from a tick on (M2.364)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] since <tick>"));
+    CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] since <tick> [nonempty]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips"), "created"));
     REQUIRE(has(sh.handle("note plans alpha"), "noted"));  // tick 0
@@ -4441,6 +4441,18 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("scopes count by notes ... nonempty lists only scopes holding a note (M2.449)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] [nonempty]"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("scope other"), "created"));
+    REQUIRE(has(sh.handle("note trips alpha"), "noted"));
+    CHECK(sh.handle("scopes count by notes nonempty") == "2 open knowledge scopes: scope#2001 \"trips\" 1\n");
+    CHECK(sh.handle("scopes count by notes since 0 nonempty") == sh.handle("scopes count by notes nonempty"));
+    CHECK(sh.handle("scopes count by notes under other nonempty") == "1 open knowledge scope\n");
+    CHECK(has(sh.handle("scopes count by notes since x nonempty"), "usage: scopes count"));
+}
+
 TEST_CASE("retractions count by scope ... retracted lists only scopes with a retraction (M2.448)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "retractions count by scope [since <tick>] [retracted]"));
@@ -4537,7 +4549,7 @@ TEST_CASE("help count lists each count command once, not its other order (M2.443
 
 TEST_CASE("scopes count by notes under <scope> since <tick> counts one subtree's later notes (M2.442)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] since <tick>"));
+    CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] since <tick> [nonempty]"));
     REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
     REQUIRE(has(sh.handle("scope other"), "created"));
     REQUIRE(has(sh.handle("note trips alpha"), "noted"));
