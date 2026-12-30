@@ -630,7 +630,12 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.537 Shell `history names by verdict <command>` shows one command's allowed and refused kept entries
 - [x] M2.538 Shell `complete help <heading>: ` offers `count` as the next word
 - [x] M2.539 Shell `history names count since <tick>` counts only the names with kept entries typed at or after a tick
-- [ ] M2.540 Shell `help headings count` gives only how many headings the help has and how many forms in all, in one line
+- [x] M2.540 Shell `help headings count` gives only how many headings the help has and how many forms in all, in one line
+- [ ] M2.541 Shell `history names by verdict refused` lists only the names with refused kept entries
+- [ ] M2.542 Shell `help headings <words>` and `help count headings <words>` take several words in any order (each must be in the form)
+- [ ] M2.543 Shell `complete history names by verdict ` names the commands history holds beside `<command>`
+- [ ] M2.544 Shell `history names since <tick> by verdict` is read the same as `history names by verdict since <tick>`
+- [ ] M2.545 Shell `help count headings count` gives only how many count forms the help has, and under how many headings
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
