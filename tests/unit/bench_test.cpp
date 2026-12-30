@@ -354,6 +354,8 @@ TEST_CASE("bench JSON lines name the CPU they were measured on (M5.114)") {
 
     CHECK(with_cpu(R"({"intent":[]})", "Some CPU @ 2.00GHz") == R"({"intent":[],"cpu":"Some CPU @ 2.00GHz"})");
     CHECK(with_cpu("{}", "x") == R"({"cpu":"x"})");  // no stray comma on an empty object
+    CHECK(with_cpu("{ \n\t}", "x") == R"({ 
+	"cpu":"x"})");                               // nor on one with whitespace inside
     // A brand string is data: quotes, backslashes and control bytes are escaped, never break the line.
     CHECK(with_cpu("{}", "a\"b\\c\n") == R"({"cpu":"a\"b\\c\u000a"})");
     CHECK_THROWS_AS((void)with_cpu("not json", "x"), std::invalid_argument);

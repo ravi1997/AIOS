@@ -534,7 +534,9 @@ std::string with_cpu(std::string_view json, std::string_view cpu) {
         throw std::invalid_argument("with_cpu: not a JSON object");
     }
     std::string out(json.substr(0, json.size() - 1));
-    out += json.size() == 2 ? R"("cpu":")" : R"(,"cpu":")";
+    // An object with only whitespace inside is empty too, and takes no comma (M5.114 review).
+    const bool empty = json.substr(1, json.size() - 2).find_first_not_of(" \t\r\n") == std::string_view::npos;
+    out += empty ? R"("cpu":")" : R"(,"cpu":")";
     for (const char c : cpu) {
         const auto byte = static_cast<unsigned char>(c);
         if (c == '"' || c == '\\') {
