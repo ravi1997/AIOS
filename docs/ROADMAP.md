@@ -607,7 +607,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.514 Shell `help count headings` counts the count forms under each help heading
 - [x] M2.515 Shell `help headings` names the headings in help order with their first form, so a reader sees what each heading starts with
 - [x] M2.516 Shell `complete help ` also offers the help headings (`memory:`, `history:` …) as next words
-- [ ] M2.517 Shell `history names since <tick>` counts only the entries typed at or after a tick (and says the let-go part may miss some, as `history since` does)
+- [x] M2.517 Shell `history names since <tick>` counts only the entries typed at or after a tick (and says the let-go part may miss some, as `history since` does)
 - [ ] M2.518 Shell `complete` says "(no form continues here)" when the typed words match a whole help form and nothing may follow
 - [ ] M2.519 Shell `help <command> count headings` counts one command's count forms under each heading
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

@@ -4440,6 +4440,25 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names since <tick> counts only the kept entries typed from a tick on (M2.517)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("rename 2001 a"), "renamed"));  // tick 1
+    CHECK(sh.handle("history names since 1") == "  rename: 1 kept\n");
+    CHECK(sh.handle("history names since 0") == "  rename: 1 kept\n  scope: 1 kept\n");
+    CHECK(sh.handle("history names refused since 1") == "no refused typed commands in history since tick 1\n");
+    CHECK(sh.handle("history names since x") == "usage: history names [refused] [since <tick>]\n");
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
+    }
+    // The let-go entries were typed up to tick 1, so a list from tick 0 on may miss some.
+    CHECK(sh.handle("history names since 0") ==
+          "  rename: 256 kept\n  (commands typed up to tick 1 were let go; this list may miss some since tick 0; "
+          "audit has them)\n");
+    CHECK(has(sh.handle("help history"), "  history names [refused] since <tick> "));
+}
+
 TEST_CASE("complete help offers the help headings (M2.516)") {
     Shell sh;
     CHECK(has(sh.handle("complete help "),
