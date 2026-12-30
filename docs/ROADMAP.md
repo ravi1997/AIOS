@@ -631,9 +631,9 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
 - [ ] M14.7 Boot on one physical x86-64 machine from USB (UEFI); record what breaks in docs/hardware.md and fix it
 - [ ] M14.8 DMA containment: the VT-d IOMMU (DMAR) confines each driver domain's bus-master DMA to the DMA frames it holds; until then driver domains (virtio-blk, NVMe) are trusted for DMA. Negative test in QEMU (`-device intel-iommu`): a driver aiming DMA outside its frames faults
-- [ ] M14.9 Timed waits: a Wait with a deadline (or a timer notification) so a driver waiting on a lost interrupt gets a timeout; the NVMe driver's InterruptWait uses it and QueuePair::run reports CommandTimeout, answered to the client as kDeviceError
+- [x] M14.9 Timed waits: a Wait with a deadline (or a timer notification) so a driver waiting on a lost interrupt gets a timeout; the NVMe driver's InterruptWait uses it and QueuePair::run reports CommandTimeout, answered to the client as kDeviceError
   - [x] M14.9a Timeout system call (12): (endpoint cap with Receive, bits, ms) arms the calling thread's one timeout, which notifies the endpoint with the bits after at least ms; arming again replaces it, bits 0 cancels it, exit drops it. Tested hosted (time/timeouts.hpp) and in QEMU (domain 56 on endpoint 18)
-  - [ ] M14.9b The NVMe driver arms a timeout around each interrupt wait, so a lost interrupt ends in CommandTimeout and kDeviceError; the masked MSI-X scenario then sees the driver exit instead of hitting the domain deadline
+  - [x] M14.9b The NVMe driver arms a timeout around each interrupt wait, so a lost interrupt ends in CommandTimeout and kDeviceError; the masked MSI-X scenario then sees the driver exit instead of hitting the domain deadline
 
 ## M15. Application model and SDK
 

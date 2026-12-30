@@ -76,20 +76,46 @@ struct Regs {
     }
 };
 
-/// Blocks until the interrupt endpoint is notified. False if waiting failed.
-/// TODO(roadmap M14.9): the wait has no deadline, so a lost interrupt stalls the read until the
-/// kernel's domain deadline instead of reaching QueuePair::run's CommandTimeout.
+/// The bit the kernel notifies the interrupt endpoint with on MSI-X entry 0 (kmain binds it), and
+/// the bit this driver's own timeout uses on the same endpoint.
+constexpr std::uint64_t kInterruptBit = 1;
+constexpr std::uint64_t kTimeoutBit = 2;
+/// How long one wait for a completion interrupt may take before the command counts as lost.
+constexpr std::uint64_t kInterruptTimeoutMs = 500;
+
+/// Blocks until the interrupt endpoint is notified, or until a timeout (roadmap M14.9b) says the
+/// interrupt is not coming: then false, so QueuePair::run reports CommandTimeout. A timeout bit
+/// left over from an earlier wait (it fired after that wait's interrupt) is told apart by the clock.
 struct InterruptWait {
     std::uint64_t endpoint;
     /// Notifications actually woken on (user images have no .data/.bss, so it lives in aios_main).
     std::uint64_t* wakes;
     bool operator()() const noexcept {
-        user::Message note;
-        if (user::wait(endpoint, note) != user::SysError::Ok || note.tag != aios::kernel::ipc::kNotificationTag) {
-            return false;
+        aios::kernel::sys::ClockReading armed{};
+        if (user::clock(armed) != user::SysError::Ok ||
+            user::timeout(endpoint, kTimeoutBit, kInterruptTimeoutMs) != user::SysError::Ok) {
+            return false;  // without a clock or a timeout a lost interrupt would block for good
         }
-        ++*wakes;
-        return true;
+        for (;;) {
+            user::Message note;
+            const auto bits = user::wait(endpoint, note) == user::SysError::Ok
+                                  ? note.as<std::uint64_t>(aios::kernel::ipc::kNotificationTag)
+                                  : std::nullopt;
+            if (!bits) {
+                return false;
+            }
+            if ((*bits & kInterruptBit) != 0) {
+                (void)user::timeout(endpoint, 0, 0);
+                ++*wakes;
+                return true;
+            }
+            aios::kernel::sys::ClockReading now{};
+            if (user::clock(now) != user::SysError::Ok ||
+                now.monotonic_ns - armed.monotonic_ns >= kInterruptTimeoutMs * 1'000'000) {
+                return false;  // this wait's own timeout: the interrupt is lost
+            }
+            // An earlier wait's timeout, which fired after its interrupt: keep waiting.
+        }
     }
 };
 

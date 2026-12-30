@@ -189,13 +189,14 @@ AIOS_NVME="${out}/nvme.img" run nvme "qemu-exit nvme-test" 33 \
   "AIOS kernel: NVMe MSI-X interrupts delivered to endpoint 17: " \
   "AIOS user: NVMe driver woke on an MSI-X notification" \
   "AIOS kernel: the NVMe driver domain served a client, woken by MSI-X" "AIOS kernel: ready"
-# With MSI-X entry 0 masked no completion interrupt arrives: the driver, which only waits on its
-# interrupt endpoint, never finishes a read, the deadline stops it and the boot fails. QEMU posts
-# the completion after the doorbell write returns, so the driver's first look finds the ring empty;
-# the deadline line shows it was blocked waiting, not stopped early by a read error.
+# With MSI-X entry 0 masked no completion interrupt arrives: the driver's timeout (roadmap M14.9b)
+# ends its first read with CommandTimeout, so it stops the controller and exits with 50 (a failed
+# read) well before the domain deadline; its client, left without a driver, is stopped there and
+# the boot fails. QEMU posts the completion after the doorbell write returns, so the driver's first
+# look finds the ring empty and it does wait.
 AIOS_NVME="${out}/nvme.img" run nvme-msix-masked "qemu-exit nvme-test nvme-msix-masked" 35 \
   "AIOS user: NVMe driver domain enabled \"QEMU NVMe Ctrl\"" \
-  "AIOS kernel: domain 54 stopped at its deadline" '!AIOS kernel: domain 54 exited with code' \
+  "AIOS kernel: domain 54 exited with code 50" '!AIOS kernel: domain 54 stopped at its deadline' \
   "AIOS kernel: the NVMe driver domain did not finish serving its client" \
   '!AIOS user: NVMe LBA 0' '!AIOS kernel: the NVMe driver domain served a client'
 
