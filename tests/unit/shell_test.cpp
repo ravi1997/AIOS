@@ -4440,6 +4440,14 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history refused by reason <command> names the commands history holds for an unknown one (M2.506)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    CHECK(sh.handle("history refused by reason zap") == "no zap commands in history; it holds scope\n");
+    CHECK(sh.handle("history refused by reason scope") ==
+          "the Governor refused none of your scope commands still kept\n");
+}
+
 TEST_CASE("history <command> names the commands history holds for an unknown one (M2.505)") {
     Shell sh;
     CHECK(sh.handle("history zap") == "no zap commands in history\n");
