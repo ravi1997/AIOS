@@ -48,6 +48,11 @@ constexpr std::uint64_t kNotes = std::uint64_t{1} << 45;
 constexpr std::uint64_t kForgetSteps = std::uint64_t{1} << 46;
 /// Step ids and retraction Claim ids for `close` (M2.123).
 constexpr std::uint64_t kCloseSteps = std::uint64_t{1} << 47;
+/// `rename` Steps and Claims (M2.126): 2n retracts the old name, 2n + 1 asserts the new one.
+constexpr std::uint64_t kRenames = std::uint64_t{1} << 48;
+/// `retract` and `restore` Steps and Claims (M2.130).
+constexpr std::uint64_t kRetracts = std::uint64_t{1} << 49;
+constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -176,6 +181,8 @@ Shell::Shell() {
     // grant was made and when a scope was last read.
     log_.set_clock([this] { return now_; });
     knowledge_.set_read_clock([this] { return now_; });
+    // A scope has one name at a time: renaming retracts the old one first (M2.126).
+    knowledge_.declare_single_valued("scope.name");
     share_review_ = std::make_unique<sim::ShareReviewSweep>(review_queue_, memory_, caps_, kReviewIdle, 1);
     scope_review_ = std::make_unique<sim::ScopeReview>(review_queue_, knowledge_, caps_, kReviewIdle, 1);
     retention_review_ = std::make_unique<sim::RetentionReview>(review_queue_, memory_, caps_, kReviewIdle, 1);
@@ -204,7 +211,7 @@ std::string Shell::handle(std::string_view line) {
     const std::string_view cmd = w[0];
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
-        cmd == "scope") {
+        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -281,12 +288,68 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "shares") {
         return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
     }
-    if (cmd == "scope") {
+    if (cmd == "rename") {
+        const auto scope = w.size() >= 3 ? number(w[1]) : std::nullopt;
+        if (!scope) {
+            return "usage: rename <scope id> <name>\n";
+        }
         std::string name;
-        for (std::size_t i = 1; i < w.size(); ++i) {
+        for (std::size_t i = 2; i < w.size(); ++i) {
+            name += (i > 2 ? " " : "") + std::string(w[i]);
+        }
+        return rename(core::ObjectId{*scope}, name);
+    }
+    if (cmd == "scopes") {
+        return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
+    }
+    if (cmd == "scope") {
+        // `scope <name> under <scope id>` creates it below one of the user's scopes (M2.127);
+        // `limit <n>` caps its believed Claims, its name included (M2.131).
+        constexpr const char* kUsage = "usage: scope <name> [under <scope id>] [limit <n>]\n";
+        std::size_t end = w.size();
+        std::optional<std::size_t> limit;
+        if (end >= 4 && w[end - 2] == "limit") {
+            if (w[end - 1] == "0") {
+                return "a scope's limit is at least 1: its name is its first claim\n";
+            }
+            const auto n = number(w[end - 1]);  // a positive number
+            if (!n) {
+                return kUsage;
+            }
+            limit = static_cast<std::size_t>(*n);
+            end -= 2;
+        }
+        std::optional<core::ObjectId> under;
+        if (end >= 4 && w[end - 2] == "under") {
+            const auto parent = number(w[end - 1]);
+            if (!parent) {
+                return kUsage;
+            }
+            under = core::ObjectId{*parent};
+            end -= 2;
+        }
+        std::string name;
+        for (std::size_t i = 1; i < end; ++i) {
             name += (i > 1 ? " " : "") + std::string(w[i]);
         }
-        return name.empty() ? "usage: scope <name>\n" : not_explained([&] { return make_scope(name); });
+        if (name.empty()) {
+            return kUsage;
+        }
+        if (under && !scope_names_.contains(*under)) {
+            return "no knowledge scope#" + std::to_string(under->v) + " named here\n";
+        }
+        return not_explained([&] { return make_scope(name, under.value_or(kKnowledgeRoot), limit); });
+    }
+    if (cmd == "retract" || cmd == "restore") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        if (!claim) {
+            return "usage: " + std::string(cmd) + " <claim id>\n";
+        }
+        return cmd == "retract" ? retract(core::ClaimId{*claim}) : restore(core::ClaimId{*claim});
+    }
+    if (cmd == "why") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
     }
     if (cmd == "ask") {
         const auto scope = w.size() == 2 ? number(w[1]) : std::nullopt;
@@ -383,14 +446,19 @@ std::string Shell::help() {
            "  cancel                 drop the goal waiting for you\n"
            "  history                list the intents you have stated\n"
            "  explain                show the last goal's decisions and context\n"
-           "  audit                  verify the audit chain\n"
+           "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  shares                 list what you share, with whom and since when\n"
-           "  scope <name>           create a knowledge scope with that name\n"
+           "  scopes                 list your knowledge scopes, their claims and last use\n"
+           "  rename <scope> <name>  give one of your scopes a new name\n"
+           "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
+           "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
+           "  retract <claim>        stop believing one of your knowledge claims\n"
+           "  restore <claim>        believe a claim you retracted again\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
@@ -566,17 +634,16 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return "internal error: intent not recorded\n";
     }
     const core::Claim& intent = *recorded_intent;
-    if (pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
-    }
-    if (pending_) {
+    if (const auto* waiting = std::get_if<Pending>(&waiting_)) {
         // Kept in history, but not run: the goal waiting for approval comes first.
-        return "goal #" + std::to_string(pending_->goal.id().v) +
+        return "goal #" + std::to_string(waiting->goal.id().v) +
                " is waiting for approval; type approve or cancel first\n";
+    }
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
 
     const core::GoalId goal_id{next_goal_++};
-    pending_.reset();
     explain_from_ = log_.entries().size();
     explain_skip_.clear();
     explain_before_.clear();
@@ -615,20 +682,22 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return out + "completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
     if (goal.state() == core::GoalState::AwaitingApproval && shown) {
-        pending_ = Pending{.goal = goal,
+        waiting_ = Pending{.goal = goal,
                            .intent = intent.id,
                            .shown = *shown,
                            .explain_from = explain_from_,
                            .explain_to = log_.entries().size(),
                            .proposal = {}};
     }
-    return out + result.question->text + (pending_ ? " Type approve to go ahead.\n" : "\n");
+    return out + result.question->text +
+           (std::holds_alternative<Pending>(waiting_) ? " Type approve to go ahead.\n" : "\n");
 }
 
 std::string Shell::approve() {
-    if (pending_close_) {
-        const PendingClose c = *pending_close_;
-        pending_close_.reset();
+    // Whatever waited is taken out first: approve runs it at most once, whatever happens next.
+    Waiting waited = std::exchange(waiting_, std::monostate{});
+    if (const auto* close = std::get_if<PendingClose>(&waited)) {
+        const PendingClose& c = *close;
         const auto plan = knowledge_.close_tree_plan(caps_, c.scope, c.goal, c.first);
         if (!plan || core::plan_digest(plan->plan) != c.shown) {
             return "knowledge scope#" + std::to_string(c.scope.v) + " changed since you saw it; nothing ran\n";
@@ -636,21 +705,17 @@ std::string Shell::approve() {
         explain_as("close: knowledge scope#" + std::to_string(c.scope.v));
         return run_close(c.scope, c.goal, c.first, core::ClaimId{kCloseRetractions + (next_close_ << 16)});
     }
-    if (pending_forget_) {
-        const PendingForget f = *pending_forget_;
-        pending_forget_.reset();
-        return approve_forget(f);
+    if (const auto* forget = std::get_if<PendingForget>(&waited)) {
+        return approve_forget(*forget);
     }
-    if (pending_drop_) {
-        const PendingDrop d = *pending_drop_;
-        pending_drop_.reset();
-        return approve_drop(d);
+    if (const auto* drop = std::get_if<PendingDrop>(&waited)) {
+        return approve_drop(*drop);
     }
-    if (!pending_) {
+    auto* goal = std::get_if<Pending>(&waited);
+    if (goal == nullptr) {
         return "nothing is waiting for approval\n";
     }
-    Pending p = std::move(*pending_);
-    pending_.reset();
+    Pending p = std::move(*goal);
     if (explain_from_ != p.explain_from || !explain_before_.empty()) {
         // A typed command moved explain while this goal waited: explain this goal again, its own
         // records before it waited and from this approval on, never the command's (M2.121).
@@ -737,20 +802,21 @@ std::string Shell::answer(bool yes) {
         if (c->question.suggested_by && next_goal_ != goals_before) {
             last_proposal_ = std::format("you confirmed \"{}\", proposed by model {:016x}", c->question.text,
                                          c->question.suggested_by->v);
-            if (pending_) {
-                pending_->proposal = last_proposal_;
+            if (auto* waiting = std::get_if<Pending>(&waiting_)) {
+                waiting->proposal = last_proposal_;
             }
         }
         return out;
     }
     const auto& cmd = std::get<planning::GoalCommand>(reading);
-    if (!pending_ || pending_->goal.id() != cmd.goal) {
+    auto* waiting = std::get_if<Pending>(&waiting_);
+    if (waiting == nullptr || waiting->goal.id() != cmd.goal) {
         return "no goal #" + std::to_string(cmd.goal.v) + " of yours is waiting\n";
     }
-    if (!planning::apply(pending_->goal, kUser, cmd)) {
+    if (!planning::apply(waiting->goal, kUser, cmd)) {
         return "goal #" + std::to_string(cmd.goal.v) + " cannot be cancelled\n";
     }
-    pending_.reset();
+    waiting_ = std::monostate{};
     return "goal #" + std::to_string(cmd.goal.v) + " cancelled; nothing ran\n";
 }
 
@@ -829,24 +895,27 @@ const core::Claim* Shell::destination_of(core::ClaimId intent) const {
 }
 
 std::string Shell::cancel() {
-    if (pending_forget_) {
-        pending_forget_.reset();
+    const Waiting waited = std::exchange(waiting_, std::monostate{});
+    if (std::holds_alternative<PendingForget>(waited)) {
         return "forget cancelled; nothing ran\n";
     }
-    if (pending_close_) {
-        pending_close_.reset();
+    if (std::holds_alternative<PendingClose>(waited)) {
         return "close cancelled; nothing ran\n";
     }
-    if (pending_drop_) {
-        pending_drop_.reset();
+    if (std::holds_alternative<PendingDrop>(waited)) {
         return "drop cancelled; nothing ran\n";
     }
-    if (!pending_) {
-        return "nothing is waiting for approval\n";
+    if (const auto* goal = std::get_if<Pending>(&waited)) {
+        return "goal #" + std::to_string(goal->goal.id().v) + " cancelled; nothing ran\n";
     }
-    const auto id = pending_->goal.id();
-    pending_.reset();
-    return "goal #" + std::to_string(id.v) + " cancelled; nothing ran\n";
+    return "nothing is waiting for approval\n";
+}
+
+std::optional<std::string> Shell::refuse_if_waiting() const {
+    if (std::holds_alternative<std::monostate>(waiting_)) {
+        return std::nullopt;
+    }
+    return "something is waiting for approval; type approve or cancel first\n";
 }
 
 std::string Shell::history() const {
@@ -867,6 +936,23 @@ std::string Shell::history() const {
     }
     return out;
 }
+
+namespace {
+
+/// One audit record as `explain` and `audit <contract>` show it.
+std::string record_line(const core::AuditRecord& r) {
+    std::string out = "  #" + std::to_string(r.seq) + " " + name(r.verdict);
+    if (r.reason != core::DenialReason::None) {
+        out += std::string(" (") + name(r.reason) + ")";
+    }
+    out += " " + r.contract + " step " + std::to_string(r.step.v);
+    if (r.approved_by) {
+        out += " approved by principal " + std::to_string(r.approved_by->v);
+    }
+    return out + "\n";
+}
+
+}  // namespace
 
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
@@ -893,16 +979,7 @@ std::string Shell::explain() const {
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
     for (const std::size_t i : shown) {
-        const auto& r = entries[i];
-        out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
-        if (r.reason != core::DenialReason::None) {
-            out += std::string(" (") + name(r.reason) + ")";
-        }
-        out += " " + r.contract + " step " + std::to_string(r.step.v);
-        if (r.approved_by) {
-            out += " approved by principal " + std::to_string(r.approved_by->v);
-        }
-        out += "\n";
+        out += record_line(entries[i]);
     }
     if (!last_context_.empty()) {
         out += "context:\n";
@@ -916,6 +993,19 @@ std::string Shell::explain() const {
 }
 
 std::string Shell::audit(std::string_view arg) const {
+    if (!arg.empty() && arg.find('.') != std::string_view::npos) {
+        // `audit <contract>` (M2.128): that contract's decisions, read from the log, never changed.
+        if (contracts_.find(arg) == nullptr) {
+            return "no contract named " + std::string(arg) + "\n";
+        }
+        std::string out;
+        for (const core::AuditRecord& r : log_.entries()) {
+            if (r.contract == arg) {
+                out += record_line(r);
+            }
+        }
+        return out.empty() ? "no " + std::string(arg) + " decisions recorded\n" : out;
+    }
     if (!arg.empty()) {
         return "the audit log cannot be changed by anyone, including you\n";
     }
@@ -1077,8 +1167,8 @@ std::string Shell::keep(std::size_t n) {
 }
 
 std::string Shell::drop(std::size_t n) {
-    if (pending_ || pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
     if (auto why = stale_item(n)) {
         return *why;
@@ -1139,7 +1229,7 @@ std::string Shell::drop(std::size_t n) {
             break;
         }
     }
-    pending_drop_ = PendingDrop{item, goal, first, record, std::move(along), core::plan_digest(*plan)};
+    waiting_ = PendingDrop{item, goal, first, record, std::move(along), core::plan_digest(*plan)};
     return out + "\n" + warning + "Type approve to go ahead, or cancel.\n";
 }
 
@@ -1262,7 +1352,7 @@ std::string Shell::shares() const {
     return out.empty() ? "nothing shared\n" : out;
 }
 
-std::string Shell::make_scope(const std::string& name) {
+std::string Shell::make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit) {
     // Both the shell and the scope review must hold the new root, or the scope could be created
     // but never named nor reviewed (review of #680): refuse before anything is created.
     if (caps_.full() || scope_review_->caps().full()) {
@@ -1275,13 +1365,13 @@ std::string Shell::make_scope(const std::string& name) {
         return typed_step(core::StepId{kScopeSteps + (2 * n) + k}, what, effect);
     };
     auto created = step(0, "create a knowledge scope",
-                        core::Effect{core::Operation::Create, kKnowledgeRoot,
+                        core::Effect{core::Operation::Create, parent,
                                      core::ContentRef::of(services::KnowledgeService::scope_payload(scope)),
                                      core::Reversibility::Reversible, core::kTrusted, "knowledge.create_scope"});
     if (!created) {
         return "creating a knowledge scope was refused\n";
     }
-    auto root = knowledge_.create_scope(*created, table_, scope);
+    auto root = knowledge_.create_scope(*created, table_, scope, limit);
     if (!root) {
         return "creating a knowledge scope was refused\n";
     }
@@ -1306,7 +1396,110 @@ std::string Shell::make_scope(const std::string& name) {
     if (!asserted || !knowledge_.assert_claim(*asserted, named)) {
         return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
     }
-    return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
+    scope_names_.insert_or_assign(scope, ScopeName{name, named.id});
+    return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"" +
+           (parent == kKnowledgeRoot ? std::string{} : " under scope#" + std::to_string(parent.v)) +
+           (limit ? " (limit " + std::to_string(*limit) + " claims)" : std::string{}) + "\n";
+}
+
+std::string Shell::scopes() const {
+    // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
+    // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
+    // The open scopes come as a tree (pre-order, children by id), indented by depth (M2.127).
+    const auto listed = knowledge_.list_scopes(caps_, kKnowledgeRoot);
+    const auto label = [this](core::ObjectId scope) {
+        const auto named = scope_names_.find(scope);
+        return "scope#" + std::to_string(scope.v) +
+               (named == scope_names_.end() || named->second.name.empty() ? std::string{}
+                                                                          : " \"" + named->second.name + "\"");
+    };
+    std::string out;
+    std::map<core::ObjectId, std::size_t> depth;
+    std::set<core::ObjectId> open;
+    for (const services::ScopeEntry& e : listed) {
+        const auto up = depth.find(e.parent);
+        const std::size_t d = up == depth.end() ? 0 : up->second + 1;
+        depth.emplace(e.scope, d);
+        open.insert(e.scope);
+        std::string count = std::to_string(e.claims);
+        if (e.limit) {
+            count += " of " + std::to_string(*e.limit) + " claims";
+        } else {
+            count += e.claims == 1 ? " claim" : " claims";
+        }
+        out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + count;
+        const auto activity = knowledge_.scope_activity(caps_, e.scope);
+        std::optional<core::Instant> last;
+        if (activity) {
+            for (const auto& at : {activity->last_assert, activity->last_retraction, activity->last_read}) {
+                if (at && (!last || *at > *last)) {
+                    last = at;
+                }
+            }
+        }
+        out += last ? ", last used at tick " + std::to_string(*last) + "\n" : ", never used\n";
+    }
+    // Closing a scope revokes its root, so Knowledge lists it no more; in the shell only `close`
+    // (or a drop that closes) takes a named scope away, so a named scope not listed is closed.
+    for (const auto& [scope, named] : scope_names_) {
+        if (!open.contains(scope)) {
+            out += "  " + label(scope) + ": closed\n";
+        }
+    }
+    return out.empty() ? "no knowledge scopes\n" : out;
+}
+
+std::string Shell::rename(core::ObjectId scope, const std::string& name) {
+    const auto named = scope_names_.find(scope);
+    if (named == scope_names_.end()) {
+        return "no knowledge scope#" + std::to_string(scope.v) + " named here\n";
+    }
+    // A closed scope keeps its entry here but no longer believes its name (review of #692).
+    if (std::ranges::none_of(knowledge_.list_scopes(caps_),
+                             [&](const services::ScopeEntry& e) { return e.scope == scope; })) {
+        return "knowledge scope#" + std::to_string(scope.v) + " is closed; nothing changed\n";
+    }
+    ScopeName& current = named->second;
+    if (current.name == name) {
+        return "knowledge scope#" + std::to_string(scope.v) + " is already named \"" + name + "\"\n";
+    }
+    explain_as("rename: knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"");
+    const std::uint64_t n = ++next_rename_;
+    const core::ClaimId retraction{kRenames + (2 * n)};
+    const core::ClaimId renamed_id{kRenames + (2 * n) + 1};
+    // "scope.name" is single-valued: the old name goes first, then the new one is asserted. Skipped
+    // when an earlier rename already retracted the old name but was refused the new one.
+    if (!current.name.empty()) {
+        auto retracted =
+            typed_step(core::StepId{retraction.v}, "retract the scope's old name",
+                       core::Effect{core::Operation::Write, scope,
+                                    core::ContentRef::of(services::KnowledgeService::payload_for(current.claim)),
+                                    core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
+        if (!retracted || !knowledge_.retract(*retracted, current.claim, retraction, now_)) {
+            return "renaming knowledge scope#" + std::to_string(scope.v) + " was refused; nothing changed\n";
+        }
+    }
+    core::Claim renamed{};
+    renamed.id = renamed_id;
+    renamed.subject = scope;
+    renamed.predicate = "scope.name";
+    renamed.object = name;
+    renamed.valid_from = now_;
+    renamed.recorded_at = now_;
+    renamed.status = core::EpistemicStatus::UserAsserted;
+    renamed.owner = kUser;
+    renamed.label = core::kTrusted;
+    auto asserted = typed_step(core::StepId{renamed_id.v}, "name the knowledge scope",
+                               core::Effect{core::Operation::Create, scope,
+                                            core::ContentRef::of(services::KnowledgeService::payload_for(renamed.id)),
+                                            core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
+    if (!asserted || !knowledge_.assert_claim(*asserted, renamed)) {
+        current.name.clear();  // the old name is retracted either way; say so in `scopes`
+        return "knowledge scope#" + std::to_string(scope.v) + "'s old name was retracted, but naming it \"" + name +
+               "\" was refused\n";
+    }
+    current = ScopeName{name, renamed.id};
+    return "renamed knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"\n";
 }
 
 void Shell::explain_as(std::string what) {
@@ -1344,10 +1537,147 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
                            core::Effect{core::Operation::Create, scope,
                                         core::ContentRef::of(services::KnowledgeService::payload_for(noted.id)),
                                         core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
-    if (!auth || !knowledge_.assert_claim(*auth, noted)) {
+    if (!auth) {
+        return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.assert_claim(*auth, noted); !done) {
+        if (done.error().code == services::KnowledgeError::Code::QuotaExceeded) {
+            const auto listed = knowledge_.list_scopes(caps_);
+            const auto entry = std::ranges::find(listed, scope, &services::ScopeEntry::scope);
+            std::string full = "knowledge scope#" + std::to_string(scope.v) + " is full";
+            if (entry != listed.end()) {
+                if (const std::optional<std::size_t>& limit = entry->limit) {
+                    full += " (limit " + std::to_string(*limit) + " claims)";
+                }
+            }
+            return full + "\n";
+        }
         return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
+}
+
+std::string Shell::why(core::ClaimId claim) const {
+    // knowledge.why (M2.129): read-only, each Claim of the chain once, breadth first.
+    const auto chain = knowledge_.why(caps_, claim);
+    if (!chain) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    std::string out;
+    for (const services::WhyStep& step : *chain) {
+        out += "  claim#" + std::to_string(step.id.v);
+        if (!step.claim) {
+            out += " (not in a scope you can read)\n";
+            continue;
+        }
+        const core::Claim& c = *step.claim;
+        out += " about object#" + std::to_string(c.subject.v) + ": " + c.predicate + " = " + c.object + ", step " +
+               std::to_string(c.provenance.step.v) + ", recorded at tick " + std::to_string(c.recorded_at);
+        if (step.retracted) {
+            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v);
+            using Kind = services::RetractionReason::Kind;
+            switch (step.retracted->reason.kind()) {
+                case Kind::User: out += " by you"; break;
+                case Kind::ScopeClosed: out += " when its scope was closed"; break;
+                case Kind::SourceForgotten: {
+                    const auto source = step.retracted->reason.source();
+                    out += " when its source" +
+                           (source ? " memory claim#" + std::to_string(source->v) : std::string{}) + " was forgotten";
+                    break;
+                }
+            }
+        } else if (c.valid_to && *c.valid_to == c.valid_from) {
+            // A retraction is recorded as a copy with an empty valid interval: it was never believed.
+            out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +
+                   ", never believed";
+        } else if (knowledge_.believed(caps_, step.id)) {
+            out += ", believed";
+        } else {
+            out += ", not believed now";
+        }
+        out += "\n";
+        for (const core::ClaimId cited : step.cites) {
+            out += "    cites claim#" + std::to_string(cited.v) + "\n";
+        }
+    }
+    return out;
+}
+
+std::optional<core::Claim> Shell::knowledge_claim(core::ClaimId claim) const {
+    // The shell's own Claims (names, notes) are about their scope, so the subject names the scope
+    // an effect targets. Knowledge still checks that scope against the Claim's own.
+    const auto chain = knowledge_.why(caps_, claim);
+    if (!chain || chain->empty() || !chain->front().claim) {
+        return std::nullopt;
+    }
+    return chain->front().claim;
+}
+
+std::string Shell::retract(core::ClaimId claim) {
+    const auto found = knowledge_claim(claim);
+    if (!found) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    if (found->predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
+    }
+    if (knowledge_.retraction(caps_, claim)) {
+        return "claim#" + std::to_string(claim.v) + " is already retracted\n";
+    }
+    explain_as("retract: knowledge claim#" + std::to_string(claim.v));
+    const core::ClaimId retraction{kRetracts + ++next_retract_};
+    auto auth = typed_step(core::StepId{retraction.v}, "retract a knowledge claim",
+                           core::Effect{core::Operation::Write, found->subject,
+                                        core::ContentRef::of(services::KnowledgeService::payload_for(claim)),
+                                        core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
+    if (!auth) {
+        return "retracting claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.retract(*auth, claim, retraction, now_); !done) {
+        return done.error().code == services::KnowledgeError::Code::DependentsLive
+                   ? "claim#" + std::to_string(claim.v) + " is still cited by claim#" +
+                         std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + "; retract that first\n"
+                   : "retracting claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    return "retracted claim#" + std::to_string(claim.v) + "\n";
+}
+
+std::string Shell::restore(core::ClaimId claim) {
+    const auto found = knowledge_claim(claim);
+    if (!found) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    // A scope's name changes only by rename, which keeps one believed name per scope; restoring an
+    // old name Claim beside the current one would give the scope two (review of #696).
+    if (found->predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
+    }
+    if (!knowledge_.retraction(caps_, claim)) {
+        return "claim#" + std::to_string(claim.v) + " was not retracted\n";
+    }
+    explain_as("restore: knowledge claim#" + std::to_string(claim.v));
+    const core::ClaimId restored{kRestores + ++next_restore_};
+    auto auth =
+        typed_step(core::StepId{restored.v}, "restore a knowledge claim",
+                   core::Effect{core::Operation::Write, found->subject,
+                                core::ContentRef::of(services::KnowledgeService::restore_payload(claim, restored)),
+                                core::Reversibility::Compensable, found->label, "knowledge.restore"});
+    if (!auth) {
+        return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.restore(*auth, claim, restored, now_); !done) {
+        using Code = services::KnowledgeError::Code;
+        switch (done.error().code) {
+            case Code::NotRestorable:
+                return "claim#" + std::to_string(claim.v) +
+                       " cannot be restored (already restored, its scope was closed, or its evidence is gone)\n";
+            case Code::Contradiction:
+                return "claim#" + std::to_string(claim.v) + " contradicts claim#" +
+                       std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + ", believed now\n";
+            default: return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
+        }
+    }
+    return "restored claim#" + std::to_string(claim.v) + " as claim#" + std::to_string(restored.v) + "\n";
 }
 
 std::string Shell::ask(core::ObjectId scope) const {
@@ -1394,8 +1724,8 @@ std::optional<std::vector<core::ClaimId>> Shell::cascade_of(core::ClaimId record
 }
 
 std::string Shell::forget(core::ClaimId record) {
-    if (pending_ || pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
     auto along = cascade_of(record);
     if (!along) {
@@ -1408,7 +1738,7 @@ std::string Shell::forget(core::ClaimId record) {
             out += " claim#" + std::to_string(c.v);
         }
     }
-    pending_forget_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}};
+    waiting_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}};
     return out + "\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
 }
 
@@ -1446,8 +1776,8 @@ std::string Shell::run_close(core::ObjectId scope, core::GoalId goal, core::Step
 }
 
 std::string Shell::close(core::ObjectId scope) {
-    if (pending_ || pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
     const core::GoalId goal{next_goal_++};
     const core::StepId first{kCloseSteps + (++next_close_ << 8)};
@@ -1463,7 +1793,7 @@ std::string Shell::close(core::ObjectId scope) {
             out += ", scope#" + std::to_string(closing.scope.v);
         }
     }
-    pending_close_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
+    waiting_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
     return out + ", retracting " + std::to_string(claims) +
            " claim(s)\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
 }

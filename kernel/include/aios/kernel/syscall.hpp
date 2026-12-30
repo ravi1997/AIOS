@@ -24,6 +24,8 @@ enum class Number : std::uint64_t {
     Clock = 9,    ///< (ClockReading out pointer) no capability; NoClock until the kernel has calibrated the TSC
     PortIn = 10,  ///< (IoPort cap, out pointer to u64) needs Read; the byte read from the cap's port
     PortOut = 11,  ///< (IoPort cap, byte) needs Write; writes the byte to the cap's port
+    Timeout = 12,  ///< (endpoint cap, bits, ms) needs Send and Receive; after at least ms the endpoint is notified
+                   ///< with bits; one per thread, arming again replaces it, bits 0 cancels it
 };
 
 enum class SysError : std::uint64_t {
@@ -39,6 +41,7 @@ enum class SysError : std::uint64_t {
     AlreadyMapped = 9,  ///< something is already mapped at that address
     OutOfMemory = 10,   ///< no frame for a page table
     NoClock = 11,       ///< the kernel has no clock (TSC calibration failed)
+    BitsInUse = 12,     ///< timeout bits that a device interrupt already notifies the endpoint with
 };
 
 /// What the Clock call writes: nanoseconds since the kernel started its clock, which never
