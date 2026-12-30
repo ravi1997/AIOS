@@ -232,7 +232,8 @@ std::string Shell::handle(std::string_view line) {
         push_typed(Typed{now_, {}, log_.entries().size()});
     }
     // yes and no answer the question just asked: anything that acts in between drops it.
-    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
+    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
+        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore" || cmd == "promote") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -305,8 +306,10 @@ std::string Shell::handle(std::string_view line) {
         if (!claim || !with) {
             return "usage: " + std::string(cmd) + " <memory claim id> <principal id>\n";
         }
-        return cmd == "share" ? share(core::ClaimId{*claim}, core::PrincipalId{*with})
-                              : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
+        return not_explained([&] {
+            return cmd == "share" ? share(core::ClaimId{*claim}, core::PrincipalId{*with})
+                                  : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
+        });
     }
     if (cmd == "shares") {
         if (w.size() == 1) {
@@ -375,7 +378,7 @@ std::string Shell::handle(std::string_view line) {
         if (under && !scope_names_.contains(*under)) {
             return "no knowledge scope#" + std::to_string(under->v) + " named here\n";
         }
-        return make_scope(name, under.value_or(kKnowledgeRoot), limit);
+        return not_explained([&] { return make_scope(name, under.value_or(kKnowledgeRoot), limit); });
     }
     if (cmd == "promote") {
         const auto record = w.size() == 3 ? number(w[1]) : std::nullopt;
@@ -487,7 +490,7 @@ std::string Shell::handle(std::string_view line) {
             std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
             return "usage: drop <n> (a number from reviews)\n";
         }
-        return drop(n);
+        return not_explained([&] { return drop(n); });  // its precheck is not the last goal's (review of #682)
     }
     if (cmd == "quit" || cmd == "exit") {
         done_ = true;
@@ -543,12 +546,20 @@ std::string Shell::help(std::string_view command) {
     }
     // A command that changes nothing: its line from the full help.
     const std::string all = help();
-    const std::string prefix = "  " + std::string(command) + " ";
+    // The line's first column may list aliases ("yes / no"): match any of them by its first word.
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
         const std::string line = all.substr(at, end - at);
-        if (line.starts_with(prefix)) {
-            return line + "\n";
+        if (line.starts_with("  ")) {
+            const std::string_view head = std::string_view(line).substr(2, line.find("  ", 2) - 2);
+            for (std::size_t from = 0; from <= head.size();) {
+                const std::size_t bar = std::min(head.find(" / ", from), head.size());
+                const std::string_view alias = head.substr(from, bar - from);
+                if (alias.substr(0, alias.find(' ')) == command) {
+                    return line + "\n";
+                }
+                from = bar + 3;
+            }
         }
         at = end == std::string::npos ? all.size() : end + 1;
     }
@@ -711,7 +722,8 @@ std::string Shell::use_model(std::string_view name, std::uint32_t version) {
         return std::format("no version {} of {}\n", version, name);
     }
     // Typed by the user at this console: the user's own approval, for this Step only. The Governor
-    // still checks the capability and audits its decision.
+    // still checks the capability and audits its decision, listed in history as this command's.
+    name_range(std::format("model: activate {} v{}", name, version));
     auto auth = governor_.authorize(*proposal, caps_, kBudget, core::UserApproval{step, kUser});
     if (!auth) {
         return std::format("the governor refused to activate {} v{}\n", name, version);
@@ -771,6 +783,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
 
     const core::GoalId goal_id{next_goal_++};
     explain_from_ = log_.entries().size();
+    explain_skip_.clear();
     push_typed(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
     explain_before_.clear();
     last_context_.clear();
@@ -847,6 +860,7 @@ std::string Shell::approve() {
         // records before it waited and from this approval on, never the command's (M2.121).
         explain_before_ = {{p.explain_from, p.explain_to}};
         explain_from_ = log_.entries().size();
+        explain_skip_.clear();
         last_proposal_ = p.proposal;
     }
     planning::RulePlanner planner{core::JudgeId{1}, p.goal.id(), rules_};
@@ -1111,9 +1125,13 @@ std::string record_line(const core::AuditRecord& r) {
 
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
-    if (explain_from_ >= entries.size() && explain_before_.empty()) {
-        return "no decisions recorded for the last goal\n";
-    }
+    // The last goal's (or typed command's) decisions: earlier ranges of a goal approved after it
+    // waited first (M2.121), never what a typed command added without becoming the one explained
+    // (review of #680).
+    const auto skipped = [this](std::size_t i) {
+        return std::ranges::any_of(explain_skip_,
+                                   [i](const auto& range) { return i >= range.first && i < range.second; });
+    };
     std::vector<std::size_t> shown;
     for (const auto& [from, to] : explain_before_) {
         for (std::size_t i = from; i < to && i < entries.size(); ++i) {
@@ -1121,7 +1139,12 @@ std::string Shell::explain() const {
         }
     }
     for (std::size_t i = explain_from_; i < entries.size(); ++i) {
-        shown.push_back(i);
+        if (!skipped(i)) {
+            shown.push_back(i);
+        }
+    }
+    if (shown.empty()) {
+        return "no decisions recorded for the last goal\n";
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
     for (const std::size_t i : shown) {
@@ -1301,10 +1324,25 @@ std::string Shell::keep(std::size_t n) {
     if (auto why = stale_item(n)) {
         return *why;
     }
+    // Sweep first, so a suggestion that lapsed since `reviews` listed it (the record was recalled,
+    // say) is refused, not kept (review of #670). The numbering stays that of the last listing.
+    share_review_->sweep(now_);
+    scope_review_->sweep(now_);
+    retention_review_->sweep(now_);
     if (!inbox_->dismiss(last_reviews_[n - 1])) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
     return "kept item " + std::to_string(n) + "\n";
+}
+
+void Shell::name_range(std::string what) {
+    // The audit range a typed command opened in handle() takes this name, if nothing was audited in
+    // it yet; otherwise a new named range starts here (review of #701).
+    if (!typed_.empty() && typed_.back().what.empty() && typed_.back().audit_from == log_.entries().size()) {
+        typed_.back().what = std::move(what);
+    } else {
+        push_typed(Typed{now_, std::move(what), log_.entries().size()});
+    }
 }
 
 std::string Shell::drop(std::size_t n) {
@@ -1320,6 +1358,7 @@ std::string Shell::drop(std::size_t n) {
     // Room for a whole Plan's Step ids (at most kMaxPlanSteps) between two drops.
     const core::StepId first{kDropSteps + (++next_drop_ << 8)};
     // Prechecked (M2.114): nothing is shown for approval that the Governor would refuse anyway.
+    name_range("drop: check reviews item " + std::to_string(n));  // its precheck is listed as its own (review of #701)
     const auto plan = inbox_->propose(item, goal, first, now_, sim::ReviewInbox::Precheck{&governor_, caps_, kBudget});
     if (!plan) {
         if (const std::optional<core::Denial>& denial = plan.error().denial; denial.has_value()) {
@@ -1394,6 +1433,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     }
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
+    explain_skip_.clear();
     push_typed(Typed{now_, "drop: a reviews item", explain_from_});
     explain_before_.clear();
     last_context_.clear();
@@ -1456,6 +1496,18 @@ std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
     return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
 }
 
+std::string Shell::not_explained(const std::function<std::string()>& typed) {
+    // The decisions `typed` adds are not the last goal's: explain skips them (review of #680).
+    // A command that made itself the one explained (explain_as, M2.121) is not skipped.
+    const std::size_t from = log_.entries().size();
+    explain_moved_ = false;
+    std::string out = typed();
+    if (!explain_moved_) {
+        explain_skip_.emplace_back(from, log_.entries().size());
+    }
+    return out;
+}
+
 std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
     // Memory treats dropping a grant that is not there as done; say so rather than log a Step.
     const auto granted = memory_.shared_with(caps_, kMemorySpace, with).value_or(std::vector<services::GrantEntry>{});
@@ -1497,6 +1549,11 @@ std::string Shell::shares(std::optional<core::PrincipalId> only) const {
 }
 
 std::string Shell::make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit) {
+    // Both the shell and the scope review must hold the new root, or the scope could be created
+    // but never named nor reviewed (review of #680): refuse before anything is created.
+    if (caps_.full() || scope_review_->caps().full()) {
+        return "no room for another scope's capability; close a scope first\n";
+    }
     explain_as("scope: create knowledge scope \"" + name + "\"");
     const std::uint64_t n = ++next_scope_;
     const core::ObjectId scope{kScopeBase + n};
@@ -1514,8 +1571,9 @@ std::string Shell::make_scope(const std::string& name, core::ObjectId parent, st
     if (!root) {
         return "creating a knowledge scope was refused\n";
     }
-    caps_.add(*root);
-    scope_review_->read_with(*root);
+    if (!caps_.add(*root) || !scope_review_->read_with(*root)) {
+        return "creating a knowledge scope was refused\n";  // checked above; kept for safety
+    }
     // The scope's name is the user's first Claim in it, so the scope is in use from now on.
     core::Claim named{};
     named.id = core::ClaimId{kScopeBase + n};
@@ -1650,6 +1708,11 @@ std::string Shell::rename(core::ObjectId scope, const std::string& name) {
     if (named == scope_names_.end()) {
         return "no knowledge scope#" + std::to_string(scope.v) + " named here\n";
     }
+    // A closed scope keeps its entry here but no longer believes its name (review of #692).
+    if (std::ranges::none_of(knowledge_.list_scopes(caps_),
+                             [&](const services::ScopeEntry& e) { return e.scope == scope; })) {
+        return "knowledge scope#" + std::to_string(scope.v) + " is closed; nothing changed\n";
+    }
     ScopeName& current = named->second;
     if (current.name == name) {
         return "knowledge scope#" + std::to_string(scope.v) + " is already named \"" + name + "\"\n";
@@ -1708,7 +1771,9 @@ void Shell::push_typed(Typed entry) {
 void Shell::explain_as(std::string what) {
     // From here `explain` shows this command's decisions only, as for a goal or a drop (M2.121).
     explain_from_ = log_.entries().size();
+    explain_skip_.clear();
     explain_before_.clear();
+    explain_moved_ = true;
     last_context_.clear();
     push_typed(Typed{now_, what, explain_from_});
     last_proposal_ = std::move(what);
@@ -2185,11 +2250,12 @@ std::string Shell::close(core::ObjectId scope) {
 }
 
 std::string Shell::outbox() const {
-    if (outbox_.sent.empty()) {
+    if (outbox_.sent().empty()) {
         return "outbox empty\n";
     }
     std::string out;
-    for (const auto& e : outbox_.sent) {
+    for (const auto& entry : outbox_.sent()) {
+        const auto& e = entry.effect;
         out += "  " + e.contract + " object#" + std::to_string(e.target.v) + " \"" +
                std::string(store_.content().get(e.payload).value_or("<content missing>")) + "\"\n";
     }
