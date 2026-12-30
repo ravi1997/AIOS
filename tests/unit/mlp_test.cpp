@@ -7,6 +7,7 @@
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/rng.hpp"
 #include "aios/nn/tensor.hpp"
 
@@ -115,6 +116,35 @@ TEST_CASE("training is bit-for-bit reproducible from the seed") {
     CHECK(a.param_hash() == b.param_hash());
     // Golden value: the same on every compiler, build type and machine. If this changes, replay broke.
     CHECK(a.param_hash() == 0x574bcc9979c6dbf2ULL);
+}
+
+TEST_CASE("backprop runs its weight and input gradients on AVX2, to the reference's bits (M5.103)") {
+    const Mlp net(kXorSizes, Activation::Tanh, 5);
+    const Tensor x = xor_inputs();
+    const auto kernel_calls = [&](bool with_grads) {
+        const std::uint64_t before = avx2::matmul_kernel_calls();
+        if (with_grads) {
+            (void)net.gradients(x, kXorLabels);
+        } else {
+            (void)net.loss(x, kXorLabels);
+        }
+        return avx2::matmul_kernel_calls() - before;
+    };
+    const std::uint64_t forward = kernel_calls(false);
+    const std::uint64_t backward = kernel_calls(true) - forward;
+    if (avx2::available()) {
+        CHECK(forward == 1);   // the 8-wide hidden layer; the 2-wide output layer stays scalar
+        CHECK(backward == 2);  // dW of the hidden layer [2x4]x[4x8] and dA into it [4x2]x[2x8]
+    } else {
+        CHECK(forward + backward == 0);
+    }
+    std::uint64_t reference = 0;
+    {
+        const avx2::ForceReference force;
+        reference = train_xor(5, Activation::Tanh, 300).param_hash();
+    }
+    CHECK(reference == train_xor(5, Activation::Tanh, 300).param_hash());
+    CHECK(reference == 0x574bcc9979c6dbf2ULL);
 }
 
 TEST_CASE("cross-entropy stays accurate under a large common logit shift") {

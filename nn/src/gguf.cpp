@@ -5,7 +5,9 @@
 #include <cstring>
 #include <limits>
 #include <optional>
+#include <string>
 #include <type_traits>
+#include <unordered_set>
 
 namespace aios::nn {
 
@@ -279,6 +281,10 @@ std::expected<GgufFile, GgufError> parse_gguf(std::span<const std::uint8_t> byte
 
     GgufFile f;
     f.version = *version;
+    // Names seen so far, so each duplicate check is one lookup rather than a scan of every earlier entry
+    // (M5.77 review: 2^20 unique keys would otherwise cost ~10^11 comparisons). Membership only; the
+    // file's own order is kept in metadata and tensors.
+    std::unordered_set<std::string> seen;
     for (std::uint64_t i = 0; i < *n_kv; ++i) {
         auto key = r.str();
         if (!key) {
@@ -288,12 +294,13 @@ std::expected<GgufFile, GgufError> parse_gguf(std::span<const std::uint8_t> byte
         if (!v) {
             return std::unexpected(v.error());
         }
-        if (f.find(*key) != nullptr) {
+        if (!seen.insert(*key).second) {
             return std::unexpected(GgufError::DuplicateKey);
         }
         f.metadata.emplace_back(std::move(*key), std::move(*v));
     }
 
+    seen.clear();
     for (std::uint64_t i = 0; i < *n_tensors; ++i) {
         GgufTensorInfo t;
         auto name = r.str();
@@ -338,7 +345,7 @@ std::expected<GgufFile, GgufError> parse_gguf(std::span<const std::uint8_t> byte
         }
         t.offset = *offset;
         t.bytes = *size;
-        if (f.tensor(t.name) != nullptr) {
+        if (!seen.insert(t.name).second) {
             return std::unexpected(GgufError::DuplicateTensor);
         }
         f.tensors.push_back(std::move(t));

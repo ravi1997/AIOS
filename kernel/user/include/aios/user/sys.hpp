@@ -42,6 +42,21 @@ inline SysError frame_address(std::uint64_t frame, std::uint64_t& phys) noexcept
     return static_cast<SysError>(syscall(Number::FrameAddress, frame, reinterpret_cast<std::uint64_t>(&phys)));
 }
 
+/// Reads the kernel's clock: nanoseconds since boot, which never decrease, and the wall time.
+inline SysError clock(kernel::sys::ClockReading& out) noexcept {
+    return static_cast<SysError>(syscall(Number::Clock, reinterpret_cast<std::uint64_t>(&out)));
+}
+
+/// Reads a byte from the port that IoPort capability `port` names (needs Read).
+inline SysError port_in(std::uint64_t port, std::uint64_t& value) noexcept {
+    return static_cast<SysError>(syscall(Number::PortIn, port, reinterpret_cast<std::uint64_t>(&value)));
+}
+
+/// Writes a byte to the port that IoPort capability `port` names (needs Write).
+inline SysError port_out(std::uint64_t port, std::uint64_t value) noexcept {
+    return static_cast<SysError>(syscall(Number::PortOut, port, value));
+}
+
 using kernel::ipc::Message;
 
 /// Waits for a message on `endpoint` (needs Receive).
@@ -49,9 +64,20 @@ inline SysError recv(std::uint64_t endpoint, Message& out) noexcept {
     return static_cast<SysError>(syscall(Number::Recv, endpoint, reinterpret_cast<std::uint64_t>(&out)));
 }
 
+/// Arms this thread's one timeout: after at least `ms` milliseconds the kernel notifies `endpoint`
+/// (on which the caller holds Receive) with `bits`. Arming again replaces it; bits 0 cancels it.
+inline SysError timeout(std::uint64_t endpoint, std::uint64_t bits, std::uint64_t ms) noexcept {
+    return static_cast<SysError>(syscall(Number::Timeout, endpoint, bits, ms));
+}
+
 /// Waits for notifications on `endpoint` (needs Receive), even while a reply is owed.
 inline SysError wait(std::uint64_t endpoint, Message& out) noexcept {
     return static_cast<SysError>(syscall(Number::Wait, endpoint, reinterpret_cast<std::uint64_t>(&out)));
+}
+
+/// Sends a one-way message (needs Send) and waits until the receiver takes it.
+inline SysError send(std::uint64_t endpoint, const Message& m) noexcept {
+    return static_cast<SysError>(syscall(Number::Send, endpoint, reinterpret_cast<std::uint64_t>(&m)));
 }
 
 /// Sends `m` on `endpoint` (needs Send) and waits for the reply.
