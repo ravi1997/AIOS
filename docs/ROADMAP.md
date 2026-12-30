@@ -325,7 +325,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.232 Shell `audit refused` lists only the Denied decisions in the audit log
 - [x] M2.233 Shell `records expiring before <tick>` lists the records retention will erase by then
 - [x] M2.234 Shell `records expiring before <tick>` sorts soonest expiry first
-- [ ] M2.235 Shell `history refused` notes how many refused entries fell out of the bounded typed history
+- [x] M2.235 Shell `history refused` notes how many refused entries fell out of the bounded typed history
 - [x] M2.236 Shell `audit refused since <tick>` combines the refused and tick filters
 - [x] M2.237 Shell `find <word> in memory as <kind>` searches only one kind of the user's memory records
 - [x] M2.238 Shell `kinds since <tick> by size` combines the tick filter with size ordering
@@ -355,7 +355,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.262 Shell `shares by principal since <tick>` counts only the grants made from a tick on
 - [x] M2.263 Shell `kinds by age since <tick>` ages only the records recorded from a tick on
 - [x] M2.264 Shell `scopes by age since <tick>` lists only scopes created from a tick on, oldest first
-- [ ] M2.265 Shell `history by command <name>` lists one command's entries with their decisions, newest first
+- [x] M2.265 Shell `history by command <name>` lists one command's entries with their decisions (covered by `history <command>`, M2.177, in history's oldest-first order; `history by command <command>` became its count, M2.279)
 - [x] M2.266 Shell `audit by contract` counts every decision per contract, by verdict
 - [x] M2.267 Shell `records by age` lists memory records oldest first with their age in ticks
 - [x] M2.268 Shell `records by age as <kind>` ages one kind's records only
@@ -554,6 +554,9 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.461 Shell `records count by use ... unused` names the live records never recalled beside the counts
 - [x] M2.462 Shell `shares count by use ... unused` names the grants (record and principal) never recalled
 - [x] M2.463 Shell `kinds count by use <kind> ... unused` names that kind's live records never recalled
+- [ ] M2.464 Shell `history count refused` adds the refused commands let go from the bounded history (M2.235), said apart from the kept ones
+- [ ] M2.465 Shell `history count` and `history count by command` say how many typed commands were let go
+- [ ] M2.466 Shell `history <command>` says how many of that command's entries were let go, when any were
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

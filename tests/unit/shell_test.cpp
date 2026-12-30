@@ -4441,6 +4441,30 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history refused says how many refused commands fell out of the bounded history (M2.235)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    CHECK_FALSE(has(sh.handle("history refused"), "not kept"));
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history refused") ==
+          "the Governor refused none of your typed commands still kept; 1 earlier "
+          "refused command was let go (audit has them)\n");
+    CHECK(sh.handle("history refused since 1") == "the Governor refused none of your typed commands since tick 1\n");
+    REQUIRE(has(sh.handle("note 2001 again"), "refused"));
+    const auto listed = sh.handle("history refused");
+    CHECK(has(listed, "  (1 earlier refused command not kept; audit has them)\n"));
+    CHECK(has(listed, "note: in knowledge scope#2001: Denied"));
+    CHECK_FALSE(has(listed, "earlier typed command"));
+    CHECK(has(sh.handle("history"), "earlier typed commands not kept; audit has them)\n"));
+}
+
 TEST_CASE("kinds count by use <kind> ... unused names that kind's records never recalled (M2.463)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "kinds count by use <kind> [since <tick>] [unused]"));

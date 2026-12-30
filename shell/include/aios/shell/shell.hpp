@@ -479,7 +479,8 @@ private:
         std::size_t audit_from;
     };
     std::vector<Typed> typed_;
-    std::size_t typed_dropped_{0};  ///< Named entries let go from the front of typed_ (M2.142).
+    std::size_t typed_dropped_{0};          ///< Named entries let go from the front of typed_ (M2.142).
+    std::size_t typed_dropped_refused_{0};  ///< Of those, the ones the Governor refused in part (M2.235).
     void push_typed(Typed entry);
     /// The typed command whose range holds `step`'s audit record, if a named one does (M2.191).
     [[nodiscard]] std::optional<Typed> typed_for_step(core::StepId step) const;
