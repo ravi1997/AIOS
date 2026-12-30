@@ -4440,6 +4440,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help <heading>: lists the lines under one help heading (M2.500)") {
+    Shell sh;
+    const auto audit = sh.handle("help audit:");
+    CHECK(audit.starts_with("audit:\n  audit "));
+    CHECK_FALSE(has(audit, "\n  history "));
+    const auto goals = sh.handle("help goals and models:");
+    CHECK(goals.starts_with("goals and models:\n  "));
+    CHECK_FALSE(has(goals, "\nmemory:"));
+    const auto all = sh.handle("help");
+    CHECK(has(all, sh.handle("help memory:")));  // the same lines, in the same order
+    CHECK(sh.handle("help nothing:") == "no help heading nothing:; type help\n");
+    CHECK(has(sh.handle("help memory"), "no command memory"));  // without the colon, still a command
+}
+
 TEST_CASE("help lists the history lines and the audit lines under their own headings (M2.499)") {
     Shell sh;
     const auto help = sh.handle("help");

@@ -1147,6 +1147,21 @@ std::string Shell::help(std::string_view command, std::string_view words) {
     if (command == "count") {
         return help_count({});
     }
+    // `help <heading>:` (M2.500): the lines under one heading of the full help, the heading too.
+    if (const std::string heading = std::string(command) + (words.empty() ? "" : " ") + std::string(words);
+        heading.ends_with(':')) {
+        const std::string all = help();
+        const std::size_t at = all.starts_with(heading + "\n") ? 0 : all.find("\n" + heading + "\n");
+        if (at == std::string::npos) {
+            return "no help heading " + heading + "; type help\n";
+        }
+        const std::size_t from = at == 0 ? 0 : at + 1;
+        std::size_t to = all.find('\n', from) + 1;
+        while (to < all.size() && all.compare(to, 2, "  ") == 0) {
+            to = all.find('\n', to) + 1;
+        }
+        return all.substr(from, to - from);
+    }
     // A command that changes nothing: its line from the full help.
     const std::string all = help();
     const std::string prefix = "  " + std::string(command) + " ";
