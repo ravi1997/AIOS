@@ -4440,6 +4440,15 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete names the commands history holds after a history form's <command> (M2.526)") {
+    Shell sh;
+    CHECK_FALSE(has(sh.handle("complete history names "), "commands history holds"));  // none yet
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("rename 2001 a"), "renamed"));
+    CHECK(has(sh.handle("complete history names "), "\ncommands history holds: rename, scope\n"));
+    CHECK_FALSE(has(sh.handle("complete help "), "commands history holds"));  // not a history form
+}
+
 TEST_CASE("history names <command> since <tick> counts one command's kept entries from a tick on (M2.525)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0

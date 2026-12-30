@@ -1644,7 +1644,12 @@ std::string Shell::complete(std::string_view prefix) {
         }
     }
     // The words the help lines allow next, found deterministically beside the model's guess (M2.509).
-    const std::string next = next_words_from_help(prefix);
+    std::string next = next_words_from_help(prefix);
+    // In a history form, a `<command>` is best one history holds: those are named too (M2.526).
+    if (const std::string names = command_names();
+        prefix.starts_with("history ") && next.contains("<command>") && !names.empty()) {
+        next.append("commands history holds:").append(names.substr(0, names.size() - 1)).append("\n");
+    }
     if (!proposed) {
         return "no suggestion for that prefix\n" + next;
     }
