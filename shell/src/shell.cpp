@@ -1358,9 +1358,11 @@ std::string Shell::help() {
            "retracted\n"
            "  retractions count <scope> [tree] since <tick>  only how many of its (or its tree's) claims were "
            "retracted at or after a tick\n"
-           "  retractions count by scope [since <tick>]  how many claims are retracted (from a tick on) in each scope "
+           "  retractions count by scope [since <tick>] [retracted]  how many claims are retracted (from a tick on) in "
+           "each scope "
            "you can read, in one line\n"
-           "  retractions count by scope under <scope> [since <tick>]  the same, for one subtree's scopes only\n"
+           "  retractions count by scope under <scope> [since <tick>] [retracted]  the same, for one subtree's scopes "
+           "only\n"
            "  retractions count by scope by reason [since <tick> | under <scope> [since <tick>]]  each scope's "
            "retractions per reason, in one line\n"
            "  retractions count by reason by scope [since <tick> | under <scope> [since <tick>]]  the same, in the "
@@ -5038,21 +5040,24 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
                " retracted in the knowledge scopes you can read" +
                (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + each + "\n";
     }
-    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "since" || w[4] == "under")) ||
-         (w.size() == 8 && w[4] == "under" && w[6] == "since")) &&
+    const bool retracted_only = w.size() > 4 && w.back() == "retracted";  // M2.448
+    const std::size_t m = w.size() - (retracted_only ? 1 : 0);
+    if ((m == 4 || (m == 6 && (w[4] == "since" || w[4] == "under")) ||
+         (m == 8 && w[4] == "under" && w[6] == "since")) &&
         w[1] == "count" && w[2] == "by" && w[3] == "scope") {
         // `retractions count by scope` (M2.367): each readable open scope's retraction count in one
         // line, in listing order; from a tick on (M2.370), one subtree's scopes only (M2.390), or
-        // both (M2.434). Reading retractions is not a use of a scope.
+        // both (M2.434). A trailing `retracted` lists only scopes with a retraction (M2.448).
+        // Reading retractions is not a use of a scope.
         std::optional<std::uint64_t> since{0};
-        if ((w.size() == 6 && w[4] == "since") || w.size() == 8) {
-            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
+        if ((m == 6 && w[4] == "since") || m == 8) {
+            since = w[m - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[m - 1]);
         }
         if (!since) {
-            return "usage: retractions count by scope [since <tick> | under <scope> [since <tick>]]\n";
+            return "usage: retractions count by scope [since <tick> | under <scope> [since <tick>]] [retracted]\n";
         }
         std::vector<core::ObjectId> scopes;
-        if (w.size() > 4 && w[4] == "under") {
+        if (m > 4 && w[4] == "under") {
             const auto under = scope_ref(w[5]);
             if (!under) {
                 return under.error();
@@ -5069,8 +5074,10 @@ std::string Shell::retractions_command(const std::vector<std::string_view>& w) c
             const std::size_t n = knowledge_.retractions(caps_, scope, core::Instant{*since})
                                       .transform(&std::vector<services::RetractedClaim>::size)
                                       .value_or(0);
-            each += sep + scope_label(scope) + " " + std::to_string(n);
-            sep = ", ";
+            if (!retracted_only || n > 0) {
+                each += sep + scope_label(scope) + " " + std::to_string(n);
+                sep = ", ";
+            }
             total += n;
         }
         return std::to_string(total) + " claim" + (total == 1 ? " is" : "s are") +
