@@ -617,7 +617,8 @@ std::string Shell::use_model(std::string_view name, std::uint32_t version) {
         return std::format("no version {} of {}\n", version, name);
     }
     // Typed by the user at this console: the user's own approval, for this Step only. The Governor
-    // still checks the capability and audits its decision.
+    // still checks the capability and audits its decision, listed in history as this command's.
+    name_range(std::format("model: activate {} v{}", name, version));
     auto auth = governor_.authorize(*proposal, caps_, kBudget, core::UserApproval{step, kUser});
     if (!auth) {
         return std::format("the governor refused to activate {} v{}\n", name, version);
@@ -1215,6 +1216,16 @@ std::string Shell::keep(std::size_t n) {
     return "kept item " + std::to_string(n) + "\n";
 }
 
+void Shell::name_range(std::string what) {
+    // The audit range a typed command opened in handle() takes this name, if nothing was audited in
+    // it yet; otherwise a new named range starts here (review of #701).
+    if (!typed_.empty() && typed_.back().what.empty() && typed_.back().audit_from == log_.entries().size()) {
+        typed_.back().what = std::move(what);
+    } else {
+        typed_.push_back(Typed{now_, std::move(what), log_.entries().size()});
+    }
+}
+
 std::string Shell::drop(std::size_t n) {
     if (auto busy = refuse_if_waiting()) {
         return *busy;
@@ -1228,6 +1239,7 @@ std::string Shell::drop(std::size_t n) {
     // Room for a whole Plan's Step ids (at most kMaxPlanSteps) between two drops.
     const core::StepId first{kDropSteps + (++next_drop_ << 8)};
     // Prechecked (M2.114): nothing is shown for approval that the Governor would refuse anyway.
+    name_range("drop: check reviews item " + std::to_string(n));  // its precheck is listed as its own (review of #701)
     const auto plan = inbox_->propose(item, goal, first, now_, sim::ReviewInbox::Precheck{&governor_, caps_, kBudget});
     if (!plan) {
         if (const std::optional<core::Denial>& denial = plan.error().denial; denial.has_value()) {

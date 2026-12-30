@@ -992,6 +992,9 @@ TEST_CASE("history never shows a later command's audit records under a typed com
     CHECK_FALSE(has(share, "Prechecked"));  // the drop's precheck is not the share's
     CHECK_FALSE(has(share, "model"));       // nor is the model activation
     CHECK_FALSE(has(share, ", "));          // one decision: the share's own
+    // The precheck and the activation reached the Governor, so each is listed as its own command.
+    CHECK(has(listed, "drop: check reviews item 1: Prechecked "));
+    CHECK(has(listed, "model: activate completer v1: "));
 }
 
 TEST_CASE("scopes shows a snoozed scope as snoozed until its tick, not as kept (review of #699)") {

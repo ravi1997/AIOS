@@ -296,6 +296,8 @@ private:
         std::size_t audit_from;
     };
     std::vector<Typed> typed_;
+    /// Names the audit range the current typed command opened (review of #701).
+    void name_range(std::string what);
     /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
     /// after typed commands ran while it waited skips their records.
     std::vector<std::pair<std::size_t, std::size_t>> explain_before_;
