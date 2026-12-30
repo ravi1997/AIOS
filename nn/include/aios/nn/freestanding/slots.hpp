@@ -36,6 +36,11 @@ struct SlotSpans {
     TextSpan destination;
     bool has_goal{false};
     std::uint64_t goal{0};
+    /// IntentSlots' confidences (M5.61): the least token confidence of each span, 0 when absent or
+    /// when the caller passed no confidences.
+    float object_confidence{0.0F};
+    float destination_confidence{0.0F};
+    float goal_confidence{0.0F};
 };
 
 /// Returned by slot_tokens when the text has more tokens than the caller's buffer.
@@ -138,8 +143,18 @@ inline constexpr std::uint64_t kPrime = 0x100000001b3ULL;
     return count;
 }
 
-/// The features of token i of tokens[0, count) into out[0, kSlotFeatures).
-inline void slot_features(const char* text, const TextSpan* tokens, std::size_t count, std::size_t i,
+/// Whether token i of tokens follows a preposition anywhere earlier in the sentence.
+[[nodiscard]] inline bool after_preposition(const char* text, const TextSpan* tokens, std::size_t i) noexcept {
+    bool after_prep = false;
+    for (std::size_t k = 0; k < i; ++k) {
+        after_prep = after_prep || slot_detail::preposition(text + tokens[k].begin, tokens[k].len);
+    }
+    return after_prep;
+}
+
+/// The features of token i of tokens[0, count) into out[0, kSlotFeatures), given whether an earlier
+/// token is a preposition (after_preposition), so a caller walking the sentence carries it (M5.120).
+inline void slot_features(const char* text, const TextSpan* tokens, std::size_t count, std::size_t i, bool after_prep,
                           float* out) noexcept {
     using namespace slot_detail;
     for (std::size_t k = 0; k < kSlotFeatures; ++k) {
@@ -172,15 +187,17 @@ inline void slot_features(const char* text, const TextSpan* tokens, std::size_t 
     }
     const bool path_start = s[0] == '~' || s[0] == '/' || (t.len >= 2 && s[0] == '.' && s[1] == '/');
     const bool number = all_digits(s, t.len) || (s[0] == '#' && all_digits(s + 1, t.len - 1));
-    bool after_prep = false;
-    for (std::size_t k = 0; k < i; ++k) {
-        after_prep = after_prep || preposition(text + tokens[k].begin, tokens[k].len);
-    }
     const bool shape[9] = {slash,  // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
                            dot,   path_start, number, any_digit, t.len > 8, i == 0, i + 1 == count, after_prep};
     for (std::size_t k = 0; k < 9; ++k) {
         out[kSlotShapeAt + k] = shape[k] ? 1.0F : 0.0F;
     }
+}
+
+/// The features of token i of tokens[0, count) into out[0, kSlotFeatures).
+inline void slot_features(const char* text, const TextSpan* tokens, std::size_t count, std::size_t i,
+                          float* out) noexcept {
+    slot_features(text, tokens, count, i, after_preposition(text, tokens, i), out);
 }
 
 /// The trained SlotTagger as layer views over the baked blob, built on the stack.
@@ -195,9 +212,10 @@ struct SlotModel {
 }
 
 /// Tokens of text[0, n) into tokens[0, cap) and one tag per token into tags (SlotTagger::tag).
+/// When confidences is not null it gets one per token, SlotTagger::confidences bit for bit (M5.61).
 /// Returns the token count, or kTooManyTokens. About 1 KiB of stack.
 [[nodiscard]] inline std::size_t tag_slots(const char* text, std::size_t n, TextSpan* tokens, std::uint8_t* tags,
-                                           std::size_t cap) noexcept {
+                                           std::size_t cap, float* confidences = nullptr) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
     const std::size_t count = slot_tokens(text, n, tokens, cap);
     if (count == kTooManyTokens) {
@@ -207,11 +225,26 @@ struct SlotModel {
     float x[kSlotFeatures];
     float scratch[2 * kSlotHidden];
     float logits[kSlotTags];
+    bool after_prep = false;  // one pass over the sentence (M5.120), as the hosted features_of
     for (std::size_t i = 0; i < count; ++i) {
-        slot_features(text, tokens, count, i, x);
-        tags[i] = mlp_forward(m.layers, SlotModel::kLayers, Act::Tanh, x, scratch, 2 * kSlotHidden, logits)
-                      ? static_cast<std::uint8_t>(argmax(logits, kSlotTags))
-                      : 0;
+        slot_features(text, tokens, count, i, after_prep, x);
+        after_prep = after_prep || slot_detail::preposition(text + tokens[i].begin, tokens[i].len);
+        const bool ran = mlp_forward(m.layers, SlotModel::kLayers, Act::Tanh, x, scratch, 2 * kSlotHidden, logits);
+        const std::size_t best = ran ? argmax(logits, kSlotTags) : 0;  // the baked shapes always run
+        tags[i] = static_cast<std::uint8_t>(best);
+        if (confidences != nullptr) {
+            // As SlotTagger::confidences: 1 / sum_j exp(z_j - z_best), summed in tag order. Logits are
+            // read only when the forward pass wrote them.
+            float confidence = 0.0F;
+            if (ran) {
+                float sum = 0.0F;
+                for (std::size_t j = 0; j < kSlotTags; ++j) {
+                    sum = sum + math::exp(logits[j] - logits[best]);
+                }
+                confidence = 1.0F / sum;
+            }
+            confidences[i] = confidence;
+        }
     }
     return count;
     // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay)
@@ -221,9 +254,19 @@ struct SlotModel {
 /// first token's start to the last one's end. A goal span must be decimal digits (optionally after
 /// '#') that fit 64 bits. Returns false when the text has more than cap tokens.
 [[nodiscard]] inline bool extract_slots(const char* text, std::size_t n, TextSpan* tokens, std::uint8_t* tags,
-                                        std::size_t cap, SlotSpans& out) noexcept {
+                                        std::size_t cap, SlotSpans& out, float* confidences = nullptr) noexcept {
     out = SlotSpans{};
-    const std::size_t count = tag_slots(text, n, tokens, tags, cap);
+    const std::size_t count = tag_slots(text, n, tokens, tags, cap, confidences);
+    const auto least = [confidences](std::size_t from, std::size_t to) {
+        if (confidences == nullptr) {
+            return 0.0F;
+        }
+        float m = confidences[from];
+        for (std::size_t k = from + 1; k < to; ++k) {
+            m = confidences[k] < m ? confidences[k] : m;
+        }
+        return m;
+    };
     if (count == kTooManyTokens) {
         return false;
     }
@@ -240,9 +283,11 @@ struct SlotModel {
         const TextSpan span{.begin = tokens[i].begin, .len = tokens[j - 1].begin + tokens[j - 1].len - tokens[i].begin};
         if (t == kTagObject && !seen_object) {
             out.object = span;
+            out.object_confidence = least(i, j);
             seen_object = true;
         } else if (t == kTagDestination && !seen_destination) {
             out.destination = span;
+            out.destination_confidence = least(i, j);
             seen_destination = true;
         } else if (t == kTagGoal && !seen_goal) {
             seen_goal = true;
@@ -262,6 +307,7 @@ struct SlotModel {
             if (ok) {
                 out.has_goal = true;
                 out.goal = v;
+                out.goal_confidence = least(i, j);
             }
         }
         i = j;

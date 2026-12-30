@@ -134,6 +134,19 @@ public:
         return std::unexpected(AcpiError::NotFound);
     }
 
+    /// The table at `phys` (one a table points to, such as the FADT's DSDT), checked like find()'s
+    /// and refused as BadTable unless its signature is `signature`.
+    std::expected<TableRef, AcpiError> table_at(std::uint64_t phys, std::string_view signature) {
+        const std::byte* h = env_.map(phys, detail::kHeaderSize);
+        if (h == nullptr) {
+            return std::unexpected(AcpiError::Unmappable);
+        }
+        if (!detail::signature_is(h, signature)) {
+            return std::unexpected(AcpiError::BadTable);
+        }
+        return checked(phys);
+    }
+
     /// Bytes of a table found by find(), header included.
     const std::byte* bytes(TableRef t) { return env_.map(t.phys, t.length); }
 
