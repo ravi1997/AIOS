@@ -96,8 +96,10 @@ struct IntentEvalCost {
 /// One JSON object: {"intent":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, median_ns,
 /// backend}...]}. `aios-nn-bench --completer`'s second line (M5.111): the hosted default completer
 /// ("command_completer", as --eval scores it) and the kernel completer service ("completer_service",
-/// fs::completion::answer over the baked Q8_0 blob, weights "q8_0", backend "scalar"), each scored on the completer's
-/// held-out lines against kCompleterFloor and timed per line. Throws std::invalid_argument when repeats is 0.
+/// fs::completion::answer over the baked Q8_0 blob, weights "q8_0", backend "scalar"), then the hosted
+/// Q8CommandCompleter over the GGUF Q8_0 file that blob was baked from (M5.113, "completer_q8", weights "q8_0"),
+/// each scored on the completer's held-out lines against kCompleterFloor and timed per line. Throws
+/// std::invalid_argument when repeats is 0.
 [[nodiscard]] std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats);
 
 /// One JSON object: {"<key>":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, median_ns,
