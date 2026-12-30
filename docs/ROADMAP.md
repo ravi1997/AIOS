@@ -557,7 +557,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.464 Shell `history count refused` adds the refused commands let go from the bounded history (M2.235), said apart from the kept ones
 - [x] M2.465 Shell `history count` and `history count by command` say how many typed commands were let go
 - [x] M2.466 Shell `history <command>` says how many of that command's entries were let go, when any were
-- [ ] M2.467 The typed history bound counts named entries only: today each command's unnamed audit-range marker also takes a slot, so 256 slots keep about 128 commands
+- [x] M2.467 The typed history bound counts named entries only: today each command's unnamed audit-range marker also takes a slot, so 256 slots keep about 128 commands
 - [ ] M2.468 Shell `history refused <command>` says how many of that command's refused entries were let go
 - [ ] M2.469 Shell `history count by verdict` says apart how many allowed and refused commands were let go
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

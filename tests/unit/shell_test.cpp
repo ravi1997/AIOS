@@ -691,7 +691,7 @@ TEST_CASE("shares shows when each grant was last recalled by the principal it wa
 TEST_CASE("history keeps a bounded record of typed commands and says how many it let go (M2.142)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope plans"), "created"));
-    constexpr std::size_t kNotes = 200;
+    constexpr std::size_t kNotes = 300;
     for (std::size_t i = 0; i < kNotes; ++i) {
         REQUIRE(has(sh.handle("note plans item " + std::to_string(i)), "noted"));
     }
@@ -701,9 +701,8 @@ TEST_CASE("history keeps a bounded record of typed commands and says how many it
     for (auto at = typed.find("note: in"); at != std::string::npos; at = typed.find("note: in", at + 1)) {
         ++shown;
     }
-    // Each typed command opens its own range and names it: two entries per note at most.
-    CHECK(shown <= Shell::kMaxTyped / 2 + 1);
-    CHECK(shown >= Shell::kMaxTyped / 2 - 1);
+    // Only named commands take a slot (M2.467): the last kMaxTyped notes are kept.
+    CHECK(shown == Shell::kMaxTyped);
     const std::string dropped = std::to_string(kNotes + 1 - shown);  // the scope's creation too
     CHECK(has(typed, "(" + dropped + " earlier typed commands not kept; audit has them)"));
     CHECK_FALSE(has(typed, "scope: create"));    // the oldest went first
@@ -4441,6 +4440,22 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("the typed history keeps kMaxTyped named commands; range markers take no slot (M2.467)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
+    }
+    const auto count = sh.handle("history count");
+    CHECK(count.starts_with(std::to_string(aios::shell::Shell::kMaxTyped) + " typed commands in history"));
+    CHECK(has(sh.handle("history 1"), "rename: knowledge scope#2001 to \"t299\""));
+    // Goals add unnamed markers only; the record stays bounded all the same.
+    for (int i = 0; i < 600; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    CHECK(has(sh.handle("history count"), "typed commands in history"));
+}
+
 TEST_CASE("history <command> says how many of that command's entries were let go (M2.466)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));
@@ -4448,7 +4463,7 @@ TEST_CASE("history <command> says how many of that command's entries were let go
         REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
     }
     const auto renames = sh.handle("history rename");
-    CHECK(has(renames, "  (172 earlier rename commands not kept; audit has them)\n"));
+    CHECK(has(renames, "  (44 earlier rename commands not kept; audit has them)\n"));
     CHECK_FALSE(has(renames, "earlier typed command"));
     CHECK(sh.handle("history scope") ==
           "no scope commands in history\n  (1 earlier scope command not kept; audit has "
@@ -4464,9 +4479,9 @@ TEST_CASE("history count and history count by command say how many typed command
         REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
     }
     const auto count = sh.handle("history count");
-    CHECK(count == ("128 typed commands in history, and 173 earlier typed commands let go (audit has them)\n"));
+    CHECK(count == ("256 typed commands in history, and 45 earlier typed commands let go (audit has them)\n"));
     const auto by = sh.handle("history count by command");
-    CHECK(by.ends_with("; 173 earlier let go (audit has them)\n"));
+    CHECK(by.ends_with("; 45 earlier let go (audit has them)\n"));
     CHECK_FALSE(has(sh.handle("history count by command since 1"), "let go"));
 }
 
