@@ -567,8 +567,8 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.474 Shell `history by command` lists a command whose entries were all let go, with 0 kept and its let-go count
 - [x] M2.475 Shell `history by command refused` lists a command whose refused entries were all let go, with its let-go refused count
 - [x] M2.476 Shell `history count by command refused` adds each command's let-go refused entries beside its kept ones
-- [ ] M2.477 Shell `history <n>` says how many earlier commands were let go besides the ones it did not show
-- [ ] M2.478 Shell `history count refused` without a tick lists which commands the let-go refused entries were (one line, by name)
+- [x] M2.477 Shell `history <n>` says how many earlier commands were let go besides the ones it did not show
+- [x] M2.478 Shell `history count refused` without a tick lists which commands the let-go refused entries were (one line, by name)
 - [ ] M2.479 Shell `help history` lists every `history` form (as `help count` does for counts), not only the first line
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
