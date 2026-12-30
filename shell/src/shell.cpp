@@ -1559,6 +1559,7 @@ std::string Shell::help() {
            "  history names refused  only the command names with refused entries, and how many, kept and let go\n"
            "  history names [refused] since <tick>  the same, counting only the kept entries typed at or after a tick\n"
            "  history names by verdict  each command name's kept entries the Governor allowed and refused\n"
+           "  history names <command>  one command's kept and let-go entries\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
@@ -2355,6 +2356,19 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
 
 std::string Shell::history_names_command(const std::vector<std::string_view>& w) const {
     // `history names [refused] [since <tick>]` (M2.508, M2.513, M2.517).
+    if (w.size() == 3 && w[2] != "refused" && w[2] != "since" && w[2] != "by") {
+        // `history names <command>` (M2.524): one command's kept and let-go entries.
+        const std::string line = "  " + std::string(w[2]) + ": ";
+        const std::string all = history_names();
+        if (const std::size_t at = all.starts_with(line) ? 0 : all.find("\n" + line); at != std::string::npos) {
+            const std::size_t from = at == 0 ? 0 : at + 1;
+            return all.substr(from, all.find('\n', from) + 1 - from);
+        }
+        const std::string names = command_names();
+        return names.empty() ? std::string("no typed commands in history\n")
+                             : "no " + std::string(w[2]) + " commands in history; it holds " +
+                                   names.substr(1, names.size() - 2) + "\n";
+    }
     if (w.size() == 4 && w[2] == "by" && w[3] == "verdict") {
         // `history names by verdict` (M2.521): each name's kept entries the Governor allowed and
         // refused, in one line each.
@@ -2375,7 +2389,7 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& w)
             return history_names(refused_only, core::Instant{*since});
         }
     }
-    return "usage: history names [refused] [since <tick>] | history names by verdict\n";
+    return "usage: history names [refused] [since <tick>] | history names by verdict | history names <command>\n";
 }
 
 std::string Shell::history_names(bool refused_only, std::optional<core::Instant> since) const {
