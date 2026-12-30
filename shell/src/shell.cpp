@@ -1627,7 +1627,8 @@ std::string Shell::help() {
            "  help headings [<words>]  each heading of this list, how many forms it holds (that hold the words) and "
            "its first\n"
            "  help [<command>] count headings  how many count forms (of one command) each heading of this list holds\n"
-           "  help <heading>: count  only the count forms under one heading of this list\n"
+           "  help <heading>: count [<words>]  only the count forms under one heading of this list (that hold the "
+           "words)\n"
            "  quit                   leave\n";
 }
 

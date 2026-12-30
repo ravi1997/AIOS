@@ -4440,6 +4440,16 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help <heading>: count <words> keeps the heading's count forms holding the words (M2.530)") {
+    Shell sh;
+    const auto out = sh.handle("help history: count verdict");
+    CHECK(out.starts_with("  history count by command by verdict "));
+    CHECK(has(out, "  history count by verdict <command> "));
+    CHECK_FALSE(has(out, "audit count"));  // audit's verdict forms sit under audit:
+    CHECK_FALSE(has(out, "  history count refused"));
+    CHECK(sh.handle("help history: count zebra") == "no count command has \"zebra\"; type help count\n");
+}
+
 TEST_CASE("help <heading>: count lists only the count forms under one heading (M2.529)") {
     Shell sh;
     const auto out = sh.handle("help history: count");
@@ -4457,7 +4467,7 @@ TEST_CASE("help <heading>: count lists only the count forms under one heading (M
     }
     CHECK(has(sh.handle("help count headings"), "  history: " + std::to_string(n) + " count form"));
     CHECK(sh.handle("help zebra: count") == "no help heading zebra:; type help\n");
-    CHECK(has(sh.handle("help session:"), "  help <heading>: count "));
+    CHECK(has(sh.handle("help session:"), "  help <heading>: count [<words>] "));
 }
 
 TEST_CASE("history names refused <command> shows one command's refused entries (M2.528)") {
