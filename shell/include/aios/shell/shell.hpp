@@ -116,7 +116,8 @@ private:
     /// "; K earlier let go: A allowed, R refused (audit has them)" for `history count by verdict` (M2.469).
     [[nodiscard]] std::string let_go_by_verdict(const std::optional<std::string>& only, bool since) const;
     /// `history by verdict` (M2.484): kept typed commands, allowed then refused.
-    [[nodiscard]] std::string history_by_verdict(std::optional<core::Instant> since) const;
+    [[nodiscard]] std::string history_by_verdict(std::optional<core::Instant> since,
+                                                 const std::optional<std::string>& only = std::nullopt) const;
     [[nodiscard]] std::string history_count_command(const std::vector<std::string_view>& w) const;
     [[nodiscard]] std::string history_count(bool refused_only, core::Instant since = 0,
                                             const std::optional<std::string>& only = std::nullopt) const;
