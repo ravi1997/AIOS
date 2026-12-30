@@ -273,6 +273,50 @@ EvalScore score_slot_spans(const SlotTagger& tagger, const Judge& judge) {
     return score;
 }
 
+// M5.122: the intent service's two steps on their own, so `--intent` shows which one its time goes
+// to (M5.117 found the slot pass took about 90%). Scored as score_service and score_service_slots.
+template <typename Judge>
+EvalScore score_fs_classify(const Judge& judge) {
+    EvalScore score{
+        .model = "fs_classify_intent", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentEvalFloor};
+    for (const auto& c : kIntentHeldOut) {
+        const std::size_t kind = judge([&] {
+            float confidence = 0.0F;  // the service asks for it, so the step pays for it here too
+            return fs::classify_intent(c.text.data(), c.text.size(), &confidence);
+        });
+        score.correct += kind == static_cast<std::size_t>(c.kind) ? 1U : 0U;
+    }
+    return score;
+}
+
+template <typename Judge>
+EvalScore score_fs_slots(const Judge& judge) {
+    constexpr std::size_t kMaxTokens = fs::intent_service::kMaxTokens;
+    EvalScore score{
+        .model = "fs_extract_slots", .correct = 0, .total = 3 * kSlotHeldOut.size(), .floor = kSlotServiceFloor};
+    std::array<fs::TextSpan, kMaxTokens> tokens{};
+    std::array<std::uint8_t, kMaxTokens> tags{};
+    std::array<float, kMaxTokens> confidences{};
+    for (const auto& c : kSlotHeldOut) {
+        const fs::SlotSpans found = judge([&] {
+            fs::SlotSpans out;
+            if (!fs::extract_slots(c.text.data(), c.text.size(), tokens.data(), tags.data(), tokens.size(), out,
+                                   confidences.data())) {
+                throw std::logic_error(std::format("eval: fs::extract_slots refused '{}'", c.text));
+            }
+            return out;
+        });
+        const LabelledSlots want = labelled_slots(c.text, c.tags);
+        const std::string_view object = c.text.substr(found.object.begin, found.object.len);
+        const std::string_view destination = c.text.substr(found.destination.begin, found.destination.len);
+        const std::optional<std::uint64_t> goal =
+            found.has_goal ? std::optional<std::uint64_t>(found.goal) : std::nullopt;
+        score.correct += (object == want.object ? 1U : 0U) + (destination == want.destination ? 1U : 0U) +
+                         (goal == want.goal ? 1U : 0U);
+    }
+    return score;
+}
+
 constexpr auto kUntimed = [](const auto& once) { return once(); };
 
 /// Records one input's best time on its bench entry (M5.112 keeps every time for median_ns()).
@@ -405,19 +449,23 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
             return result;
         };
     };
-    std::vector<IntentEvalCost> out(5);
+    std::vector<IntentEvalCost> out(7);
     const IntentClassifier classifier = IntentClassifier::train_default();
     out[0].score = score_intent(classifier, timed(out[0]));
     out[1].score = score_slots(SlotTagger::default_model(), timed(out[1]));
     out[2].score = score_service(timed(out[2]));
     out[3].score = score_service_slots(timed(out[3]));
     out[4].score = score_slot_spans(SlotTagger::default_model(), timed(out[4]));
+    out[5].score = score_fs_classify(timed(out[5]));
+    out[6].score = score_fs_slots(timed(out[6]));
     const std::string hosted = avx2::available() ? "avx2" : "reference";
     out[0].backend = hosted;
     out[1].backend = hosted;
     out[2].backend = "scalar";
     out[3].backend = "scalar";
     out[4].backend = hosted;
+    out[5].backend = "scalar";
+    out[6].backend = "scalar";
     return out;
 }
 
