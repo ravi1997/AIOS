@@ -91,6 +91,8 @@ private:
     static std::string help();
     /// The words the help lines allow after a prefix ending in a space (M2.509).
     static std::string next_words_from_help(std::string_view prefix);
+    /// `help [<command>] count headings [<words>]` (M2.514, M2.519, M2.535).
+    static std::string help_count_headings_command(const std::vector<std::string_view>& w);
     /// The lines under one heading of the full help, the heading too (M2.500).
     static std::string help_section(std::string_view heading);
     /// `help headings` / `help count headings` (M2.501, M2.514).
