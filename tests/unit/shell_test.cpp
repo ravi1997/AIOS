@@ -4441,6 +4441,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count and history count by command say how many typed commands were let go (M2.465)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    CHECK(sh.handle("history count") == "1 typed command in history\n");
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
+    }
+    const auto count = sh.handle("history count");
+    CHECK(count == ("128 typed commands in history, and 173 earlier typed commands let go (audit has them)\n"));
+    const auto by = sh.handle("history count by command");
+    CHECK(by.ends_with("; 173 earlier let go (audit has them)\n"));
+    CHECK_FALSE(has(sh.handle("history count by command since 1"), "let go"));
+}
+
 TEST_CASE("history count refused says apart the refused commands let go (M2.464)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
