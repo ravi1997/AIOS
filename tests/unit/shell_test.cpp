@@ -4440,6 +4440,28 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help headings come in the order of the full help (M2.527)") {
+    Shell sh;
+    const auto all = sh.handle("help");
+    const auto headings = sh.handle("help headings");
+    // Each listed heading appears in the full help after the one listed before it.
+    std::size_t in_help = 0;
+    std::size_t listed = 0;
+    for (std::size_t at = 0; at < headings.size();) {
+        const std::size_t colon = headings.find(": ", at);
+        REQUIRE(colon != std::string::npos);
+        const std::string heading = headings.substr(at + 2, colon + 1 - at - 2);
+        CAPTURE(heading);
+        const std::size_t where = all.find("\n" + heading + "\n", in_help);
+        CHECK(where != std::string::npos);
+        in_help = where == std::string::npos ? in_help : where + 1;
+        ++listed;
+        const std::size_t end = headings.find('\n', at);
+        at = end == std::string::npos ? headings.size() : end + 1;
+    }
+    CHECK(listed >= 6);
+}
+
 TEST_CASE("complete names the commands history holds after a history form's <command> (M2.526)") {
     Shell sh;
     CHECK_FALSE(has(sh.handle("complete history names "), "commands history holds"));  // none yet
