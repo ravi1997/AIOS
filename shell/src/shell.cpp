@@ -1800,7 +1800,8 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
             std::ranges::any_of(forms, [&](const std::string& f) { return whole_form(f, prefix, literal_words); })) {
             return "no form continues here: the typed words are a whole help form\n";
         }
-        return {};
+        // Nothing in the help starts this way: said, not left blank (M2.523).
+        return "no help form starts with these words; type help\n";
     }
     // A `<command>` stands for one of the shell's command names: they are named beside it, in
     // help order (M2.520).

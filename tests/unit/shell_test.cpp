@@ -4440,6 +4440,13 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete says when no help form starts with the typed words (M2.523)") {
+    Shell sh;
+    CHECK(has(sh.handle("complete zebra "), "\nno help form starts with these words; type help\n"));
+    CHECK(has(sh.handle("complete history zz"), "\nno help form starts with these words; type help\n"));
+    CHECK_FALSE(has(sh.handle("complete history "), "no help form starts"));
+}
+
 TEST_CASE("help headings <words> lists only the headings with forms holding the words (M2.522)") {
     Shell sh;
     const auto out = sh.handle("help headings verdict");
