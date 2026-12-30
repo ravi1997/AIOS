@@ -143,7 +143,7 @@ std::expected<Tensor, TensorError> sparse_matmul(const Tensor& a, const Tensor& 
             }
         }
         kernels::add_into(row, lane, n);
-        std::fill(lanes.begin(), lanes.end(), 0.0F);
+        std::ranges::fill(lanes, 0.0F);
     };
     for (std::size_t i = 0; i < m; ++i) {
         float* row = out.data().data() + (i * n);
