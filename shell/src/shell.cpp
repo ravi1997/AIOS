@@ -2046,10 +2046,17 @@ std::string Shell::history_by_verdict(std::optional<core::Instant> since,
             continue;  // a marker, a command that never reached the Governor, one before the tick or another
         }
         bool denied = false;
+        std::string decisions;  // a refused command shows its decisions, as `history refused` does (M2.487)
         for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
             denied = denied || entries[k].verdict == core::Verdict::Denied;
+            decisions += (decisions.empty() ? ": " : ", ") + std::string(name(entries[k].verdict));
+            if (entries[k].reason != core::DenialReason::None) {
+                decisions += std::string(" (") + name(entries[k].reason) + ")";
+            }
+            decisions += " " + entries[k].contract;
         }
-        const std::string line = "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + "\n";
+        const std::string line = "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what +
+                                 (denied ? decisions : std::string{}) + "\n";
         (denied ? refused : allowed) += line;
         ++(denied ? n_refused : n_allowed);
     }
