@@ -50,6 +50,9 @@ constexpr std::uint64_t kForgetSteps = std::uint64_t{1} << 46;
 constexpr std::uint64_t kCloseSteps = std::uint64_t{1} << 47;
 /// `rename` Steps and Claims (M2.126): 2n retracts the old name, 2n + 1 asserts the new one.
 constexpr std::uint64_t kRenames = std::uint64_t{1} << 48;
+/// `retract` and `restore` Steps and Claims (M2.130).
+constexpr std::uint64_t kRetracts = std::uint64_t{1} << 49;
+constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -208,7 +211,7 @@ std::string Shell::handle(std::string_view line) {
     const std::string_view cmd = w[0];
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
-        cmd == "scope" || cmd == "rename") {
+        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -323,6 +326,17 @@ std::string Shell::handle(std::string_view line) {
         }
         return not_explained([&] { return make_scope(name, under.value_or(kKnowledgeRoot)); });
     }
+    if (cmd == "retract" || cmd == "restore") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        if (!claim) {
+            return "usage: " + std::string(cmd) + " <claim id>\n";
+        }
+        return cmd == "retract" ? retract(core::ClaimId{*claim}) : restore(core::ClaimId{*claim});
+    }
+    if (cmd == "why") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
+    }
     if (cmd == "ask") {
         const auto scope = w.size() == 2 ? number(w[1]) : std::nullopt;
         if (!scope) {
@@ -418,7 +432,7 @@ std::string Shell::help() {
            "  cancel                 drop the goal waiting for you\n"
            "  history                list the intents you have stated\n"
            "  explain                show the last goal's decisions and context\n"
-           "  audit                  verify the audit chain\n"
+           "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
            "  outbox                 show what left the machine\n"
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
@@ -428,6 +442,9 @@ std::string Shell::help() {
            "  scope <name> [under <scope>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
+           "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
+           "  retract <claim>        stop believing one of your knowledge claims\n"
+           "  restore <claim>        believe a claim you retracted again\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
            "  close <scope>          show the close of a scope and those under it; approve runs it\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
@@ -906,6 +923,23 @@ std::string Shell::history() const {
     return out;
 }
 
+namespace {
+
+/// One audit record as `explain` and `audit <contract>` show it.
+std::string record_line(const core::AuditRecord& r) {
+    std::string out = "  #" + std::to_string(r.seq) + " " + name(r.verdict);
+    if (r.reason != core::DenialReason::None) {
+        out += std::string(" (") + name(r.reason) + ")";
+    }
+    out += " " + r.contract + " step " + std::to_string(r.step.v);
+    if (r.approved_by) {
+        out += " approved by principal " + std::to_string(r.approved_by->v);
+    }
+    return out + "\n";
+}
+
+}  // namespace
+
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
     // The last goal's (or typed command's) decisions: earlier ranges of a goal approved after it
@@ -931,16 +965,7 @@ std::string Shell::explain() const {
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
     for (const std::size_t i : shown) {
-        const auto& r = entries[i];
-        out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
-        if (r.reason != core::DenialReason::None) {
-            out += std::string(" (") + name(r.reason) + ")";
-        }
-        out += " " + r.contract + " step " + std::to_string(r.step.v);
-        if (r.approved_by) {
-            out += " approved by principal " + std::to_string(r.approved_by->v);
-        }
-        out += "\n";
+        out += record_line(entries[i]);
     }
     if (!last_context_.empty()) {
         out += "context:\n";
@@ -954,6 +979,19 @@ std::string Shell::explain() const {
 }
 
 std::string Shell::audit(std::string_view arg) const {
+    if (!arg.empty() && arg.find('.') != std::string_view::npos) {
+        // `audit <contract>` (M2.128): that contract's decisions, read from the log, never changed.
+        if (contracts_.find(arg) == nullptr) {
+            return "no contract named " + std::string(arg) + "\n";
+        }
+        std::string out;
+        for (const core::AuditRecord& r : log_.entries()) {
+            if (r.contract == arg) {
+                out += record_line(r);
+            }
+        }
+        return out.empty() ? "no " + std::string(arg) + " decisions recorded\n" : out;
+    }
     if (!arg.empty()) {
         return "the audit log cannot be changed by anyone, including you\n";
     }
@@ -1483,6 +1521,129 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
         return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
+}
+
+std::string Shell::why(core::ClaimId claim) const {
+    // knowledge.why (M2.129): read-only, each Claim of the chain once, breadth first.
+    const auto chain = knowledge_.why(caps_, claim);
+    if (!chain) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    std::string out;
+    for (const services::WhyStep& step : *chain) {
+        out += "  claim#" + std::to_string(step.id.v);
+        if (!step.claim) {
+            out += " (not in a scope you can read)\n";
+            continue;
+        }
+        const core::Claim& c = *step.claim;
+        out += " about object#" + std::to_string(c.subject.v) + ": " + c.predicate + " = " + c.object + ", step " +
+               std::to_string(c.provenance.step.v) + ", recorded at tick " + std::to_string(c.recorded_at);
+        if (step.retracted) {
+            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v);
+            using Kind = services::RetractionReason::Kind;
+            switch (step.retracted->reason.kind()) {
+                case Kind::User: out += " by you"; break;
+                case Kind::ScopeClosed: out += " when its scope was closed"; break;
+                case Kind::SourceForgotten: {
+                    const auto source = step.retracted->reason.source();
+                    out += " when its source" +
+                           (source ? " memory claim#" + std::to_string(source->v) : std::string{}) + " was forgotten";
+                    break;
+                }
+            }
+        } else if (c.valid_to && *c.valid_to == c.valid_from) {
+            // A retraction is recorded as a copy with an empty valid interval: it was never believed.
+            out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +
+                   ", never believed";
+        } else if (knowledge_.believed(caps_, step.id)) {
+            out += ", believed";
+        } else {
+            out += ", not believed now";
+        }
+        out += "\n";
+        for (const core::ClaimId cited : step.cites) {
+            out += "    cites claim#" + std::to_string(cited.v) + "\n";
+        }
+    }
+    return out;
+}
+
+std::optional<core::Claim> Shell::knowledge_claim(core::ClaimId claim) const {
+    // The shell's own Claims (names, notes) are about their scope, so the subject names the scope
+    // an effect targets. Knowledge still checks that scope against the Claim's own.
+    const auto chain = knowledge_.why(caps_, claim);
+    if (!chain || chain->empty() || !chain->front().claim) {
+        return std::nullopt;
+    }
+    return chain->front().claim;
+}
+
+std::string Shell::retract(core::ClaimId claim) {
+    const auto found = knowledge_claim(claim);
+    if (!found) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    if (found->predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
+    }
+    if (knowledge_.retraction(caps_, claim)) {
+        return "claim#" + std::to_string(claim.v) + " is already retracted\n";
+    }
+    explain_as("retract: knowledge claim#" + std::to_string(claim.v));
+    const core::ClaimId retraction{kRetracts + ++next_retract_};
+    auto auth = typed_step(core::StepId{retraction.v}, "retract a knowledge claim",
+                           core::Effect{core::Operation::Write, found->subject,
+                                        core::ContentRef::of(services::KnowledgeService::payload_for(claim)),
+                                        core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
+    if (!auth) {
+        return "retracting claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.retract(*auth, claim, retraction, now_); !done) {
+        return done.error().code == services::KnowledgeError::Code::DependentsLive
+                   ? "claim#" + std::to_string(claim.v) + " is still cited by claim#" +
+                         std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + "; retract that first\n"
+                   : "retracting claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    return "retracted claim#" + std::to_string(claim.v) + "\n";
+}
+
+std::string Shell::restore(core::ClaimId claim) {
+    const auto found = knowledge_claim(claim);
+    if (!found) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    // A scope's name changes only by rename, which keeps one believed name per scope; restoring an
+    // old name Claim beside the current one would give the scope two (review of #696).
+    if (found->predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
+    }
+    if (!knowledge_.retraction(caps_, claim)) {
+        return "claim#" + std::to_string(claim.v) + " was not retracted\n";
+    }
+    explain_as("restore: knowledge claim#" + std::to_string(claim.v));
+    const core::ClaimId restored{kRestores + ++next_restore_};
+    auto auth =
+        typed_step(core::StepId{restored.v}, "restore a knowledge claim",
+                   core::Effect{core::Operation::Write, found->subject,
+                                core::ContentRef::of(services::KnowledgeService::restore_payload(claim, restored)),
+                                core::Reversibility::Compensable, found->label, "knowledge.restore"});
+    if (!auth) {
+        return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.restore(*auth, claim, restored, now_); !done) {
+        using Code = services::KnowledgeError::Code;
+        switch (done.error().code) {
+            case Code::NotRestorable:
+                return "claim#" + std::to_string(claim.v) +
+                       " cannot be restored (already restored, its scope was closed, or its evidence is gone)\n";
+            case Code::Contradiction:
+                return "claim#" + std::to_string(claim.v) + " contradicts claim#" +
+                       std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + ", believed now\n";
+            default: return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
+        }
+    }
+    return "restored claim#" + std::to_string(claim.v) + " as claim#" + std::to_string(restored.v) + "\n";
 }
 
 std::string Shell::ask(core::ObjectId scope) const {
