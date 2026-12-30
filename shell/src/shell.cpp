@@ -1589,6 +1589,7 @@ std::string Shell::help() {
            "Governor allowed and refused\n"
            "  history names by verdict <command>  the same, for one command only\n"
            "  history names count    only how many command names history holds, kept and let go, in one line\n"
+           "  history names count since <tick>  only how many names have kept entries typed at or after a tick\n"
            "  history names refused <command>  one command's refused entries, kept and let go\n"
            "  history names <command> [since <tick>]  one command's kept and let-go entries (kept ones from a tick "
            "on)\n"
@@ -2458,8 +2459,21 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& w)
         }
         return "no refused " + std::string(w[3]) + " commands in history\n";
     }
-    if (w.size() == 3 && w[2] == "count") {
-        // `history names count` (M2.533): how many command names history holds, in one line.
+    if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[2] == "count") {
+        // `history names count` (M2.533): how many command names history holds, in one line. From
+        // a tick on (M2.539), only the names with kept entries typed then.
+        if (w.size() == 5) {
+            const auto tick = w[4] == "0" ? std::optional<std::uint64_t>{0} : number(w[4]);
+            if (!tick) {
+                return "usage: history names count [since <tick>]\n";
+            }
+            std::size_t kept = 0;
+            for (const auto& [name, c] : command_counts(core::Instant{*tick})) {
+                kept += c.first > 0 ? 1 : 0;
+            }
+            return std::format("{} command name{} with kept entries since tick {}\n", kept, kept == 1 ? "" : "s",
+                               *tick);
+        }
         std::set<std::string, std::less<>> all;
         std::size_t kept = 0;
         for (const auto& [name, c] : command_counts(std::nullopt)) {

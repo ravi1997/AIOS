@@ -4440,6 +4440,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names count since <tick> counts the names with kept entries from a tick on (M2.539)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("rename 2001 a"), "renamed"));  // tick 1
+    CHECK(sh.handle("history names count since 1") == "1 command name with kept entries since tick 1\n");
+    CHECK(sh.handle("history names count since 0") == "2 command names with kept entries since tick 0\n");
+    CHECK(sh.handle("history names count since x") == "usage: history names count [since <tick>]\n");
+    CHECK(has(sh.handle("help history"), "  history names count since <tick> "));
+}
+
 TEST_CASE("complete help <heading>: offers count, for headings of several words too (M2.538)") {
     Shell sh;
     CHECK(has(sh.handle("complete help history: "), "\nnext words from help: count\n"));
