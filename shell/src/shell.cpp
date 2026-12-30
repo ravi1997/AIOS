@@ -1459,7 +1459,8 @@ std::string Shell::help() {
            "  history refused [since <tick>] list only the typed commands the Governor refused, in whole or part\n"
            "  history refused <command> list only the refused entries of one typed command\n"
            "  history refused <n>    list only the last n refused typed commands\n"
-           "  history refused by reason  count the kept refused typed commands per denial reason\n"
+           "  history refused by reason [<command>]  count the kept refused typed commands (of one command) per denial "
+           "reason\n"
            "  history count [refused] [since <tick>]  only how many typed commands (or refused ones) reached the "
            "Governor (from a tick on)\n"
            "  history count refused <command> [since <tick>]  only how many of one command's entries were refused\n"
@@ -2030,15 +2031,18 @@ std::string Shell::let_go_by_verdict(const std::optional<std::string>& only, boo
 std::string Shell::history_refused_by_reason(const std::vector<std::string_view>& w) const {
     // `history refused by reason` (M2.495): the kept typed commands the Governor refused, counted
     // per denial reason (a command refused for two reasons counts under each), most first.
-    if (w.size() != 4) {
-        return "usage: history refused by reason\n";
+    if (w.size() != 4 && w.size() != 5) {
+        return "usage: history refused by reason [<command>]\n";
     }
+    // One command's refused entries only (M2.496).
+    const std::optional<std::string> only =
+        w.size() == 5 ? std::optional<std::string>{std::string(w[4])} : std::nullopt;
     const auto& entries = log_.entries();
     std::map<std::string, std::size_t, std::less<>> per_reason;
     for (std::size_t i = 0; i < typed_.size(); ++i) {
         const std::size_t to =
             std::min(i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size(), entries.size());
-        if (typed_[i].what.empty()) {
+        if (typed_[i].what.empty() || (only && !typed_[i].what.starts_with(*only + ":"))) {
             continue;
         }
         std::set<std::string, std::less<>> reasons;
@@ -2057,7 +2061,9 @@ std::string Shell::history_refused_by_reason(const std::vector<std::string_view>
     for (const auto& [reason, n] : order) {
         out += "  " + reason + ": " + std::to_string(n) + " command" + (n == 1 ? "" : "s") + "\n";
     }
-    return out.empty() ? "the Governor refused none of your typed commands still kept\n" : out;
+    return out.empty()
+               ? "the Governor refused none of your " + (only ? *only : std::string("typed")) + " commands still kept\n"
+               : out;
 }
 
 std::string Shell::history_by_verdict_command(const std::vector<std::string_view>& w) const {
