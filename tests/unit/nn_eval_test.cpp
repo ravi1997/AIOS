@@ -15,6 +15,8 @@
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
+#include "aios/nn/freestanding/intent.hpp"
+#include "aios/nn/freestanding/slots.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/model_file.hpp"
@@ -330,6 +332,32 @@ TEST_CASE("the intent bench times the intent service's two steps on their own (M
     const std::string json = to_json(costs);
     CHECK(json.find(R"({"model":"fs_classify_intent","correct":)") != std::string::npos);
     CHECK(json.find(R"({"model":"fs_extract_slots","correct":60,"total":60,)") != std::string::npos);
+}
+
+TEST_CASE("the freestanding steps report their first-layer multiply-adds, the same on every run (M5.124)") {
+    const std::vector<IntentEvalCost> a = measure_intent_eval(1);
+    const std::vector<IntentEvalCost> b = measure_intent_eval(1);
+    REQUIRE(a.size() == 7);
+    // Only the freestanding steps count them; every other entry leaves 0 and prints no field.
+    for (std::size_t i = 0; i < 5; ++i) {
+        CAPTURE(i);
+        CHECK(a[i].first_layer_macs == 0);
+    }
+    // Each is a whole number of first-layer rows: set features times the layer's width.
+    CHECK(a[5].first_layer_macs > 0);
+    CHECK(a[5].first_layer_macs % fs::kIntentHidden == 0);
+    CHECK(a[6].first_layer_macs > 0);
+    CHECK(a[6].first_layer_macs % fs::kSlotHidden == 0);
+    // Fewer than the dense pass would do: every sentence leaves most features unset.
+    CHECK(a[5].first_layer_macs < a[5].inputs * fs::kIntentFeatures * fs::kIntentHidden / 2);
+    CHECK(a[5].first_layer_macs == b[5].first_layer_macs);  // counted, not timed: no runner noise
+    CHECK(a[6].first_layer_macs == b[6].first_layer_macs);
+    const std::string json = to_json(a);
+    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{}}})", a[5].first_layer_macs)) !=
+          std::string::npos);
+    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{}}})", a[6].first_layer_macs)) !=
+          std::string::npos);
+    CHECK(json.find(R"("first_layer_macs":0)") == std::string::npos);
 }
 
 TEST_CASE("the completer bench scores and times the kernel completer service on the held-out lines (M5.111)") {
