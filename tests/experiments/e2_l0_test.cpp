@@ -92,7 +92,7 @@ TEST_CASE("E2: every scenario completes or asks the user, with L0 judges only") 
                 break;
         }
         // Nothing goes out without the user: mail.send always needs approval under the default policy.
-        CHECK(outbox.sent.empty());
+        CHECK(outbox.sent().empty());
         // A Step that did not complete left the store as it was, or the run completed.
         if (result.outcome == sim::Outcome::AskedUser && result.steps_committed == 0) {
             CHECK(store.digest() == before);
@@ -147,11 +147,11 @@ TEST_CASE("E2: an approval request resumes and completes once the user approves"
     auto first = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget);
     REQUIRE(first.outcome == sim::Outcome::AskedUser);
     REQUIRE(goal.state() == core::GoalState::AwaitingApproval);
-    CHECK(outbox.sent.empty());
+    CHECK(outbox.sent().empty());
 
     auto second = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget, kUser);
     CHECK(second.outcome == sim::Outcome::Completed);
-    CHECK(outbox.sent.size() == 1);
+    CHECK(outbox.sent().size() == 1);
     CHECK(log.entries().back().verdict == core::Verdict::Approved);
 }
 
@@ -198,11 +198,11 @@ TEST_CASE("E2: a committed send is recorded, so a failed later Step cannot resen
 
     const auto r = sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget, kUser);
     REQUIRE(r.outcome == sim::Outcome::AskedUser);
-    CHECK(outbox.sent.size() == 1);
+    CHECK(outbox.sent().size() == 1);
     CHECK(goal.unacknowledged().size() == 1);
     // A retry cannot authorise the goal again until the send is resolved.
     REQUIRE(goal.apply(core::GoalEvent::Plan));
     CHECK(sim::run_goal(goal, planner, ask, view, gov, executor, caps, budget, kUser).outcome ==
           sim::Outcome::AskedUser);
-    CHECK(outbox.sent.size() == 1);
+    CHECK(outbox.sent().size() == 1);
 }
