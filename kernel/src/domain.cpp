@@ -8,10 +8,12 @@
 #include "aios/kernel/arch/x86_64/cpu_block.hpp"
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
+#include "aios/kernel/arch/x86_64/io.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
 #include "aios/kernel/cap/kernel_caps.hpp"
+#include "aios/kernel/io_port.hpp"
 #include "aios/kernel/ipc/ipc.hpp"
 #include "aios/kernel/sched/cpu_sched.hpp"
 #include "aios/kernel/serial.hpp"
@@ -19,6 +21,7 @@
 #include "aios/kernel/sync/irq_lock.hpp"
 #include "aios/kernel/sync/ticket_lock.hpp"
 #include "aios/kernel/syscall.hpp"
+#include "aios/kernel/time/timeouts.hpp"
 
 namespace aios::kernel {
 namespace {
@@ -31,7 +34,7 @@ constexpr std::uint64_t kUserStackTop = 0x7ffffffff000;
 constexpr std::uint64_t kUserStackPages = 4;
 constexpr std::uint64_t kUserStackBottom = kUserStackTop - kUserStackPages * 4096;
 constexpr std::size_t kMaxThreads = 16;  // a slot is reused once its domain is torn down
-constexpr std::size_t kMaxEndpoints = 16;
+constexpr std::size_t kMaxEndpoints = 32;
 constexpr std::size_t kKernelStack = 16 * 1024;
 
 struct Thread {
@@ -99,6 +102,10 @@ struct InterruptBinding {
     bool used = false;
 };
 InterruptBinding g_interrupts[kDeviceVectors];
+
+/// Each thread's one Timeout (roadmap M14.9a), expired by the boot CPU's tick.
+time::Timeouts<kMaxThreads> g_timeouts;
+std::atomic<std::uint64_t> g_interrupt_counts[kDeviceVectors] = {};  // deliveries per bound vector
 std::atomic<bool> g_running{false};  // run_until_idle is running: application processors may pick
 sync::TicketLock g_kernel_lock;
 /// Per-CPU hand-off locks (roadmap M6.16j2c3b). A CPU's scheduler runs holding its own; a thread
@@ -146,6 +153,10 @@ void hold_kernel_lock_probe() noexcept {
 bool other_cpu_busy() noexcept;
 
 void on_tick(arch::InterruptFrame& frame) noexcept {
+    if (this_cpu_index() == 0) {
+        g_timeouts.expire(arch::lapic::ticks(),
+                          [](std::uint32_t endpoint, std::uint64_t bits) { g_ipc.notify(endpoint, bits); });
+    }
     if (this_cpu_index() == 0 && other_cpu_busy() && g_hold_requested.exchange(false, std::memory_order_acq_rel)) {
         hold_kernel_lock_probe();
     }
@@ -279,6 +290,7 @@ void yield_to_scheduler() noexcept {
     g_kernel_lock.unlock();
     handoff().lock();  // the scheduler switched back to holds it
     current().exit = how;
+    g_timeouts.cancel(this_cpu().current);
     g_ipc.exit(this_cpu().current);
     arch::KernelContext discarded;
     arch::switch_context(discarded, this_cpu().scheduler);
@@ -377,6 +389,18 @@ sys::SysError map_frame(std::uint64_t handle, std::uint64_t virt) noexcept {
     return sys::SysError::Ok;
 }
 
+sys::SysError read_clock(std::uint64_t out) noexcept {
+    const auto reading = system_clock().read(__builtin_ia32_rdtsc());
+    if (!reading) {
+        return sys::SysError::NoClock;
+    }
+    if (!mm::copy_to_user(current().domain.memory, out, &*reading, sizeof *reading)) {
+        deny("bad user pointer");
+        return sys::SysError::BadUserPointer;
+    }
+    return sys::SysError::Ok;
+}
+
 sys::SysError frame_address(std::uint64_t handle, std::uint64_t out) noexcept {
     auto frame = frame_capability(handle);
     if (!frame) {
@@ -413,6 +437,101 @@ sys::SysError debug_write(std::uint64_t handle, std::uint64_t ptr, std::uint64_t
         return sys::SysError::BadUserPointer;
     }
     serial::write(buf, len);
+    return sys::SysError::Ok;
+}
+
+/// Why a PortIn or PortOut was refused, for the audit line.
+const char* port_denial(sys::SysError e, io::PortAccess access) noexcept {
+    switch (e) {
+        case sys::SysError::InsufficientRights:
+            return access == io::PortAccess::In ? "missing Read right" : "missing Write right";
+        case sys::SysError::InvalidCapability: return "wrong object type";
+        case sys::SysError::TooLarge: return "value too large for a byte";
+        default: return "bad user pointer";
+    }
+}
+
+/// The capability behind `handle`, whatever its rights; io::read_port and io::port_for check them.
+std::expected<cap::CapView, sys::SysError> any_capability(std::uint64_t handle) noexcept {
+    auto found =
+        handle > UINT32_MAX
+            ? std::expected<cap::CapView, cap::CapError>(std::unexpected(cap::CapError::InvalidHandle))
+            : cap::tables().lookup(current().domain.space, static_cast<cap::CapHandle>(handle), cap::KRights::None);
+    if (!found) {
+        deny("invalid capability");
+        return std::unexpected(sys::SysError::InvalidCapability);
+    }
+    return *found;
+}
+
+/// PortIn (roadmap M14.1b2a): the output buffer is checked before the read, which may consume the
+/// port's data.
+sys::SysError port_in(std::uint64_t handle, std::uint64_t out) noexcept {
+    auto port = any_capability(handle);
+    if (!port) {
+        return port.error();
+    }
+    struct Machine {
+        mm::AddressSpace space;
+        bool output_writable(std::uint64_t to) const noexcept {
+            return mm::check_user_range(space, to, sizeof(std::uint64_t), true).has_value();
+        }
+        std::uint8_t inb(std::uint16_t at) noexcept { return arch::inb(at); }
+        bool copy_out(std::uint64_t to, std::uint64_t value) noexcept {
+            return mm::copy_to_user(space, to, &value, sizeof value).has_value();
+        }
+    } machine{current().domain.memory};
+    const sys::SysError result = io::read_port(*port, out, machine);
+    if (result != sys::SysError::Ok) {
+        deny(port_denial(result, io::PortAccess::In));
+    }
+    return result;
+}
+
+/// Timeout (roadmap M14.9a, c): arms, replaces or (bits 0) cancels the caller's one timeout. The
+/// kernel then notifies the endpoint for the caller, and the first thread waiting there takes the
+/// bits, so it needs Send (the right to deliver to the endpoint) as well as Receive (the right to
+/// wait there), and bits that a device interrupt notifies the endpoint with are refused: a timeout
+/// never passes for that device's interrupt.
+sys::SysError arm_timeout(std::uint64_t handle, std::uint64_t bits, std::uint64_t ms) noexcept {
+    auto ep = capability(handle, cap::KObjectType::Endpoint, cap::KRights::Send | cap::KRights::Receive,
+                         "missing Send and Receive rights");
+    if (!ep) {
+        return ep.error();
+    }
+    const ipc::ThreadId self = this_cpu().current;
+    if (bits == 0) {
+        g_timeouts.cancel(self);
+        return sys::SysError::Ok;
+    }
+    const auto id = static_cast<ipc::EndpointId>(ep->object.id);
+    for (const InterruptBinding& b : g_interrupts) {
+        if (b.used && b.endpoint == id && (b.bits & bits) != 0) {
+            deny("timeout bits taken by a device interrupt");
+            return sys::SysError::BitsInUse;
+        }
+    }
+    const std::uint64_t now = arch::lapic::ticks();
+    const std::uint64_t wait = time::ticks_for_ms(ms, arch::lapic::kTickHz);
+    const std::uint64_t deadline = wait > UINT64_MAX - now ? UINT64_MAX : now + wait;
+    (void)g_timeouts.arm(self, static_cast<std::uint32_t>(id), bits, deadline);
+    return sys::SysError::Ok;
+}
+
+/// PortOut (roadmap M14.1b2a).
+sys::SysError port_out(std::uint64_t handle, std::uint64_t value) noexcept {
+    auto port = any_capability(handle);
+    if (!port) {
+        return port.error();
+    }
+    const auto granted = io::port_for(*port, io::PortAccess::Out);
+    const auto byte = io::port_byte(value);
+    if (!granted || !byte) {
+        const sys::SysError e = granted ? byte.error() : granted.error();
+        deny(port_denial(e, io::PortAccess::Out));
+        return e;
+    }
+    arch::outb(*granted, *byte);
     return sys::SysError::Ok;
 }
 
@@ -706,6 +825,7 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
                 for (const InterruptBinding& b : g_interrupts) {
                     can_progress = can_progress || (b.used && g_ipc.has_receivers(b.endpoint));
                 }
+                can_progress = can_progress || g_timeouts.any_armed();  // a timeout will notify
             }
             if (!can_progress) {
                 break;
@@ -740,6 +860,7 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             serial::write(" stopped at its deadline\n");
             g_threads[t].exit = DomainExit{.faulted = true, .status = 0};
             g_threads[t].reported = true;
+            g_timeouts.cancel(t);
             g_ipc.exit(t);
         }
     }
@@ -802,6 +923,7 @@ void on_device_interrupt(arch::InterruptFrame& frame) noexcept {
     arch::lapic::eoi();
     const std::size_t i = frame.vector - kDeviceVectorBase;
     if (i < kDeviceVectors && g_interrupts[i].used) {
+        g_interrupt_counts[i].fetch_add(1, std::memory_order_relaxed);
         g_ipc.notify(g_interrupts[i].endpoint, g_interrupts[i].bits);
     }
 }
@@ -822,6 +944,12 @@ std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::u
         }
     }
     return std::nullopt;
+}
+
+std::uint64_t device_interrupt_count(std::uint8_t vector) noexcept {
+    const std::size_t i = std::size_t{vector} - kDeviceVectorBase;
+    return vector >= kDeviceVectorBase && i < kDeviceVectors ? g_interrupt_counts[i].load(std::memory_order_relaxed)
+                                                             : 0;
 }
 
 std::uint64_t ipc_ops_beside_kernel_lock() noexcept {
@@ -882,6 +1010,11 @@ void kill_current_domain(std::uint64_t vector) noexcept {
     finish_current(DomainExit{.faulted = true, .status = vector});
 }
 
+time::MonotonicClock& system_clock() noexcept {
+    static time::MonotonicClock clock;
+    return clock;
+}
+
 }  // namespace aios::kernel
 
 /// Runs on the stack of the frame about to be resumed. A preempted thread yields here and later
@@ -924,6 +1057,10 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
             return static_cast<std::uint64_t>(aios::kernel::ipc_call(static_cast<Number>(nr), a0, a1, a2));
         case Number::MapFrame: return static_cast<std::uint64_t>(aios::kernel::map_frame(a0, a1));
         case Number::FrameAddress: return static_cast<std::uint64_t>(aios::kernel::frame_address(a0, a1));
+        case Number::Clock: return static_cast<std::uint64_t>(aios::kernel::read_clock(a0));
+        case Number::PortIn: return static_cast<std::uint64_t>(aios::kernel::port_in(a0, a1));
+        case Number::PortOut: return static_cast<std::uint64_t>(aios::kernel::port_out(a0, a1));
+        case Number::Timeout: return static_cast<std::uint64_t>(aios::kernel::arm_timeout(a0, a1, a2));
     }
     return static_cast<std::uint64_t>(SysError::UnknownCall);
 }

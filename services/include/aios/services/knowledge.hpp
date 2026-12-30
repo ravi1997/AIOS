@@ -310,6 +310,9 @@ public:
     /// `id` and its scope if it is believed now (neither retracted nor superseded) and the caller
     /// can read its scope; nothing otherwise (M2.54).
     [[nodiscard]] std::optional<ScopedClaim> believed(const core::CapSet& caps, ClaimId id) const;
+    /// The scope `id` was recorded in, believed or not, when the caller can read that scope;
+    /// nothing otherwise (M2.135). Notes no read: it reveals no content.
+    [[nodiscard]] std::optional<ObjectId> scope_of(const core::CapSet& caps, ClaimId id) const;
 
     /// The retraction of `id` and why (M2.65), when it was retracted and the caller can read its
     /// scope; nothing otherwise.

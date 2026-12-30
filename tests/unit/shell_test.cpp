@@ -3,10 +3,24 @@
 #include "aios/shell/shell.hpp"
 
 #include <string>
+#include <vector>
 
 #include <doctest/doctest.h>
 
 using aios::shell::Shell;
+
+namespace aios::shell {
+/// Acts as another principal, which no shell command does: opens their space and recalls from it
+/// at the shell's current time, so the user's grants to them get used (M2.141).
+struct ShellTestAccess {
+    static void recall_as(Shell& sh, core::PrincipalId who, core::ObjectId space) {
+        (void)sh.memory_.open_space(space, who);
+        core::CapSet caps;
+        caps.add(*sh.table_.mint_root(who, space, core::Rights::Read));
+        REQUIRE(sh.memory_.recall(caps, space, services::Pattern{}, sh.now_).has_value());
+    }
+};
+}  // namespace aios::shell
 
 namespace {
 bool has(const std::string& text, const std::string& part) {
@@ -164,9 +178,9 @@ TEST_CASE("keep refuses a suggestion that lapsed since reviews listed it (review
         REQUIRE(has(sh.handle("do read 1"), "waiting for approval"));  // the clock still moves
     }
     REQUIRE(has(sh.handle("reviews"), "2. memory claim#2 not recalled since 2"));
-    REQUIRE(has(sh.handle("approve"), "completed"));  // running the goal recalls claim#2 now
-    CHECK(has(sh.handle("keep 2"), "no longer suggested"));
-    CHECK(has(sh.handle("keep 1"), "kept item 1"));  // the numbering is still the listing's
+    REQUIRE(has(sh.handle("approve"), "completed"));       // running the goal recalls claim#2 now
+    CHECK(has(sh.handle("keep 2"), "run reviews again"));  // refused: it changed since the listing
+    CHECK(has(sh.handle("keep 1"), "kept item 1"));        // the numbering is still the listing's
 }
 
 TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M2.100)") {
@@ -181,7 +195,7 @@ TEST_CASE("reviews lists intents not used for a while, and keep dismisses one (M
     CHECK(has(listed, "not recalled since 1"));
     CHECK(has(listed, "suggestions only"));
     CHECK(has(sh.handle("keep 1"), "kept item 1"));
-    CHECK(has(sh.handle("keep 1"), "no longer suggested"));
+    CHECK(has(sh.handle("keep 1"), "run reviews again"));
     CHECK_FALSE(has(sh.handle("reviews"), "since 1\n"));
     CHECK(has(sh.handle("keep 99"), "no item 99"));
     CHECK(has(sh.handle("keep x"), "usage"));
@@ -242,4 +256,909 @@ TEST_CASE("drop, like keep, refuses a reviews listing made before the clock move
     REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     CHECK(has(sh.handle("drop 1"), "out of date"));  // as keep: decide on what stands now
+}
+
+TEST_CASE("snooze <n> <ticks> hides a suggestion until then, and reviews lists it meanwhile (M2.112)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "snooze <n> <ticks>"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. memory claim#"));
+    const auto from = listed.find("claim#");
+    const std::string claim = listed.substr(from, listed.find(' ', from) - from);
+
+    const auto snoozed = sh.handle("snooze 1 2");
+    CHECK(has(snoozed, "snoozed item 1 until tick"));
+    const auto during = sh.handle("reviews");
+    CHECK_FALSE(has(during, "1. memory " + claim + " "));
+    CHECK(has(during, "snoozed: memory " + claim + " "));
+
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto after = sh.handle("reviews");
+    CHECK(has(after, "memory " + claim + " not recalled"));  // suggested again
+    CHECK_FALSE(has(after, "snoozed:"));
+
+    CHECK(has(sh.handle("snooze 1"), "usage"));
+    CHECK(has(sh.handle("snooze 1 0"), "usage"));
+}
+
+TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    sh.handle("share 1 7");
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    // rename acts too, so it drops the question (review of #692).
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK_FALSE(has(sh.handle("history"), "move"));
+    // So do retract and restore (M2.130), and promote (M2.135).
+    for (const char* line : {"retract 1", "restore 1", "promote 1 2001"}) {
+        CAPTURE(line);
+        REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+        sh.handle(line);
+        CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    }
+}
+
+TEST_CASE("explain lists a later share or scope as its own, never under the last goal (review of #680, M2.121)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    const auto before = sh.handle("explain");
+    REQUIRE(has(before, "object.read"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "scope: create knowledge scope \"notes\""));
+    CHECK_FALSE(has(why, "object.read"));
+    CHECK_FALSE(has(why, "memory.share"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // a new goal explains its own decisions
+    CHECK(has(sh.handle("explain"), "object.read"));
+}
+
+TEST_CASE("explain does not list a cancelled drop's precheck under the last goal (review of #682)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto before = sh.handle("explain");
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    REQUIRE(has(sh.handle("cancel"), ""));
+    CHECK(sh.handle("explain") == before);
+    CHECK_FALSE(has(sh.handle("explain"), "memory.forget"));
+}
+
+TEST_CASE("explain keeps a goal's own decisions when a share comes while it waits (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));  // waits
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "memory.share"));
+}
+
+TEST_CASE("scope refuses before creating anything once no capability slot is left (review of #680)") {
+    Shell sh;
+    std::string out;
+    int made = 0;
+    for (int i = 0; i < 40; ++i) {
+        out = sh.handle("scope s" + std::to_string(i));
+        if (!has(out, "created")) {
+            break;
+        }
+        ++made;
+    }
+    CHECK(made > 0);
+    CHECK(has(out, "no room for another scope's capability"));
+    // Refused up front, so no further scope is created (and left unnamed) by retrying.
+    CHECK(has(sh.handle("scope again"), "no room for another scope's capability"));
+}
+
+TEST_CASE("share and scope make grants and scopes that reviews suggests once unused (M2.111)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "share <claim> <principal>"));
+    CHECK(has(help, "scope <name>"));
+    CHECK(has(sh.handle("share 1 7"), "refused"));  // nothing recorded yet
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("share 1 1"), "yourself"));
+    CHECK(has(sh.handle("share 1 7"), "shared memory claim#1 with principal#7"));
+    CHECK(has(sh.handle("scope project notes"), "created knowledge scope#"));
+    CHECK(has(sh.handle("reviews"), "nothing to review"));  // both are new
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    CHECK(has(listed, "grant of space#1000 to principal#7 not used since 1"));
+    CHECK(has(listed, "knowledge scope#2001 not used since 1"));
+    CHECK(has(sh.handle("audit"), "verified"));
+
+    CHECK(has(sh.handle("share 1"), "usage"));
+    CHECK(has(sh.handle("share x 7"), "usage"));
+    CHECK(has(sh.handle("share 99 7"), "refused"));
+    CHECK(has(sh.handle("scope"), "usage"));
+}
+
+TEST_CASE("drop <n> also stops an unused grant and closes an unused scope, once approved (M2.106b)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("scope project notes"), "created knowledge scope#2001"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(listed, "2. knowledge scope#2001"));
+
+    const auto unshare = sh.handle("drop 1");
+    CHECK(has(unshare, "stop sharing space#1000 with principal#7: claim#1"));
+    CHECK(has(unshare, "approve"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));
+    CHECK(has(sh.handle("approve"), "stopped sharing space#1000 with principal#7"));
+    CHECK(has(sh.handle("explain"), "drop: stop sharing space#1000 with principal#7"));
+
+    listed = sh.handle("reviews");
+    CHECK_FALSE(has(listed, "grant of"));
+    REQUIRE(has(listed, "1. knowledge scope#2001"));
+    const auto close = sh.handle("drop 1");
+    CHECK(has(close, "close knowledge scope#2001"));
+    CHECK(has(close, "cannot be undone"));
+    CHECK(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("snooze refuses a duration past the clock's range and leaves the item suggested (review of #679)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    // The largest Instant would wrap to a deadline already past; one more does not even parse.
+    CHECK(has(sh.handle("snooze 1 18446744073709551615"), "nothing changed"));
+    CHECK(has(sh.handle("snooze 1 18446744073709551616"), "usage"));
+    CHECK(has(sh.handle("snooze 1 -1"), "usage"));
+    const auto still = sh.handle("reviews");
+    CHECK(has(still, "1. memory claim#"));
+    CHECK_FALSE(has(still, "snoozed:"));
+    // The longest representable snooze is taken.
+    CHECK(has(sh.handle("snooze 1 18446744073709551608"), "until tick 18446744073709551615"));
+    CHECK(has(sh.handle("reviews"), "back at tick 18446744073709551615"));
+}
+
+TEST_CASE("reviews starts with what the sweep did across all reviews (M2.115)") {
+    Shell sh;
+    CHECK(has(sh.handle("reviews"), "sweep at tick 0: 0 new, 0 lapsed, 0 back from snooze; 0 suggested, 0 kept"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    CHECK(has(sh.handle("reviews"), "sweep at tick 7: 2 new, 0 lapsed, 0 back from snooze; 2 suggested, 0 kept"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("snooze 2 1"), "snoozed item 2"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // claim#2 back from snooze, claim#3 newly idle
+    CHECK(has(sh.handle("reviews"),
+              "sweep at tick 8: 2 new, 0 lapsed, 1 back from snooze; 2 suggested, 1 kept, 0 snoozed"));
+}
+
+TEST_CASE("kept lists what the user kept or snoozed, and reconsider takes one back (M2.116)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "reconsider <n>"));
+    CHECK(has(sh.handle("kept"), "nothing kept"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "2. memory claim#2"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("snooze 2 5"), "snoozed item 2"));
+    const auto kept = sh.handle("kept");
+    CHECK(has(kept, "1. memory claim#1 not recalled since 1\n"));
+    CHECK(has(kept, "2. memory claim#2 not recalled since 2, snoozed until tick 12\n"));
+
+    CHECK(has(sh.handle("reconsider 1"), "reconsidered item 1"));
+    CHECK(has(sh.handle("reconsider 1"), "run kept again"));                     // the listing still names it
+    CHECK(has(sh.handle("reviews"), "1. memory claim#1 not recalled since 1"));  // suggested again
+    REQUIRE(has(sh.handle("kept"), "1. memory claim#2"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    CHECK(has(sh.handle("reconsider 1"), "out of date"));
+    CHECK(has(sh.handle("reconsider 9"), "no item 9"));
+    CHECK(has(sh.handle("reconsider x"), "usage"));
+}
+
+TEST_CASE("note writes into a scope and ask reads it, and both keep the scope in use (M2.117)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "note <scope> <text>"));
+    CHECK(has(help, "ask <scope>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope project notes"), "created knowledge scope#2001"));
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK(has(sh.handle("note 2001 ship the draft friday"), "noted in knowledge scope#2001"));
+    for (int i = 0; i < 3; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));  // written at tick 5: in use
+    const auto asked = sh.handle("ask 2001");
+    CHECK(has(asked, "scope.name: project notes"));
+    CHECK(has(asked, "note: ship the draft friday"));
+    for (int i = 0; i < 4; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    CHECK_FALSE(has(sh.handle("reviews"), "scope#2001"));  // read at tick 8: still in use
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    CHECK(has(sh.handle("reviews"), "knowledge scope#2001 not used since 8"));
+
+    CHECK(has(sh.handle("note 2001"), "usage"));
+    CHECK(has(sh.handle("note 9999 hello"), "refused"));
+    CHECK(has(sh.handle("ask 9999"), "refused"));
+    CHECK(has(sh.handle("ask"), "usage"));
+}
+
+TEST_CASE("unshare drops one grant and shares lists the user's grants (M2.120)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    CHECK(has(help, "unshare <claim> <principal>"));
+    CHECK(has(help, "shares"));
+    CHECK(has(sh.handle("shares"), "nothing shared"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    auto listed = sh.handle("shares");
+    CHECK(has(listed, "claim#1 with principal#7, granted at tick 2, never recalled\n"));
+    CHECK(has(listed, "claim#2 with principal#7, granted at tick 2, never recalled\n"));
+    CHECK(has(listed, "claim#2 with principal#8, granted at tick 2, never recalled\n"));
+
+    CHECK(has(sh.handle("unshare 2 7"), "stopped sharing memory claim#2 with principal#7"));
+    listed = sh.handle("shares");
+    CHECK_FALSE(has(listed, "claim#2 with principal#7"));
+    CHECK(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "claim#2 with principal#8"));
+    CHECK(has(sh.handle("unshare 2 7"), "nothing changed"));  // nothing left to drop
+    CHECK(has(sh.handle("unshare 2"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("keep and snooze refuse a suggestion changed at the same tick, e.g. a grant made again (review of #680)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7 not used since 1"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // granted again at tick 7: no longer idle
+    CHECK(has(sh.handle("keep 1"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("snooze 1 5"), "changed since the reviews listing"));
+    CHECK(has(sh.handle("drop 1"), "changed since the reviews listing"));
+    CHECK_FALSE(has(sh.handle("reviews"), "principal#7"));
+}
+
+TEST_CASE("reconsider refuses a keep that lapsed at the same tick (review of #684)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("keep 1"), "kept item 1"));
+    REQUIRE(has(sh.handle("kept"), "1. grant of space#1000 to principal#7"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // granted again: the keep lapses
+    CHECK(has(sh.handle("reconsider 1"), "changed since the kept listing"));
+    CHECK(has(sh.handle("kept"), "nothing kept"));
+}
+
+TEST_CASE("explain shows the Steps of share, unshare, scope and note, not the last goal's (M2.121)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    auto why = sh.handle("explain");
+    CHECK(has(why, "share: memory claim#1 with principal#7"));
+    CHECK(has(why, "memory.share"));
+    CHECK_FALSE(has(why, "object.read"));
+    CHECK_FALSE(has(why, "context:"));
+
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    why = sh.handle("explain");
+    CHECK(has(why, "unshare: memory claim#1 from principal#7"));
+    CHECK(has(why, "memory.unshare"));
+    CHECK_FALSE(has(why, "memory.share "));
+
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    why = sh.handle("explain");
+    CHECK(has(why, "scope: create knowledge scope \"plans\""));
+    CHECK(has(why, "knowledge.create_scope"));
+    CHECK(has(why, "knowledge.assert"));
+
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    why = sh.handle("explain");
+    CHECK(has(why, "note: in knowledge scope#2001"));
+    CHECK(has(why, "knowledge.assert"));
+    CHECK_FALSE(has(why, "knowledge.create_scope"));
+}
+
+TEST_CASE("forget <claim> forgets one of the user's records, shown first and only once approved (M2.122)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "forget <claim>"));
+    CHECK(has(sh.handle("forget 1"), "no memory claim#1"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    const auto shown = sh.handle("forget 1");
+    CHECK(has(shown, "forget memory claim#1"));
+    CHECK(has(shown, "cannot be undone"));
+    CHECK(has(sh.handle("forget 2"), "waiting for approval"));
+    CHECK(has(sh.handle("do read 1"), "waiting for approval"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    REQUIRE(has(sh.handle("forget 1"), "approve"));
+    CHECK(has(sh.handle("approve"), "forgot memory claim#1"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "forget: memory claim#1"));
+    CHECK(has(why, "memory.forget"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("forget 1"), "no memory claim#1"));
+    CHECK(has(sh.handle("forget x"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("close <scope> closes a scope tree, shown first and only once approved (M2.123)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "close <scope>"));
+    CHECK(has(sh.handle("close 2001"), "refused"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    const auto shown = sh.handle("close 2001");
+    CHECK(has(shown, "close knowledge scope#2001, retracting 2 claim(s)"));
+    CHECK(has(shown, "cannot be undone"));
+    CHECK(has(sh.handle("forget 1"), "waiting for approval"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("ask 2001"), "call the bank"));  // still open
+
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("note 2001 one more"), "noted"));  // the scope changed since it was shown
+    CHECK(has(sh.handle("approve"), "changed"));
+    REQUIRE(has(sh.handle("close 2001"), "retracting 3 claim(s)"));
+    CHECK(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "close: knowledge scope#2001"));
+    CHECK(has(why, "knowledge.close_scope"));
+    CHECK(has(sh.handle("ask 2001"), "refused"));
+    CHECK(has(sh.handle("close"), "usage"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("a goal approved after typed commands ran while it waited explains its own decisions only (M2.121)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "NeedsApproval"));
+    CHECK(has(why, "Approved"));
+    CHECK(has(why, "mail.send"));
+    CHECK_FALSE(has(why, "scope:"));
+    CHECK_FALSE(has(why, "unshare:"));
+    CHECK_FALSE(has(why, "knowledge."));
+    CHECK_FALSE(has(why, "memory.share"));
+    CHECK_FALSE(has(why, "memory.unshare"));
+}
+
+TEST_CASE("scopes lists each scope's name, believed Claims and last use, and listing is not use (M2.124)") {
+    Shell sh;
+    CHECK(has(sh.handle("scopes"), "no knowledge scopes"));
+    CHECK(has(sh.handle("scopes x y"), "usage: scopes"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    const auto listed = sh.handle("scopes");
+    CHECK(has(listed, "scope#2001 \"plans\": 2 claims, last used at tick"));
+    CHECK(has(listed, "scope#2002 \"trips\": 1 claim, last used at tick"));
+    CHECK(has(sh.handle("help"), "scopes"));
+
+    // A later listing does not count as a read: last use stays where the note left it.
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // moves the clock
+    CHECK(sh.handle("scopes") == listed);
+    REQUIRE(has(sh.handle("ask 2002"), "scope.name"));  // a real read is use
+    CHECK(sh.handle("scopes") != listed);
+}
+
+TEST_CASE("scopes <scope> lists that scope and its subtree only (M2.139)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips under plans"), "created knowledge scope#2002"));
+    REQUIRE(has(sh.handle("scope summer under trips"), "created knowledge scope#2003"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2004"));
+    CHECK(has(sh.handle("help"), "scopes [<scope>]"));
+    auto listed = sh.handle("scopes trips");
+    CHECK(listed.starts_with("  scope#2002 \"trips\": 1 claim"));  // the scope itself, at the top
+    CHECK(has(listed, "\n    scope#2003 \"summer\": 1 claim"));    // one level below it
+    CHECK_FALSE(has(listed, "scope#2001"));
+    CHECK_FALSE(has(listed, "scope#2004"));
+    listed = sh.handle("scopes 2001");
+    CHECK(has(listed, "scope#2002"));
+    CHECK(has(listed, "scope#2003"));
+    CHECK_FALSE(has(listed, "scope#2004"));
+    CHECK(has(sh.handle("scopes nothing"), "no knowledge scope is named"));
+    CHECK(has(sh.handle("scopes 9999"), "no knowledge scope#9999"));
+    REQUIRE(has(sh.handle("close chores"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed knowledge scope#2004"));
+    CHECK(has(sh.handle("scopes chores"), "knowledge scope#2004 \"chores\" is closed"));
+}
+
+TEST_CASE("ask <scope> <predicate> lists only the believed Claims with that predicate (M2.140)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    REQUIRE(has(sh.handle("note plans pay rent"), "noted"));
+    CHECK(has(sh.handle("help"), "ask <scope> [<predicate>]"));
+    const auto notes = sh.handle("ask plans note");
+    CHECK(has(notes, "note: call the bank"));
+    CHECK(has(notes, "note: pay rent"));
+    CHECK_FALSE(has(notes, "scope.name"));
+    const auto named = sh.handle("ask plans scope.name");
+    CHECK(has(named, "scope.name: plans"));
+    CHECK_FALSE(has(named, "note:"));
+    CHECK(has(sh.handle("ask plans colour"), "holds nothing believed now with predicate \"colour\""));
+    CHECK(has(sh.handle("ask plans note extra"), "usage: ask <scope> [<predicate>]"));
+}
+
+TEST_CASE("shares shows when each grant was last recalled by the principal it was shared with (M2.141)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // moves the clock to tick 3
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    const auto listed = sh.handle("shares");
+    CHECK(has(listed, "claim#1 with principal#7, granted at tick 2, last recalled at tick 3\n"));
+    CHECK(has(listed, "claim#2 with principal#8, granted at tick 2, never recalled\n"));
+}
+
+TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
+    // Each kind of waiting state refuses every command that would start another, and approve or
+    // cancel always acts on the one that waits.
+    const std::vector<std::string> starts{"do mail 2", "forget 1", "close 2001"};
+    for (const auto& waiting : starts) {
+        CAPTURE(waiting);
+        Shell sh;
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+        REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+        REQUIRE(has(sh.handle(waiting), "approve"));
+        for (const auto& other : starts) {
+            CHECK(has(sh.handle(other), "waiting for approval"));
+        }
+        CHECK(has(sh.handle("drop 1"), "waiting for approval"));
+        CHECK(has(sh.handle("cancel"), "nothing ran"));
+        CHECK(has(sh.handle("cancel"), "nothing is waiting"));
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));
+        REQUIRE(has(sh.handle(waiting), "approve"));             // nothing ran, so it can be asked again
+        CHECK(sh.handle("approve").starts_with("approved; "));   // the re-asked one runs
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
+    }
+}
+
+TEST_CASE("rename refuses a closed scope instead of calling it already named (review of #692)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(sh.handle("rename 2001 plans") == "knowledge scope#2001 is closed; nothing changed\n");
+    CHECK(sh.handle("rename 2001 trips") == "knowledge scope#2001 is closed; nothing changed\n");
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("rename 2002 notes"), "is already named \"notes\""));  // open: still a no-op
+}
+
+TEST_CASE("rename <scope> <name> retracts the old name and asserts the new one, as the user's Steps (M2.126)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "rename <scope> <name>"));
+    CHECK(has(sh.handle("rename 2001 trips"), "no knowledge scope#2001 named here"));
+    CHECK(has(sh.handle("rename x"), "usage"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("rename 2001 plans"), "already named \"plans\""));
+    CHECK(has(sh.handle("rename 2001 summer trips"), "renamed knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"summer trips\": 1 claim"));
+    const auto held = sh.handle("ask 2001");
+    CHECK(has(held, "scope.name: summer trips"));
+    CHECK_FALSE(has(held, "scope.name: plans"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "rename: knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(why, "knowledge.retract"));
+    CHECK(has(why, "knowledge.assert"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("rename 2001 plans"), "renamed knowledge scope#2001 to \"plans\""));  // and back
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("scopes shows the scope tree, and a closed scope as closed (M2.127)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("scope trips under 2001"), "created knowledge scope#2002 \"trips\" under scope#2001"));
+    CHECK(has(sh.handle("scope x under 9999"), "no knowledge scope#9999 named here"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2003"));
+    auto listed = sh.handle("scopes");
+    CHECK(has(listed, "  scope#2001 \"plans\": 1 claim"));
+    CHECK(has(listed, "    scope#2002 \"trips\": 1 claim"));  // one level deeper
+    CHECK(has(listed, "  scope#2003 \"chores\": 1 claim"));
+    CHECK(listed.find("scope#2002") < listed.find("scope#2003"));  // pre-order: children before siblings
+
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    listed = sh.handle("scopes");
+    CHECK(has(listed, "scope#2001 \"plans\": closed"));
+    CHECK(has(listed, "scope#2002 \"trips\": closed"));
+    CHECK(has(listed, "  scope#2003 \"chores\": 1 claim"));
+    CHECK(has(sh.handle("scope more under 2001"), "refused"));
+}
+
+TEST_CASE("audit <contract> lists that contract's decisions, read-only (M2.128)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit [contract]"));
+    CHECK(has(sh.handle("audit mail.send"), "no mail.send decisions recorded"));
+    CHECK(has(sh.handle("audit no.such"), "no contract named no.such"));
+    CHECK(has(sh.handle("audit clear"), "cannot"));  // still not a way to change the log
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto before = sh.handle("audit");
+    const auto mail = sh.handle("audit mail.send");
+    CHECK(has(mail, "NeedsApproval"));
+    CHECK(has(mail, "Approved"));
+    CHECK(has(mail, "approved by principal 1"));
+    CHECK_FALSE(has(mail, "knowledge."));
+    CHECK(has(sh.handle("audit knowledge.create_scope"), "knowledge.create_scope step"));
+    CHECK(sh.handle("audit") == before);  // listing adds no record
+}
+
+TEST_CASE("why <claim> shows a Knowledge Claim's chain and why it was retracted (M2.129)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "why <claim>"));
+    CHECK(has(sh.handle("why x"), "usage"));
+    CHECK(has(sh.handle("why 2001"), "no knowledge claim#2001 you can read"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    auto chain = sh.handle("why 2001");
+    CHECK(has(chain, "claim#2001 about object#2001: scope.name = plans"));
+    CHECK(has(chain, "believed"));
+    CHECK_FALSE(has(chain, "retracted"));
+
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    chain = sh.handle("why 2001");
+    CHECK(has(chain, "retracted by claim#"));
+    CHECK(has(chain, "by you"));
+
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(has(sh.handle("why 2001"), "no knowledge claim#2001 you can read"));  // the closed scope's root is gone
+    const auto before = sh.handle("audit");
+    (void)sh.handle("why 2001");
+    CHECK(sh.handle("audit") == before);  // read-only
+}
+
+TEST_CASE("retract <claim> and restore <claim> undo a note, each as the user's own Step (M2.130)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retract <claim>"));
+    CHECK(has(sh.handle("help"), "restore <claim>"));
+    CHECK(has(sh.handle("retract x"), "usage"));
+    CHECK(has(sh.handle("restore 5"), "no knowledge claim#5 you can read"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    const auto noted = sh.handle("note 2001 call the bank");
+    REQUIRE(has(noted, "as claim#"));
+    const std::string id = noted.substr(noted.find("claim#") + 6, noted.find('\n') - noted.find("claim#") - 6);
+    CHECK(has(sh.handle("restore " + id), "was not retracted"));
+    CHECK(has(sh.handle("retract 2001"), "rename"));  // a scope's name changes only by rename
+
+    CHECK(has(sh.handle("retract " + id), "retracted claim#" + id));
+    CHECK_FALSE(has(sh.handle("ask 2001"), "call the bank"));
+    CHECK(has(sh.handle("retract " + id), "already retracted"));
+    auto why = sh.handle("explain");
+    CHECK(has(why, "knowledge.retract"));
+    CHECK(has(why, "approved by principal 1"));
+
+    const auto restored = sh.handle("restore " + id);
+    CHECK(has(restored, "restored claim#" + id + " as claim#"));
+    CHECK(has(sh.handle("ask 2001"), "call the bank"));
+    why = sh.handle("explain");
+    CHECK(has(why, "knowledge.restore"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("restore " + id), "cannot be restored"));  // once only
+
+    // A name retracted by rename comes back only by rename.
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("restore 2001"), "is a scope's name; use rename"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("scope <name> limit <n> creates a scope with a Claim limit, which scopes and note show (M2.131)") {
+    Shell sh;
+    CHECK(has(sh.handle("scope plans limit 0"), "at least 1"));  // its name is its first Claim
+    CHECK(has(sh.handle("scope plans limit x"), "usage"));
+    REQUIRE(has(sh.handle("scope plans limit 2"), "created knowledge scope#2001 \"plans\" (limit 2 claims)"));
+    REQUIRE(has(sh.handle("scope trips under 2001 limit 3"), "under scope#2001 (limit 3 claims)"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 1 of 2 claims"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    CHECK(has(sh.handle("note 2001 one more"), "knowledge scope#2001 is full (limit 2 claims)"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"plans\": 2 of 2 claims"));
+    CHECK(has(sh.handle("scopes"), "scope#2002 \"trips\": 1 of 3 claims"));
+}
+
+TEST_CASE("scope commands take a scope's name as well as its id (M2.132)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("note plans call the bank"), "noted in knowledge scope#2001"));
+    CHECK(has(sh.handle("ask plans"), "call the bank"));
+    CHECK(has(sh.handle("scope trips under plans"), "created knowledge scope#2002 \"trips\" under scope#2001"));
+    CHECK(has(sh.handle("rename trips summer"), "renamed knowledge scope#2002 to \"summer\""));
+    CHECK(has(sh.handle("ask trips"), "no knowledge scope is named \"trips\""));
+    CHECK(has(sh.handle("ask nothing"), "no knowledge scope is named \"nothing\""));
+
+    REQUIRE(has(sh.handle("scope summer"), "created knowledge scope#2003"));
+    CHECK(has(sh.handle("ask summer"), "more than one knowledge scope is named \"summer\"; use its id"));
+    CHECK(has(sh.handle("ask 2003"), "scope.name: summer"));  // an id still works
+
+    REQUIRE(has(sh.handle("close summer"), "more than one"));
+    REQUIRE(has(sh.handle("close plans"), "close knowledge scope#2001"));
+    CHECK(has(sh.handle("cancel"), "nothing ran"));
+}
+
+TEST_CASE("scopes marks a scope the last reviews suggested or kept, as reviews does (M2.134)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    CHECK_FALSE(has(sh.handle("scopes"), "in reviews"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("ask trips"), "scope.name"));  // trips is used, plans is not
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. knowledge scope#2001"));
+    REQUIRE_FALSE(has(listed, "scope#2002"));
+    auto scopes = sh.handle("scopes");
+    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, idle: in reviews"));
+    CHECK_FALSE(has(scopes.substr(scopes.find("scope#2002")), "reviews"));
+    REQUIRE(has(sh.handle("keep 1"), "kept"));
+    scopes = sh.handle("scopes");
+    CHECK(has(scopes, "scope#2001 \"plans\": 1 claim, last used at tick 0, kept in reviews"));
+}
+
+TEST_CASE("promote <memory claim> <scope> copies a record into Knowledge, citing it (M2.135)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "promote <claim> <scope>"));
+    CHECK(has(sh.handle("promote x plans"), "usage"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("promote 99 plans"), "no memory claim#99 in your space"));
+    CHECK(has(sh.handle("promote 1 nothing"), "no knowledge scope is named"));
+    const auto promoted = sh.handle("promote 1 plans");
+    REQUIRE(has(promoted, "promoted memory claim#1 into knowledge scope#2001 as claim#"));
+    const auto from = promoted.find("as claim#") + 9;
+    const std::string copy = promoted.substr(from, promoted.find('\n') - from);
+    CHECK(has(sh.handle("why " + copy), "cites claim#1"));
+    CHECK(has(sh.handle("explain"), "knowledge.promote"));
+
+    // Forgetting the record while its copy is believed would leave the content in Knowledge.
+    CHECK(has(sh.handle("forget 1"), "retract knowledge claim#" + copy));  // offered first (M2.138)
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
+    REQUIRE(has(sh.handle("retract " + copy), "retracted"));
+    CHECK_FALSE(has(sh.handle("forget 1"), "retract knowledge claim#"));  // retracted: nothing to offer
+    REQUIRE(has(sh.handle("approve"), "forgot memory claim#1"));
+    CHECK(has(sh.handle("restore " + copy), "its memory source claim#1 was forgotten"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("forget offers one approval that retracts believed promoted copies first (M2.138)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    const auto copy_in = [&](const std::string& scope) {
+        const auto out = sh.handle("promote 1 " + scope);
+        const auto from = out.find("as claim#") + 9;
+        return out.substr(from, out.find('\n') - from);
+    };
+    const std::string a = copy_in("plans");
+    const std::string b = copy_in("notes");
+    const auto shown = sh.handle("forget 1");
+    CHECK(has(shown, "retract knowledge claim#" + a));
+    CHECK(has(shown, "retract knowledge claim#" + b));
+    CHECK(shown.find("retract knowledge claim#") < shown.find("forget memory claim#1"));  // copies first
+    CHECK(has(shown, "approve"));
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
+    CHECK(has(sh.handle("ask plans"), "claim#" + a));  // cancel retracted nothing
+
+    REQUIRE(has(sh.handle("forget 1"), "approve"));
+    const auto done = sh.handle("approve");
+    CHECK(has(done, "retracted claim#" + a));
+    CHECK(has(done, "retracted claim#" + b));
+    CHECK(has(done, "forgot memory claim#1"));
+    CHECK_FALSE(has(sh.handle("ask plans"), "claim#" + a));
+    const auto explained = sh.handle("explain");
+    CHECK(has(explained, "knowledge.retract"));
+    CHECK(has(explained, "memory.forget"));
+    CHECK(has(sh.handle("restore " + a), "its memory source claim#1 was forgotten"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("drop of a suggested record is refused while a promoted copy is believed (M2.135)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto promoted = sh.handle("promote 1 plans");
+    REQUIRE(has(promoted, "as claim#"));
+    const auto from = promoted.find("as claim#") + 9;
+    const std::string copy = promoted.substr(from, promoted.find('\n') - from);
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    const auto at = listed.find(". memory claim#1 ");
+    REQUIRE(at != std::string::npos);
+    const std::string n = listed.substr(listed.rfind('\n', at) + 1, at - listed.rfind('\n', at) - 1);
+    CHECK(has(sh.handle("drop " + n), "promoted into knowledge as claim#" + copy + "; retract it first"));
+    REQUIRE(has(sh.handle("retract " + copy), "retracted"));
+    REQUIRE(has(sh.handle("reviews"), ". memory claim#1 "));
+    CHECK(has(sh.handle("drop " + n), "approve"));
+}
+
+TEST_CASE("why on a retraction says it was never believed (review of #695)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    const auto chain = sh.handle("why 2001");
+    const auto at = chain.find("retracted by claim#");
+    REQUIRE(at != std::string::npos);
+    const auto from = at + 19;
+    const std::string marker = chain.substr(from, chain.find_first_not_of("0123456789", from) - from);
+    const auto shown = sh.handle("why " + marker);
+    CHECK(has(shown, "the retraction of claim#2001, never believed"));
+    CHECK_FALSE(has(shown, ", believed"));
+    CHECK(has(sh.handle("ask 2001"), "scope.name: trips"));
+    const auto current = sh.handle("ask 2001");
+    const auto id_at = current.find("claim#") + 6;
+    const std::string id = current.substr(id_at, current.find(' ', id_at) - id_at);
+    CHECK(has(sh.handle("why " + id), ", believed"));
+}
+
+TEST_CASE("restore never brings back an old scope name beside the current one (review of #696)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    REQUIRE(has(sh.handle("rename 2001 plans"), "renamed"));
+    CHECK(has(sh.handle("restore 2001"), "use rename"));  // the same value as the current name
+    REQUIRE(has(sh.handle("rename 2001 chores"), "renamed knowledge scope#2001 to \"chores\""));
+    const auto held = sh.handle("ask 2001");
+    CHECK(has(held, "scope.name: chores"));
+    CHECK_FALSE(has(held, "scope.name: plans"));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"chores\": 1 claim"));
+}
+
+TEST_CASE("history lists typed commands with their tick and the Governor's decisions (M2.136)") {
+    Shell sh;
+    CHECK(has(sh.handle("history"), "no intents yet"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    const auto listed = sh.handle("history");
+    CHECK(has(listed, "#1 read object#1"));
+    CHECK(has(listed, "typed commands:"));
+    CHECK(has(listed,
+              "scope: create knowledge scope \"plans\": Allowed knowledge.create_scope, Allowed knowledge.assert"));
+    CHECK(has(listed, "note: in knowledge scope#2001: Allowed knowledge.assert"));
+    CHECK(has(listed, "share: memory claim#1 with principal#7:"));
+    CHECK(listed.find("scope: create") < listed.find("note: in"));  // in the order typed
+    CHECK(has(sh.handle("rename 9999 x"), "no knowledge scope#9999"));
+    CHECK_FALSE(has(sh.handle("history"), "rename:"));  // refused before any decision: not listed
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    const auto after = sh.handle("history");
+    const auto share = after.substr(after.find("share: memory claim#1"));
+    CHECK_FALSE(has(share, "object.read"));  // a later goal's decisions are not the share's
+}
+
+TEST_CASE("help <command> shows one command's usage, what it changes and its contracts (M2.137)") {
+    Shell sh;
+    CHECK(has(sh.handle("help nothing"), "no command nothing; type help"));
+    // Both aliases of the shared yes / no line have help (review fix).
+    CHECK(has(sh.handle("help yes"), "accept or drop the reading"));
+    CHECK(has(sh.handle("help no"), "accept or drop the reading"));
+    CHECK(has(sh.handle("help ls"), "  ls "));  // a read-only command: its help line
+    const auto rename = sh.handle("help rename");
+    CHECK(has(rename, "usage: rename <scope> <name>"));
+    CHECK(has(rename, "changes:"));
+    CHECK(has(rename, "contracts: knowledge.retract, knowledge.assert"));
+    const std::vector<std::string> changing{"share",   "unshare", "scope",  "note",  "rename", "retract",
+                                            "restore", "promote", "forget", "close", "drop",   "approve"};
+    for (const auto& c : changing) {
+        CAPTURE(c);
+        const auto shown = sh.handle("help " + c);
+        REQUIRE(has(shown, "usage: "));
+        // Every contract named is one the Governor knows.
+        const auto at = shown.find("contracts: ");
+        REQUIRE(at != std::string::npos);
+        std::string list = shown.substr(at + 11, shown.find('\n', at) - at - 11);
+        for (std::size_t from = 0; from < list.size();) {
+            const auto end = std::min(list.find(", ", from), list.size());
+            const std::string contract = list.substr(from, end - from);
+            if (contract.find('.') != std::string::npos) {
+                CHECK_FALSE(has(sh.handle("audit " + contract), "no contract named"));
+            }
+            from = end + 2;
+        }
+    }
+}
+
+TEST_CASE("history never shows a later command's audit records under a typed command (review of #701)") {
+    Shell sh;
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("reviews"), "1. memory claim#"));
+    REQUIRE(has(sh.handle("drop 1"), "approve"));  // its precheck is audited
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
+    REQUIRE(has(sh.handle("model use completer 1"), "completer v1 is active"));
+    const auto listed = sh.handle("history");
+    const auto start = listed.find("share: memory claim#1");
+    REQUIRE(start != std::string::npos);
+    const auto share = listed.substr(start, listed.find('\n', start) - start);
+    CHECK(has(share, "memory.share"));
+    CHECK_FALSE(has(share, "Prechecked"));  // the drop's precheck is not the share's
+    CHECK_FALSE(has(share, "model"));       // nor is the model activation
+    CHECK_FALSE(has(share, ", "));          // one decision: the share's own
+    // The precheck and the activation reached the Governor, so each is listed as its own command.
+    CHECK(has(listed, "drop: check reviews item 1: Prechecked "));
+    CHECK(has(listed, "model: activate completer v1: "));
+}
+
+TEST_CASE("scopes shows a snoozed scope as snoozed until its tick, not as kept (review of #699)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    for (int i = 0; i < 6; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));
+    }
+    REQUIRE(has(sh.handle("reviews"), "1. knowledge scope#2001"));
+    REQUIRE(has(sh.handle("snooze 1 10"), "snoozed"));
+    const auto scopes = sh.handle("scopes");
+    CHECK(has(scopes, "snoozed in reviews until tick 16"));
+    CHECK_FALSE(has(scopes, "kept in reviews"));
+}
+
+TEST_CASE("a restored promoted copy keeps its Memory source, so a forget cannot be undone (review of #700)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto id_after = [](const std::string& out, const std::string& marker) {
+        const auto from = out.find(marker) + marker.size();
+        return out.substr(from, out.find_first_not_of("0123456789", from) - from);
+    };
+    const std::string a = id_after(sh.handle("promote 1 plans"), "as claim#");
+    REQUIRE(has(sh.handle("retract " + a), "retracted"));
+    const std::string b = id_after(sh.handle("restore " + a), "as claim#");  // allowed: record 1 still there
+    REQUIRE_FALSE(b.empty());
+    CHECK(has(sh.handle("forget 1"), "retract knowledge claim#" + b));  // the restored copy is guarded
+    REQUIRE(has(sh.handle("cancel"), "nothing ran"));
+    REQUIRE(has(sh.handle("retract " + b), "retracted"));
+    REQUIRE(has(sh.handle("forget 1"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "forgot memory claim#1"));
+    CHECK(has(sh.handle("restore " + b), "its memory source claim#1 was forgotten"));
+    CHECK(has(sh.handle("restore " + a), "cannot be restored"));  // already restored once, and its source is gone
 }

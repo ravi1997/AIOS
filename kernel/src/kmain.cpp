@@ -1,6 +1,9 @@
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
+#include <span>
 
 #include "aios/kernel/acpi/acpi.hpp"
 #include "aios/kernel/acpi/power.hpp"
@@ -8,6 +11,7 @@
 #include "aios/kernel/arch/x86_64/gdt.hpp"
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/arch/x86_64/io.hpp"
+#include "aios/kernel/arch/x86_64/ioapic.hpp"
 #include "aios/kernel/arch/x86_64/lapic.hpp"
 #include "aios/kernel/arch/x86_64/smp.hpp"
 #include "aios/kernel/arch/x86_64/usermode.hpp"
@@ -16,11 +20,14 @@
 #include "aios/kernel/cmdline.hpp"
 #include "aios/kernel/domain.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/nvme/controller.hpp"
 #include "aios/kernel/pci/msix.hpp"
 #include "aios/kernel/pci/pci.hpp"
 #include "aios/kernel/qemu.hpp"
 #include "aios/kernel/rt.hpp"
 #include "aios/kernel/serial.hpp"
+#include "aios/kernel/time/rtc.hpp"
+#include "aios/kernel/time/tsc.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 
 // Defined only in kernel images built with a test suite (kernel/CMakeLists.txt).
@@ -34,12 +41,24 @@ extern "C" const std::byte aios_client_image_start[];
 extern "C" const std::byte aios_client_image_end[];
 extern "C" const std::byte aios_spinner_image_start[];
 extern "C" const std::byte aios_spinner_image_end[];
+extern "C" const std::byte aios_nvme_image_start[];
+extern "C" const std::byte aios_nvme_image_end[];
+extern "C" const std::byte aios_nvme_client_image_start[];
+extern "C" const std::byte aios_nvme_client_image_end[];
 extern "C" const std::byte aios_virtio_blk_image_start[];
 extern "C" const std::byte aios_virtio_blk_image_end[];
 extern "C" const std::byte aios_hello_image_start[];
 extern "C" const std::byte aios_hello_image_end[];
+extern "C" const std::byte aios_keyboard_image_start[];
+extern "C" const std::byte aios_keyboard_image_end[];
+extern "C" const std::byte aios_ports_image_start[];
+extern "C" const std::byte aios_ports_image_end[];
 extern "C" const std::byte aios_stack_image_start[];
 extern "C" const std::byte aios_stack_image_end[];
+extern "C" const std::byte aios_clock_image_start[];
+extern "C" const std::byte aios_clock_image_end[];
+extern "C" const std::byte aios_timeout_image_start[];
+extern "C" const std::byte aios_timeout_image_end[];
 extern "C" const std::byte aios_classify_image_start[];
 extern "C" const std::byte aios_classify_image_end[];
 extern "C" const std::byte aios_intent_image_start[];
@@ -306,6 +325,41 @@ bool run_device_domain() noexcept {
     return true;
 }
 
+// Domain 52 uses I/O port capabilities (roadmap M14.1b2a): it may read the i8042 status port 0x64
+// and write the POST diagnostic port 0x80, and exits with 0 when the kernel let it do just that.
+bool run_ports_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpace = 52;
+    constexpr auto kRw = cap::KRights::Read | cap::KRights::Write | cap::KRights::Delegate;
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x3F8}, kRw);
+    auto status = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x64}, kRw);
+    auto post = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x80}, kRw);
+    if (!console || !status || !post || !t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) ||
+        !t.delegate(cap::kBootRootSpace, *status, kSpace, cap::KRights::Read) ||
+        !t.delegate(cap::kBootRootSpace, *post, kSpace, cap::KRights::Write)) {
+        return false;
+    }
+    auto domain = aios::kernel::create_domain(52, kSpace, aios_ports_image_start,
+                                              image_size(aios_ports_image_start, aios_ports_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!domain || !sc || !aios::kernel::spawn(*domain, 0, 0, *sc) || aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    for (const auto handle : {*console, *status, *post, *sc}) {
+        (void)t.remove(cap::kBootRootSpace, handle);
+    }
+    const auto ended = aios::kernel::exit_of(52);
+    if (ended.faulted || ended.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: the I/O port domain failed check ");
+        aios::kernel::serial::write_dec(ended.status);
+        aios::kernel::serial::write("\n");
+        return false;
+    }
+    aios::kernel::serial::write("AIOS kernel: a user domain used its I/O port capabilities and was refused the rest\n");
+    return true;
+}
+
 // Domain 9 is the first C++ user program (kernel/user/hello.cpp): it prints through its console
 // capability and exits with a checksum of what it printed.
 bool run_cxx_domain() noexcept {
@@ -366,6 +420,88 @@ bool run_stack_domains() noexcept {
         return false;
     }
     aios::kernel::serial::write("AIOS kernel: a user stack holds 12 KiB and its guard page stops an overflow\n");
+    return true;
+}
+
+/// What the clock domain should find: kClockAbsent (no clock), 0 (a clock without wall time) or the
+/// RTC's Unix seconds when the clock started.
+constexpr std::uint64_t kClockAbsent = ~std::uint64_t{0};
+std::uint64_t g_clock_expect = kClockAbsent;
+
+// Domain 51 reads the clock through the Clock system call (roadmap M14.2c). It is told what the
+// kernel's clock should give (g_clock_expect) and exits with 0 when the readings match it: NoClock
+// without a clock; otherwise readings that move forward, with a wall time from the RTC's boot time
+// on, or 0 when there was no RTC.
+bool run_clock_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    constexpr cap::SpaceId kSpace = 51;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto mine = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto domain = aios::kernel::create_domain(51, kSpace, aios_clock_image_start,
+                                              image_size(aios_clock_image_start, aios_clock_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    if (!mine || !domain || !sc || !aios::kernel::spawn(*domain, *mine, g_clock_expect, *sc) ||
+        aios::kernel::run_until_idle() != 0) {
+        return false;
+    }
+    (void)t.remove(cap::kBootRootSpace, *console);
+    (void)t.remove(cap::kBootRootSpace, *sc);
+    const auto ended = aios::kernel::exit_of(51);
+    if (ended.faulted || ended.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: the clock domain failed check ");
+        aios::kernel::serial::write_dec(ended.status);
+        aios::kernel::serial::write("\n");
+        return false;
+    }
+    aios::kernel::serial::write(
+        g_clock_expect == kClockAbsent ? "AIOS kernel: a user domain was told there is no clock\n"
+        : g_clock_expect == 0          ? "AIOS kernel: a user domain read a monotonic clock without a wall time\n"
+                                       : "AIOS kernel: a user domain read a monotonic clock with the wall time\n");
+    return true;
+}
+
+// Domain 56 checks the Timeout system call (roadmap M14.9a, kernel/user/timeout.cpp) on endpoint
+// 18, which nothing else notifies, so only its own timeouts can wake its waits. It needs the clock.
+bool run_timeout_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    if (g_clock_expect == kClockAbsent) {
+        aios::kernel::serial::write("AIOS kernel: no clock, so the timeout domain does not run\n");
+        return true;
+    }
+    constexpr cap::SpaceId kSpace = 56;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 18};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto ep =
+        t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    auto my_console = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto my_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Send | cap::KRights::Receive) : ep;
+    // The same endpoint once more with Receive alone, which may wait there but not arm a timeout.
+    auto receive_only = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Receive) : ep;
+    auto domain = aios::kernel::create_domain(56, kSpace, aios_timeout_image_start,
+                                              image_size(aios_timeout_image_start, aios_timeout_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    const bool ran = my_console && my_ep && receive_only && *receive_only == *my_ep + 1 && domain && sc &&
+                     aios::kernel::spawn(*domain, *my_console, *my_ep, *sc) && aios::kernel::run_until_idle() == 0;
+    for (auto* h : {&console, &ep}) {
+        if (*h) {
+            (void)t.remove(cap::kBootRootSpace, **h);
+        }
+    }
+    if (sc) {
+        (void)t.remove(cap::kBootRootSpace, *sc);
+    }
+    const auto ended = aios::kernel::exit_of(56);
+    if (!ran || ended.faulted || ended.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: the timeout domain failed check ");
+        aios::kernel::serial::write_dec(ended.status);
+        aios::kernel::serial::write("\n");
+        return false;
+    }
+    aios::kernel::serial::write("AIOS kernel: a user domain's timeouts woke its waits\n");
     return true;
 }
 
@@ -758,6 +894,8 @@ bool run_blocking_beside_kernel_lock() noexcept {
 // Physical address of the first modern virtio-blk function's configuration page (0 if none).
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables)
 std::uint64_t g_virtio_blk_config = 0;
+/// The ECAM configuration page of the first NVMe controller (class 01.08.02), from report_pci().
+std::uint64_t g_nvme_config = 0;
 
 // Domain 10 is the virtio-blk driver (kernel/user/virtio_blk.cpp). The kernel turns on memory
 // decoding and bus mastering, finds the BAR that holds the virtio structures, and gives the domain
@@ -854,6 +992,11 @@ bool run_virtio_blk_domain() noexcept {
     bool ok = true;
     auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
         if (!root) {
+            ok = false;
+            return;
+        }
+        if (root_count == std::size(roots)) {  // a miscount fails closed, never past the array
+            (void)t.remove(cap::kBootRootSpace, *root);
             ok = false;
             return;
         }
@@ -1000,6 +1143,16 @@ bool report_pci(acpi::Tables<FirmwareEnv>& tables) noexcept {
             }
         }
     }
+    for (std::size_t i = 0; i < list.count && g_nvme_config == 0; ++i) {
+        const pci::Device& d = list.devices[i];
+        for (std::size_t r = 0; r < mcfg->count; ++r) {
+            const pci::EcamRegion& region = mcfg->regions[r];
+            if (d.class_code == 0x01 && d.subclass == 0x08 && d.prog_if == 0x02 && region.segment == d.segment &&
+                d.bus >= region.start_bus && d.bus <= region.end_bus) {
+                g_nvme_config = pci::config_address(region, d.bus, d.device, d.function);
+            }
+        }
+    }
     for (std::size_t i = 0; i < list.count; ++i) {
         const pci::Device& d = list.devices[i];
         serial::write("AIOS kernel: PCI ");
@@ -1075,12 +1228,547 @@ void acpi_reboot(bool controller_only) noexcept {
                 "AIOS kernel: the ACPI reset register did not reset the machine, trying the "
                 "keyboard controller\n");
         }
+        bool write_memory(std::uint64_t address, std::uint8_t v) noexcept {
+            namespace mm = aios::kernel::mm;
+            auto page = mm::map_mmio(mm::PhysAddr{address & ~std::uint64_t{mm::kPageSize - 1}});
+            if (!page) {
+                return false;
+            }
+            auto* reg = static_cast<volatile std::uint8_t*>(*page) + (address & (mm::kPageSize - 1));
+            *reg = v;
+            return true;
+        }
     } ports;
     serial::write(g_reset && !controller_only ? "AIOS kernel: rebooting through the ACPI reset register\n"
                                               : "AIOS kernel: rebooting through the keyboard controller\n");
     asm volatile("cli");
     acpi::reboot(controller_only ? std::nullopt : g_reset, ports);
     serial::write("AIOS kernel: the machine is still running after the reset\n");
+}
+
+/// The TSC when report_rtc() read the RTC: the monotonic clock's origin, so that the wall time it
+/// adds is the RTC's at that same moment.
+std::uint64_t g_rtc_tsc = 0;
+
+/// Prints the CMOS real-time clock as a UTC date and time, and as Unix seconds, which it returns.
+std::optional<std::int64_t> report_rtc() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    const auto now = aios::kernel::time::read_rtc(ports);
+    g_rtc_tsc = __builtin_ia32_rdtsc();  // before any logging, so the clock's origin matches the RTC
+    if (!now) {
+        serial::write("AIOS kernel: RTC unreadable\n");
+        return std::nullopt;
+    }
+    auto two = [](unsigned v) {
+        const char digits[3] = {static_cast<char>('0' + v / 10 % 10), static_cast<char>('0' + v % 10), '\0'};
+        aios::kernel::serial::write(digits);
+    };
+    serial::write("AIOS kernel: RTC wall clock ");
+    serial::write_dec(now->year);
+    serial::write("-");
+    two(now->month);
+    serial::write("-");
+    two(now->day);
+    serial::write(" ");
+    two(now->hour);
+    serial::write(":");
+    two(now->minute);
+    serial::write(":");
+    two(now->second);
+    serial::write(" UTC, Unix time ");
+    const std::int64_t seconds = aios::kernel::time::unix_seconds(*now);
+    serial::write_dec(static_cast<std::uint64_t>(seconds));
+    serial::write("\n");
+    return seconds;
+}
+
+/// The TSC frequency in Hz, from report_tsc(); 0 when calibration failed.
+std::uint64_t g_tsc_hz = 0;
+
+/// Calibrates the TSC against PIT channel 2 and prints its frequency and whether it is invariant.
+void report_tsc() noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace arch = aios::kernel::arch;
+    struct Ports {
+        std::uint8_t inb(std::uint16_t port) const noexcept { return arch::inb(port); }
+        void outb(std::uint16_t port, std::uint8_t v) noexcept { arch::outb(port, v); }
+        // lfence on both sides keeps the read between the port accesses around it.
+        std::uint64_t rdtsc() const noexcept {
+            asm volatile("lfence" ::: "memory");
+            const std::uint64_t t = __builtin_ia32_rdtsc();
+            asm volatile("lfence" ::: "memory");
+            return t;
+        }
+        void pause() noexcept { asm volatile("pause"); }
+    } ports;
+    std::uint32_t eax = 0x80000000;
+    std::uint32_t ebx = 0;
+    std::uint32_t ecx = 0;
+    std::uint32_t edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    bool invariant = false;
+    if (eax >= 0x80000007) {
+        eax = 0x80000007;
+        ecx = 0;
+        asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+        invariant = aios::kernel::time::invariant_tsc(edx);
+    }
+    const auto hz = aios::kernel::time::calibrate_tsc(ports);
+    if (!hz) {
+        serial::write(hz.error() == aios::kernel::time::TscError::Timeout
+                          ? "AIOS kernel: TSC calibration timed out\n"
+                          : "AIOS kernel: TSC calibration unstable, no countdown was bracketed tightly\n");
+        return;
+    }
+    g_tsc_hz = *hz;
+    serial::write("AIOS kernel: TSC calibrated at ");
+    serial::write_dec(*hz / 1'000'000);
+    serial::write(invariant ? " MHz, invariant\n" : " MHz, not invariant\n");
+}
+
+/// The MADT, from report_acpi(); unset without ACPI.
+std::optional<aios::kernel::acpi::Madt> g_madt;
+
+/// The vector ISA IRQ 1 (the PS/2 keyboard) is routed to (roadmap M14.1b1).
+constexpr std::uint8_t kKeyboardVector = 0x31;
+
+/// Where ISA IRQ 1 goes, once route_keyboard_irq() found it: its I/O APIC's register window and
+/// pin, its polarity and trigger, and the boot CPU's APIC id.
+struct KeyboardIrq {
+    volatile std::uint32_t* window = nullptr;
+    std::uint32_t pin = 0;
+    aios::kernel::arch::ioapic::Route route;
+    std::uint8_t apic_id = 0;
+};
+std::optional<KeyboardIrq> g_keyboard_irq;
+
+/// Points IRQ 1's redirection entry at `vector`, masked or not. False before route_keyboard_irq().
+bool program_keyboard_irq(std::uint8_t vector, bool masked) noexcept {
+    namespace ioapic = aios::kernel::arch::ioapic;
+    if (!g_keyboard_irq) {
+        return false;
+    }
+    struct Regs {
+        volatile std::uint32_t* base;
+        void select(std::uint8_t reg) noexcept { base[0] = reg; }
+        [[nodiscard]] std::uint32_t read() const noexcept { return base[4]; }  // IOWIN at +0x10
+        void write(std::uint32_t v) noexcept { base[4] = v; }
+    } regs{g_keyboard_irq->window};
+    return ioapic::program(regs, g_keyboard_irq->pin,
+                           ioapic::redirection_entry(vector, g_keyboard_irq->apic_id, g_keyboard_irq->route, masked));
+}
+
+/// Routes ISA IRQ 1 through its I/O APIC to kKeyboardVector on the boot CPU, masked until a
+/// keyboard driver domain takes it (run_keyboard_domain), and prints where it went.
+void route_keyboard_irq(const aios::kernel::acpi::Madt& madt) noexcept {
+    namespace serial = aios::kernel::serial;
+    namespace ioapic = aios::kernel::arch::ioapic;
+    const auto route = ioapic::isa_route(madt, 1);
+    const auto pin = ioapic::io_apic_for(madt, route.gsi);
+    auto window =
+        pin ? aios::kernel::mm::map_mmio(aios::kernel::mm::PhysAddr{madt.io_apics[pin->index].address})
+            : std::expected<void*, aios::kernel::mm::MmError>(std::unexpected(aios::kernel::mm::MmError::OutOfMemory));
+    if (!window) {
+        serial::write("AIOS kernel: no I/O APIC for the keyboard's IRQ 1\n");
+        return;
+    }
+    // The local APIC is not mapped yet: CPUID leaf 1 gives this CPU's initial APIC id.
+    std::uint32_t eax = 1;
+    std::uint32_t ebx = 0;
+    std::uint32_t ecx = 0;
+    std::uint32_t edx = 0;
+    asm volatile("cpuid" : "+a"(eax), "=b"(ebx), "+c"(ecx), "=d"(edx));
+    g_keyboard_irq = KeyboardIrq{.window = static_cast<volatile std::uint32_t*>(*window),
+                                 .pin = pin->pin,
+                                 .route = route,
+                                 .apic_id = static_cast<std::uint8_t>(ebx >> 24U)};
+    if (!program_keyboard_irq(kKeyboardVector, true)) {
+        g_keyboard_irq.reset();
+        serial::write("AIOS kernel: the keyboard's I/O APIC pin does not exist\n");
+        return;
+    }
+    serial::write("AIOS kernel: ISA IRQ 1 routed to I/O APIC ");
+    serial::write_dec(madt.io_apics[pin->index].id);
+    serial::write(" pin ");
+    serial::write_dec(pin->pin);
+    serial::write(", vector 0x31, masked\n");
+}
+
+/// BAR0 of the first NVMe controller and how many of its pages reach the doorbells of I/O queue 1,
+/// from identify_nvme(); 0 when there is none or bring-up failed.
+std::uint64_t g_nvme_bar = 0;
+std::uint64_t g_nvme_bar_pages = 0;
+
+/// BAR0 of the NVMe controller through the kernel's uncached mapping, bounded by `limit`.
+struct NvmeRegs {
+    volatile std::uint8_t* bar;
+    std::uint64_t limit;
+    std::uint32_t read32(std::size_t off) const noexcept {
+        return off + 4 <= limit ? *reinterpret_cast<volatile std::uint32_t*>(bar + off) : 0xFFFF'FFFFU;
+    }
+    void write32(std::size_t off, std::uint32_t v) const noexcept {
+        if (off + 4 <= limit) {
+            *reinterpret_cast<volatile std::uint32_t*>(bar + off) = v;
+        }
+    }
+    std::uint64_t read64(std::size_t off) const noexcept {
+        return *reinterpret_cast<volatile std::uint64_t*>(bar + off);
+    }
+    void write64(std::size_t off, std::uint64_t v) const noexcept {
+        *reinterpret_cast<volatile std::uint64_t*>(bar + off) = v;
+    }
+    static void wait_ms() noexcept {
+        // Without a calibrated TSC, assume 3 GHz: waits only get longer on slower machines.
+        const std::uint64_t cycles = g_tsc_hz != 0 ? g_tsc_hz / 1000 : 3'000'000;
+        const std::uint64_t start = __builtin_ia32_rdtsc();
+        while (__builtin_ia32_rdtsc() - start < cycles) {
+            asm volatile("pause");
+        }
+    }
+};
+
+/// Roadmap M14.4b: resets the first NVMe controller, enables it with a one-page admin queue, reads
+/// its Identify Controller page and prints the model number, then disables it again so its memory
+/// can be freed. M14.4c hands the controller to a driver domain instead.
+bool identify_nvme() noexcept {
+    namespace mm = aios::kernel::mm;
+    namespace nvme = aios::kernel::nvme;
+    namespace serial = aios::kernel::serial;
+    if (g_nvme_config == 0) {
+        serial::write("AIOS kernel: no NVMe controller\n");
+        return true;
+    }
+    auto config_page = mm::map_mmio(mm::PhysAddr{g_nvme_config});
+    if (!config_page) {
+        return false;
+    }
+    auto* config = static_cast<volatile std::uint8_t*>(*config_page);
+    auto* command = reinterpret_cast<volatile std::uint16_t*>(config + 4);
+    auto* bars = reinterpret_cast<volatile std::uint32_t*>(config + 0x10);
+    const std::uint32_t low = bars[0];
+    if ((low & 1U) != 0) {
+        serial::write("AIOS kernel: NVMe BAR0 is not memory\n");
+        return false;
+    }
+    std::uint64_t base = low & ~0xFULL;
+    if (((low >> 1) & 3U) == 2U) {
+        base |= static_cast<std::uint64_t>(bars[1]) << 32;
+    }
+    if (base == 0 || base % mm::kPageSize != 0) {
+        return false;
+    }
+    *command = static_cast<std::uint16_t>(*command | 0x6U);  // memory space, bus master
+
+    // Registers and the admin doorbells: page 0 holds CAP, which says where the doorbells are.
+    constexpr std::uint64_t kMaxPages = 16;
+    std::uint64_t pages = 1;
+    auto map_pages = [&](std::uint64_t from, std::uint64_t to) {
+        for (std::uint64_t p = from; p < to; ++p) {
+            if (!mm::map_mmio(mm::PhysAddr{base + p * mm::kPageSize})) {
+                return false;
+            }
+        }
+        return true;
+    };
+    if (!map_pages(0, pages)) {
+        return false;
+    }
+    auto* bar = static_cast<volatile std::uint8_t*>(mm::phys_to_virt(mm::PhysAddr{base}));
+    const nvme::Capabilities caps =
+        nvme::decode_capabilities(*reinterpret_cast<volatile std::uint64_t*>(bar + nvme::kRegCapabilities));
+    // Up to the doorbells of I/O queue 1, which the driver domain (M14.4c2) uses.
+    pages = (nvme::completion_doorbell(caps, 1) + 4 + mm::kPageSize - 1) / mm::kPageSize;
+    if (pages > kMaxPages || !map_pages(1, pages)) {
+        serial::write("AIOS kernel: NVMe doorbells out of reach\n");
+        return false;
+    }
+    const std::uint64_t limit = pages * mm::kPageSize;
+    NvmeRegs regs{.bar = bar, .limit = limit};
+
+    // Three zeroed frames: admin submission ring, admin completion ring, Identify page.
+    std::array<mm::PhysAddr, 3> frames{};
+    std::size_t got = 0;
+    for (; got < frames.size(); ++got) {
+        auto f = mm::frames().allocate();
+        if (!f) {
+            break;
+        }
+        frames[got] = *f;
+        auto* bytes = static_cast<std::uint8_t*>(mm::phys_to_virt(*f));
+        for (std::uint64_t i = 0; i < mm::kPageSize; ++i) {
+            bytes[i] = 0;
+        }
+    }
+    auto release = [&] {
+        for (std::size_t i = 0; i < got; ++i) {
+            (void)mm::frames().free(frames[i]);
+        }
+    };
+    if (got != frames.size()) {
+        release();
+        return false;
+    }
+    constexpr std::size_t kEntries = 16;
+    nvme::AdminMemory memory{.submission = {static_cast<nvme::Command*>(mm::phys_to_virt(frames[0])), kEntries},
+                             .completion = {static_cast<nvme::Completion*>(mm::phys_to_virt(frames[1])), kEntries},
+                             .submission_phys = frames[0].value,
+                             .completion_phys = frames[1].value};
+    auto admin = nvme::AdminQueue<NvmeRegs>::enable(regs, memory);
+    bool ok = false;
+    if (!admin) {
+        serial::write("AIOS kernel: NVMe enable failed (");
+        serial::write_dec(static_cast<std::uint64_t>(admin.error()));
+        serial::write(")\n");
+    } else if (auto done = admin->run(nvme::identify(0, nvme::kIdentifyController, 0, frames[2].value)); !done) {
+        serial::write("AIOS kernel: NVMe identify failed (");
+        serial::write_dec(static_cast<std::uint64_t>(done.error()));
+        serial::write(")\n");
+    } else {
+        const auto page =
+            std::span<const std::byte, 4096>(static_cast<const std::byte*>(mm::phys_to_virt(frames[2])), 4096);
+        serial::write("AIOS kernel: NVMe controller \"");
+        serial::write(nvme::model_number(page).text.data());
+        serial::write("\", ");
+        serial::write_dec(caps.max_queue_entries);
+        serial::write(" queue entries, doorbell stride ");
+        serial::write_dec(caps.doorbell_stride);
+        serial::write("\n");
+        ok = true;
+    }
+    // The controller must stop reading the rings before their frames go back to the allocator.
+    if (!nvme::disable(regs, caps)) {
+        serial::write("AIOS kernel: NVMe controller did not stop; its frames stay allocated\n");
+        return false;
+    }
+    release();
+    if (ok) {
+        g_nvme_bar = base;
+        g_nvme_bar_pages = pages;
+    }
+    return ok;
+}
+
+// Domain 54 is the NVMe driver (kernel/user/nvme.cpp, roadmap M14.4c2). It gets the console,
+// five DMA pages, BAR0 as far as I/O queue 1's doorbells and its service endpoint, never the MSI-X
+// table: the kernel refuses to start it if the table sits in those pages. The kernel aims MSI-X
+// entry 0 at endpoint 17, on which the driver waits for I/O completions (M14.4c3b). Domain 55
+// (kernel/user/nvme_client.cpp) reads through it over the block protocol (M14.4c3a).
+bool run_nvme_domain(const char* cmdline) noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace mm = aios::kernel::mm;
+    namespace nvme = aios::kernel::nvme;
+    namespace serial = aios::kernel::serial;
+    // The client checks the test image's contents, so both run only when boot/kernel-tests.sh asks.
+    if (g_nvme_bar == 0 || !aios::kernel::cmdline::has_flag(cmdline, "nvme-test")) {
+        return true;
+    }
+    auto* config = static_cast<volatile std::uint8_t*>(mm::phys_to_virt(mm::PhysAddr{g_nvme_config}));
+    // I/O completions raise MSI-X entry 0, which the kernel aims at a vector that notifies endpoint
+    // 17 (M14.4c3b). Only the kernel writes the table: it must lie outside the driver's pages.
+    constexpr std::uint32_t kIrqEndpoint = 17;
+    auto msix = aios::kernel::pci::find_msix([&](std::size_t at) { return config[at]; });
+    if (!msix || msix->table_bar != 0 ||
+        !aios::kernel::pci::msix_entry0_placement_ok(g_nvme_bar + msix->table_offset, g_nvme_bar, g_nvme_bar_pages)) {
+        serial::write("AIOS kernel: NVMe MSI-X table missing, not in BAR0, or inside the driver's pages\n");
+        return false;
+    }
+    const std::uint64_t table_phys = g_nvme_bar + msix->table_offset;
+    auto table_page = mm::map_mmio(mm::PhysAddr{table_phys & ~(mm::kPageSize - 1)});
+    const auto vector = table_page ? aios::kernel::bind_device_interrupt(kIrqEndpoint, 1) : std::nullopt;
+    if (!vector) {
+        serial::write("AIOS kernel: no interrupt vector for the NVMe driver\n");
+        return false;
+    }
+    auto* entry0 = reinterpret_cast<volatile std::uint32_t*>(static_cast<volatile std::uint8_t*>(*table_page) +
+                                                             (table_phys & (mm::kPageSize - 1)));
+    auto* msix_control = reinterpret_cast<volatile std::uint16_t*>(config + msix->cap_offset + 2);
+    const auto e =
+        aios::kernel::pci::msix_entry(static_cast<std::uint8_t>(aios::kernel::arch::lapic::local_apic_id()), *vector);
+    entry0[0] = e.address_low;
+    entry0[1] = e.address_high;
+    entry0[2] = e.data;
+    // `nvme-msix-masked` (a negative test) leaves the entry masked: no completion interrupt arrives.
+    entry0[3] = aios::kernel::cmdline::has_flag(cmdline, "nvme-msix-masked") ? 1U : e.control;
+    *msix_control = aios::kernel::pci::msix_control_enabled(*msix_control);
+    constexpr cap::SpaceId kSpace = 54;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr std::size_t kDmaPages = 5;
+    constexpr std::uint64_t kMaxBarPages = 16;
+    const auto rw = cap::KRights::Read | cap::KRights::Write;
+    auto& t = cap::tables();
+    cap::CapHandle roots[3 + kDmaPages + kMaxBarPages] = {};
+    cap::CapHandle dma[kDmaPages] = {};
+    std::size_t root_count = 0;
+    std::size_t dma_count = 0;
+    bool ok = true;
+    auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
+        if (!root) {
+            ok = false;
+            return;
+        }
+        if (root_count == std::size(roots)) {  // a miscount fails closed, never past the array
+            (void)t.remove(cap::kBootRootSpace, *root);
+            ok = false;
+            return;
+        }
+        roots[root_count++] = *root;
+        ok = ok && t.delegate(cap::kBootRootSpace, *root, kSpace, rights).has_value();
+    };
+    give(t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate), cap::KRights::Write);
+    for (std::size_t i = 0; i < kDmaPages; ++i) {
+        auto frame = aios::kernel::create_dma_frame();
+        if (frame) {
+            dma[dma_count++] = *frame;
+        }
+        give(frame ? std::expected<cap::CapHandle, cap::CapError>(*frame)
+                   : std::expected<cap::CapHandle, cap::CapError>(std::unexpected(cap::CapError::OutOfSlots)),
+             rw);
+    }
+    for (std::uint64_t i = 0; i < g_nvme_bar_pages && i < kMaxBarPages; ++i) {
+        give(aios::kernel::create_device_frame(mm::PhysAddr{g_nvme_bar + i * mm::kPageSize}), rw);
+    }
+    // The driver serves sector reads on endpoint 16 (Receive); domain 55, on CPU 1, is its client.
+    constexpr std::uint32_t kServiceEndpoint = 16;
+    constexpr cap::SpaceId kClientSpace = 55;
+    auto service =
+        t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
+                 cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
+    give(service, cap::KRights::Receive);
+    // Send too, for the driver's own timeouts on it (roadmap M14.9c); only this driver holds it.
+    give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
+                  cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate),
+         cap::KRights::Send | cap::KRights::Receive);
+    auto client_service =
+        service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
+    auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
+    auto client = aios::kernel::create_domain(55, kClientSpace, aios_nvme_client_image_start,
+                                              image_size(aios_nvme_client_image_start, aios_nvme_client_image_end));
+    auto client_sc = aios::kernel::create_sched_context(1, 10, 10, aios::kernel::arch::smp::cpus_online() > 1 ? 1 : 0);
+    auto domain = aios::kernel::create_domain(54, kSpace, aios_nvme_image_start,
+                                              image_size(aios_nvme_image_start, aios_nvme_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    // The deadline (5 s) stops the driver if the controller never answers.
+    const bool ran = ok && g_nvme_bar_pages <= kMaxBarPages && domain && sc && client_service && client_console &&
+                     client && client_sc && aios::kernel::spawn(*domain, g_nvme_bar_pages, 0, *sc) &&
+                     aios::kernel::spawn(*client, *client_console, *client_service, *client_sc) &&
+                     aios::kernel::run_until_idle(aios::kernel::arch::lapic::ticks() + 5000) == 0;
+    // Whatever the domain did, the controller must be stopped before its DMA pages are freed.
+    NvmeRegs regs{.bar = static_cast<volatile std::uint8_t*>(mm::phys_to_virt(mm::PhysAddr{g_nvme_bar})),
+                  .limit = g_nvme_bar_pages * mm::kPageSize};
+    const nvme::Capabilities caps = nvme::decode_capabilities(regs.read64(nvme::kRegCapabilities));
+    const bool stopped = nvme::disable(regs, caps).has_value();
+    entry0[3] = 1;  // masked, and MSI-X off again until a driver needs it
+    *msix_control = static_cast<std::uint16_t>(*msix_control & ~0x8000U);
+    std::uint64_t dma_phys[kDmaPages] = {};
+    for (std::size_t i = 0; i < dma_count; ++i) {
+        dma_phys[i] = t.lookup(cap::kBootRootSpace, dma[i], cap::KRights::Read)->object.id;
+    }
+    for (std::size_t i = 0; i < root_count; ++i) {
+        (void)t.remove(cap::kBootRootSpace, roots[i]);
+    }
+    for (auto* s_ctx : {&sc, &client_sc}) {
+        if (*s_ctx) {
+            (void)t.remove(cap::kBootRootSpace, **s_ctx);
+        }
+    }
+    if (!stopped) {
+        serial::write("AIOS kernel: NVMe controller did not stop; its frames stay allocated\n");
+        return false;
+    }
+    for (std::size_t i = 0; i < dma_count; ++i) {
+        (void)mm::frames().free(mm::PhysAddr{dma_phys[i]});
+    }
+    const auto exit = aios::kernel::exit_of(54);
+    const auto client_exit = aios::kernel::exit_of(55);
+    if (!ran || exit.faulted || exit.status != 0 || client_exit.faulted || client_exit.status != 0) {
+        serial::write("AIOS kernel: the NVMe driver domain did not finish serving its client\n");
+        return false;
+    }
+    // A completion already posted when the driver looks needs no wait, so success alone does not
+    // show that MSI-X works: the kernel's own count of interrupts on the vector must too, and the
+    // driver exits 0 only after it woke on at least one notification (kernel/user/nvme.cpp).
+    const std::uint64_t interrupts = aios::kernel::device_interrupt_count(*vector);
+    if (interrupts == 0) {
+        serial::write("AIOS kernel: the NVMe driver domain finished without a single MSI-X interrupt\n");
+        return false;
+    }
+    serial::write("AIOS kernel: NVMe MSI-X interrupts delivered to endpoint 17: ");
+    serial::write_dec(interrupts);
+    serial::write("\n");
+    serial::write("AIOS kernel: the NVMe driver domain served a client, woken by MSI-X\n");
+    return true;
+}
+
+// With the `keyboard` flag, domain 53 drives the PS/2 keyboard (roadmap M14.1b2b, kernel/user/
+// keyboard.cpp) through its two port capabilities, woken through endpoint 15 on IRQ 1, which is
+// unmasked only while it runs. It exits once it has read a line (QEMU types one: boot/sendkeys.py).
+bool run_keyboard_domain(const char* cmdline) noexcept {
+    namespace cap = aios::kernel::cap;
+    namespace serial = aios::kernel::serial;
+    if (!aios::kernel::cmdline::has_flag(cmdline, "keyboard")) {
+        return true;
+    }
+    constexpr cap::SpaceId kSpace = 53;
+    constexpr std::uint32_t kEndpoint = 15;
+    constexpr auto kAll = cap::KRights::Read | cap::KRights::Write | cap::KRights::Delegate;
+    constexpr auto kRw = cap::KRights::Read | cap::KRights::Write;
+    const auto vector = aios::kernel::bind_device_interrupt(kEndpoint, 1);
+    if (!vector) {
+        serial::write("AIOS kernel: IRQ 1 could not be given to the keyboard domain\n");
+        return false;
+    }
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x3F8}, kAll);
+    auto data = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x60}, kAll);
+    auto command = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::IoPort, .id = 0x64}, kAll);
+    auto irq = t.create(cap::kBootRootSpace, {.type = cap::KObjectType::Endpoint, .id = kEndpoint},
+                        cap::KRights::Receive | cap::KRights::Delegate);
+    if (!console || !data || !command || !irq ||
+        !t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) ||
+        !t.delegate(cap::kBootRootSpace, *data, kSpace, kRw) ||
+        !t.delegate(cap::kBootRootSpace, *command, kSpace, kRw) ||
+        !t.delegate(cap::kBootRootSpace, *irq, kSpace, cap::KRights::Receive)) {
+        for (const auto& handle : {console, data, command, irq}) {
+            if (handle) {
+                (void)t.remove(cap::kBootRootSpace, *handle);
+            }
+        }
+        return false;
+    }
+    // IRQ 1 stays masked until every capability the driver needs exists.
+    if (!program_keyboard_irq(*vector, false)) {
+        serial::write("AIOS kernel: IRQ 1 could not be given to the keyboard domain\n");
+        for (const auto handle : {*console, *data, *command, *irq}) {
+            (void)t.remove(cap::kBootRootSpace, handle);
+        }
+        return false;
+    }
+    auto domain = aios::kernel::create_domain(53, kSpace, aios_keyboard_image_start,
+                                              image_size(aios_keyboard_image_start, aios_keyboard_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    const bool ran = domain && sc && aios::kernel::spawn(*domain, 0, 0, *sc) && aios::kernel::run_until_idle() == 0;
+    (void)program_keyboard_irq(kKeyboardVector, true);
+    for (const auto handle : {*console, *data, *command, *irq}) {
+        (void)t.remove(cap::kBootRootSpace, handle);
+    }
+    if (sc) {
+        (void)t.remove(cap::kBootRootSpace, *sc);
+    }
+    const auto ended = aios::kernel::exit_of(53);
+    if (!ran || ended.faulted || ended.status != 0) {
+        serial::write("AIOS kernel: the keyboard domain failed step ");
+        serial::write_dec(ended.status);
+        serial::write("\n");
+        return false;
+    }
+    serial::write("AIOS kernel: the keyboard domain read a line typed on IRQ 1\n");
+    return true;
 }
 
 /// Prints what the MADT says about the machine. False when ACPI is present but unreadable.
@@ -1133,6 +1821,7 @@ bool report_acpi(const aios::kernel::limine::BootInfo& info) noexcept {
     serial::write(", local APIC at ");
     serial::write_hex(madt->lapic_address);
     serial::write("\n");
+    g_madt = *madt;
     return report_pci(*tables);
 }
 
@@ -1286,12 +1975,27 @@ extern "C" [[noreturn]] void kmain() {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
+    const auto wall = report_rtc();
+    report_tsc();
+    // Test flags: clock-no-tsc leaves the clock unstarted, clock-no-rtc starts it without a wall time.
+    const bool no_tsc = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-tsc");
+    const auto clock_wall = aios::kernel::cmdline::has_flag(info.cmdline, "clock-no-rtc") ? std::nullopt : wall;
+    if (!no_tsc &&
+        aios::kernel::system_clock().start(clock_wall ? g_rtc_tsc : __builtin_ia32_rdtsc(), g_tsc_hz, clock_wall)) {
+        serial::write("AIOS kernel: monotonic clock started for user domains\n");
+        g_clock_expect = clock_wall && *clock_wall > 0 ? static_cast<std::uint64_t>(*clock_wall) : 0;
+    } else {
+        serial::write("AIOS kernel: no monotonic clock for user domains\n");
+    }
     if (!frame_selftest()) {
         serial::write("AIOS kernel: frame allocator self-check failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
     serial::write("AIOS kernel: frame allocator self-check ok\n");
+    if (g_madt) {
+        route_keyboard_irq(*g_madt);  // needs the frame allocator for the window's page table
+    }
     const bool reboot_kbc = aios::kernel::cmdline::has_flag(info.cmdline, "reboot-kbc");
     if (reboot_kbc || aios::kernel::cmdline::has_flag(info.cmdline, "reboot")) {
         acpi_reboot(reboot_kbc);
@@ -1305,8 +2009,7 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     namespace lapic = aios::kernel::arch::lapic;
-    constexpr std::uint32_t kTickHz = 1000;
-    if (lapic::start_timer(0) || !lapic::start_timer(kTickHz)) {  // a zero rate must be refused
+    if (lapic::start_timer(0) || !lapic::start_timer(lapic::kTickHz)) {  // a zero rate must be refused
         serial::write("AIOS kernel: LAPIC timer setup failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
@@ -1339,11 +2042,13 @@ extern "C" [[noreturn]] void kmain() {
         halt();
     }
 
-    if (!run_init_domain(info.cmdline) || !run_ipc_domains() || !run_preemption_domains() || !run_deadline_domains() ||
-        !check_sched_context_slots() || !run_device_domain() || !run_cxx_domain() || !run_stack_domains() ||
-        !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() || !run_complete_domain() ||
-        !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() ||
-        !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
+    if (!run_keyboard_domain(info.cmdline) || !run_init_domain(info.cmdline) || !run_ipc_domains() ||
+        !run_preemption_domains() || !run_deadline_domains() || !check_sched_context_slots() || !run_device_domain() ||
+        !run_ports_domain() || !run_cxx_domain() || !run_stack_domains() || !run_clock_domain() ||
+        !run_timeout_domain() || !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() ||
+        !run_complete_domain() || !identify_nvme() || !run_nvme_domain(info.cmdline) || !run_virtio_blk_domain() ||
+        !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() ||
+        !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }

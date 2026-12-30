@@ -171,4 +171,21 @@ std::expected<core::Plan, ReviewInbox::ProposeError> ReviewInbox::propose(const 
     return std::unexpected(ProposeError{Code::NotPending});
 }
 
+std::expected<core::Plan, ReviewInbox::ProposeError> ReviewInbox::propose(const Item& item, core::GoalId goal,
+                                                                          core::StepId first, core::Instant now,
+                                                                          const Precheck& precheck) {
+    auto plan = propose(item, goal, first, now);
+    if (!plan) {
+        return plan;
+    }
+    if (precheck.governor == nullptr) {
+        return std::unexpected(ProposeError{ProposeError::Code::Denied});
+    }
+    const core::Proposal<core::Plan> proposal{*plan, {}, {}, core::kTrusted, {}, {}};
+    if (auto checked = precheck.governor->check(proposal, precheck.caps, precheck.available); !checked) {
+        return std::unexpected(ProposeError{ProposeError::Code::Denied, std::nullopt, std::nullopt, checked.error()});
+    }
+    return plan;
+}
+
 }  // namespace aios::sim

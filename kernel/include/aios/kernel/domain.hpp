@@ -13,6 +13,7 @@
 #include "aios/kernel/arch/x86_64/idt.hpp"
 #include "aios/kernel/cap/cap_table.hpp"
 #include "aios/kernel/mm/kernel_memory.hpp"
+#include "aios/kernel/time/clock.hpp"
 
 namespace aios::kernel {
 
@@ -66,6 +67,9 @@ arch::InterruptFrame* frame_to_resume(arch::InterruptFrame* frame) noexcept;
 /// device vectors are taken.
 std::optional<std::uint8_t> bind_device_interrupt(std::uint32_t endpoint, std::uint64_t bits) noexcept;
 
+/// How many interrupts arrived on a vector from bind_device_interrupt (0 for any other vector).
+std::uint64_t device_interrupt_count(std::uint8_t vector) noexcept;
+
 /// The CPU the domain with `id` last ran on (0xFFFFFFFF if it never ran). Like exit_of, it reads
 /// only the newest run of `id`, from that run's thread slot: once a later spawn reuses that slot,
 /// this is 0xFFFFFFFF too.
@@ -103,5 +107,9 @@ DomainExit exit_of(std::uint32_t id) noexcept;
 
 /// Called by the trap handler for an exception raised in ring 3: ends the current domain.
 [[noreturn]] void kill_current_domain(std::uint64_t vector) noexcept;
+
+/// The clock behind the Clock system call (roadmap M14.2c). kmain starts it once the TSC is
+/// calibrated, before any user domain runs.
+time::MonotonicClock& system_clock() noexcept;
 
 }  // namespace aios::kernel
