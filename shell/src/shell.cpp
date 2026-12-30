@@ -2191,18 +2191,24 @@ std::string Shell::history_by_command(std::optional<core::Instant> since, const 
     std::map<std::string, std::pair<std::size_t, std::size_t>> counts = command_counts(since);
     // Without a tick, a command whose entries were all let go still has its line, and each line
     // says how many of its entries were let go (M2.474).
-    const bool show_dropped = !since && !refused_only;
-    for (const auto& [name, dropped] : typed_dropped_by_command_) {
-        if (show_dropped) {
+    // With `refused`, a command whose refused entries were all let go still has its line (M2.475).
+    const bool show_dropped = !since;
+    const auto& dropped_map = refused_only ? typed_dropped_refused_by_command_ : typed_dropped_by_command_;
+    for (const auto& [name, dropped] : dropped_map) {
+        if (show_dropped && dropped > 0) {
             counts.try_emplace(name, std::pair<std::size_t, std::size_t>{0, 0});
         }
     }
+    const auto dropped_of = [&](const std::string& name) -> std::size_t {
+        const auto it = dropped_map.find(name);
+        return show_dropped && it != dropped_map.end() ? it->second : 0;
+    };
     if (only) {  // one command's entries only (M2.279)
         std::erase_if(counts, [&](const auto& c) { return c.first != *only; });
     }
     std::vector<std::pair<std::string, std::pair<std::size_t, std::size_t>>> order(counts.begin(), counts.end());
     if (refused_only) {  // `history by command refused` (M2.295): most refused first, ties by name
-        std::erase_if(order, [](const auto& c) { return c.second.second == 0; });
+        std::erase_if(order, [&](const auto& c) { return c.second.second == 0 && dropped_of(c.first) == 0; });
         std::ranges::stable_sort(order, std::greater<>{}, [](const auto& c) { return c.second.second; });
         if (order.empty()) {
             return since ? "no typed command was refused since tick " + std::to_string(*since) + "\n"
@@ -2212,12 +2218,12 @@ std::string Shell::history_by_command(std::optional<core::Instant> since, const 
     std::string out;
     for (const auto& [command, n] : order) {
         const auto [all, refused] = n;
-        const auto dropped = show_dropped ? typed_dropped_by_command_.find(command) : typed_dropped_by_command_.end();
+        const std::size_t dropped = dropped_of(command);
         out += "  " + command + ": " + std::to_string(all) + " command" + (all == 1 ? "" : "s") + ", " +
                (refused == 0 ? std::string("none") : std::to_string(refused)) + " refused" +
-               (dropped != typed_dropped_by_command_.end()
-                    ? "; " + std::to_string(dropped->second) + " earlier let go (audit has them)"
-                    : std::string{}) +
+               (dropped > 0 ? "; " + std::to_string(dropped) + " earlier " + (refused_only ? "refused " : "") +
+                                  "let go (audit has them)"
+                            : std::string{}) +
                "\n";
     }
     if (out.empty() && only) {
