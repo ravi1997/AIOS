@@ -4440,6 +4440,18 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete reads optional parts and placeholders in earlier words (M2.512)") {
+    Shell sh;
+    // `history count [refused [<command>]] [since <tick>]` also allows `since` right away.
+    CHECK(has(sh.handle("complete history count "), "\nnext words from help: refused, since, by\n"));
+    // A typed kind stands for `<kind>` in `records [<kind>] by use` and `records [<kind>] by size`.
+    CHECK(has(sh.handle("complete records trips by "), "\nnext words from help: use, size\n"));
+    // A literal word of the help is never read as a placeholder: `history by ` is not `history <n>`.
+    CHECK(has(sh.handle("complete history by "), "\nnext words from help: command, verdict\n"));
+    CHECK(has(sh.handle("complete history by verdict "),
+              "\nnext words from help: refused, since; or one of your own: <n>, <command>\n"));
+}
+
 TEST_CASE("complete finishes the last unfinished word from the help lines (M2.511)") {
     Shell sh;
     CHECK(has(sh.handle("complete history b"), "\nwords from help that finish \"b\": by\n"));
@@ -4453,8 +4465,8 @@ TEST_CASE("complete names placeholders apart from words to type (M2.510)") {
     Shell sh;
     CHECK(has(sh.handle("complete history "),
               "\nnext words from help: since, refused, count, names, by; or one of your own: <n>, <command>\n"));
-    CHECK(has(sh.handle("complete history count "), "\nnext words from help: refused, by\n"));
-    CHECK(has(sh.handle("complete help "), "\nnext words from help: command; or one of your own: <command>\n"));
+    CHECK(has(sh.handle("complete history count "), "\nnext words from help: refused, since, by\n"));
+    CHECK(has(sh.handle("complete help "), "\nnext words from help: command, count; or one of your own: <command>\n"));
 }
 
 TEST_CASE("complete offers the next words the help lines allow (M2.509)") {
