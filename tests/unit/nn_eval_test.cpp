@@ -120,9 +120,9 @@ TEST_CASE("evaluate_completer_file scores native and GGUF completer files throug
 TEST_CASE("the intent bench times the classifier and slot tagger per held-out input beside their scores (M5.96)") {
     const std::vector<IntentEvalCost> costs = measure_intent_eval(2);
     const std::vector<EvalScore> scores = evaluate_default_models();
-    REQUIRE(costs.size() == 2);
+    REQUIRE(costs.size() == 3);
     // The same scores as --eval, for the same two models in the same order.
-    for (std::size_t i = 0; i < costs.size(); ++i) {
+    for (std::size_t i = 0; i < 2; ++i) {
         CAPTURE(i);
         CHECK(costs[i].score.model == scores[i].model);
         CHECK(costs[i].score.correct == scores[i].correct);
@@ -202,4 +202,20 @@ TEST_CASE("every held-out sentence classifies and tags to the same bits on both 
         CHECK(reference.size() == sentences->size());
         CHECK(reference == fast);
     }
+}
+
+TEST_CASE("the intent bench also times the freestanding intent service on the held-out sentences (M5.100)") {
+    const std::vector<IntentEvalCost> costs = measure_intent_eval(1);
+    REQUIRE(costs.size() == 3);
+    const IntentEvalCost& service = costs[2];
+    CHECK(service.score.model == "intent_service");
+    CHECK(service.inputs == 36);  // one fs::intent_service::answer per held-out sentence
+    CHECK(service.score.total == costs[0].score.total);
+    CHECK(service.score.floor == costs[0].score.floor);
+    // The baked blob is the hosted classifier's weights, so the service judges every sentence alike.
+    CHECK(service.score.correct == costs[0].score.correct);
+    CHECK(service.score.passes());
+    CHECK(service.worst_ns > 0);
+    CHECK(service.total_ns >= service.worst_ns);
+    CHECK(to_json(costs).find(R"({"model":"intent_service","correct":)") != std::string::npos);
 }

@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/slot_tagger.hpp"
 
@@ -155,6 +156,25 @@ EvalScore score_slots(const SlotTagger& tagger, const Judge& judge) {
     return slots;
 }
 
+// M5.100: the freestanding intent service (the kernel's) on the classifier's held-out sentences, one
+// fs::intent_service::answer per sentence, scored on the reply's kind.
+template <typename Judge>
+EvalScore score_service(const Judge& judge) {
+    namespace svc = aios::nn::fs::intent_service;
+    EvalScore score{.model = "intent_service", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentEvalFloor};
+    for (const auto& c : kIntentHeldOut) {
+        if (c.text.size() > svc::kMaxText) {
+            throw std::logic_error(std::format("eval: '{}' does not fit an intent service request", c.text));
+        }
+        svc::Request req;
+        req.length = static_cast<std::uint32_t>(c.text.size());
+        std::ranges::copy(c.text, static_cast<char*>(req.text));
+        const std::uint32_t kind = judge([&] { return svc::answer(req).kind; });
+        score.correct += kind == static_cast<std::uint32_t>(c.kind) ? 1U : 0U;
+    }
+    return score;
+}
+
 constexpr auto kUntimed = [](const auto& once) { return once(); };
 
 }  // namespace
@@ -271,10 +291,11 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
             return result;
         };
     };
-    std::vector<IntentEvalCost> out(2);
+    std::vector<IntentEvalCost> out(3);
     const IntentClassifier classifier = IntentClassifier::train_default();
     out[0].score = score_intent(classifier, timed(out[0]));
     out[1].score = score_slots(SlotTagger::default_model(), timed(out[1]));
+    out[2].score = score_service(timed(out[2]));
     return out;
 }
 
