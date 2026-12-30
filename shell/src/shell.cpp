@@ -2345,6 +2345,14 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
         typed = "  (" + std::to_string(typed_dropped_) + " earlier typed command" + (typed_dropped_ == 1 ? "" : "s") +
                 " not kept; audit has them)\n";
     }
+    // A list from a tick on says when commands typed at or after that tick were let go, so it
+    // never hides that it is partial (M2.483).
+    const std::string partial = since && typed_dropped_last_at_ && *typed_dropped_last_at_ >= *since
+                                    ? "  (commands typed up to tick " + std::to_string(*typed_dropped_last_at_) +
+                                          " were let go; this list may miss some since tick " + std::to_string(*since) +
+                                          "; audit has them)\n"
+                                    : std::string{};
+    typed += partial;
     if (skipped > 0 && refused) {  // `history refused <n>` (M2.247)
         typed += "  (" + std::to_string(skipped) + " earlier refused command" + (skipped == 1 ? "" : "s") +
                  " not shown; history refused lists " + (skipped == 1 ? "it" : "them") + ")\n";
@@ -2366,7 +2374,7 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     }
     if (only && lines.empty()) {
         if (since) {
-            return "no " + *only + " commands since tick " + std::to_string(*since) + "\n";
+            return "no " + *only + " commands since tick " + std::to_string(*since) + "\n" + partial;
         }
         return "no " + *only + " commands in history\n" + typed;
     }
@@ -2380,7 +2388,7 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
                "\n";
     }
     if (since && lines.empty()) {
-        return "no typed commands since tick " + std::to_string(*since) + "\n";
+        return "no typed commands since tick " + std::to_string(*since) + "\n" + partial;
     }
     return typed.empty() ? out : out + "typed commands:\n" + typed;
 }
@@ -4017,6 +4025,7 @@ void Shell::push_typed(Typed entry) {
             ++typed_dropped_;
             const std::string command = typed_[i].what.substr(0, typed_[i].what.find(':'));
             ++typed_dropped_by_command_[command];
+            typed_dropped_last_at_ = typed_[i].at;
             // A dropped entry's range ends where the next kept or dropped one starts (M2.235).
             const std::size_t to = std::min(typed_[i + 1].audit_from, entries.size());
             for (std::size_t k = typed_[i].audit_from; k < to; ++k) {
