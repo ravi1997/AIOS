@@ -79,6 +79,18 @@ int completer(std::string_view prefix) {
     return aios::nn::all_save(costs) && passes ? 0 : 1;
 }
 
+/// Runs one --all report (M5.115 review): a report that throws prints its error and counts as a failure (1),
+/// and the reports after it still run.
+template <typename Report>
+int guarded(std::string_view flag, Report report) {
+    try {
+        return report();
+    } catch (const std::exception& e) {
+        std::cerr << "aios-nn-bench: " << flag << ": " << e.what() << '\n';
+    }
+    return 1;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -90,9 +102,9 @@ int main(int argc, char** argv) {
         }
         if (args.size() == 1 && std::string_view(args[0]) == "--all") {
             // M5.115: every scored report in one run; each still runs when an earlier one fails.
-            const int eval = default_eval();
-            const int intent_rc = intent();
-            const int completer_rc = completer("hist");
+            const int eval = guarded("--eval", default_eval);
+            const int intent_rc = guarded("--intent", intent);
+            const int completer_rc = guarded("--completer", [] { return completer("hist"); });
             return std::max({eval, intent_rc, completer_rc});
         }
         if (args.size() == 2 && std::string_view(args[0]) == "--eval") {
