@@ -43,3 +43,7 @@ is docs/merge-policy.md (AGENTS.md points ChatGPT/Codex at it). A scheduled run 
    mergeable), then keeps taking items while time remains.
 4. Extends docs/ROADMAP.md with concrete small items when fewer than 5 remain unchecked.
 Never force-push main, skip or disable tests, or weaken a non-negotiable rule to get CI green.
+
+The optional [Claude advisory integration proposal](docs/claude-chatgpt-integration.md) remains
+not commissioned. Documentation does not authorize provisioning credentials, activating a reviewer
+application or changing repository protection rules.
