@@ -1081,7 +1081,7 @@ TEST_CASE("kinds count by records by use prints each kind's recalled-of-live cou
 
 TEST_CASE("kinds count by use <kind> prints one kind's recalled and live record counts (M2.388)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "kinds count by use <kind> [since <tick>]"));
+    CHECK(has(sh.handle("help"), "kinds count by use <kind> [since <tick>] [unused]"));
     const auto a = sh.handle("remember a");
     REQUIRE(has(sh.handle("remember b"), "remembered"));
     REQUIRE(has(sh.handle("recall " + a.substr(a.find("claim#") + 6, a.find('\n') - a.find("claim#") - 6)), "claim#"));
@@ -4439,6 +4439,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("kinds count by use <kind> ... unused names that kind's records never recalled (M2.463)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds count by use <kind> [since <tick>] [unused]"));
+    const auto milk = sh.handle("remember buy milk");
+    const auto id =
+        milk.substr(milk.find("claim#"), milk.find_first_of(" \n", milk.find("claim#")) - milk.find("claim#"));
+    CHECK(sh.handle("kinds count by use note unused") == "kind note: 0 of 1 live record recalled (" + id + ")\n");
+    CHECK(sh.handle("kinds count by use note") == "kind note: 0 of 1 live record recalled\n");
+    CHECK(sh.handle("kinds count by use note since 0 unused") == sh.handle("kinds count by use note unused"));
 }
 
 TEST_CASE("shares count by use ... unused names the grants never recalled (M2.462)") {
