@@ -3847,10 +3847,17 @@ std::string Shell::rename(core::ObjectId scope, const std::string& name) {
 
 void Shell::push_typed(Typed entry) {
     typed_.push_back(std::move(entry));
-    // Only the last kMaxTyped ranges are kept, so a long session's record stays bounded; history
-    // says how many typed commands were let go (M2.142). The audit log itself keeps everything.
-    if (typed_.size() > kMaxTyped) {
-        const std::size_t cut_at = typed_.size() - kMaxTyped;
+    // Only the last kMaxTyped named commands are kept, so a long session's record stays bounded;
+    // history says how many were let go (M2.142). Unnamed range markers take no slot of their own
+    // (M2.467), but the whole record stays under twice the bound. The audit log keeps everything.
+    auto named =
+        static_cast<std::size_t>(std::ranges::count_if(typed_, [](const Typed& t) { return !t.what.empty(); }));
+    std::size_t cut_at = 0;
+    while (cut_at + 1 < typed_.size() && (named > kMaxTyped || typed_.size() - cut_at > 2 * kMaxTyped)) {
+        named -= typed_[cut_at].what.empty() ? std::size_t{0} : std::size_t{1};
+        ++cut_at;
+    }
+    if (cut_at > 0) {
         const auto& entries = log_.entries();
         for (std::size_t i = 0; i < cut_at; ++i) {
             if (typed_[i].what.empty()) {
