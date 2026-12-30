@@ -3,6 +3,7 @@
 #include "aios/shell/shell.hpp"
 
 #include <string>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -281,6 +282,11 @@ TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
     REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
     sh.handle("share 1 7");
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    // rename acts too, so it drops the question (review of #692).
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK_FALSE(has(sh.handle("history"), "move"));
 }
 
 TEST_CASE("explain lists a later share or scope as its own, never under the last goal (review of #680, M2.121)") {
@@ -635,4 +641,118 @@ TEST_CASE("a goal approved after typed commands ran while it waited explains its
     CHECK_FALSE(has(why, "knowledge."));
     CHECK_FALSE(has(why, "memory.share"));
     CHECK_FALSE(has(why, "memory.unshare"));
+}
+
+TEST_CASE("scopes lists each scope's name, believed Claims and last use, and listing is not use (M2.124)") {
+    Shell sh;
+    CHECK(has(sh.handle("scopes"), "no knowledge scopes"));
+    CHECK(has(sh.handle("scopes x"), "usage: scopes"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    const auto listed = sh.handle("scopes");
+    CHECK(has(listed, "scope#2001 \"plans\": 2 claims, last used at tick"));
+    CHECK(has(listed, "scope#2002 \"trips\": 1 claim, last used at tick"));
+    CHECK(has(sh.handle("help"), "scopes"));
+
+    // A later listing does not count as a read: last use stays where the note left it.
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // moves the clock
+    CHECK(sh.handle("scopes") == listed);
+    REQUIRE(has(sh.handle("ask 2002"), "scope.name"));  // a real read is use
+    CHECK(sh.handle("scopes") != listed);
+}
+
+TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
+    // Each kind of waiting state refuses every command that would start another, and approve or
+    // cancel always acts on the one that waits.
+    const std::vector<std::string> starts{"do mail 2", "forget 1", "close 2001"};
+    for (const auto& waiting : starts) {
+        CAPTURE(waiting);
+        Shell sh;
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+        REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+        REQUIRE(has(sh.handle(waiting), "approve"));
+        for (const auto& other : starts) {
+            CHECK(has(sh.handle(other), "waiting for approval"));
+        }
+        CHECK(has(sh.handle("drop 1"), "waiting for approval"));
+        CHECK(has(sh.handle("cancel"), "nothing ran"));
+        CHECK(has(sh.handle("cancel"), "nothing is waiting"));
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));
+        REQUIRE(has(sh.handle(waiting), "approve"));             // nothing ran, so it can be asked again
+        CHECK(sh.handle("approve").starts_with("approved; "));   // the re-asked one runs
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
+    }
+}
+
+TEST_CASE("rename refuses a closed scope instead of calling it already named (review of #692)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(sh.handle("rename 2001 plans") == "knowledge scope#2001 is closed; nothing changed\n");
+    CHECK(sh.handle("rename 2001 trips") == "knowledge scope#2001 is closed; nothing changed\n");
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("rename 2002 notes"), "is already named \"notes\""));  // open: still a no-op
+}
+
+TEST_CASE("rename <scope> <name> retracts the old name and asserts the new one, as the user's Steps (M2.126)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "rename <scope> <name>"));
+    CHECK(has(sh.handle("rename 2001 trips"), "no knowledge scope#2001 named here"));
+    CHECK(has(sh.handle("rename x"), "usage"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("rename 2001 plans"), "already named \"plans\""));
+    CHECK(has(sh.handle("rename 2001 summer trips"), "renamed knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"summer trips\": 1 claim"));
+    const auto held = sh.handle("ask 2001");
+    CHECK(has(held, "scope.name: summer trips"));
+    CHECK_FALSE(has(held, "scope.name: plans"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "rename: knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(why, "knowledge.retract"));
+    CHECK(has(why, "knowledge.assert"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("rename 2001 plans"), "renamed knowledge scope#2001 to \"plans\""));  // and back
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("scopes shows the scope tree, and a closed scope as closed (M2.127)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("scope trips under 2001"), "created knowledge scope#2002 \"trips\" under scope#2001"));
+    CHECK(has(sh.handle("scope x under 9999"), "no knowledge scope#9999 named here"));
+    REQUIRE(has(sh.handle("scope chores"), "created knowledge scope#2003"));
+    auto listed = sh.handle("scopes");
+    CHECK(has(listed, "  scope#2001 \"plans\": 1 claim"));
+    CHECK(has(listed, "    scope#2002 \"trips\": 1 claim"));  // one level deeper
+    CHECK(has(listed, "  scope#2003 \"chores\": 1 claim"));
+    CHECK(listed.find("scope#2002") < listed.find("scope#2003"));  // pre-order: children before siblings
+
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed knowledge scope#2001"));
+    listed = sh.handle("scopes");
+    CHECK(has(listed, "scope#2001 \"plans\": closed"));
+    CHECK(has(listed, "scope#2002 \"trips\": closed"));
+    CHECK(has(listed, "  scope#2003 \"chores\": 1 claim"));
+    CHECK(has(sh.handle("scope more under 2001"), "refused"));
+}
+
+TEST_CASE("audit <contract> lists that contract's decisions, read-only (M2.128)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "audit [contract]"));
+    CHECK(has(sh.handle("audit mail.send"), "no mail.send decisions recorded"));
+    CHECK(has(sh.handle("audit no.such"), "no contract named no.such"));
+    CHECK(has(sh.handle("audit clear"), "cannot"));  // still not a way to change the log
+    REQUIRE(has(sh.handle("do mail 2"), "approval"));
+    REQUIRE(has(sh.handle("approve"), "completed"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto before = sh.handle("audit");
+    const auto mail = sh.handle("audit mail.send");
+    CHECK(has(mail, "NeedsApproval"));
+    CHECK(has(mail, "Approved"));
+    CHECK(has(mail, "approved by principal 1"));
+    CHECK_FALSE(has(mail, "knowledge."));
+    CHECK(has(sh.handle("audit knowledge.create_scope"), "knowledge.create_scope step"));
+    CHECK(sh.handle("audit") == before);  // listing adds no record
 }
