@@ -4418,7 +4418,7 @@ TEST_CASE("shares count since <tick> counts only the live grants made from a tic
 
 TEST_CASE("shares count by principal by expiry is the same command in the other order (M2.407)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by principal by expiry [since <tick>]"));
+    CHECK(has(sh.handle("help"), "shares count by principal by expiry [since <tick>] [ending]"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("share 1 7"), "shared"));
     REQUIRE(has(sh.handle("share 1 8 until 50"), "shared"));
@@ -4439,6 +4439,18 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("shares count by expiry by principal ending lists only principals with an ending grant (M2.455)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by expiry by principal [since <tick>] [ending]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8 until 50"), "shared"));
+    CHECK(has(sh.handle("shares count by expiry by principal"), "principal#7 0 with an end, 1 without"));
+    const auto out = sh.handle("shares count by expiry by principal ending");
+    CHECK(out == "2 live grants: principal#8 1 with an end, 0 without\n");
+    CHECK(sh.handle("shares count by principal by expiry since 0 ending") == out);
 }
 
 TEST_CASE("scopes count by use ... unread names the scopes not read (M2.454)") {
@@ -4858,7 +4870,7 @@ TEST_CASE("shares count by expiry by use prints how many ending and lasting gran
 
 TEST_CASE("shares count by expiry by principal prints each principal's ending and lasting grants (M2.392)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by expiry by principal [since <tick>]"));
+    CHECK(has(sh.handle("help"), "shares count by expiry by principal [since <tick>] [ending]"));
     CHECK(sh.handle("shares count by expiry by principal") == "0 live grants\n");
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("do read 2"), "completed"));
