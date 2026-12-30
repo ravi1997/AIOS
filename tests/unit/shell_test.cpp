@@ -4440,6 +4440,35 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history <n> says how many commands were let go besides those not shown (M2.477)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
+    }
+    const auto last = sh.handle("history 2");
+    CHECK(has(last,
+              "  (45 earlier typed commands not kept; audit has them)\n"
+              "  (254 earlier typed commands not shown; history lists them)\n"));
+}
+
+TEST_CASE("history count refused names the commands of the refused entries let go (M2.478)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history count refused") ==
+          "0 typed commands refused, and 1 earlier refused command let go: note 1 (audit has them)\n");
+    CHECK(sh.handle("history count refused note") ==
+          "0 typed note commands refused, and 1 earlier refused note command let go (audit has them)\n");
+}
+
 TEST_CASE("history count by command refused adds each command's let-go refused entries (M2.476)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4648,7 +4677,7 @@ TEST_CASE("history count refused says apart the refused commands let go (M2.464)
         REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
     }
     CHECK(sh.handle("history count refused") ==
-          "0 typed commands refused, and 1 earlier refused command let go (audit has them)\n");
+          "0 typed commands refused, and 1 earlier refused command let go: note 1 (audit has them)\n");
     CHECK(sh.handle("history count refused since 1") == "0 typed commands refused since tick 1\n");
 }
 

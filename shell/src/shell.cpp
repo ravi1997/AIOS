@@ -2190,9 +2190,16 @@ std::string Shell::history_count(bool refused_only, core::Instant since, const s
     if (only) {
         what = "refused " + *only;
     }
+    // `history count refused` names the commands of the refused entries let go (M2.478).
+    std::string which;
+    for (const auto& [name, k] : typed_dropped_refused_by_command_) {
+        if (refused_only && !only && k > 0) {
+            which += (which.empty() ? ": " : ", ") + name + " " + std::to_string(k);
+        }
+    }
     const std::string let_go = since == 0 && dropped > 0
                                    ? ", and " + std::to_string(dropped) + " earlier " + what + " command" +
-                                         (dropped == 1 ? "" : "s") + " let go (audit has them)"
+                                         (dropped == 1 ? "" : "s") + " let go" + which + " (audit has them)"
                                    : std::string{};
     return std::to_string(n) + " typed " + (only ? *only + " " : std::string{}) + "command" + (n == 1 ? "" : "s") +
            (refused_only ? " refused" : " in history") +
