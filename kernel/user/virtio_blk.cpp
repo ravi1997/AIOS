@@ -4,17 +4,21 @@
 //   then the endpoint the kernel notifies on the device's MSI-X entry 0 (Receive).
 // It finds the virtio structures, sets the device up with one 8-entry queue on MSI-X entry 0, reads
 // sector 0, waits on the endpoint for the completion interrupt, and prints the sector's first line.
-// Exits 0, or the step that failed.
+// Then it serves sector reads, staged writes and flushes (aios/user/block.hpp) on the next endpoint
+// (Receive) until told to stop. Exits 0, or the step that failed.
 
 #include <cstdint>
 
+#include "aios/kernel/virtio/block_read.hpp"
 #include "aios/kernel/virtio/pci_caps.hpp"
 #include "aios/kernel/virtio/split_queue.hpp"
+#include "aios/user/block.hpp"
 #include "aios/user/sys.hpp"
 
 namespace {
 
 namespace user = aios::user;
+namespace block = aios::user::block;
 namespace virtio = aios::kernel::virtio;
 
 constexpr std::uint64_t kConsole = 0;
@@ -32,7 +36,8 @@ constexpr std::uint64_t kAvailOff = 512;
 constexpr std::uint64_t kUsedOff = 1024;
 constexpr std::uint64_t kHeaderOff = 2048;
 constexpr std::uint64_t kStatusOff = 2064;
-constexpr std::uint64_t kDataOff = 3072;  // 512 bytes
+constexpr std::uint64_t kDataOff = 3072;   // 512 bytes the device reads into
+constexpr std::uint64_t kStageOff = 3584;  // 512 bytes staged for the next write
 constexpr std::uint16_t kQueueSize = 8;
 
 // Common configuration registers (virtio 1.x, 4.1.4.3).
@@ -68,7 +73,7 @@ void mmio_write(std::uint64_t addr, T value) noexcept {
 }
 
 struct BlkRequest {
-    std::uint32_t type = 0;  // 0 = read
+    std::uint32_t type = 0;  // virtio::kBlockRead, kBlockWrite or kBlockFlush
     std::uint32_t reserved = 0;
     std::uint64_t sector = 0;
 };
@@ -108,8 +113,11 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     if ((mmio_read<std::uint32_t>(common + kDeviceFeature) & 1U) == 0) {
         return 15;  // not a virtio 1.x device
     }
+    mmio_write<std::uint32_t>(common + kDeviceFeatureSelect, 0);
+    const virtio::BlockFeatures features =
+        virtio::negotiate_block_features(mmio_read<std::uint32_t>(common + kDeviceFeature));
     mmio_write<std::uint32_t>(common + kDriverFeatureSelect, 0);
-    mmio_write<std::uint32_t>(common + kDriverFeature, 0);
+    mmio_write<std::uint32_t>(common + kDriverFeature, features.driver);
     mmio_write<std::uint32_t>(common + kDriverFeatureSelect, 1);
     mmio_write<std::uint32_t>(common + kDriverFeature, 1);  // VIRTIO_F_VERSION_1 only
     mmio_write<std::uint8_t>(common + kDeviceStatus, kAcknowledge | kDriver | kFeaturesOk);
@@ -137,37 +145,60 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     virtio::SplitQueue<kQueueSize> queue(reinterpret_cast<virtio::Descriptor*>(kDma + kDescOff),
                                          reinterpret_cast<virtio::AvailRing<kQueueSize>*>(kDma + kAvailOff),
                                          reinterpret_cast<virtio::UsedRing<kQueueSize>*>(kDma + kUsedOff));
-    *reinterpret_cast<BlkRequest*>(kDma + kHeaderOff) = BlkRequest{};
-    mmio_write<std::uint8_t>(kDma + kStatusOff, 0xFF);
-    const virtio::Buffer chain[] = {
-        {.addr = dma_phys + kHeaderOff, .len = sizeof(BlkRequest), .device_writes = false},
-        {.addr = dma_phys + kDataOff, .len = 512, .device_writes = true},
-        {.addr = dma_phys + kStatusOff, .len = 1, .device_writes = true},
-    };
-    if (!queue.submit(chain)) {
-        return 18;
-    }
-    mmio_write<std::uint16_t>(kBar + caps->notify.offset + std::uint64_t{notify_off} * caps->notify_multiplier, 0);
-
-    // No polling: block on the endpoint until the kernel turns the device's interrupt into a
-    // notification, then look at the used ring.
+    virtio::SingleSectorRead<kQueueSize> pending{queue};
+    const std::uint64_t notify_addr = kBar + caps->notify.offset + std::uint64_t{notify_off} * caps->notify_multiplier;
     const std::uint64_t irq_endpoint = kFirstBarCap + bar_pages;
-    for (int waits = 0;; ++waits) {
-        user::Message note;
-        if (waits == 8 || user::wait(irq_endpoint, note) != user::SysError::Ok ||
-            note.tag != aios::kernel::ipc::kNotificationTag) {
-            return 19;
+    const std::uint64_t service_endpoint = irq_endpoint + 1;
+    const auto capacity = mmio_read<std::uint64_t>(kBar + caps->device.offset);  // in 512-byte sectors
+
+    // Runs one request and waits for it. No polling: blocks on the interrupt endpoint until the
+    // kernel turns the device's interrupt into a notification. Wait (not Recv) works while a
+    // client's call is still owed its reply. A read fills the data area; a write sends the staged
+    // sector; a flush carries no data.
+    auto run_request = [&](std::uint32_t type, std::uint64_t sector) -> std::uint64_t {
+        // A failed/abandoned request may still own the DMA page. Check before writing it.
+        if (!pending.ready()) {
+            return block::kDeviceError;
         }
-        if (auto done = queue.poll(); done) {
-            break;
-        } else if (done.error() != virtio::QueueError::NothingUsed) {
-            return 19;
+        *reinterpret_cast<BlkRequest*>(kDma + kHeaderOff) = BlkRequest{.type = type, .reserved = 0, .sector = sector};
+        mmio_write<std::uint8_t>(kDma + kStatusOff, 0xFF);
+        const virtio::Buffer header{.addr = dma_phys + kHeaderOff, .len = sizeof(BlkRequest), .device_writes = false};
+        const virtio::Buffer status{.addr = dma_phys + kStatusOff, .len = 1, .device_writes = true};
+        const virtio::Buffer read_chain[] = {
+            header, {.addr = dma_phys + kDataOff, .len = 512, .device_writes = true}, status};
+        const virtio::Buffer write_chain[] = {
+            header, {.addr = dma_phys + kStageOff, .len = 512, .device_writes = false}, status};
+        const virtio::Buffer flush_chain[] = {header, status};
+        const bool submitted = type == virtio::kBlockRead    ? pending.submit(read_chain)
+                               : type == virtio::kBlockWrite ? pending.submit(write_chain, virtio::kStatusOnly)
+                                                             : pending.submit(flush_chain, virtio::kStatusOnly);
+        if (!submitted) {
+            return block::kDeviceError;
         }
+        mmio_write<std::uint16_t>(notify_addr, 0);
+        for (int waits = 0;; ++waits) {
+            user::Message note;
+            if (waits == 8 || user::wait(irq_endpoint, note) != user::SysError::Ok ||
+                note.tag != aios::kernel::ipc::kNotificationTag) {
+                pending.abandon();
+                return block::kDeviceError;
+            }
+            const auto result = pending.poll([] { return mmio_read<std::uint8_t>(kDma + kStatusOff); });
+            if (result != virtio::ReadResult::Pending) {
+                return result == virtio::ReadResult::Ok ? block::kOk : block::kDeviceError;
+            }
+        }
+    };
+    auto read_sector = [&](std::uint64_t sector) -> std::uint64_t {
+        return sector >= capacity ? block::kOutOfRange : run_request(virtio::kBlockRead, sector);
+    };
+    auto* staged = reinterpret_cast<char*>(kDma + kStageOff);
+    block::end_write(staged, true);
+
+    if (read_sector(0) != block::kOk) {
+        return 19;
     }
     (void)user::print(kConsole, "AIOS user: virtio-blk request completed by its interrupt\n");
-    if (mmio_read<std::uint8_t>(kDma + kStatusOff) != 0) {
-        return 20;
-    }
     const auto* data = reinterpret_cast<const char*>(kDma + kDataOff);
     std::size_t len = 0;
     while (len < 128 && data[len] != '\n' && data[len] != '\0') {
@@ -177,5 +208,50 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t bar_in
     (void)user::print(kConsole, kPrefix);
     (void)user::debug_write(kConsole, data, len);
     (void)user::print(kConsole, "\n");
-    return 0;
+
+    // Serve reads until a client asks us to stop.
+    for (;;) {
+        user::Message request;
+        if (user::recv(service_endpoint, request) != user::SysError::Ok) {
+            return 22;
+        }
+        if (request.tag == block::kStopTag) {
+            (void)user::reply(user::Message::of(block::kStopTag, std::uint64_t{0}));
+            return 0;
+        }
+        if (request.tag == block::kStageTag || request.tag == block::kWriteTag || request.tag == block::kFlushTag) {
+            block::Status out{};
+            if (auto r = request.as<block::StageRequest>(block::kStageTag); r) {
+                out.status = block::stage(staged, *r, pending.ready());
+            } else if (auto w = request.as<block::WriteRequest>(block::kWriteTag); w) {
+                out.status = features.read_only      ? block::kReadOnly
+                             : w->sector >= capacity ? block::kOutOfRange
+                                                     : run_request(virtio::kBlockWrite, w->sector);
+                block::end_write(staged, pending.ready());
+            } else if (request.tag == block::kFlushTag) {
+                out.status = features.flush ? run_request(virtio::kBlockFlush, 0) : block::kUnsupported;
+            }
+            const auto replied = user::reply(user::Message::of(request.tag, out));
+            if (replied != user::SysError::Ok && replied != user::SysError::NoCaller) {
+                return 23;
+            }
+            continue;
+        }
+        block::ReadReply out{};
+        if (auto r = request.as<block::ReadRequest>(block::kReadTag); r) {
+            out.status = read_sector(r->sector);
+            if (out.status == block::kOk) {
+                out.checksum = block::checksum(data, 512);
+                for (std::size_t i = 0; i < sizeof out.head; ++i) {
+                    out.head[i] = data[i];
+                }
+            }
+        }
+        const auto replied = user::reply(user::Message::of(block::kReadTag, out));
+        // Send and Call use the same endpoint right, so a one-way request may have no caller.
+        // It must not kill the service.
+        if (replied != user::SysError::Ok && replied != user::SysError::NoCaller) {
+            return 23;
+        }
+    }
 }
