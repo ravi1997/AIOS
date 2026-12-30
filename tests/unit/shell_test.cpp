@@ -4440,6 +4440,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names by verdict since <tick> counts only entries typed from a tick on (M2.536)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));  // tick 0
+    REQUIRE(has(sh.handle("close 2001"), "close"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));  // tick 1
+    CHECK(sh.handle("history names by verdict since 1") == "  note: 0 allowed, 1 refused\n");
+    CHECK(has(sh.handle("history names by verdict since 0"), "  scope: 1 allowed, 0 refused\n"));
+    CHECK(sh.handle("history names by verdict since x") == "usage: history names by verdict [since <tick>]\n");
+    CHECK(has(sh.handle("help history"), "  history names by verdict [since <tick>] "));
+}
+
 TEST_CASE("help count headings <words> counts only the count forms holding the words (M2.535)") {
     Shell sh;
     const auto out = sh.handle("help count headings verdict");
@@ -4610,7 +4623,7 @@ TEST_CASE("history names by verdict shows each name's allowed and refused kept e
     const auto out = sh.handle("history names by verdict");
     CHECK(has(out, "  note: 1 allowed, 1 refused\n"));
     CHECK(has(out, "  scope: 1 allowed, 0 refused\n"));
-    CHECK(has(sh.handle("help history"), "  history names by verdict "));
+    CHECK(has(sh.handle("help history"), "  history names by verdict [since <tick>] "));
 }
 
 TEST_CASE("complete names the commands a <command> placeholder stands for (M2.520)") {
