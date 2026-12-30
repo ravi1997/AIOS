@@ -2092,16 +2092,32 @@ std::string Shell::history_count_command(const std::vector<std::string_view>& w)
         if (!since) {
             return "usage: history count by command refused [since <tick>]\n";
         }
-        std::size_t total = 0;
-        std::string each;
+        // Without a tick, each command's let-go refused entries stand beside its kept ones (M2.476).
+        std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> kept_and_dropped;
         for (const auto& [name, c] : command_counts(*since > 0 ? std::optional{core::Instant{*since}} : std::nullopt)) {
             if (c.second > 0) {
-                each += (total == 0 ? ": " : ", ") + name + " " + std::to_string(c.second);
-                total += c.second;
+                kept_and_dropped[name].first = c.second;
             }
         }
+        for (const auto& [name, dropped] : typed_dropped_refused_by_command_) {
+            if (*since == 0 && dropped > 0) {
+                kept_and_dropped[name].second = dropped;
+            }
+        }
+        std::size_t total = 0;
+        std::size_t let_go = 0;
+        std::string each;
+        for (const auto& [name, c] : kept_and_dropped) {
+            each += (each.empty() ? ": " : ", ") + name + " " + std::to_string(c.first) +
+                    (c.second > 0 ? " (+" + std::to_string(c.second) + " let go)" : std::string{});
+            total += c.first;
+            let_go += c.second;
+        }
         return std::to_string(total) + " typed command" + (total == 1 ? "" : "s") + " refused" +
-               (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + each + "\n";
+               (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + each +
+               (let_go > 0 ? "; " + std::to_string(let_go) + " earlier refused let go (audit has them)"
+                           : std::string{}) +
+               "\n";
     }
     if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "command") {
         // `history count by command` (M2.351): the total and each command's count, in one line,

@@ -566,7 +566,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.473 Shell `help history` says how many typed commands the history keeps (kMaxTyped) and that the audit log keeps every one
 - [x] M2.474 Shell `history by command` lists a command whose entries were all let go, with 0 kept and its let-go count
 - [x] M2.475 Shell `history by command refused` lists a command whose refused entries were all let go, with its let-go refused count
-- [ ] M2.476 Shell `history count by command refused` adds each command's let-go refused entries beside its kept ones
+- [x] M2.476 Shell `history count by command refused` adds each command's let-go refused entries beside its kept ones
 - [ ] M2.477 Shell `history <n>` says how many earlier commands were let go besides the ones it did not show
 - [ ] M2.478 Shell `history count refused` without a tick lists which commands the let-go refused entries were (one line, by name)
 - [ ] M2.479 Shell `help history` lists every `history` form (as `help count` does for counts), not only the first line
