@@ -1275,9 +1275,10 @@ std::string Shell::help() {
            "  shares count [<principal>] since <tick>  the same, only the grants made at or after a tick\n"
            "  shares count by principal [since <tick>]  how many live grants there are (made from a tick on), and to "
            "each principal, in one line\n"
-           "  shares count by principal by use [since <tick>]  how many of each principal's live grants they recalled, "
+           "  shares count by principal by use [since <tick>] [unused]  how many of each principal's live grants they "
+           "recalled, "
            "in one line\n"
-           "  shares count by use by principal [since <tick>]  the same, in the other order\n"
+           "  shares count by use by principal [since <tick>] [unused]  the same, in the other order\n"
            "  shares count by use [since <tick>]  how many live grants were recalled and how many never, in one line\n"
            "  shares count by use <principal> [since <tick>]  the same, for the grants to one principal only\n"
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
@@ -3159,14 +3160,17 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(used) +
                " recalled, " + std::to_string(unused) + " never\n";
     }
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
+    const bool unused_only = w.size() > 6 && w.back() == "unused";  // M2.450
+    const std::size_t m = w.size() - (unused_only ? 1 : 0);
+    if ((m == 6 || (m == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
         ((w[3] == "principal" && w[5] == "use") || (w[3] == "use" && w[5] == "principal"))) {
         // `shares count by use by principal` is the same command in the other order (M2.426).
+        // A trailing `unused` lists only principals holding a grant never recalled (M2.450).
         // `shares count by principal by use` (M2.382): how many of each principal's live grants they
         // recalled, in one line, principals by id; only grants made from a tick on (M2.386).
         // Reading grants notes no recall, so this is not use.
         core::Instant since = 0;
-        if (w.size() == 8) {
+        if (m == 8) {
             const auto tick = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
             if (!tick) {
                 return kUsage;
@@ -3188,8 +3192,10 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                 }
             }
             if (live > 0) {
-                each += (total == 0 ? ": " : ", ") + std::to_string(used) + " of " + std::to_string(live) +
-                        " to principal#" + std::to_string(e.with.v);
+                if (!unused_only || used < live) {
+                    each += (each.empty() ? ": " : ", ") + std::to_string(used) + " of " + std::to_string(live) +
+                            " to principal#" + std::to_string(e.with.v);
+                }
                 total += live;
                 recalled += used;
             }

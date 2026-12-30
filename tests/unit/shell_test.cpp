@@ -4441,6 +4441,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("shares count by principal by use unused lists only principals with a grant never recalled (M2.450)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares count by principal by use [since <tick>] [unused]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    aios::shell::ShellTestAccess::recall_as(sh, aios::core::PrincipalId{7}, aios::core::ObjectId{77});
+    CHECK(has(sh.handle("shares count by principal by use"), "1 of 1 to principal#7"));
+    const auto out = sh.handle("shares count by principal by use unused");
+    CHECK(out == "2 live grants, 1 recalled: 0 of 1 to principal#8\n");
+    CHECK(sh.handle("shares count by use by principal since 0 unused") == out);
+}
+
 TEST_CASE("scopes count by notes ... nonempty lists only scopes holding a note (M2.449)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes count by notes [under <scope>] [nonempty]"));
@@ -4832,7 +4845,7 @@ TEST_CASE("shares count by principal since <tick> counts only the grants made fr
 
 TEST_CASE("shares count by use by principal is the same command in the other order (M2.426)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by use by principal [since <tick>]"));
+    CHECK(has(sh.handle("help"), "shares count by use by principal [since <tick>] [unused]"));
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("share 1 7"), "shared"));
     REQUIRE(has(sh.handle("share 1 8"), "shared"));
@@ -4895,7 +4908,7 @@ TEST_CASE("shares count by use prints how many live grants were recalled and how
 
 TEST_CASE("shares count by principal by use prints how many grants each principal recalled (M2.382)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "shares count by principal by use [since <tick>]"));
+    CHECK(has(sh.handle("help"), "shares count by principal by use [since <tick>] [unused]"));
     CHECK(sh.handle("shares count by principal by use") == "0 live grants, 0 recalled\n");
     REQUIRE(has(sh.handle("do read 1"), "completed"));
     REQUIRE(has(sh.handle("do read 2"), "completed"));
