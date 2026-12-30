@@ -1632,16 +1632,31 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
         if (!text.starts_with(prefix) || text.size() == prefix.size()) {
             continue;
         }
-        const std::string word = text.substr(prefix.size(), text.find(' ', prefix.size()) - prefix.size());
+        std::string word = text.substr(prefix.size(), text.find(' ', prefix.size()) - prefix.size());
+        // An optional word in brackets is still a word that may come next (M2.510).
+        if (word.size() > 2 && word.front() == '[' && word.back() == ']') {
+            word = word.substr(1, word.size() - 2);
+        }
         if (!word.empty() && std::ranges::find(words, word) == words.end()) {
             words.push_back(word);
         }
     }
-    std::string out;
+    // A `<placeholder>` is not a word to type: it is named apart from the literal words (M2.510).
+    std::string literal;
+    std::string placeholders;
     for (const auto& word : words) {
-        out += (out.empty() ? "" : ", ") + word;
+        std::string& into = word.starts_with('<') ? placeholders : literal;
+        into.append(into.empty() ? "" : ", ").append(word);
     }
-    return out.empty() ? std::string{} : "next words from help: " + out + "\n";
+    if (literal.empty() && placeholders.empty()) {
+        return {};
+    }
+    std::string out = "next words from help: ";
+    out.append(literal.empty() ? "(none)" : literal);
+    if (!placeholders.empty()) {
+        out.append("; or one of your own: ").append(placeholders);
+    }
+    return out + "\n";
 }
 
 std::string Shell::shadow() const {

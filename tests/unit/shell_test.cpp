@@ -4440,6 +4440,14 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete names placeholders apart from words to type (M2.510)") {
+    Shell sh;
+    CHECK(has(sh.handle("complete history "),
+              "\nnext words from help: since, refused, count, names, by; or one of your own: <n>, <command>\n"));
+    CHECK(has(sh.handle("complete history count "), "\nnext words from help: refused, by\n"));
+    CHECK(has(sh.handle("complete help "), "\nnext words from help: command; or one of your own: <command>\n"));
+}
+
 TEST_CASE("complete offers the next words the help lines allow (M2.509)") {
     Shell sh;
     const auto by = sh.handle("complete history by ");

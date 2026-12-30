@@ -600,7 +600,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.507 Shell `history count by verdict <command>` for an unknown command names the commands history holds
 - [x] M2.508 Shell `history names` lists the command names history holds, each with its kept and let-go counts
 - [x] M2.509 Shell `complete history by ` offers the next words of the history forms (by command, by verdict), from the help lines
-- [ ] M2.510 Shell `complete` lists next words for `<word>` placeholders as the placeholder itself (e.g. "<command>"), never as a literal word to type
+- [x] M2.510 Shell `complete` lists next words for `<word>` placeholders as the placeholder itself (e.g. "<command>"), never as a literal word to type
 - [ ] M2.511 Shell `complete <prefix>` with no space at the end lists the help words that start with the last, unfinished word
 - [ ] M2.512 Shell `complete` keeps the next-word list to the forms whose earlier words match, also when a form has optional words in brackets
 - [ ] M2.513 Shell `history names refused` lists only the names with refused entries, kept or let go
