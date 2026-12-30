@@ -548,7 +548,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.455 Shell `shares count by expiry by principal ... ending` lists only the principals holding a grant with an end
 - [x] M2.456 Shell `kinds count by records ... nonempty` lists only the kinds holding a live record
 - [x] M2.457 Shell `scopes count by retractions ... retracted` lists only the scopes with at least one retraction
-- [ ] M2.458 Shell `audit count by verdict by contract ... denied` lists only the contracts with a Denied decision
+- [x] M2.458 Shell `audit count by verdict by contract ... denied` lists only the contracts with a Denied decision
 - [ ] M2.459 Shell `scopes count by notes by use ... unread` lists only the scopes not read (since the tick)
 - [ ] M2.460 Shell `help count` ends with one line naming the trailing filters (`unused`, `nonempty`, `retracted`, `ending`, `unread`, `refused`) and the forms that take each
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
