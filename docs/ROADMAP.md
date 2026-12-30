@@ -544,7 +544,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.451 Shell `records count by kind by use unused` lists only the kinds with a live record never recalled
 - [x] M2.452 Every acting shell command drops a pending yes/no question: the shell lists the commands that only read (they keep it), so a new acting command cannot be missed, and a test walks the acting ones (review of #692 found `rename` missing)
 - [x] M2.453 Shell `kinds count by records by use ... unused` lists only the kinds with a live record never recalled
-- [ ] M2.454 Shell `scopes count by use ... unread` names the scopes not read (since the tick), beside the counts
+- [x] M2.454 Shell `scopes count by use ... unread` names the scopes not read (since the tick), beside the counts
 - [ ] M2.455 Shell `shares count by expiry by principal ... ending` lists only the principals holding a grant with an end
 - [ ] M2.456 Shell `kinds count by records ... nonempty` lists only the kinds holding a live record
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

@@ -4032,7 +4032,7 @@ TEST_CASE("scopes count by use since <tick> counts a scope as read only if read 
 
 TEST_CASE("scopes count by use under <scope> counts one subtree's scopes only (M2.424)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>] [since <tick>]"));
+    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>] [since <tick>] [unread]"));
     REQUIRE(has(sh.handle("scope plans"), "created"));
     REQUIRE(has(sh.handle("scope trips under plans"), "created"));
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4441,6 +4441,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("scopes count by use ... unread names the scopes not read (M2.454)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>] [since <tick>] [unread]"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("scope other"), "created"));
+    REQUIRE(has(sh.handle("notes trips"), "note"));
+    CHECK(sh.handle("scopes count by use unread") ==
+          "2 open knowledge scopes: 1 read, 1 never (scope#2002 \"other\")\n");
+    CHECK(sh.handle("scopes count by use") == "2 open knowledge scopes: 1 read, 1 never\n");
+    CHECK(sh.handle("scopes count by use under trips unread") == "1 open knowledge scope: 1 read, 0 never\n");
+    CHECK(has(sh.handle("scopes count by use since x unread"), "usage: scopes count by use"));
+}
+
 TEST_CASE("kinds count by records by use unused lists only kinds with a record never recalled (M2.453)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "kinds count by records by use [since <tick>] [unused]"));
@@ -4673,7 +4686,7 @@ TEST_CASE("scopes count by retractions under <scope> since <tick> takes both fil
 
 TEST_CASE("scopes count by use under <scope> since <tick> takes both filters (M2.440)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>] [since <tick>]"));
+    CHECK(has(sh.handle("help"), "scopes count by use [under <scope>] [since <tick>] [unread]"));
     REQUIRE(has(sh.handle("scope trips"), "created"));  // tick 0
     REQUIRE(has(sh.handle("scope other"), "created"));
     REQUIRE(has(sh.handle("scope spain under trips"), "created"));
