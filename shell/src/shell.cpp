@@ -1337,7 +1337,8 @@ std::string Shell::help() {
            "  scopes count by use [under <scope>] [since <tick>] [unread]  how many open scopes were read and how many "
            "never, "
            "in one line\n"
-           "  scopes count by retractions [under <scope>] [since <tick>]  each open scope's (or one subtree's) "
+           "  scopes count by retractions [under <scope>] [since <tick>] [retracted]  each open scope's (or one "
+           "subtree's) "
            "retraction count, with "
            "its note count, in one line\n"
            "  scopes count under <scope>  only how many open scopes are in one subtree, its root included\n"
@@ -4844,23 +4845,26 @@ std::string Shell::scopes_empty_count(const std::vector<std::string_view>& w) co
 
 std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
     // Only how many open scopes (M2.332), in one subtree (M2.335); listing is not use.
-    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "under" || w[4] == "since")) ||
-         (w.size() == 8 && w[4] == "under" && w[6] == "since")) &&
+    const bool with_retractions = w.size() > 4 && w.back() == "retracted";  // M2.457
+    const std::size_t mr = w.size() - (with_retractions ? 1 : 0);
+    if ((mr == 4 || (mr == 6 && (w[4] == "under" || w[4] == "since")) ||
+         (mr == 8 && w[4] == "under" && w[6] == "since")) &&
         w[2] == "by" && w[3] == "retractions") {
         // `scopes count by retractions` (M2.376): each open scope's retraction count, with its
         // believed note count beside it, in one line, in listing order; one subtree's scopes only
-        // (M2.381), only retractions from a tick on (M2.387), or both (M2.441). A read of each
-        // scope, as `notes` is; reading retractions is not a use.
+        // (M2.381), only retractions from a tick on (M2.387), or both (M2.441). A trailing
+        // `retracted` lists only scopes with a retraction (M2.457). A read of each scope, as
+        // `notes` is; reading retractions is not a use.
         std::optional<std::uint64_t> since{0};
-        if ((w.size() == 6 && w[4] == "since") || w.size() == 8) {
-            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
+        if ((mr == 6 && w[4] == "since") || mr == 8) {
+            since = w[mr - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[mr - 1]);
         }
         if (!since) {
             return "usage: scopes count [under <scope> | by notes [under <scope>] [since <tick>] | by retractions "
                    "[under <scope>] [since <tick>]]\n";
         }
         std::vector<core::ObjectId> scopes;
-        if (w.size() > 4 && w[4] == "under") {
+        if (mr > 4 && w[4] == "under") {
             const auto under = scope_ref(w[5]);
             if (!under) {
                 return under.error();
@@ -4880,6 +4884,9 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
                 knowledge_.query(caps_, scope, services::Pattern{.predicate = "note"}, services::AsOf{now_, now_})
                     .transform(&std::vector<core::Claim>::size)
                     .value_or(0);
+            if (with_retractions && retracted == 0) {
+                continue;
+            }
             out += sep + scope_label(scope) + " " + std::to_string(retracted) + " retracted (" + std::to_string(notes) +
                    " note" + (notes == 1 ? "" : "s") + ")";
             sep = ", ";
