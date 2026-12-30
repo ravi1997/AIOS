@@ -312,7 +312,7 @@ SlotTagger SlotTagger::train_default() {
 
     Mlp net(kSizes, Activation::Tanh, kSeed);
     for (int step = 0; step < kSteps; ++step) {
-        (void)net.train_step(x, labels, kLearningRate);
+        (void)net.train_step_sparse(x, labels, kLearningRate);
     }
     SlotTagger t(std::move(net));
     const Tensor logits = t.net_.forward(x);
