@@ -211,6 +211,12 @@ std::string Shell::handle(std::string_view line) {
         return {};
     }
     const std::string_view cmd = w[0];
+    // Every command starts its own audit range in history, closing the typed command before it:
+    // what a command audits without naming itself (a drop's precheck, a model activation) is
+    // never listed under an earlier typed command (review of #701).
+    if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
+        typed_.push_back(Typed{now_, {}, log_.entries().size()});
+    }
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
         cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore" || cmd == "promote") {
@@ -611,7 +617,8 @@ std::string Shell::use_model(std::string_view name, std::uint32_t version) {
         return std::format("no version {} of {}\n", version, name);
     }
     // Typed by the user at this console: the user's own approval, for this Step only. The Governor
-    // still checks the capability and audits its decision.
+    // still checks the capability and audits its decision, listed in history as this command's.
+    name_range(std::format("model: activate {} v{}", name, version));
     auto auth = governor_.authorize(*proposal, caps_, kBudget, core::UserApproval{step, kUser});
     if (!auth) {
         return std::format("the governor refused to activate {} v{}\n", name, version);
@@ -672,6 +679,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     const core::GoalId goal_id{next_goal_++};
     explain_from_ = log_.entries().size();
     explain_skip_.clear();
+    typed_.push_back(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
     explain_before_.clear();
     last_context_.clear();
     last_proposal_.clear();
@@ -763,6 +771,7 @@ std::string Shell::approve() {
         return "the plan changed since you saw it; state the intent again\n";
     }
     // The approval is the user's own, typed at this console, for this goal only.
+    typed_.push_back(Typed{now_, {}, log_.entries().size()});  // the goal's, not a typed command's
     const auto result = sim::run_goal(p.goal, planner, asker, view, governor_, executor_, caps_, kBudget, kUser);
     if (result.outcome == sim::Outcome::Completed) {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
@@ -945,10 +954,10 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
 }
 
 std::string Shell::history() const {
-    if (intents_.size() == 0) {
-        return "no intents yet\n";
-    }
     std::string out;
+    if (intents_.size() == 0) {
+        out = "no intents yet\n";
+    }
     for (std::uint64_t i = 1; i <= intents_.size(); ++i) {
         const core::Claim* c = intents_.find(core::ClaimId{i});
         if (c == nullptr || c->predicate != "intent") {
@@ -960,7 +969,22 @@ std::string Shell::history() const {
         }
         out += "\n";
     }
-    return out;
+    // Typed commands, with the Governor's decisions on their Steps (M2.136): a command is listed
+    // once it reached the Governor; one refused before that changed nothing and is left out.
+    const auto& entries = log_.entries();
+    std::string typed;
+    for (std::size_t i = 0; i < typed_.size(); ++i) {
+        const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
+        std::string decisions;
+        for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
+            decisions +=
+                (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict)) + " " + entries[k].contract;
+        }
+        if (!decisions.empty() && !typed_[i].what.empty()) {
+            typed += "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n";
+        }
+    }
+    return typed.empty() ? out : out + "typed commands:\n" + typed;
 }
 
 namespace {
@@ -1192,6 +1216,16 @@ std::string Shell::keep(std::size_t n) {
     return "kept item " + std::to_string(n) + "\n";
 }
 
+void Shell::name_range(std::string what) {
+    // The audit range a typed command opened in handle() takes this name, if nothing was audited in
+    // it yet; otherwise a new named range starts here (review of #701).
+    if (!typed_.empty() && typed_.back().what.empty() && typed_.back().audit_from == log_.entries().size()) {
+        typed_.back().what = std::move(what);
+    } else {
+        typed_.push_back(Typed{now_, std::move(what), log_.entries().size()});
+    }
+}
+
 std::string Shell::drop(std::size_t n) {
     if (auto busy = refuse_if_waiting()) {
         return *busy;
@@ -1205,6 +1239,7 @@ std::string Shell::drop(std::size_t n) {
     // Room for a whole Plan's Step ids (at most kMaxPlanSteps) between two drops.
     const core::StepId first{kDropSteps + (++next_drop_ << 8)};
     // Prechecked (M2.114): nothing is shown for approval that the Governor would refuse anyway.
+    name_range("drop: check reviews item " + std::to_string(n));  // its precheck is listed as its own (review of #701)
     const auto plan = inbox_->propose(item, goal, first, now_, sim::ReviewInbox::Precheck{&governor_, caps_, kBudget});
     if (!plan) {
         if (const std::optional<core::Denial>& denial = plan.error().denial; denial.has_value()) {
@@ -1280,6 +1315,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
     explain_skip_.clear();
+    typed_.push_back(Typed{now_, "drop: a reviews item", explain_from_});
     explain_before_.clear();
     last_context_.clear();
     const std::string target = "space#" + std::to_string(d.item.target.v) + " with principal#" +
@@ -1578,6 +1614,7 @@ void Shell::explain_as(std::string what) {
     explain_before_.clear();
     explain_moved_ = true;
     last_context_.clear();
+    typed_.push_back(Typed{now_, what, explain_from_});
     last_proposal_ = std::move(what);
 }
 
