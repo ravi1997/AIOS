@@ -2,9 +2,12 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
+#include "aios/nn/command_completer.hpp"
 #include "aios/nn/transformer.hpp"
 
 /// Inference benchmark harness (roadmap M5.22c): tokens per second for a full-context forward pass,
@@ -50,7 +53,7 @@ struct BenchReport {
 /// scheduler charges kCost before running a judge, so kCost must bound what is measured. Each input's
 /// time is the fastest of the repeats (noise from preemption removed); worst_ns is the slowest input.
 struct JudgeCost {
-    std::string judge;         ///< "intent_classifier" or "command_completer"
+    std::string judge;         ///< "intent_classifier", "command_completer", "intent_parser" or "intent_service"
     std::size_t judgments{0};  ///< distinct inputs timed
     std::uint64_t worst_ns{0};
     std::uint64_t budget_ns{0};
@@ -63,5 +66,83 @@ struct JudgeCost {
 [[nodiscard]] std::vector<JudgeCost> measure_judge_costs(std::size_t repeats);
 /// One JSON object: {"judges":[{judge, judgments, worst_ns, budget_ns, within_budget}...]}.
 [[nodiscard]] std::string to_json(const std::vector<JudgeCost>& costs);
+
+/// Model steps and time of one completion by the baked freestanding completer (roadmap M5.59):
+/// "complete" (k = 1) and "complete_k" for k = 1..3. naive_steps is what k separate complete() calls
+/// would take, so naive_steps - steps is what reading the prompt once saves (M5.57). ns is the fastest
+/// of the repeats.
+struct CompletionCost {
+    std::string workload;                ///< "complete" or "complete_k"
+    std::string weights{"f32"};          ///< "f32" (completer_model.hpp) or "q8_0" (completer_q8_model.hpp, M5.71)
+    std::string engine{"freestanding"};  ///< "freestanding" (fs::complete) or "hosted" (CommandCompleter, M5.84)
+    /// Which kernels ran (M5.93): "scalar" for the freestanding engine's one path; for hosted and
+    /// candidate rows "reference" (the scalar reference backend) or "avx2".
+    std::string backend{"scalar"};
+    std::size_t k{1};
+    std::size_t steps{0};
+    std::size_t naive_steps{0};
+    std::uint64_t ns{0};
+    /// Working memory of the engine in bytes (M5.88): for "freestanding", one KV cache plus step
+    /// buffers, (kv_floats + complete_floats) * 4, what the kernel service holds on its stack; for
+    /// "hosted", completer_working_set_bytes, the bound the hosted judge is charged.
+    std::uint64_t memory_bytes{0};
+    /// complete_k may never cost more model steps than k separate completions (M5.65).
+    [[nodiscard]] bool saves() const noexcept { return steps <= naive_steps; }
+};
+
+/// True when every measured completion saves() (M5.65); `aios-nn-bench --completer` exits 1 otherwise.
+[[nodiscard]] bool all_save(const std::vector<CompletionCost>& costs) noexcept;
+
+/// Which baked completer the bench runs (M5.71): the F32 weights or their Q8_0 quantisation, which
+/// the kernel completer serves since M5.46c3.
+enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
+
+/// Completes `prefix` with complete() and complete_k(k = 1..3), `repeats` times each. Throws
+/// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
+[[nodiscard]] std::vector<CompletionCost> measure_completion_steps(std::string_view prefix, std::size_t repeats,
+                                                                   CompleterWeights weights = CompleterWeights::F32);
+/// The same workloads on the hosted completer (M5.84): CommandCompleter::train_default() for F32, or
+/// Q8CommandCompleter over its save_gguf Q8_0 file, which is what the baked Q8_0 blob holds. engine is
+/// "hosted"; steps and naive_steps are 0, since the hosted completer counts no steps. Throws
+/// std::invalid_argument when repeats is 0 or the completer refuses the prefix.
+[[nodiscard]] std::vector<CompletionCost> measure_hosted_completion(std::string_view prefix, std::size_t repeats,
+                                                                    CompleterWeights weights = CompleterWeights::F32);
+/// measure_hosted_completion's workloads twice (M5.93): first on the reference backend (under
+/// avx2::ForceReference), then, when avx2::available(), on AVX2, each row named by its backend. Before
+/// timing, both backends complete `prefix` with complete() and complete_k(3); throws std::logic_error
+/// unless their answers are the same bits (same_completions), and std::invalid_argument as
+/// measure_hosted_completion does.
+[[nodiscard]] std::vector<CompletionCost> measure_hosted_backends(std::string_view prefix, std::size_t repeats,
+                                                                  CompleterWeights weights = CompleterWeights::F32);
+/// True when both lists hold the same completions in the same order: equal text and confidences with
+/// the same float bits (so one ulp apart differs, and a NaN equals the same NaN).
+[[nodiscard]] bool same_completions(std::span<const CommandCompleter::Completion> a,
+                                    std::span<const CommandCompleter::Completion> b) noexcept;
+/// The same workloads on a candidate completer file as load_completer_file loaded it (M5.91), so
+/// `aios-nn-bench --eval <file>` shows a slower replacement before `model use`: engine "candidate",
+/// weights "file", steps 0, memory_bytes the file's completer_working_set_bytes. Throws
+/// std::invalid_argument when repeats is 0 or the candidate refuses the prefix.
+[[nodiscard]] std::vector<CompletionCost> measure_completer_file(const CompleterFile& file, std::string_view prefix,
+                                                                 std::size_t repeats);
+/// The `--eval <file>` timing line (M5.91): to_json of the hosted default's workloads on `prefix`
+/// followed by the candidate's, or {"completions":[]} when the file does not load or refuses the
+/// prefix. Never throws (M5.91 review): any failure, allocation included, yields the empty report, or
+/// an empty string when even that cannot be built, so optional timing can never change the score's
+/// exit code.
+[[nodiscard]] std::string candidate_timing_json(std::span<const std::uint8_t> file, std::string_view prefix,
+                                                std::size_t repeats) noexcept;
+/// One JSON object: {"completions":[{workload, weights, engine, k, steps, naive_steps, ns, memory_bytes, saves}...]}.
+[[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
+
+/// The machine a bench line was measured on (M5.114): the CPUID brand string with its padding trimmed, or
+/// "unknown" where the CPU has none.
+[[nodiscard]] std::string cpu_brand();
+/// `json` (one JSON object, as every aios-nn-bench line is) with a last "cpu" member naming `cpu`,
+/// escaped so any brand string stays one valid line. Throws std::invalid_argument unless `json` is an
+/// object ({...}).
+[[nodiscard]] std::string with_cpu(std::string_view json, std::string_view cpu);
+/// with_cpu for an optional line (M5.114 review): never throws, and returns an empty string when the
+/// line cannot be decorated, so a caller prints the undecorated line and keeps its exit code.
+[[nodiscard]] std::string try_with_cpu(std::string_view json, std::string_view cpu) noexcept;
 
 }  // namespace aios::nn
