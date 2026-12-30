@@ -260,7 +260,10 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.128 Shell `audit <contract>` lists the audit records of one contract (seq, verdict, step, approved_by), read-only, beside the chain check `audit` already does
 - [x] M2.129 Shell `why <claim>` shows a Knowledge Claim's chain (KnowledgeService::why: evidence, the Step that asserted it, and a retraction's reason), read-only
 - [x] M2.130 Shell `retract <claim>` and `restore <claim>` (knowledge.retract / knowledge.restore, Compensable, so the user's approval is the typed command); restore is refused for a Claim retracted by a closed scope or a forgotten source, and a scope's name changes only by `rename`
-- [ ] M2.131 Shell `scopes` shows each scope's Claim limit beside its count when it has one, and `scope <name> limit <n>` creates a scope with one (create_scope's claim_limit, M2.43)
+- [x] M2.131 Shell `scopes` shows each scope's Claim limit beside its count when it has one, and `scope <name> limit <n>` creates a scope with one (create_scope's claim_limit, M2.43)
+- [ ] M2.132 Shell `note`, `ask`, `close`, `rename` and `scope ... under` take a scope's name as well as its id (looked up in the shell's names; a name two scopes share is refused, asking for the id)
+- [ ] M2.133 Shell `retract` refused with DependentsLive lists every believed Claim citing the target (KnowledgeService::dependents), not just the first
+- [ ] M2.134 Shell `scopes` marks a scope the ScopeReview would suggest as idle, so the listing and `reviews` agree
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -440,8 +443,12 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.103 Mlp backprop runs its weight and input gradients through avx2::matmul like the forward pass (M5.101), and a test trains the same model under avx2::ForceReference and AVX2 to the same golden parameter hash
 - [x] M5.104 The freestanding intent service's matvecs use the four-column fs::matvec of M5.79 (or an SSE2 kernel with the canonical order), cutting its per-sentence time in `--intent` (M5.100 measured about 15x the hosted classifier; M5.104 cut its local worst case from about 31µs to 11µs)
 - [x] M5.105 `aios-nn-bench --intent` names the backend each entry ran on (avx2 or reference), as the completer bench does
-- [ ] M5.106 The slot tagger's held-out sentences are also scored through fs::intent_service reply spans (source, destination, goal) in `--intent`, so the kernel service's slots are scored, not only its intent kind
+- [x] M5.106 The slot tagger's held-out sentences are also scored through fs::intent_service reply spans (source, destination, goal) in `--intent`, so the kernel service's slots are scored, not only its intent kind
 - [x] M5.107 Replay test for the default slot tagger and completer training: train_default() under avx2::ForceReference and AVX2 gives the same model_hash
+- [ ] M5.108 `aios-nn-bench --intent` also scores the hosted SlotTagger::extract per slot (the M5.106 rule), so the hosted and kernel slot scores sit side by side and a divergence shows as two numbers
+- [ ] M5.109 Replay test over the slot tagger's held-out set: every fs::intent_service reply's slot confidence bits equal SlotTagger::extract's, under avx2::ForceReference and on AVX2
+- [ ] M5.110 kSlotServiceFloor is bound into the slot eval set hash (or a service eval hash) so an activation payload changes when the service floor moves; agree the hash change with the core thread first
+- [ ] M5.111 `aios-nn-bench --completer` also times the freestanding completer service (fs::complete_service) on the completer's held-out lines, scored against the same floor, as M5.100 does for intent
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
