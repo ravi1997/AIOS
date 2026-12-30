@@ -29,9 +29,9 @@ public:
 
     /// Logits [batch, classes] for inputs [batch, inputs]. Throws std::invalid_argument on a shape mismatch.
     [[nodiscard]] Tensor forward(const Tensor& x) const;
-    /// forward for sparse inputs such as hashed feature vectors (roadmap M5.125): on the reference backend
-    /// (avx2::available() false) the first layer adds only the terms whose input is nonzero, through
-    /// ref::sparse_matmul; on AVX2 it is forward. Bit-identical to forward when first_layer_finite(); a
+    /// forward for sparse inputs such as hashed feature vectors (roadmap M5.125): the first layer adds only
+    /// the terms whose input is nonzero, through avx2::sparse_matmul (ref::sparse_matmul without AVX2,
+    /// M5.126). Bit-identical to forward when first_layer_finite(); a
     /// caller that cannot vouch for that calls forward. Same exceptions as forward.
     [[nodiscard]] Tensor forward_sparse(const Tensor& x) const;
     /// True when every weight of the first layer is finite, the condition forward_sparse needs. Checked
