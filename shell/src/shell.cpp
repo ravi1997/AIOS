@@ -2093,8 +2093,13 @@ std::string Shell::history_count(bool refused_only, core::Instant since) const {
     for (const auto& [name, c] : command_counts(since > 0 ? std::optional{since} : std::nullopt)) {
         n += refused_only ? c.second : c.first;
     }
+    // Refused commands the bounded history let go are said apart, never added in (M2.464).
+    const std::string let_go = refused_only && since == 0 && typed_dropped_refused_ > 0
+                                   ? ", and " + std::to_string(typed_dropped_refused_) + " earlier refused command" +
+                                         (typed_dropped_refused_ == 1 ? "" : "s") + " let go (audit has them)"
+                                   : std::string{};
     return std::to_string(n) + " typed command" + (n == 1 ? "" : "s") + (refused_only ? " refused" : " in history") +
-           (since > 0 ? " since tick " + std::to_string(since) : std::string{}) + "\n";
+           (since > 0 ? " since tick " + std::to_string(since) : std::string{}) + let_go + "\n";
 }
 
 std::string Shell::history_by_command(std::optional<core::Instant> since, const std::optional<std::string>& only,

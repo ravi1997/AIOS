@@ -4441,6 +4441,23 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count refused says apart the refused commands let go (M2.464)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    CHECK(sh.handle("history count refused") == "1 typed command refused\n");
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history count refused") ==
+          "0 typed commands refused, and 1 earlier refused command let go (audit has them)\n");
+    CHECK(sh.handle("history count refused since 1") == "0 typed commands refused since tick 1\n");
+}
+
 TEST_CASE("history refused says how many refused commands fell out of the bounded history (M2.235)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
