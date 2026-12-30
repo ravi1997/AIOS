@@ -611,7 +611,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.518 Shell `complete` says "(no form continues here)" when the typed words match a whole help form and nothing may follow
 - [x] M2.519 Shell `help <command> count headings` counts one command's count forms under each heading
 - [x] M2.520 Shell `complete` offers the words of a `<command>`-taking form's commands (e.g. after `help `, the command names) beside the placeholder
-- [ ] M2.521 Shell `history names by verdict` shows each command name's allowed and refused kept entries in one line
+- [x] M2.521 Shell `history names by verdict` shows each command name's allowed and refused kept entries in one line
 - [ ] M2.522 Shell `help headings <word>` lists only the headings with a form holding the word, with how many such forms
 - [ ] M2.523 Shell `complete` with a prefix that matches no help form says "no help form starts with these words" instead of nothing
 - [ ] M2.524 Shell `history names <command>` shows one command's kept and let-go entries (and says when history holds none of it)
