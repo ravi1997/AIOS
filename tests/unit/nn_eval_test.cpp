@@ -1,7 +1,9 @@
 // M5.39/M5.40: held-out evaluation of the intent classifier, slot tagger and command completer, with
 // pinned accuracy floors.
+#include <algorithm>
 #include <bit>
 #include <cstdint>
+#include <format>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -140,6 +142,38 @@ TEST_CASE("the intent bench times the classifier and slot tagger per held-out in
     CHECK(json.find(R"("model":"slot_tagger")") != std::string::npos);
     CHECK(json.find(R"("inputs":36,"worst_ns":)") != std::string::npos);
     CHECK(json.find(R"("passes":true)") != std::string::npos);
+}
+
+TEST_CASE("each bench entry keeps every input's time and reports their median beside the worst (M5.112)") {
+    IntentEvalCost cost;
+    CHECK(cost.median_ns() == 0);  // nothing timed yet
+    cost.input_ns = {9, 3, 5};
+    CHECK(cost.median_ns() == 5);
+    cost.input_ns = {9, 3, 5, 7};
+    CHECK(cost.median_ns() == 5);  // the lower middle on an even count: always a time some input took
+    CHECK(cost.input_ns == std::vector<std::uint64_t>{9, 3, 5, 7});  // median_ns() leaves the order alone
+
+    for (const auto& costs : {measure_intent_eval(1), measure_completer_eval(1)}) {
+        for (const IntentEvalCost& c : costs) {
+            CAPTURE(c.score.model);
+            REQUIRE(c.input_ns.size() == c.inputs);
+            CHECK(std::ranges::max(c.input_ns) == c.worst_ns);
+            std::uint64_t sum = 0;
+            for (const std::uint64_t ns : c.input_ns) {
+                CHECK(ns > 0);
+                sum += ns;
+            }
+            CHECK(sum == c.total_ns);
+            CHECK(c.median_ns() > 0);
+            CHECK(c.median_ns() <= c.worst_ns);
+            const std::string json = to_json(costs, "k");
+            CHECK(
+                json.find(std::format(
+                    R"("model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{},"median_ns":{},"backend":"{}")",
+                    c.score.model, c.score.correct, c.score.total, c.score.floor, c.score.passes() ? "true" : "false",
+                    c.inputs, c.worst_ns, c.total_ns, c.median_ns(), c.backend)) != std::string::npos);
+        }
+    }
 }
 
 namespace {
