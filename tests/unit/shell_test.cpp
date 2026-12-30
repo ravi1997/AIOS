@@ -4440,6 +4440,23 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help <command> lists every form of a reader command (M2.480)") {
+    Shell sh;
+    for (const char* command : {"audit", "records", "shares", "scopes", "kinds", "retractions"}) {
+        const auto help = sh.handle(std::string("help ") + command);
+        const std::string prefix = std::string("  ") + command + " ";
+        CHECK(help.starts_with(prefix));
+        CHECK(has(help, "\n" + prefix));  // more than one form
+        std::size_t at = 0;
+        while (at < help.size()) {
+            const std::size_t end = help.find('\n', at);
+            CHECK(help.compare(at, prefix.size(), prefix) == 0);
+            at = end + 1;
+        }
+    }
+    CHECK(has(sh.handle("help audit"), "\n  audit count by verdict "));
+}
+
 TEST_CASE("help history lists every history form (M2.479)") {
     Shell sh;
     const auto help = sh.handle("help history");
