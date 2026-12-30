@@ -89,3 +89,19 @@ TEST_CASE("freestanding MLP refuses mismatched layers and short scratch, writing
     const std::array<float, 4> v{1.0F, 3.0F, 3.0F, std::numeric_limits<float>::quiet_NaN()};
     CHECK(fs::argmax(v.data(), v.size()) == 1);
 }
+
+TEST_CASE("fs::matvec lives beside mlp_forward and matches the scalar canonical dot per column (M5.104)") {
+    // mlp_forward multiplies through the four-column fs::matvec of M5.79, so it must be reachable from
+    // mlp.hpp alone (the intent and slot services include no transformer header).
+    for (const auto& [k, n] : std::array<std::array<std::size_t, 2>, 4>{{{37, 7}, {128, 16}, {5000, 5}, {3, 1}}}) {
+        CAPTURE(k);
+        const Tensor x = random_row(k, k + 1);
+        const Tensor w = random_row(k * n, n + 7);
+        std::vector<float> out(n);
+        fs::matvec(x.data().data(), k, w.data().data(), n, out.data());
+        for (std::size_t j = 0; j < n; ++j) {
+            const float want = fs::dot_strided_scalar(x.data().data(), 1, w.data().data() + j, n, k);
+            CHECK(std::bit_cast<std::uint32_t>(out[j]) == std::bit_cast<std::uint32_t>(want));
+        }
+    }
+}
