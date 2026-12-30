@@ -57,6 +57,8 @@ extern "C" const std::byte aios_stack_image_start[];
 extern "C" const std::byte aios_stack_image_end[];
 extern "C" const std::byte aios_clock_image_start[];
 extern "C" const std::byte aios_clock_image_end[];
+extern "C" const std::byte aios_timeout_image_start[];
+extern "C" const std::byte aios_timeout_image_end[];
 extern "C" const std::byte aios_classify_image_start[];
 extern "C" const std::byte aios_classify_image_end[];
 extern "C" const std::byte aios_intent_image_start[];
@@ -457,6 +459,46 @@ bool run_clock_domain() noexcept {
         g_clock_expect == kClockAbsent ? "AIOS kernel: a user domain was told there is no clock\n"
         : g_clock_expect == 0          ? "AIOS kernel: a user domain read a monotonic clock without a wall time\n"
                                        : "AIOS kernel: a user domain read a monotonic clock with the wall time\n");
+    return true;
+}
+
+// Domain 56 checks the Timeout system call (roadmap M14.9a, kernel/user/timeout.cpp) on endpoint
+// 18, which nothing else notifies, so only its own timeouts can wake its waits. It needs the clock.
+bool run_timeout_domain() noexcept {
+    namespace cap = aios::kernel::cap;
+    if (g_clock_expect == kClockAbsent) {
+        aios::kernel::serial::write("AIOS kernel: no clock, so the timeout domain does not run\n");
+        return true;
+    }
+    constexpr cap::SpaceId kSpace = 56;
+    constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
+    constexpr cap::KObject kEndpoint{.type = cap::KObjectType::Endpoint, .id = 18};
+    auto& t = cap::tables();
+    auto console = t.create(cap::kBootRootSpace, kConsole, cap::KRights::Write | cap::KRights::Delegate);
+    auto ep = t.create(cap::kBootRootSpace, kEndpoint, cap::KRights::Receive | cap::KRights::Delegate);
+    auto my_console = console ? t.delegate(cap::kBootRootSpace, *console, kSpace, cap::KRights::Write) : console;
+    auto my_ep = ep ? t.delegate(cap::kBootRootSpace, *ep, kSpace, cap::KRights::Receive) : ep;
+    auto domain = aios::kernel::create_domain(56, kSpace, aios_timeout_image_start,
+                                              image_size(aios_timeout_image_start, aios_timeout_image_end));
+    auto sc = aios::kernel::create_sched_context(1, 10, 10);
+    const bool ran = my_console && my_ep && domain && sc && aios::kernel::spawn(*domain, *my_console, *my_ep, *sc) &&
+                     aios::kernel::run_until_idle() == 0;
+    for (auto* h : {&console, &ep}) {
+        if (*h) {
+            (void)t.remove(cap::kBootRootSpace, **h);
+        }
+    }
+    if (sc) {
+        (void)t.remove(cap::kBootRootSpace, *sc);
+    }
+    const auto ended = aios::kernel::exit_of(56);
+    if (!ran || ended.faulted || ended.status != 0) {
+        aios::kernel::serial::write("AIOS kernel: the timeout domain failed check ");
+        aios::kernel::serial::write_dec(ended.status);
+        aios::kernel::serial::write("\n");
+        return false;
+    }
+    aios::kernel::serial::write("AIOS kernel: a user domain's timeouts woke its waits\n");
     return true;
 }
 
@@ -1963,8 +2005,7 @@ extern "C" [[noreturn]] void kmain() {
     }
 
     namespace lapic = aios::kernel::arch::lapic;
-    constexpr std::uint32_t kTickHz = 1000;
-    if (lapic::start_timer(0) || !lapic::start_timer(kTickHz)) {  // a zero rate must be refused
+    if (lapic::start_timer(0) || !lapic::start_timer(lapic::kTickHz)) {  // a zero rate must be refused
         serial::write("AIOS kernel: LAPIC timer setup failed\n");
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
@@ -1999,10 +2040,11 @@ extern "C" [[noreturn]] void kmain() {
 
     if (!run_keyboard_domain(info.cmdline) || !run_init_domain(info.cmdline) || !run_ipc_domains() ||
         !run_preemption_domains() || !run_deadline_domains() || !check_sched_context_slots() || !run_device_domain() ||
-        !run_ports_domain() || !run_cxx_domain() || !run_stack_domains() || !run_clock_domain() || !run_slot_reuse() ||
-        !run_classify_domain() || !run_intent_domain() || !run_complete_domain() || !identify_nvme() ||
-        !run_nvme_domain(info.cmdline) || !run_virtio_blk_domain() || !run_ap_domain() || !run_cross_cpu_ipc() ||
-        !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() || !run_blocking_beside_kernel_lock()) {
+        !run_ports_domain() || !run_cxx_domain() || !run_stack_domains() || !run_clock_domain() ||
+        !run_timeout_domain() || !run_slot_reuse() || !run_classify_domain() || !run_intent_domain() ||
+        !run_complete_domain() || !identify_nvme() || !run_nvme_domain(info.cmdline) || !run_virtio_blk_domain() ||
+        !run_ap_domain() || !run_cross_cpu_ipc() || !run_ipc_beside_kernel_lock() || !run_reverse_cross_cpu_ipc() ||
+        !run_blocking_beside_kernel_lock()) {
         aios::kernel::qemu::exit(aios::kernel::qemu::ExitCode::Failure);
         halt();
     }
