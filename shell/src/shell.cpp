@@ -1220,7 +1220,8 @@ std::string Shell::help() {
            "in one "
            "line\n"
            "  records count by use by kind [since <tick>] [unused]  the same, in the other order\n"
-           "  records count by use [as <kind>]  how many live records (of one kind) you recalled and how many never, "
+           "  records count by use [as <kind>] [unused]  how many live records (of one kind) you recalled and how many "
+           "never, "
            "in one line\n"
            "  records count by use since <tick>  the same, only the records recorded at or after a tick\n"
            "  records count by use as <kind> since <tick>  both: one kind's records from a tick on\n"
@@ -4326,16 +4327,18 @@ std::string Shell::notes(core::ObjectId scope, std::optional<core::Instant> sinc
 
 // `records ...` parsing, kept out of handle() for its size (M2.302).
 std::string Shell::records_command(const std::vector<std::string_view>& w) const {
-    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "as" || w[4] == "since")) ||
-         (w.size() == 8 && w[4] == "as" && w[6] == "since")) &&
+    const bool name_unused = w.size() > 4 && w.back() == "unused";  // M2.461
+    const std::size_t mn = w.size() - (name_unused ? 1 : 0);
+    if ((mn == 4 || (mn == 6 && (w[4] == "as" || w[4] == "since")) || (mn == 8 && w[4] == "as" && w[6] == "since")) &&
         w[1] == "count" && w[2] == "by" && w[3] == "use") {
         // `records count by use` (M2.368): how many live records the user recalled and how many
         // never, in one line; of one kind only (M2.369), only those recorded from a tick on
-        // (M2.374), or both (M2.384). recall_stats and list note no recall, so this is not use.
-        const bool as = w.size() >= 6 && w[4] == "as";
+        // (M2.374), or both (M2.384). A trailing `unused` names the records never recalled
+        // (M2.461). recall_stats and list note no recall, so this is not use.
+        const bool as = mn >= 6 && w[4] == "as";
         std::optional<std::uint64_t> since{0};
-        if (w.size() > 4 && (!as || w.size() == 8)) {
-            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
+        if (mn > 4 && (!as || mn == 8)) {
+            since = w[mn - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[mn - 1]);
         }
         if (!since) {
             return "usage: records count by use [as <kind>] [since <tick>]\n";
@@ -4351,17 +4354,22 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
         }
         std::size_t used = 0;
         std::size_t unused = 0;
+        std::string names;
         for (const services::RecallStat& r :
              memory_.recall_stats(caps_, kMemorySpace).value_or(std::vector<services::RecallStat>{})) {
             if ((!as || of_kind.contains(r.record)) && r.recorded_at >= core::Instant{*since}) {
                 ++(r.last_recall ? used : unused);
+                if (!r.last_recall) {
+                    names += (names.empty() ? " (" : ", ") + std::string("claim#") + std::to_string(r.record.v);
+                }
             }
         }
         const std::size_t total = used + unused;
         return std::to_string(total) + " live record" + (total == 1 ? "" : "s") +
                (as ? " of kind " + std::string(w[5]) : std::string{}) +
                (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{}) + ": " +
-               std::to_string(used) + " recalled, " + std::to_string(unused) + " never\n";
+               std::to_string(used) + " recalled, " + std::to_string(unused) + " never" +
+               (name_unused && !names.empty() ? names + ")" : std::string{}) + "\n";
     }
     const bool unused_only = w.size() > 6 && w.back() == "unused";  // M2.451
     const std::size_t m = w.size() - (unused_only ? 1 : 0);

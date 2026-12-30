@@ -1370,7 +1370,7 @@ TEST_CASE("records count by use as <kind> splits one kind's live records by use 
 
 TEST_CASE("records count by use prints how many live records were recalled and how many never (M2.368)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records count by use [as <kind>]"));
+    CHECK(has(sh.handle("help"), "records count by use [as <kind>] [unused]"));
     CHECK(sh.handle("records count by use") == "0 live records: 0 recalled, 0 never\n");
     const auto a = sh.handle("remember a");
     REQUIRE(has(sh.handle("remember b"), "remembered"));
@@ -4439,6 +4439,21 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("records count by use ... unused names the records never recalled (M2.461)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records count by use [as <kind>] [unused]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // an intent, which the goal recalls
+    const auto milk = sh.handle("remember buy milk");
+    const auto id =
+        milk.substr(milk.find("claim#"), milk.find_first_of(" \n", milk.find("claim#")) - milk.find("claim#"));
+    const auto out = sh.handle("records count by use unused");
+    CHECK(out == "2 live records: 1 recalled, 1 never (" + id + ")\n");
+    CHECK(sh.handle("records count by use") == "2 live records: 1 recalled, 1 never\n");
+    CHECK(sh.handle("records count by use as note since 0 unused") ==
+          "1 live record of kind note: 0 recalled, 1 never (" + id + ")\n");
+    CHECK(sh.handle("records count by use as intent unused") == "1 live record of kind intent: 1 recalled, 0 never\n");
 }
 
 TEST_CASE("help count names the trailing filters its forms take (M2.460)") {
