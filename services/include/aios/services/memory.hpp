@@ -72,8 +72,9 @@ struct SharedEntry {
     std::string kind;
     Instant recorded_at{0};
     std::optional<Instant> until;  ///< When the share ends; nullopt if it lasts until unshare.
-    /// The Governor's decision for the memory.share that made it visible (M2.83); its audit
-    /// record's time is when. Sharing again replaces it.
+    /// The Governor's decision for the memory.share that made it visible (M2.83). Its audit
+    /// record's time is when the share was authorized, which can be before it was applied.
+    /// Sharing again replaces it.
     std::optional<core::AuditId> granted = std::nullopt;
 };
 
@@ -339,8 +340,9 @@ public:
 
     /// memory.recall by meaning: the `k` records of the space's own owner (never records shared
     /// into it by another principal) most similar to `text` under `embedder`, valid and recorded at
-    /// `now`. Most similar first, ties by id. Embeddings are computed per call and never kept, so
-    /// nothing of a forgotten record lingers in an index.
+    /// `now`. Most similar first, ties by id. The records returned count as recalled at `now` in
+    /// `recall_stats` (review of #659); the ones only scored do not. Embeddings are computed per
+    /// call and never kept, so nothing of a forgotten record lingers in an index.
     /// TODO(roadmap M10.4): a per-space index, purged on erase, once this is too slow.
     [[nodiscard]] std::expected<std::vector<Claim>, MemoryError> recall_by_meaning(const core::CapSet& caps,
                                                                                    ObjectId space,
