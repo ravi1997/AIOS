@@ -617,7 +617,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.524 Shell `history names <command>` shows one command's kept and let-go entries (and says when history holds none of it)
 - [x] M2.525 Shell `history names <command> since <tick>` counts one command's kept entries from a tick on
 - [x] M2.526 Shell `complete` after `history names ` names the commands history holds beside `<command>`
-- [ ] M2.527 Shell `help headings` sorts nothing: a test pins that headings come in the order of the full help
+- [x] M2.527 Shell `help headings` sorts nothing: a test pins that headings come in the order of the full help
 - [ ] M2.528 Shell `history names refused <command>` shows one command's refused kept and let-go entries
 - [ ] M2.529 Shell `help <heading>: count` lists only the count forms under one heading
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
