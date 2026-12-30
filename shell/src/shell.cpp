@@ -269,8 +269,9 @@ std::string Shell::handle(std::string_view line) {
         awaiting_.reset();
     }
     if (cmd == "help") {
-        if (w.size() >= 3 && w.size() <= 4 && w.back() == "headings" && w[w.size() - 2] == "count") {
-            return help_headings(true, w.size() == 4 ? w[1] : std::string_view{});  // M2.514, M2.519
+        if (w.size() >= 3 &&
+            ((w[1] == "count" && w[2] == "headings") || (w.size() == 4 && w[2] == "count" && w[3] == "headings"))) {
+            return help_count_headings_command(w);  // M2.514, M2.519, M2.535
         }
         if (w.size() >= 3 && (w[1] == "count" || w[2] == "count")) {
             // One command's count forms (M2.415), count forms with these words (M2.444), or both
@@ -1143,6 +1144,18 @@ constexpr std::array<CommandHelp, 12> kCommandHelp{{
 
 }  // namespace
 
+std::string Shell::help_count_headings_command(const std::vector<std::string_view>& w) {
+    // `help count headings [<words>]` (M2.514, M2.535) or `help <command> count headings` (M2.519).
+    if (w[1] != "count" || w[2] != "headings") {
+        return help_headings(true, w[1]);
+    }
+    std::string words;
+    for (std::size_t k = 3; k < w.size(); ++k) {
+        words.append(words.empty() ? "" : " ").append(w[k]);
+    }
+    return help_headings(true, {}, words);
+}
+
 std::string Shell::help_section(std::string_view heading) {
     // The lines under one heading of the full help, the heading too (M2.500).
     const std::string all = help();
@@ -1628,6 +1641,7 @@ std::string Shell::help() {
            "  help headings [<words>]  each heading of this list, how many forms it holds (that hold the words) and "
            "its first\n"
            "  help [<command>] count headings  how many count forms (of one command) each heading of this list holds\n"
+           "  help count headings <words>  the same, counting only the count forms that hold the words\n"
            "  help <heading>: count [<words>]  only the count forms under one heading of this list (that hold the "
            "words)\n"
            "  quit                   leave\n";

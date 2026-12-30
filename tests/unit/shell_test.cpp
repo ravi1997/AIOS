@@ -4440,6 +4440,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help count headings <words> counts only the count forms holding the words (M2.535)") {
+    Shell sh;
+    const auto out = sh.handle("help count headings verdict");
+    CHECK(has(out, "  history: "));
+    CHECK(has(out, "  audit: "));
+    CHECK_FALSE(has(out, "  memory: "));
+    CHECK(has(out, " count forms (first: history count by command by verdict "));
+    CHECK(sh.handle("help count headings zebra") == "no help form holds \"zebra\"; type help headings\n");
+    CHECK(has(sh.handle("help session:"), "  help count headings <words> "));
+}
+
 TEST_CASE("history names count gives how many command names history holds (M2.533)") {
     Shell sh;
     CHECK(sh.handle("history names count") == "0 command names in history: 0 with kept entries, 0 with let-go ones\n");
