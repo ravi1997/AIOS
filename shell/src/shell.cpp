@@ -258,8 +258,14 @@ std::string Shell::handle(std::string_view line) {
     if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
         push_typed(Typed{now_, {}, log_.entries().size()});
     }
-    // yes and no answer the question just asked: anything that acts in between drops it.
-    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
+    // yes and no answer the question just asked: anything else in between drops it unless it only
+    // reads. Listing the readers rather than the actors means a new acting command can never be
+    // missed (M2.452, after the review of #692); a missed reader only drops the question.
+    static constexpr std::array<std::string_view, 21> kKeepsQuestion{
+        "yes",    "no",          "help",   "history", "complete", "ls",     "explain",
+        "models", "shadow",      "outbox", "records", "kinds",    "shares", "scopes",
+        "audit",  "retractions", "why",    "find",    "usage",    "shared", "notes"};
+    if (std::ranges::find(kKeepsQuestion, cmd) == kKeepsQuestion.end()) {
         awaiting_.reset();
     }
     if (cmd == "help") {

@@ -542,7 +542,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.449 Shell `scopes count by notes ... nonempty` lists only the scopes holding a believed note (count of scopes unchanged)
 - [x] M2.450 Shell `shares count by principal by use unused` lists only the principals holding a grant never recalled
 - [x] M2.451 Shell `records count by kind by use unused` lists only the kinds with a live record never recalled
-- [ ] M2.452 Every acting shell command drops a pending yes/no question: one list of acting commands, and a test that walks all of them (review of #692 found `rename` missing)
+- [x] M2.452 Every acting shell command drops a pending yes/no question: the shell lists the commands that only read (they keep it), so a new acting command cannot be missed, and a test walks the acting ones (review of #692 found `rename` missing)
 - [ ] M2.453 Shell `kinds count by records by use ... unused` lists only the kinds with a live record never recalled
 - [ ] M2.454 Shell `scopes count by use ... unread` names the scopes not read (since the tick), beside the counts
 - [ ] M2.455 Shell `shares count by expiry by principal ... ending` lists only the principals holding a grant with an end
