@@ -303,13 +303,27 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
     }
     if (cmd == "scope") {
-        // `scope <name> under <scope id>` creates it below one of the user's scopes (M2.127).
+        // `scope <name> under <scope id>` creates it below one of the user's scopes (M2.127);
+        // `limit <n>` caps its believed Claims, its name included (M2.131).
+        constexpr const char* kUsage = "usage: scope <name> [under <scope id>] [limit <n>]\n";
         std::size_t end = w.size();
+        std::optional<std::size_t> limit;
+        if (end >= 4 && w[end - 2] == "limit") {
+            if (w[end - 1] == "0") {
+                return "a scope's limit is at least 1: its name is its first claim\n";
+            }
+            const auto n = number(w[end - 1]);  // a positive number
+            if (!n) {
+                return kUsage;
+            }
+            limit = static_cast<std::size_t>(*n);
+            end -= 2;
+        }
         std::optional<core::ObjectId> under;
-        if (w.size() >= 4 && w[w.size() - 2] == "under") {
-            const auto parent = number(w.back());
+        if (end >= 4 && w[end - 2] == "under") {
+            const auto parent = number(w[end - 1]);
             if (!parent) {
-                return "usage: scope <name> [under <scope id>]\n";
+                return kUsage;
             }
             under = core::ObjectId{*parent};
             end -= 2;
@@ -319,12 +333,12 @@ std::string Shell::handle(std::string_view line) {
             name += (i > 1 ? " " : "") + std::string(w[i]);
         }
         if (name.empty()) {
-            return "usage: scope <name> [under <scope id>]\n";
+            return kUsage;
         }
         if (under && !scope_names_.contains(*under)) {
             return "no knowledge scope#" + std::to_string(under->v) + " named here\n";
         }
-        return not_explained([&] { return make_scope(name, under.value_or(kKnowledgeRoot)); });
+        return not_explained([&] { return make_scope(name, under.value_or(kKnowledgeRoot), limit); });
     }
     if (cmd == "retract" || cmd == "restore") {
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
@@ -439,7 +453,7 @@ std::string Shell::help() {
            "  shares                 list what you share, with whom and since when\n"
            "  scopes                 list your knowledge scopes, their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
-           "  scope <name> [under <scope>]  create a knowledge scope with that name\n"
+           "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
            "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
@@ -1338,7 +1352,7 @@ std::string Shell::shares() const {
     return out.empty() ? "nothing shared\n" : out;
 }
 
-std::string Shell::make_scope(const std::string& name, core::ObjectId parent) {
+std::string Shell::make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit) {
     // Both the shell and the scope review must hold the new root, or the scope could be created
     // but never named nor reviewed (review of #680): refuse before anything is created.
     if (caps_.full() || scope_review_->caps().full()) {
@@ -1357,7 +1371,7 @@ std::string Shell::make_scope(const std::string& name, core::ObjectId parent) {
     if (!created) {
         return "creating a knowledge scope was refused\n";
     }
-    auto root = knowledge_.create_scope(*created, table_, scope);
+    auto root = knowledge_.create_scope(*created, table_, scope, limit);
     if (!root) {
         return "creating a knowledge scope was refused\n";
     }
@@ -1384,7 +1398,8 @@ std::string Shell::make_scope(const std::string& name, core::ObjectId parent) {
     }
     scope_names_.insert_or_assign(scope, ScopeName{name, named.id});
     return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"" +
-           (parent == kKnowledgeRoot ? std::string{} : " under scope#" + std::to_string(parent.v)) + "\n";
+           (parent == kKnowledgeRoot ? std::string{} : " under scope#" + std::to_string(parent.v)) +
+           (limit ? " (limit " + std::to_string(*limit) + " claims)" : std::string{}) + "\n";
 }
 
 std::string Shell::scopes() const {
@@ -1406,8 +1421,13 @@ std::string Shell::scopes() const {
         const std::size_t d = up == depth.end() ? 0 : up->second + 1;
         depth.emplace(e.scope, d);
         open.insert(e.scope);
-        out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + std::to_string(e.claims) +
-               (e.claims == 1 ? " claim" : " claims");
+        std::string count = std::to_string(e.claims);
+        if (e.limit) {
+            count += " of " + std::to_string(*e.limit) + " claims";
+        } else {
+            count += e.claims == 1 ? " claim" : " claims";
+        }
+        out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + count;
         const auto activity = knowledge_.scope_activity(caps_, e.scope);
         std::optional<core::Instant> last;
         if (activity) {
@@ -1517,7 +1537,21 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
                            core::Effect{core::Operation::Create, scope,
                                         core::ContentRef::of(services::KnowledgeService::payload_for(noted.id)),
                                         core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
-    if (!auth || !knowledge_.assert_claim(*auth, noted)) {
+    if (!auth) {
+        return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.assert_claim(*auth, noted); !done) {
+        if (done.error().code == services::KnowledgeError::Code::QuotaExceeded) {
+            const auto listed = knowledge_.list_scopes(caps_);
+            const auto entry = std::ranges::find(listed, scope, &services::ScopeEntry::scope);
+            std::string full = "knowledge scope#" + std::to_string(scope.v) + " is full";
+            if (entry != listed.end()) {
+                if (const std::optional<std::size_t>& limit = entry->limit) {
+                    full += " (limit " + std::to_string(*limit) + " claims)";
+                }
+            }
+            return full + "\n";
+        }
         return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
     }
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
