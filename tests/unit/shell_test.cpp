@@ -4440,6 +4440,14 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete help offers <heading>: once and names the headings on their own line (M2.532)") {
+    Shell sh;
+    const auto out = sh.handle("complete help ");
+    CHECK(has(out, ", <heading>:\n<heading>: is one of: goals and models:, memory:, "));
+    const auto line = out.substr(out.find("next words from help: "));
+    CHECK_FALSE(line.substr(0, line.find('\n')).contains("memory:"));  // not on the next-word line
+}
+
 TEST_CASE("history names marks the names whose every kept entry was refused (M2.531)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4642,8 +4650,9 @@ TEST_CASE("history names since <tick> counts only the kept entries typed from a 
 
 TEST_CASE("complete help offers the help headings (M2.516)") {
     Shell sh;
-    CHECK(has(sh.handle("complete help "),
-              ", goals and models:, memory:, knowledge:, reviews:, history:, audit:, session:;"));
+    CHECK(
+        has(sh.handle("complete help "),
+            "\n<heading>: is one of: goals and models:, memory:, knowledge:, reviews:, history:, audit:, session:\n"));
     CHECK(has(sh.handle("complete help h"), "\nwords from help that finish \"h\": headings, history:\n"));
     CHECK_FALSE(has(sh.handle("complete history "), "memory:"));  // only after help
 }
@@ -4731,10 +4740,8 @@ TEST_CASE("complete names placeholders apart from words to type (M2.510)") {
               "\nnext words from help: since, refused, count, names, by; or one of your own: <n>, <command> (one of: "
               "ls, do, "));
     CHECK(has(sh.handle("complete history count "), "\nnext words from help: refused, since, by\n"));
-    CHECK(has(
-        sh.handle("complete help "),
-        "\nnext words from help: command, count, headings, goals and models:, memory:, knowledge:, reviews:, history:, "
-        "audit:, session:; or one of your own: <command> (one of: ls, do, "));
+    CHECK(has(sh.handle("complete help "),
+              "\nnext words from help: command, count, headings; or one of your own: <command> (one of: ls, do, "));
 }
 
 TEST_CASE("complete offers the next words the help lines allow (M2.509)") {
