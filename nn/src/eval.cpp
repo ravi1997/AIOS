@@ -9,9 +9,13 @@
 #include <optional>
 #include <stdexcept>
 #include <string_view>
+#include <vector>
 
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/complete_service.hpp"
+#include "aios/nn/freestanding/completer_model.hpp"
+#include "aios/nn/freestanding/completer_q8_model.hpp"
 #include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/slot_tagger.hpp"
@@ -397,8 +401,71 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
     return out;
 }
 
-std::string to_json(const std::vector<IntentEvalCost>& costs) {
-    std::string out = "{\"intent\":[";
+std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_completer_eval: repeats must be at least 1");
+    }
+    const auto timed = [repeats](IntentEvalCost& cost) {
+        return [&cost, repeats](const auto& once) {
+            std::uint64_t best = UINT64_MAX;
+            auto result = once();
+            for (std::size_t r = 0; r < repeats; ++r) {
+                const auto start = std::chrono::steady_clock::now();
+                result = once();
+                const auto ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+                best = std::min(best, static_cast<std::uint64_t>(std::max<std::int64_t>(ns.count(), 1)));
+            }
+            ++cost.inputs;
+            cost.worst_ns = std::max(cost.worst_ns, best);
+            cost.total_ns += best;
+            return result;
+        };
+    };
+    std::vector<IntentEvalCost> out(2);
+    const CommandCompleter completer = CommandCompleter::train_default();
+    const auto hosted = timed(out[0]);
+    out[0].score = evaluate_completer([&](std::string_view line) -> std::optional<std::string> {
+        const auto done = hosted([&] { return completer.complete(line); });
+        if (!done) {
+            throw std::logic_error(std::format("eval: the completer cannot read '{}'", line));
+        }
+        return done->text;
+    });
+    out[0].backend = avx2::available() ? "avx2" : "reference";
+
+    // M5.111: the kernel completer service (fs::completion::answer over the baked Q8_0 blob it serves),
+    // one answer per held-out line, scored like the hosted completer: the line is done when the reply
+    // adds nothing.
+    namespace svc = aios::nn::fs::completion;
+    const auto model = fs::completer_q8_model();
+    std::vector<float> kv(fs::kv_floats(model));
+    std::vector<float> work(fs::complete_floats(model));
+    const auto service = timed(out[1]);
+    out[1].score = evaluate_completer([&](std::string_view line) -> std::optional<std::string> {
+        if (line.size() > svc::kMaxText) {
+            throw std::logic_error(std::format("eval: '{}' does not fit a completer service request", line));
+        }
+        svc::Request req;
+        req.length = static_cast<std::uint32_t>(line.size());
+        std::ranges::copy(line, static_cast<char*>(req.prefix));
+        const svc::Reply r = service([&] {
+            return svc::answer(model, static_cast<const char*>(fs::kCompleterAlphabet),
+                               sizeof fs::kCompleterAlphabet - 1, req, kv.data(), work.data());
+        });
+        if (!svc::valid(r)) {
+            return std::nullopt;
+        }
+        return std::string(static_cast<const char*>(r.rest), r.length);
+    });
+    out[1].score.model = "completer_service";
+    out[1].score.weights = "q8_0";
+    out[1].backend = "scalar";
+    return out;
+}
+
+std::string to_json(const std::vector<IntentEvalCost>& costs, std::string_view key) {
+    std::string out = std::format("{{\"{}\":[", key);
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const IntentEvalCost& c = costs[i];
         out += std::format(
