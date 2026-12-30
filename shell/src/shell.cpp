@@ -1601,12 +1601,47 @@ std::string Shell::complete(std::string_view prefix) {
                                                      .candidate_text = answer(s.result)});
         }
     }
+    // The words the help lines allow next, found deterministically beside the model's guess (M2.509).
+    const std::string next = next_words_from_help(prefix);
     if (!proposed) {
-        return "no suggestion for that prefix\n";
+        return "no suggestion for that prefix\n" + next;
     }
     // A proposal only: the user types the line themselves if they want it.
     return std::format("suggestion: {}{}  (confidence {:.2f}, model {:016x} completer v{}; not run)\n", prefix,
-                       proposed->value, proposed->confidence.value_or(0.0F), proposed->judge.v, model->version);
+                       proposed->value, proposed->confidence.value_or(0.0F), proposed->judge.v, model->version) +
+           next;
+}
+
+std::string Shell::next_words_from_help(std::string_view prefix) {
+    // Each help line's command text (before its two-space gap) that starts with the prefix gives
+    // the word after it; listed once each, in help order (M2.509). Only for a prefix ending in a
+    // space, so the word before it is complete.
+    if (prefix.empty() || !prefix.ends_with(' ')) {
+        return {};
+    }
+    const std::string all = help();
+    std::vector<std::string> words;
+    for (std::size_t at = 0; at < all.size();) {
+        const std::size_t end = all.find('\n', at);
+        const std::string line = all.substr(at, end - at);
+        at = end == std::string::npos ? all.size() : end + 1;
+        if (!line.starts_with("  ")) {
+            continue;
+        }
+        const std::string text = line.substr(2, line.find("  ", 2) - 2);
+        if (!text.starts_with(prefix) || text.size() == prefix.size()) {
+            continue;
+        }
+        const std::string word = text.substr(prefix.size(), text.find(' ', prefix.size()) - prefix.size());
+        if (!word.empty() && std::ranges::find(words, word) == words.end()) {
+            words.push_back(word);
+        }
+    }
+    std::string out;
+    for (const auto& word : words) {
+        out += (out.empty() ? "" : ", ") + word;
+    }
+    return out.empty() ? std::string{} : "next words from help: " + out + "\n";
 }
 
 std::string Shell::shadow() const {
