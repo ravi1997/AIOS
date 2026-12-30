@@ -4440,6 +4440,30 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help headings lists each help heading with how many lines it has (M2.501)") {
+    Shell sh;
+    const auto headings = sh.handle("help headings");
+    CHECK(headings.starts_with("  goals and models: "));  // a heading with no lines of its own is left out
+    // Every line of the full help sits under a heading: none is a stray piece of another.
+    const auto all = sh.handle("help");
+    for (std::size_t at = 0; at < all.size();) {
+        const std::size_t end = all.find('\n', at);
+        const std::string line = all.substr(at, end - at);
+        CHECK((line.starts_with("  ") || line.ends_with(":")));
+        at = end + 1;
+    }
+    for (const char* heading : {"memory:", "knowledge:", "reviews:", "history:", "audit:", "session:"}) {
+        CAPTURE(heading);
+        const auto at = headings.find(std::string("  ") + heading + " ");
+        REQUIRE(at != std::string::npos);
+        // The count matches what `help <heading>` lists, less its heading line.
+        const auto listed = sh.handle(std::string("help ") + heading);
+        const auto n = static_cast<std::size_t>(std::ranges::count(listed, '\n')) - 1;
+        CHECK(headings.compare(at + 3 + std::string(heading).size(), std::to_string(n).size() + 1,
+                               std::to_string(n) + " ") == 0);
+    }
+}
+
 TEST_CASE("help <heading>: lists the lines under one help heading (M2.500)") {
     Shell sh;
     const auto audit = sh.handle("help audit:");

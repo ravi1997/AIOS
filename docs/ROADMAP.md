@@ -591,7 +591,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [ ] M2.498 (deferred: no typed command yet runs Steps the Governor can refuse only in part, so there is nothing to test) Shell `history by verdict` marks a command refused only in part apart from one refused outright
 - [x] M2.499 Shell `help` groups the history lines and the audit lines under their own headings
 - [x] M2.500 Shell `help <heading>` (e.g. `help audit:` or `help memory`) lists the lines under one help heading
-- [ ] M2.501 Shell `help headings` lists the help headings with how many lines each has
+- [x] M2.501 Shell `help headings` lists the help headings with how many lines each has
 - [ ] M2.502 Shell `history count by reason` counts the kept refused commands per denial reason in one line, the count form of `history refused by reason`
 - [ ] M2.503 Shell `history refused by reason since <tick>` keeps the commands typed from a tick on
 - [ ] M2.504 Shell `history by verdict` and `history by command` refuse an unknown command name with the list of names history holds, instead of an empty answer

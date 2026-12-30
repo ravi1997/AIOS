@@ -1147,6 +1147,30 @@ std::string Shell::help(std::string_view command, std::string_view words) {
     if (command == "count") {
         return help_count({});
     }
+    if (command == "headings" && words.empty()) {  // `help headings` (M2.501): each heading and its line count
+        const std::string all = help();
+        std::string out;
+        std::string heading;
+        std::size_t lines = 0;
+        for (std::size_t at = 0; at < all.size();) {
+            const std::size_t end = all.find('\n', at);
+            const std::string line = all.substr(at, end - at);
+            if (line.ends_with(':') && !line.starts_with(" ")) {
+                if (lines > 0) {
+                    out += "  " + heading + " " + std::to_string(lines) + " line" + (lines == 1 ? "" : "s") + "\n";
+                }
+                heading = line;
+                lines = 0;
+            } else if (!heading.empty() && line.starts_with("  ")) {
+                ++lines;
+            }
+            at = end == std::string::npos ? all.size() : end + 1;
+        }
+        if (lines > 0) {
+            out += "  " + heading + " " + std::to_string(lines) + " line" + (lines == 1 ? "" : "s") + "\n";
+        }
+        return out;
+    }
     // `help <heading>:` (M2.500): the lines under one heading of the full help, the heading too.
     if (const std::string heading = std::string(command) + (words.empty() ? "" : " ") + std::string(words);
         heading.ends_with(':')) {
@@ -1294,10 +1318,10 @@ std::string Shell::help() {
            "counts as use\n"
            "  find <word> under <scope> the same, with the notes of a scope and every scope under it\n"
            "  find <word> in memory  your memory records only, not knowledge notes (a scope named memory needs its "
+           "id)\n"
            "  find <word> in memory as <kind> the same, one kind of memory record only\n"
            "  find <word> since <tick> the same, only records and notes recorded at or after a tick\n"
            "  find <word> in memory [as <kind>] since <tick> memory records only, recorded at or after a tick\n"
-           "id)\n"
            "  export                 print every memory record of yours, to take them with you\n"
            "  export since <tick>    print only the memory records recorded at or after a tick\n"
            "  export <kind>          print only the memory records of one kind\n"
