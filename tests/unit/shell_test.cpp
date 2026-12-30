@@ -4440,6 +4440,18 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count by reason counts the refusals of kept commands per reason in one line (M2.502)") {
+    Shell sh;
+    CHECK(sh.handle("history count by reason") == "0 refusals of typed commands still kept\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("note 2001 lint"), "refused"));
+    CHECK(sh.handle("history count by reason") == "2 refusals of typed commands still kept: MissingCapability 2\n");
+    CHECK(has(sh.handle("help history"), "  history count by reason "));
+}
+
 TEST_CASE("help headings lists each help heading with how many lines it has (M2.501)") {
     Shell sh;
     const auto headings = sh.handle("help headings");
