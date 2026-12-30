@@ -337,8 +337,8 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() >= 2 && w[1] == "count") {
             return history_count_command(w);  // M2.326; `since <tick>` M2.337
         }
-        if (w.size() >= 2 && w.size() <= 3 && w[1] == "names" && (w.size() == 2 || w[2] == "refused")) {
-            return history_names(w.size() == 3);  // M2.508, M2.513
+        if (w.size() >= 2 && w[1] == "names") {
+            return history_names_command(w);  // M2.508, M2.513, M2.517
         }
         if (w.size() >= 3 && w[1] == "by" && w[2] == "verdict") {
             return history_by_verdict_command(w);  // M2.484-M2.491
@@ -1547,6 +1547,7 @@ std::string Shell::help() {
            "  history count by verdict <command> [since <tick>]  the same, for one command only\n"
            "  history names          the command names history holds, with how many entries are kept and let go\n"
            "  history names refused  only the command names with refused entries, and how many, kept and let go\n"
+           "  history names [refused] since <tick>  the same, counting only the kept entries typed at or after a tick\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
@@ -2302,28 +2303,58 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
     return order;
 }
 
-std::string Shell::history_names(bool refused_only) const {
+std::string Shell::history_names_command(const std::vector<std::string_view>& w) const {
+    // `history names [refused] [since <tick>]` (M2.508, M2.513, M2.517).
+    const bool refused_only = w.size() >= 3 && w[2] == "refused";
+    const std::size_t rest = refused_only ? 3 : 2;
+    if (w.size() == rest) {
+        return history_names(refused_only);
+    }
+    if (w.size() == rest + 2 && w[rest] == "since") {
+        const auto since = w[rest + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[rest + 1]);
+        if (since) {
+            return history_names(refused_only, core::Instant{*since});
+        }
+    }
+    return "usage: history names [refused] [since <tick>]\n";
+}
+
+std::string Shell::history_names(bool refused_only, std::optional<core::Instant> since) const {
     // `history names` (M2.508): each command name history holds, with how many of its entries are
     // kept (as `history by command` counts them) and how many were let go. `history names refused`
-    // (M2.513): only the names with refused entries, counting only those, kept or let go.
+    // (M2.513): only the names with refused entries, counting only those, kept or let go. From a
+    // tick on (M2.517) only kept entries count, since history does not know when the let-go ones
+    // were typed; a list that may be partial says so, as `history since` does.
     std::map<std::string, std::pair<std::size_t, std::size_t>, std::less<>> per;
-    for (const auto& [name, c] : command_counts(std::nullopt)) {
-        if (const std::size_t n = refused_only ? c.second : c.first; n > 0 || !refused_only) {
+    for (const auto& [name, c] : command_counts(since)) {
+        if (const std::size_t n = refused_only ? c.second : c.first; n > 0 || (!refused_only && !since)) {
             per[name].first = n;
         }
     }
-    for (const auto& [name, n] : refused_only ? typed_dropped_refused_by_command_ : typed_dropped_by_command_) {
-        if (n > 0 || !refused_only) {
-            per[name].second = n;
+    if (!since) {
+        for (const auto& [name, n] : refused_only ? typed_dropped_refused_by_command_ : typed_dropped_by_command_) {
+            if (n > 0 || !refused_only) {
+                per[name].second = n;
+            }
         }
     }
     std::string out;
     for (const auto& [name, c] : per) {
         out.append("  ").append(name).append(": ").append(std::to_string(c.first));
-        out.append(refused_only ? " refused kept, " : " kept, ").append(std::to_string(c.second)).append(" let go\n");
+        out.append(refused_only ? " refused kept" : " kept");
+        if (!since) {
+            out.append(", ").append(std::to_string(c.second)).append(" let go");
+        }
+        out.append("\n");
+    }
+    if (since && typed_dropped_last_at_ && *typed_dropped_last_at_ >= *since) {
+        out.append("  (commands typed up to tick ").append(std::to_string(*typed_dropped_last_at_));
+        out.append(" were let go; this list may miss some since tick ").append(std::to_string(*since));
+        out.append("; audit has them)\n");
     }
     if (out.empty()) {
-        return refused_only ? "no refused typed commands in history\n" : "no typed commands in history\n";
+        return std::string(refused_only ? "no refused typed commands in history" : "no typed commands in history") +
+               (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n";
     }
     return out;
 }
