@@ -282,6 +282,11 @@ TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
     REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
     sh.handle("share 1 7");
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    // rename acts too, so it drops the question (review of #692).
+    REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+    REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
+    CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    CHECK_FALSE(has(sh.handle("history"), "move"));
 }
 
 TEST_CASE("explain lists a later share or scope as its own, never under the last goal (review of #680, M2.121)") {
@@ -678,4 +683,36 @@ TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)
         CHECK(sh.handle("approve").starts_with("approved; "));   // the re-asked one runs
         CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
     }
+}
+
+TEST_CASE("rename refuses a closed scope instead of calling it already named (review of #692)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(sh.handle("rename 2001 plans") == "knowledge scope#2001 is closed; nothing changed\n");
+    CHECK(sh.handle("rename 2001 trips") == "knowledge scope#2001 is closed; nothing changed\n");
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("rename 2002 notes"), "is already named \"notes\""));  // open: still a no-op
+}
+
+TEST_CASE("rename <scope> <name> retracts the old name and asserts the new one, as the user's Steps (M2.126)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "rename <scope> <name>"));
+    CHECK(has(sh.handle("rename 2001 trips"), "no knowledge scope#2001 named here"));
+    CHECK(has(sh.handle("rename x"), "usage"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("rename 2001 plans"), "already named \"plans\""));
+    CHECK(has(sh.handle("rename 2001 summer trips"), "renamed knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(sh.handle("scopes"), "scope#2001 \"summer trips\": 1 claim"));
+    const auto held = sh.handle("ask 2001");
+    CHECK(has(held, "scope.name: summer trips"));
+    CHECK_FALSE(has(held, "scope.name: plans"));
+    const auto why = sh.handle("explain");
+    CHECK(has(why, "rename: knowledge scope#2001 to \"summer trips\""));
+    CHECK(has(why, "knowledge.retract"));
+    CHECK(has(why, "knowledge.assert"));
+    CHECK(has(why, "approved by principal 1"));
+    CHECK(has(sh.handle("rename 2001 plans"), "renamed knowledge scope#2001 to \"plans\""));  // and back
+    CHECK(has(sh.handle("audit"), "verified"));
 }
