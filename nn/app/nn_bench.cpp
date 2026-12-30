@@ -7,7 +7,9 @@
 // M5.65), for the F32 and the Q8_0 weights (M5.71), beside the hosted completer's time (engine "hosted", M5.84),
 // with each engine's working memory in bytes (memory_bytes, M5.88); the hosted rows run on the reference backend
 // and, when the CPU has it, on AVX2 (backend, M5.93), exiting 1 if the two answer differently,
-// and exits 1 if complete_k(k) ever takes more steps than k separate completions.
+// and exits 1 if complete_k(k) ever takes more steps than k separate completions. A second JSON line
+// (M5.111) scores and times the hosted completer and the kernel completer service on the held-out lines,
+// exiting 1 if either is below the completer floor.
 // --intent (M5.96) prints the intent classifier's and slot tagger's held-out scores beside the time of each
 // held-out input (worst and total, fastest of 20), and exits 1 if either is below its floor.
 // --eval <file> (M5.77) scores a candidate completer file, native or GGUF, on the held-out
@@ -50,7 +52,10 @@ int main(int argc, char** argv) {
                 costs.insert(costs.end(), hosted.begin(), hosted.end());
             }
             std::cout << aios::nn::to_json(costs) << '\n';
-            return aios::nn::all_save(costs) ? 0 : 1;
+            const auto eval = aios::nn::measure_completer_eval(5);
+            std::cout << aios::nn::to_json(eval, "completer_eval") << '\n';
+            const bool passes = std::ranges::all_of(eval, [](const auto& c) { return c.score.passes(); });
+            return aios::nn::all_save(costs) && passes ? 0 : 1;
         }
         if (args.size() == 2 && std::string_view(args[0]) == "--eval") {
             // Loading or scoring that throws (say bad_alloc on a hostile file) is a load failure, exit 2,

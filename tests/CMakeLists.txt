@@ -125,6 +125,10 @@ aios_add_test(nn_tests
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
 add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
+# M5.111: the second line scores the kernel completer service on the held-out lines.
+add_test(NAME nn_bench_completer_service
+         COMMAND sh -c "\"$0\" --completer | grep -q '^{\"completer_eval\":\[{\"model\":\"command_completer\",.*{\"model\":\"completer_service\",\"correct\":[0-9]*,\"total\":21,\"floor\":20,\"passes\":true,\"inputs\":21,'"
+                 $<TARGET_FILE:aios-nn-bench>)
 add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
 # Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
 add_test(NAME nn_eval COMMAND aios-nn-bench --eval)

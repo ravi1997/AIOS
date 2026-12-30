@@ -269,3 +269,25 @@ TEST_CASE("the intent bench scores the hosted slot tagger's spans beside the ser
     CHECK(hosted.backend == (aios::nn::avx2::available() ? "avx2" : "reference"));
     CHECK(to_json(costs).find(R"({"model":"slot_spans","correct":60,"total":60,)") != std::string::npos);
 }
+
+TEST_CASE("the completer bench scores and times the kernel completer service on the held-out lines (M5.111)") {
+    const std::vector<IntentEvalCost> costs = measure_completer_eval(1);
+    REQUIRE(costs.size() == 2);
+    const EvalScore hosted = evaluate_default_models().at(2);
+    CHECK(costs[0].score.model == "command_completer");
+    CHECK(costs[0].score.correct == hosted.correct);  // the same score as --eval
+    CHECK(costs[0].score.total == hosted.total);
+    CHECK(costs[0].backend == (aios::nn::avx2::available() ? "avx2" : "reference"));
+    const IntentEvalCost& service = costs[1];
+    CHECK(service.score.model == "completer_service");
+    CHECK(service.score.weights == "q8_0");  // the blob the kernel serves (M5.46c3)
+    CHECK(service.backend == "scalar");
+    CHECK(service.inputs == hosted.total);  // one fs::completion::answer per held-out line
+    CHECK(service.score.total == hosted.total);
+    CHECK(service.score.floor == hosted.floor);
+    CHECK(service.score.passes());
+    CHECK(service.total_ns >= service.worst_ns);
+    const std::string json = to_json(costs, "completer_eval");
+    CHECK(json.starts_with(R"({"completer_eval":[{"model":"command_completer",)"));
+    CHECK(json.find(R"({"model":"completer_service","correct":)") != std::string::npos);
+}
