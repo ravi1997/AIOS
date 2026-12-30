@@ -24,6 +24,8 @@ enum class Number : std::uint64_t {
     Clock = 9,    ///< (ClockReading out pointer) no capability; NoClock until the kernel has calibrated the TSC
     PortIn = 10,  ///< (IoPort cap, out pointer to u64) needs Read; the byte read from the cap's port
     PortOut = 11,  ///< (IoPort cap, byte) needs Write; writes the byte to the cap's port
+    Timeout = 12,  ///< (endpoint cap, bits, ms) needs Receive; after at least ms the endpoint is notified
+                   ///< with bits; one per thread, arming again replaces it, bits 0 cancels it
 };
 
 enum class SysError : std::uint64_t {

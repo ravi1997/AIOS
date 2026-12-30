@@ -46,6 +46,10 @@ TEST_CASE("commands are 64 bytes and put each field in its dword") {
     CHECK(cq.cdw10 == ((63U << 16) | 1U));
     CHECK(cq.cdw11 == 1U);  // physically contiguous, interrupts off
 
+    const Command irq_cq = create_io_completion_queue(8, 1, 64, 0x6000, InterruptVector{3});
+    CHECK(irq_cq.cdw10 == ((63U << 16) | 1U));
+    CHECK(irq_cq.cdw11 == ((3U << 16) | 2U | 1U));  // vector 3, interrupts on, contiguous
+
     const Command sq = create_io_submission_queue(9, 1, 64, 0x7000, 1);
     CHECK(sq.cdw0 == (0x01U | (9U << 16)));
     CHECK(sq.cdw10 == ((63U << 16) | 1U));
