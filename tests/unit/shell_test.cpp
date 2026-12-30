@@ -4440,6 +4440,18 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history <command> refused is history refused <command> (M2.497)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history note refused") == sh.handle("history refused note"));
+    CHECK(has(sh.handle("history note refused"), "Denied"));
+    CHECK(sh.handle("history scope refused") == "the Governor refused none of your scope commands\n");
+    CHECK(sh.handle("history note refused since 0") == sh.handle("history refused note since 0"));
+}
+
 TEST_CASE("history refused by reason <command> keeps one command's refused entries (M2.496)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
