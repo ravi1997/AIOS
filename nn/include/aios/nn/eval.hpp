@@ -84,6 +84,10 @@ struct IntentEvalCost {
     /// What ran it (M5.105): "avx2" or "reference" for the hosted models, "scalar" for the freestanding
     /// intent service, which never uses AVX2.
     std::string backend;
+    /// First-layer multiply-adds over all inputs (M5.124): set input features times the layer's width,
+    /// as the freestanding steps' fs::matvec_rows does them. Counted, not timed, so it does not move with
+    /// the runner's load. 0 (and absent from the JSON) for entries that do not count it.
+    std::uint64_t first_layer_macs{0};
 };
 
 /// `aios-nn-bench --intent`: the intent classifier, the slot tagger and the freestanding intent service
@@ -103,7 +107,8 @@ struct IntentEvalCost {
 [[nodiscard]] std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats);
 
 /// One JSON object: {"<key>":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, median_ns,
-/// backend}...]}; key is "intent" for --intent and "completer_eval" for --completer's second line.
+/// backend[, first_layer_macs]}...]}; key is "intent" for --intent and "completer_eval" for --completer's
+/// second line. first_layer_macs appears only where it is nonzero (M5.124).
 [[nodiscard]] std::string to_json(const std::vector<IntentEvalCost>& costs, std::string_view key = "intent");
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.
