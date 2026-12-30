@@ -1198,9 +1198,10 @@ std::string Shell::help() {
            "tick\n"
            "  records count by kind [since <tick>]  how many live records there are (recorded from a tick on), and of "
            "each kind, in one line\n"
-           "  records count by kind by use [since <tick>]  how many of each kind's live records you recalled, in one "
+           "  records count by kind by use [since <tick>] [unused]  how many of each kind's live records you recalled, "
+           "in one "
            "line\n"
-           "  records count by use by kind [since <tick>]  the same, in the other order\n"
+           "  records count by use by kind [since <tick>] [unused]  the same, in the other order\n"
            "  records count by use [as <kind>]  how many live records (of one kind) you recalled and how many never, "
            "in one line\n"
            "  records count by use since <tick>  the same, only the records recorded at or after a tick\n"
@@ -4326,14 +4327,17 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
                (*since > 0 ? " recorded since tick " + std::to_string(*since) : std::string{}) + ": " +
                std::to_string(used) + " recalled, " + std::to_string(unused) + " never\n";
     }
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[1] == "count" && w[2] == "by" && w[4] == "by" &&
+    const bool unused_only = w.size() > 6 && w.back() == "unused";  // M2.451
+    const std::size_t m = w.size() - (unused_only ? 1 : 0);
+    if ((m == 6 || (m == 8 && w[6] == "since")) && w[1] == "count" && w[2] == "by" && w[4] == "by" &&
         ((w[3] == "kind" && w[5] == "use") || (w[3] == "use" && w[5] == "kind"))) {
         // `records count by use by kind` is the same command in the other order (M2.408).
+        // A trailing `unused` lists only kinds with a live record never recalled (M2.451).
         // `records count by kind by use` (M2.391): how many of each kind's live records the user
         // recalled, in one line, kinds by name; only records recorded from a tick on (M2.395). list
         // and recall_stats note no recall, so this is not use.
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 8) {
+        if (m == 8) {
             since = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
         }
         if (!since) {
@@ -4362,8 +4366,10 @@ std::string Shell::records_command(const std::vector<std::string_view>& w) const
                           std::to_string(recalled) + " recalled";
         const char* sep = ": ";
         for (const auto& [kind, n] : counts) {
-            out += sep + std::to_string(n.first) + " of " + std::to_string(n.second) + " " + kind;
-            sep = ", ";
+            if (!unused_only || n.first < n.second) {
+                out += sep + std::to_string(n.first) + " of " + std::to_string(n.second) + " " + kind;
+                sep = ", ";
+            }
         }
         return out + "\n";
     }

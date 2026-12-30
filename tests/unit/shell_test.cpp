@@ -1392,7 +1392,7 @@ TEST_CASE("records count by kind since <tick> counts only the records from a tic
 
 TEST_CASE("records count by use by kind is the same command in the other order (M2.408)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records count by use by kind [since <tick>]"));
+    CHECK(has(sh.handle("help"), "records count by use by kind [since <tick>] [unused]"));
     const auto a = sh.handle("remember a");
     REQUIRE(has(sh.handle("remember b"), "remembered"));
     REQUIRE(has(sh.handle("recall " + a.substr(a.find("claim#") + 6, a.find('\n') - a.find("claim#") - 6)), "claim#"));
@@ -1416,7 +1416,7 @@ TEST_CASE("records count by kind by use since <tick> counts only records from a 
 
 TEST_CASE("records count by kind by use prints how many of each kind's records were recalled (M2.391)") {
     Shell sh;
-    CHECK(has(sh.handle("help"), "records count by kind by use [since <tick>]"));
+    CHECK(has(sh.handle("help"), "records count by kind by use [since <tick>] [unused]"));
     CHECK(sh.handle("records count by kind by use") == "0 live records, 0 recalled\n");
     const auto a = sh.handle("remember a");
     REQUIRE(has(sh.handle("remember b"), "remembered"));
@@ -4439,6 +4439,23 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("records count by kind by use unused lists only kinds with a record never recalled (M2.451)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records count by kind by use [since <tick>] [unused]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // records an intent, which the goal recalls
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
+    REQUIRE(has(sh.handle("remember buy eggs"), "remembered"));
+    const auto r = sh.handle("records");
+    const auto note = r.substr(r.rfind("claim#") + 6, r.find(' ', r.rfind("claim#")) - r.rfind("claim#") - 6);
+    REQUIRE(has(sh.handle("recall " + note), "buy"));
+    const auto all = sh.handle("records count by kind by use");
+    CHECK(has(all, "1 of 1 intent"));
+    CHECK(has(all, "1 of 2 note"));
+    const auto out = sh.handle("records count by kind by use unused");
+    CHECK(out == all.substr(0, all.find(':')) + ": 1 of 2 note\n");
+    CHECK(sh.handle("records count by use by kind since 0 unused") == out);
 }
 
 TEST_CASE("shares count by principal by use unused lists only principals with a grant never recalled (M2.450)") {
