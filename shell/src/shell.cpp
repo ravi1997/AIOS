@@ -334,6 +334,9 @@ std::string Shell::handle(std::string_view line) {
         if (w.size() >= 2 && w[1] == "count") {
             return history_count_command(w);  // M2.326; `since <tick>` M2.337
         }
+        if (w.size() == 3 && w[1] == "by" && w[2] == "verdict") {
+            return history_by_verdict();  // M2.484
+        }
         if (const auto last = w.size() == 2 ? number(w[1]) : std::nullopt) {
             return history(static_cast<std::size_t>(*last));
         }
@@ -1460,6 +1463,7 @@ std::string Shell::help() {
            "total, in "
            "one line\n"
            "  history count by verdict by command [refused] [since <tick>]  the same, in the other order\n"
+           "  history by verdict     list your kept typed commands, allowed ones then refused ones\n"
            "  history count by verdict [since <tick>]  how many typed commands were allowed and refused, in one line\n"
            "  history count by verdict <command> [since <tick>]  the same, for one command only\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
@@ -2008,6 +2012,38 @@ std::string Shell::let_go_by_verdict(const std::optional<std::string>& only, boo
     }
     return "; " + std::to_string(dropped) + " earlier let go: " + std::to_string(dropped - refused) + " allowed, " +
            std::to_string(refused) + " refused (audit has them)";
+}
+
+std::string Shell::history_by_verdict() const {
+    // `history by verdict` (M2.484): the kept typed commands, allowed ones then those the Governor
+    // refused in whole or part, as `history count by verdict` counts them.
+    const auto& entries = log_.entries();
+    std::string allowed;
+    std::string refused;
+    std::size_t n_allowed = 0;
+    std::size_t n_refused = 0;
+    for (std::size_t i = 0; i < typed_.size(); ++i) {
+        const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
+        if (typed_[i].what.empty() || typed_[i].audit_from >= std::min(to, entries.size())) {
+            continue;  // a range marker, or a command that never reached the Governor
+        }
+        bool denied = false;
+        for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
+            denied = denied || entries[k].verdict == core::Verdict::Denied;
+        }
+        const std::string line = "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + "\n";
+        (denied ? refused : allowed) += line;
+        ++(denied ? n_refused : n_allowed);
+    }
+    if (n_allowed + n_refused == 0) {
+        return "no typed commands reached the Governor\n" + let_go_by_verdict(std::nullopt, false);
+    }
+    return "allowed (" + std::to_string(n_allowed) + "):\n" + allowed + "refused (" + std::to_string(n_refused) +
+           "):\n" + refused +
+           (typed_dropped_ > 0 ? "  (" + std::to_string(typed_dropped_) + " earlier let go: " +
+                                     std::to_string(typed_dropped_ - typed_dropped_refused_) + " allowed, " +
+                                     std::to_string(typed_dropped_refused_) + " refused; audit has them)\n"
+                               : std::string{});
 }
 
 std::string Shell::history_count_command(const std::vector<std::string_view>& w) const {
