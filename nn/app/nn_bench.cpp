@@ -17,6 +17,7 @@
 // 64 MiB, unreadable or not a completer. A second JSON line (M5.91) times the candidate on the --completer
 // workloads for "hist" beside the hosted default (engine "candidate" vs "hosted"), so a slower replacement
 // is visible; it is {"completions":[]} when the candidate refuses that prefix. Timing never changes the exit code.
+// Every JSON line ends with a "cpu" member naming the CPUID brand string it was measured on (M5.114).
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
@@ -36,6 +37,17 @@ namespace {
 
 using aios::nn::app::read_candidate;
 
+/// The CPU every report line names (M5.114).
+const std::string& cpu() {
+    static const std::string brand = aios::nn::cpu_brand();
+    return brand;
+}
+
+/// Prints one JSON report line naming the CPU it was measured on (M5.114).
+void emit(const std::string& json) {
+    std::cout << aios::nn::with_cpu(json, cpu()) << '\n';
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -51,9 +63,9 @@ int main(int argc, char** argv) {
                 const auto hosted = aios::nn::measure_hosted_backends(prefix, 20, w);  // M5.84, both backends M5.93
                 costs.insert(costs.end(), hosted.begin(), hosted.end());
             }
-            std::cout << aios::nn::to_json(costs) << '\n';
+            emit(aios::nn::to_json(costs));
             const auto eval = aios::nn::measure_completer_eval(5);
-            std::cout << aios::nn::to_json(eval, "completer_eval") << '\n';
+            emit(aios::nn::to_json(eval, "completer_eval"));
             const bool passes = std::ranges::all_of(eval, [](const auto& c) { return c.score.passes(); });
             return aios::nn::all_save(costs) && passes ? 0 : 1;
         }
@@ -75,13 +87,16 @@ int main(int argc, char** argv) {
                 std::cerr << "aios-nn-bench: " << args[1] << " is not a readable completer model file\n";
                 return 2;
             }
-            std::cout << aios::nn::to_json(std::vector{*score}) << '\n';
+            emit(aios::nn::to_json(std::vector{*score}));
             // Optional timing never changes the score's verdict (M5.91 review): it cannot throw.
             const std::string timing = file ? aios::nn::candidate_timing_json(*file, "hist", 20) : std::string{};
             if (timing.empty()) {
                 std::cerr << "aios-nn-bench: candidate timing unavailable\n";
             } else {
-                std::cout << timing << '\n';
+                // Optional, like the timing itself (M5.114 review): a line that cannot name the CPU is
+                // printed plain, never turned into an error exit.
+                const std::string line = aios::nn::try_with_cpu(timing, cpu());
+                std::cout << (line.empty() ? timing : line) << '\n';
             }
             return score->passes() ? 0 : 1;
         }
@@ -93,15 +108,15 @@ int main(int argc, char** argv) {
                 config.repeats = 1;
             } else if (std::string_view(arg) == "--judges") {
                 const auto costs = aios::nn::measure_judge_costs(20);
-                std::cout << aios::nn::to_json(costs) << '\n';
+                emit(aios::nn::to_json(costs));
                 return std::ranges::all_of(costs, [](const auto& c) { return c.within_budget(); }) ? 0 : 1;
             } else if (std::string_view(arg) == "--intent") {
                 const auto costs = aios::nn::measure_intent_eval(20);  // M5.96
-                std::cout << aios::nn::to_json(costs) << '\n';
+                emit(aios::nn::to_json(costs));
                 return std::ranges::all_of(costs, [](const auto& c) { return c.score.passes(); }) ? 0 : 1;
             } else if (std::string_view(arg) == "--eval") {
                 const auto scores = aios::nn::evaluate_default_models();
-                std::cout << aios::nn::to_json(scores) << '\n';
+                emit(aios::nn::to_json(scores));
                 return std::ranges::all_of(scores, [](const auto& s) { return s.passes(); }) ? 0 : 1;
             } else {
                 std::cerr
@@ -110,7 +125,7 @@ int main(int argc, char** argv) {
             }
         }
         const aios::nn::BenchReport report = aios::nn::run_bench(config);
-        std::cout << aios::nn::to_json(report) << '\n';
+        emit(aios::nn::to_json(report));
         return report.outputs_match ? 0 : 1;
     } catch (const std::exception& e) {
         std::cerr << "aios-nn-bench: " << e.what() << '\n';
