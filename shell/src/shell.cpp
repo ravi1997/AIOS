@@ -269,6 +269,9 @@ std::string Shell::handle(std::string_view line) {
         awaiting_.reset();
     }
     if (cmd == "help") {
+        if (w.size() == 3 && w[1] == "count" && w[2] == "headings") {
+            return help_headings(true);  // M2.514
+        }
         if (w.size() >= 3 && (w[1] == "count" || w[2] == "count")) {
             // One command's count forms (M2.415), count forms with these words (M2.444), or both
             // (M2.447).
@@ -1151,28 +1154,7 @@ std::string Shell::help(std::string_view command, std::string_view words) {
         return help_count({});
     }
     if (command == "headings" && words.empty()) {  // `help headings` (M2.501): each heading and its line count
-        const std::string all = help();
-        std::string out;
-        std::string heading;
-        std::size_t lines = 0;
-        for (std::size_t at = 0; at < all.size();) {
-            const std::size_t end = all.find('\n', at);
-            const std::string line = all.substr(at, end - at);
-            if (line.ends_with(':') && !line.starts_with(" ")) {
-                if (lines > 0) {
-                    out += "  " + heading + " " + std::to_string(lines) + " line" + (lines == 1 ? "" : "s") + "\n";
-                }
-                heading = line;
-                lines = 0;
-            } else if (!heading.empty() && line.starts_with("  ")) {
-                ++lines;
-            }
-            at = end == std::string::npos ? all.size() : end + 1;
-        }
-        if (lines > 0) {
-            out += "  " + heading + " " + std::to_string(lines) + " line" + (lines == 1 ? "" : "s") + "\n";
-        }
-        return out;
+        return help_headings(false);
     }
     // `help <heading>:` (M2.500): the lines under one heading of the full help, the heading too.
     if (const std::string heading = std::string(command) + (words.empty() ? "" : " ") + std::string(words);
@@ -1220,6 +1202,40 @@ std::string Shell::help(std::string_view command, std::string_view words) {
         return forms;
     }
     return "no command " + std::string(command) + "; type help\n";
+}
+
+std::string Shell::help_headings(bool count_forms) {
+    // `help headings` (M2.501): each heading of the full help and how many lines it holds.
+    // `help count headings` (M2.514): only the count forms (as `help count` lists them) under each
+    // heading, leaving out the headings with none.
+    const std::string all = help();
+    std::string out;
+    std::string heading;
+    std::size_t lines = 0;
+    const auto flush = [&] {
+        if (lines > 0) {
+            out.append("  ").append(heading).append(" ").append(std::to_string(lines));
+            out.append(count_forms ? " count form" : " line").append(lines == 1 ? "" : "s").append("\n");
+        }
+    };
+    for (std::size_t at = 0; at < all.size();) {
+        const std::size_t end = all.find('\n', at);
+        const std::string line = all.substr(at, end - at);
+        at = end == std::string::npos ? all.size() : end + 1;
+        if (line.ends_with(':') && !line.starts_with(" ")) {
+            flush();
+            heading = line;
+            lines = 0;
+        } else if (!heading.empty() && line.starts_with("  ")) {
+            const std::size_t space = line.find(' ', 2);
+            const bool is_count = line[2] != ' ' && space != std::string::npos &&
+                                  line.compare(space, 7, " count ") == 0 && !line.starts_with("  help ") &&
+                                  !line.ends_with("  the same, in the other order");  // as help count
+            lines += !count_forms || is_count ? 1 : 0;
+        }
+    }
+    flush();
+    return out;
 }
 
 std::string Shell::help_count(std::string_view command, std::string_view words) {
@@ -1571,6 +1587,7 @@ std::string Shell::help() {
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  help [<command>] count  every count command (or one command's), in one place\n"
            "  help [<command>] count <words>  only the count commands whose form holds the words\n"
+           "  help count headings    how many count forms each heading of this list holds\n"
            "  quit                   leave\n";
 }
 
