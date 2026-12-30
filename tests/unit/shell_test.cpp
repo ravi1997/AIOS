@@ -4440,6 +4440,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history refused by reason counts the kept refused commands per denial reason (M2.495)") {
+    Shell sh;
+    CHECK(sh.handle("history refused by reason") == "the Governor refused none of your typed commands still kept\n");
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("note 2001 lint"), "refused"));
+    CHECK(sh.handle("history refused by reason") == "  MissingCapability: 2 commands\n");
+    CHECK(sh.handle("history refused by reason x") == "usage: history refused by reason\n");
+    CHECK(has(sh.handle("help history"), "  history refused by reason "));
+}
+
 TEST_CASE("help audit and help history each point to the other (M2.494)") {
     Shell sh;
     CHECK(
