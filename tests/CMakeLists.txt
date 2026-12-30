@@ -142,6 +142,10 @@ add_test(NAME nn_bench_intent_dispatch
 add_test(NAME nn_bench_completer_dispatch
          COMMAND sh -c "out=\$(\"$0\" --completer) && printf '%s' \"\$out\" | grep -q '^{\"completions\":\\[{\"workload\":\"complete\",\"weights\":\"f32\"' && printf '%s' \"\$out\" | grep -q '^{\"completer_eval\":'"
                  $<TARGET_FILE:aios-nn-bench>)
+# Every bench line names the CPU it was measured on, as its last member (M5.114).
+add_test(NAME nn_bench_names_cpu
+         COMMAND sh -c "out=\$(\"$0\" --eval) && printf '%s\\n' \"\$out\" | grep -q ',\"cpu\":\"[^\"]*\"}$'"
+                 $<TARGET_FILE:aios-nn-bench>)
 # A missing or non-completer candidate file is refused, not scored (M5.77).
 # Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
 add_test(NAME nn_eval_file_refused
