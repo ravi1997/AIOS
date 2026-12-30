@@ -2644,6 +2644,11 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
         if (since) {
             return "no " + *only + " commands since tick " + std::to_string(*since) + "\n" + partial;
         }
+        if (const std::string names = command_names();
+            typed.empty() && !names.empty() && !names.contains(" " + *only + ",")) {
+            return "no " + *only + " commands in history; it holds " + names.substr(1, names.size() - 2) +
+                   "\n";  // M2.505
+        }
         return "no " + *only + " commands in history\n" + typed;
     }
     if (refused && lines.empty()) {
