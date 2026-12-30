@@ -1254,8 +1254,10 @@ std::string Shell::help() {
            "  kinds empty since <tick>  the declared kinds with no record recorded at or after a tick\n"
            "  kinds count            only how many kinds your records use, and how many are declared\n"
            "  kinds count since <tick>  the same, counting only records recorded at or after a tick\n"
-           "  kinds count by records  each kind's live record count in one line, declared kinds with none included\n"
-           "  kinds count by records since <tick>  the same, counting only records recorded at or after a tick\n"
+           "  kinds count by records [nonempty]  each kind's live record count in one line, declared kinds with none "
+           "included\n"
+           "  kinds count by records since <tick> [nonempty]  the same, counting only records recorded at or after a "
+           "tick\n"
            "  kinds count by records by use [since <tick>] [unused]  each kind's recalled-of-live record counts, "
            "declared kinds "
            "included\n"
@@ -4691,11 +4693,14 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
         }
         return out + "\n";
     }
-    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "records") {
+    const bool nonempty_only = w.size() > 4 && w.back() == "nonempty";  // M2.456
+    const std::size_t mn = w.size() - (nonempty_only ? 1 : 0);
+    if ((mn == 4 || (mn == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "records") {
         // Each kind's live record count in one line, by name: declared kinds with none included;
-        // only records recorded from a tick on (M2.363).
+        // only records recorded from a tick on (M2.363). A trailing `nonempty` lists only kinds
+        // holding a live record (M2.456); the kind count stays.
         std::optional<std::uint64_t> since{0};
-        if (w.size() == 6) {
+        if (mn == 6) {
             since = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
         }
         if (!since) {
@@ -4715,8 +4720,10 @@ std::string Shell::kinds_count(const std::vector<std::string_view>& w) const {
         std::string out = std::to_string(counts.size()) + " kind" + (counts.size() == 1 ? "" : "s");
         const char* sep = ": ";
         for (const auto& [kind, n] : counts) {
-            out += sep + kind + " " + std::to_string(n);
-            sep = ", ";
+            if (!nonempty_only || n > 0) {
+                out += sep + kind + " " + std::to_string(n);
+                sep = ", ";
+            }
         }
         return out + "\n";
     }

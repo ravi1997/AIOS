@@ -4441,6 +4441,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("kinds count by records ... nonempty lists only kinds holding a live record (M2.456)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "kinds count by records [nonempty]"));
+    REQUIRE(has(sh.handle("remember buy milk"), "remembered"));
+    REQUIRE(has(sh.handle("declare chore"), "declared"));
+    const auto all = sh.handle("kinds count by records");
+    CHECK(has(all, "chore 0"));
+    const auto out = sh.handle("kinds count by records nonempty");
+    CHECK(out.substr(0, out.find(':')) == all.substr(0, all.find(':')));
+    CHECK_FALSE(has(out, "chore"));
+    CHECK(has(out, "note 1"));
+    CHECK(sh.handle("kinds count by records since 0 nonempty") == out);
+}
+
 TEST_CASE("shares count by expiry by principal ending lists only principals with an ending grant (M2.455)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "shares count by expiry by principal [since <tick>] [ending]"));
