@@ -250,6 +250,7 @@ aios_add_test(kernel_unit_tests
   ../kernel/tests/io_port_test.cpp
   ../kernel/tests/line_editor_test.cpp
   ../kernel/tests/clock_test.cpp
+  ../kernel/tests/timeouts_test.cpp
   ../kernel/tests/pci_test.cpp
   ../kernel/tests/virtio_test.cpp
   ../kernel/tests/smp_test.cpp
