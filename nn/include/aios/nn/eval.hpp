@@ -22,6 +22,9 @@ namespace aios::nn {
 /// the deterministic scores (M5.39): raise them when a training change improves them.
 inline constexpr std::size_t kIntentEvalFloor = 32;
 inline constexpr std::size_t kSlotEvalFloor = 62;
+/// The kernel intent service's slot floor (M5.106, per slot: object, destination and goal of each held-out
+/// slot sentence), pinned from its deterministic score.
+inline constexpr std::size_t kSlotServiceFloor = 60;
 
 struct EvalScore {
     std::string
@@ -78,7 +81,8 @@ struct IntentEvalCost {
 };
 
 /// `aios-nn-bench --intent`: the intent classifier, the slot tagger and the freestanding intent service
-/// (M5.100, scored on the classifier's held-out sentences by the reply's kind), in that order, scored on
+/// (M5.100, scored on the classifier's held-out sentences by the reply's kind) and that service's slot
+/// spans (M5.106, "intent_service_slots", on the slot tagger's held-out sentences), in that order, scored on
 /// their held-out sentences and timed per sentence. Throws std::invalid_argument when repeats is 0.
 [[nodiscard]] std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats);
 
