@@ -1292,13 +1292,14 @@ std::string Shell::help() {
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
            "do, in one line\n"
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
-           "  shares count by expiry by principal [since <tick>]  each principal's ending and lasting grant counts, in "
+           "  shares count by expiry by principal [since <tick>] [ending]  each principal's ending and lasting grant "
+           "counts, in "
            "one line\n"
            "  shares count by expiry by use [<principal>] [since <tick>]  how many ending and lasting grants were "
            "recalled, in one "
            "line\n"
            "  shares count by use by expiry [<principal>] [since <tick>]  the same, in the other order\n"
-           "  shares count by principal by expiry [since <tick>]  the same, in the other order\n"
+           "  shares count by principal by expiry [since <tick>] [ending]  the same, in the other order\n"
            "  shares by principal    count your live grants per principal, with the first to end\n"
            "  shares by principal since <tick>  the same, only the grants made at or after a tick\n"
            "  shares by principal by use  the same, least recently recalled grantee first\n"
@@ -3051,14 +3052,17 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                " of " + std::to_string(n[1]) + " with an end recalled, " + std::to_string(n[2]) + " of " +
                std::to_string(n[3]) + " without recalled\n";
     }
-    if ((w.size() == 6 || (w.size() == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
+    const bool ending_only = w.size() > 6 && w.back() == "ending";  // M2.455
+    const std::size_t me = w.size() - (ending_only ? 1 : 0);
+    if ((me == 6 || (me == 8 && w[6] == "since")) && w[2] == "by" && w[4] == "by" &&
         ((w[3] == "expiry" && w[5] == "principal") || (w[3] == "principal" && w[5] == "expiry"))) {
         // `shares count by principal by expiry` is the same command in the other order (M2.407).
+        // A trailing `ending` lists only principals holding a grant with an end (M2.455).
         // `shares count by expiry by principal` (M2.392): each principal's ending and lasting live
         // grant counts, in one line, principals by id; only grants made from a tick on (M2.396).
         // Reading grants notes no recall, so this is not use.
         core::Instant since = 0;
-        if (w.size() == 8) {
+        if (me == 8) {
             const auto tick = w[7] == "0" ? std::optional<std::uint64_t>{0} : number(w[7]);
             if (!tick) {
                 return kUsage;
@@ -3077,11 +3081,11 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                     ++(g.until ? ending : lasting);
                 }
             }
-            if (ending + lasting > 0) {
-                each += (total == 0 ? ": " : "; ") + std::string("principal#") + std::to_string(e.with.v) + " " +
+            if (ending + lasting > 0 && (!ending_only || ending > 0)) {
+                each += (each.empty() ? ": " : "; ") + std::string("principal#") + std::to_string(e.with.v) + " " +
                         std::to_string(ending) + " with an end, " + std::to_string(lasting) + " without";
-                total += ending + lasting;
             }
+            total += ending + lasting;
         }
         return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") +
                (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) + each + "\n";
