@@ -539,7 +539,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.446 Shell `history count by command by verdict refused [since <tick>]` lists only the commands with a refusal
 - [x] M2.447 Shell `help <command> count <words>` combines one command's count forms with the word filter of M2.444
 - [x] M2.448 Shell `retractions count by scope ... retracted` lists only the scopes with at least one retraction (total unchanged)
-- [ ] M2.449 Shell `scopes count by notes ... nonempty` lists only the scopes holding a believed note (count of scopes unchanged)
+- [x] M2.449 Shell `scopes count by notes ... nonempty` lists only the scopes holding a believed note (count of scopes unchanged)
 - [ ] M2.450 Shell `shares count by principal by use unused` lists only the principals holding a grant never recalled
 - [ ] M2.451 Shell `records count by kind by use unused` lists only the kinds with a live record never recalled
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`

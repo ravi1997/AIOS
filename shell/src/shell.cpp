@@ -1312,9 +1312,11 @@ std::string Shell::help() {
            "  scopes by age since <tick>  the same, only the scopes created at or after a tick\n"
            "  scopes since <tick>    list only the knowledge scopes created at or after a tick\n"
            "  scopes count           only how many open knowledge scopes you can read\n"
-           "  scopes count by notes [under <scope>]  each open scope's (in one subtree) believed note count, in one "
+           "  scopes count by notes [under <scope>] [nonempty]  each open scope's (in one subtree) believed note "
+           "count, in one "
            "line\n"
-           "  scopes count by notes [under <scope>] since <tick>  the same, counting only notes written at or after a "
+           "  scopes count by notes [under <scope>] since <tick> [nonempty]  the same, counting only notes written at "
+           "or after a "
            "tick\n"
            "  scopes count by notes by use [under <scope>] [since <tick>]  each open scope's note count beside when it "
            "was last read, "
@@ -4934,22 +4936,25 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
         }
         return std::to_string(n) + " open knowledge scope" + (n == 1 ? "" : "s") + out + "\n";
     }
-    if ((w.size() == 4 || (w.size() == 6 && (w[4] == "under" || w[4] == "since")) ||
-         (w.size() == 8 && w[4] == "under" && w[6] == "since")) &&
+    const bool nonempty_only = w.size() > 4 && w.back() == "nonempty";  // M2.449
+    const std::size_t m = w.size() - (nonempty_only ? 1 : 0);
+    if ((m == 4 || (m == 6 && (w[4] == "under" || w[4] == "since")) ||
+         (m == 8 && w[4] == "under" && w[6] == "since")) &&
         w[2] == "by" && w[3] == "notes") {
         // `scopes count by notes` (M2.350): each open scope's believed note count in one line, in
         // listing order; one subtree's scopes only (M2.358), only notes written from a tick on
-        // (M2.364), or both (M2.442). A read of each scope, as `notes` is.
+        // (M2.364), or both (M2.442). A trailing `nonempty` lists only scopes holding a note
+        // (M2.449). A read of each scope, as `notes` is.
         std::optional<std::uint64_t> since{0};
-        if ((w.size() == 6 && w[4] == "since") || w.size() == 8) {
-            since = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
+        if ((m == 6 && w[4] == "since") || m == 8) {
+            since = w[m - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[m - 1]);
         }
         if (!since) {
             return "usage: scopes count [under <scope> | by notes [under <scope>] [since <tick>] | by retractions "
                    "[under <scope>] [since <tick>]]\n";
         }
         std::vector<core::ObjectId> scopes;
-        if (w.size() > 4 && w[4] == "under") {
+        if (m > 4 && w[4] == "under") {
             const auto under = scope_ref(w[5]);
             if (!under) {
                 return under.error();
@@ -4968,8 +4973,10 @@ std::string Shell::scopes_count(const std::vector<std::string_view>& w) const {
                 claims ? static_cast<std::size_t>(std::ranges::count_if(
                              *claims, [&](const core::Claim& c) { return c.recorded_at >= core::Instant{*since}; }))
                        : std::size_t{0};
-            out += sep + scope_label(scope) + " " + std::to_string(n);
-            sep = ", ";
+            if (!nonempty_only || n > 0) {
+                out += sep + scope_label(scope) + " " + std::to_string(n);
+                sep = ", ";
+            }
         }
         return out + "\n";
     }
