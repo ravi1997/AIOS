@@ -68,6 +68,15 @@ struct ContextCost {
     constexpr bool operator==(const ContextCost&) const = default;
 };
 
+/// What a view was built from (`ContextService::sources`, M2.95): its Goal and Step, and the
+/// Knowledge scopes and Memory spaces `assemble` read for it, each once, ascending.
+struct ViewSources {
+    GoalId goal;
+    core::StepId step;
+    std::vector<ObjectId> knowledge_scopes;
+    std::vector<ObjectId> memory_spaces;
+};
+
 /// Why one candidate Claim is in a view, or was left out: the ranking keys `assemble` used and
 /// whether it fit the budget. Ids and ranking keys only, never content.
 struct ContextReason {
@@ -91,6 +100,9 @@ struct StaleSource {
     ClaimId id;
     Why why{Why::Unavailable};
     std::optional<RetractionReason> reason = std::nullopt;  ///< Retracted only.
+    /// The audit record that made it stale (M2.81): the tombstone (Forgotten) or the retracting
+    /// Step's decision (Retracted). Nullopt for Unavailable.
+    std::optional<core::AuditId> audit = std::nullopt;
 };
 
 enum class ContextError : std::uint8_t {
@@ -99,6 +111,13 @@ enum class ContextError : std::uint8_t {
     AuditUnavailable,  ///< record_to's audit log refused the view's record, so no view was made (M2.42).
     NotAViewRecord,    ///< verify was given a record that is not a Committed context.assemble record (M2.46).
     UnknownView,       ///< refresh named a view that does not exist (released) (M2.61).
+};
+
+/// One view of `ContextService::refresh_goal` (M2.74): the view it was, and the view that
+/// replaces it (the same id when it was current) or why it could not be rebuilt.
+struct ViewRefresh {
+    ViewId from;
+    std::expected<ViewId, ContextError> to;
 };
 
 /// The Context service: budgeted, short-lived working sets for one Step of one Goal.
@@ -160,6 +179,12 @@ public:
     /// fails, the old view stays.
     std::expected<ViewId, ContextError> refresh(const core::CapSet& caps, ViewId id, const ContextQuery& query);
 
+    /// Refreshes every live view of `goal` (M2.74) with `query`, each for its own Step and
+    /// exactly as `refresh` does, in view id order. A view whose rebuild fails stays as it was and
+    /// its entry carries the error; the other views are still refreshed. Empty when the Goal has
+    /// no live view.
+    std::vector<ViewRefresh> refresh_goal(const core::CapSet& caps, GoalId goal, const ContextQuery& query);
+
     /// The Claims of a live view that are no longer current for `caps` (M2.59), by id: Memory
     /// records that were erased (forgotten, expired, or their space closed), and Knowledge Claims
     /// that are no longer believed or that `caps` can no longer read. The view itself is a
@@ -168,6 +193,12 @@ public:
     [[nodiscard]] std::optional<std::vector<ClaimId>> stale(const core::CapSet& caps, ViewId id) const;
     /// The same stale sources as `stale`, in the same order, each with why it went (M2.67).
     [[nodiscard]] std::optional<std::vector<StaleSource>> stale_sources(const core::CapSet& caps, ViewId id) const;
+    /// What a live view was built from (M2.95), so a scope's or space's reads can be traced to
+    /// the Goal that caused them; nullopt once the view is released.
+    [[nodiscard]] std::optional<ViewSources> sources(ViewId id) const;
+    /// The live views that read `source` (a Knowledge scope or a Memory space), by view id (M2.95).
+    [[nodiscard]] std::vector<ViewId> readers(ObjectId source) const;
+
     /// Every candidate the requester could read, in rank order, with why it was kept or cut.
     /// Nullptr once the view is released.
     [[nodiscard]] const std::vector<ContextReason>* explain(ViewId id) const;
@@ -232,6 +263,7 @@ private:
         core::ContextView view;
         std::vector<ContextReason> reasons;
         core::Digest digest{};
+        ViewSources sources;  ///< M2.95.
     };
 
     const KnowledgeService* knowledge_;

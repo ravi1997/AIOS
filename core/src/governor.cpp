@@ -172,7 +172,8 @@ bool Governor::revalidate(const Authorized<StepSpec>& authorized) {
 
 std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step, const Label& evidence, JudgeId judge,
                                                 const CapSet& delegated, const Budget& available,
-                                                std::optional<PrincipalId> approver, std::optional<Denial> forced) {
+                                                std::optional<PrincipalId> approver, std::optional<Denial> forced,
+                                                Mode mode) {
     // Contracts are looked up per use rather than collected, so deciding needs no scratch
     // storage; unknown ones are null and denied below.
     auto contract = [&](std::size_t i) { return contracts_->find(step[i].contract); };
@@ -229,6 +230,18 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
         return std::unexpected(Denial{reason, detail});
     };
 
+    // Records a passing decision. If the log is exhausted, reads still pass every check, so they
+    // proceed unaudited and carry the zero AuditId; anything else fails closed.
+    auto finish = [&](Verdict verdict, std::optional<PrincipalId> approved_by) -> std::expected<AuditId, Denial> {
+        if (const auto recorded = record(verdict, DenialReason::None, approved_by)) {
+            return *recorded;
+        }
+        if (reads_only) {
+            return AuditId{0};
+        }
+        return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
+    };
+
     if (forced) {
         return deny(forced->reason, forced->detail);
     }
@@ -280,6 +293,11 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
         return deny(DenialReason::OverBudget, "budget exceeded");
     }
 
+    // A preflight stops here: approval is asked for when the Plan or a Step is authorised.
+    if (mode == Mode::Precheck) {
+        return finish(Verdict::Prechecked, std::nullopt);
+    }
+
     // 2-4. Approval: keyed to reversibility, external reach and taint, never to model confidence.
     bool needs_approval = false;
     for (std::size_t i = 0; i < step.size(); ++i) {
@@ -313,17 +331,7 @@ std::expected<AuditId, Denial> Governor::decide(GoalId goal, const Checked& step
     }
 
     const bool user_approved = needs_approval && approved;
-    const auto recorded = record(user_approved ? Verdict::Approved : Verdict::Allowed, DenialReason::None,
-                                 user_approved ? approver : std::nullopt);
-    if (recorded) {
-        return *recorded;
-    }
-    // The log is exhausted. Reads still pass every check above, so they proceed unaudited and
-    // carry the zero AuditId; anything else fails closed.
-    if (reads_only) {
-        return AuditId{0};
-    }
-    return std::unexpected(Denial{DenialReason::AuditUnavailable, "audit log exhausted"});
+    return finish(user_approved ? Verdict::Approved : Verdict::Allowed, user_approved ? approver : std::nullopt);
 }
 
 std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<StepSpec>& proposal,
@@ -342,9 +350,9 @@ std::expected<Authorized<StepSpec>, Denial> Governor::authorize(const Proposal<S
                                 instance_};  // a private copy; see the header
 }
 
-std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
-                                                            const Budget& available,
-                                                            std::optional<UserApproval> approval) {
+std::expected<AuditId, Denial> Governor::decide_plan(const Proposal<Plan>& proposal, const CapSet& delegated,
+                                                     const Budget& available, std::optional<PrincipalId> approver,
+                                                     Mode mode) {
     const Plan& plan = proposal.value;
     // The whole plan is checked as one Step made of every effect it could perform, read in place
     // (M1.5c2c2), so its capabilities, worst reversibility and total budget are known before
@@ -363,14 +371,29 @@ std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>
     } else {
         budget = *total;
     }
+    return decide(plan.goal, Checked{plan.steps, StepId{}, budget}, proposal.label, proposal.judge, delegated,
+                  available, approver, forced, mode);
+}
+
+std::expected<Authorized<Plan>, Denial> Governor::authorize(const Proposal<Plan>& proposal, const CapSet& delegated,
+                                                            const Budget& available,
+                                                            std::optional<UserApproval> approval) {
+    const Plan& plan = proposal.value;
     const auto approver =
         approval && approval->goal == plan.goal ? std::optional<PrincipalId>{approval->user} : std::nullopt;
-    auto id = decide(plan.goal, Checked{plan.steps, StepId{}, budget}, proposal.label, proposal.judge, delegated,
-                     available, approver, forced);
+    auto id = decide_plan(proposal, delegated, available, approver, Mode::Authorize);
     if (!id) {
         return std::unexpected(id.error());
     }
     return Authorized<Plan>{plan, delegated, *id, actor_of(delegated), instance_};
+}
+
+std::expected<void, Denial> Governor::check(const Proposal<Plan>& proposal, const CapSet& delegated,
+                                            const Budget& available) {
+    if (auto id = decide_plan(proposal, delegated, available, std::nullopt, Mode::Precheck); !id) {
+        return std::unexpected(id.error());
+    }
+    return {};
 }
 
 }  // namespace aios::core

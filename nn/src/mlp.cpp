@@ -4,6 +4,7 @@
 #include <cmath>
 #include <stdexcept>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/math.hpp"
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
@@ -26,9 +27,10 @@ Tensor unwrap(std::expected<Tensor, TensorError> t, const char* what) {
     return *std::move(t);
 }
 
-/// x * w + b, b broadcast over rows.
+/// x * w + b, b broadcast over rows. The product goes through avx2::matmul, which is bit-identical to
+/// ref::matmul and falls back to it without AVX2 (M5.101).
 Tensor affine(const Tensor& x, const Dense& layer) {
-    Tensor z = unwrap(ref::matmul(x, layer.w), "aios::nn::Mlp: input width does not match the layer");
+    Tensor z = unwrap(avx2::matmul(x, layer.w), "aios::nn::Mlp: input width does not match the layer");
     const std::size_t cols = z.shape()[1];
     if (layer.b.shape().rank() != 1 || layer.b.shape()[0] != cols) {
         throw std::invalid_argument("aios::nn::Mlp: bias must have one entry per output");
@@ -153,11 +155,12 @@ float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, s
         return mean_loss;
     }
 
+    // The weight and input gradients go through avx2::matmul too, bit-identical to ref::matmul (M5.103).
     grads->assign(layers_.size(), Dense{.w = Tensor(Shape{}), .b = Tensor(Shape{})});
     for (std::size_t l = layers_.size(); l-- > 0;) {
         const Tensor& a_prev = t.acts[l];
         Dense& g = (*grads)[l];
-        g.w = unwrap(ref::matmul(unwrap(ref::transpose(a_prev), "transpose"), dz), "dW");
+        g.w = unwrap(avx2::matmul(unwrap(ref::transpose(a_prev), "transpose"), dz), "dW");
         g.b = Tensor(Shape{dz.shape()[1]});
         for (std::size_t c = 0; c < dz.shape()[1]; ++c) {
             g.b.data()[c] = ref::sum_strided(&dz.data()[c], dz.shape()[1], dz.shape()[0]);
@@ -165,7 +168,7 @@ float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, s
         if (l == 0) {
             break;
         }
-        Tensor da = unwrap(ref::matmul(dz, unwrap(ref::transpose(layers_[l].w), "transpose")), "dA");
+        Tensor da = unwrap(avx2::matmul(dz, unwrap(ref::transpose(layers_[l].w), "transpose")), "dA");
         activation_backward(da, t.pre[l - 1], t.acts[l], activation_);
         dz = std::move(da);
     }
