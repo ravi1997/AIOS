@@ -4440,6 +4440,25 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count refused <command> counts one command's refused entries and those let go (M2.471)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history count refused note") == "1 typed note command refused\n");
+    CHECK(sh.handle("history count refused rename") == "0 typed rename commands refused\n");
+    CHECK(sh.handle("history count refused note since 99") == "0 typed note commands refused since tick 99\n");
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history count refused note") ==
+          "0 typed note commands refused, and 1 earlier refused note command let go (audit has them)\n");
+    CHECK(has(sh.handle("history count refused note since"), "usage: history count [refused [<command>]]"));
+}
+
 TEST_CASE("history count by command shows each command's let-go entries beside its kept ones (M2.470)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));
@@ -5550,7 +5569,7 @@ TEST_CASE("history count since <tick> counts only the typed commands from a tick
     CHECK(sh.handle("history count refused since 1") == "0 typed commands refused since tick 1\n");
     CHECK(sh.handle("history count since 0") == "2 typed commands in history\n");
     CHECK(has(sh.handle("history count since x"),
-              "usage: history count [refused] [since <tick>] | history count by command [since <tick>]"));
+              "usage: history count [refused [<command>]] [since <tick>] | history count by command [since <tick>]"));
 }
 
 TEST_CASE("history count [refused] prints only how many typed commands (or refused ones) there were (M2.326)") {
