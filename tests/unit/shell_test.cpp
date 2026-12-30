@@ -4440,6 +4440,15 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete finishes the last unfinished word from the help lines (M2.511)") {
+    Shell sh;
+    CHECK(has(sh.handle("complete history b"), "\nwords from help that finish \"b\": by\n"));
+    CHECK(has(sh.handle("complete history count by v"), "\nwords from help that finish \"v\": verdict\n"));
+    CHECK(has(sh.handle("complete hist"), "\nwords from help that finish \"hist\": history\n"));
+    CHECK_FALSE(has(sh.handle("complete history zz"), "words from help"));
+    CHECK_FALSE(has(sh.handle("complete history <"), "words from help"));  // placeholders are not typed
+}
+
 TEST_CASE("complete names placeholders apart from words to type (M2.510)") {
     Shell sh;
     CHECK(has(sh.handle("complete history "),
@@ -4454,7 +4463,6 @@ TEST_CASE("complete offers the next words the help lines allow (M2.509)") {
     CHECK(has(by, "\nnext words from help: command, verdict\n"));
     CHECK(has(by, "not run"));  // the model's guess is still only a proposal
     CHECK(has(sh.handle("complete history count by "), "next words from help: command, verdict, reason\n"));
-    CHECK_FALSE(has(sh.handle("complete history b"), "next words"));  // the last word is not finished
     CHECK_FALSE(has(sh.handle("complete zebra "), "next words"));
 }
 

@@ -1615,10 +1615,14 @@ std::string Shell::complete(std::string_view prefix) {
 std::string Shell::next_words_from_help(std::string_view prefix) {
     // Each help line's command text (before its two-space gap) that starts with the prefix gives
     // the word after it; listed once each, in help order (M2.509). Only for a prefix ending in a
-    // space, so the word before it is complete.
-    if (prefix.empty() || !prefix.ends_with(' ')) {
+    // space, so the word before it is complete. Without one, the last word is unfinished: only
+    // the literal words that start with it are listed (M2.511).
+    if (prefix.empty()) {
         return {};
     }
+    const std::size_t cut = prefix.rfind(' ') == std::string_view::npos ? 0 : prefix.rfind(' ') + 1;
+    const std::string_view partial = prefix.substr(cut);
+    prefix = prefix.substr(0, cut);
     const std::string all = help();
     std::vector<std::string> words;
     for (std::size_t at = 0; at < all.size();) {
@@ -1637,7 +1641,8 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
         if (word.size() > 2 && word.front() == '[' && word.back() == ']') {
             word = word.substr(1, word.size() - 2);
         }
-        if (!word.empty() && std::ranges::find(words, word) == words.end()) {
+        const bool unfinished_match = partial.empty() || (word.starts_with(partial) && !word.starts_with('<'));
+        if (!word.empty() && unfinished_match && std::ranges::find(words, word) == words.end()) {
             words.push_back(word);
         }
     }
@@ -1651,7 +1656,8 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
     if (literal.empty() && placeholders.empty()) {
         return {};
     }
-    std::string out = "next words from help: ";
+    std::string out = partial.empty() ? std::string("next words from help: ")
+                                      : std::format("words from help that finish \"{}\": ", partial);
     out.append(literal.empty() ? "(none)" : literal);
     if (!placeholders.empty()) {
         out.append("; or one of your own: ").append(placeholders);
