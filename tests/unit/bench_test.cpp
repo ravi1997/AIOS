@@ -343,3 +343,19 @@ TEST_CASE("replay: every held-out line completes to the same bits on the referen
     replay(f32, "f32");
     replay(q8, "q8_0");
 }
+
+TEST_CASE("bench JSON lines name the CPU they were measured on (M5.114)") {
+    const std::string cpu = cpu_brand();
+    CHECK_FALSE(cpu.empty());   // the CPUID brand string, or "unknown"
+    CHECK(cpu.front() != ' ');  // padding trimmed
+    CHECK(cpu.back() != ' ');
+    CHECK(cpu.find('\0') == std::string::npos);
+    CHECK(cpu_brand() == cpu);  // the same machine every time
+
+    CHECK(with_cpu(R"({"intent":[]})", "Some CPU @ 2.00GHz") == R"({"intent":[],"cpu":"Some CPU @ 2.00GHz"})");
+    CHECK(with_cpu("{}", "x") == R"({"cpu":"x"})");  // no stray comma on an empty object
+    // A brand string is data: quotes, backslashes and control bytes are escaped, never break the line.
+    CHECK(with_cpu("{}", "a\"b\\c\n") == R"({"cpu":"a\"b\\c\u000a"})");
+    CHECK_THROWS_AS((void)with_cpu("not json", "x"), std::invalid_argument);
+    CHECK_THROWS_AS((void)with_cpu("", "x"), std::invalid_argument);
+}

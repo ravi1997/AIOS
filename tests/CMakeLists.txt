@@ -137,6 +137,10 @@ add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
 add_test(NAME nn_bench_intent
          COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service\",\"correct\":[0-9]*,\"total\":36,\"floor\":32,\"passes\":true,\"inputs\":36,' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service_slots\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,' && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_spans\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,'"
                  $<TARGET_FILE:aios-nn-bench>)
+# Every bench line names the CPU it was measured on, as its last member (M5.114).
+add_test(NAME nn_bench_names_cpu
+         COMMAND sh -c "out=\$(\"$0\" --eval) && printf '%s\\n' \"\$out\" | grep -q ',\"cpu\":\"[^\"]*\"}$'"
+                 $<TARGET_FILE:aios-nn-bench>)
 # A missing or non-completer candidate file is refused, not scored (M5.77).
 # Each must exit exactly 2 (not 1, which means a completer that scored below the floor).
 add_test(NAME nn_eval_file_refused

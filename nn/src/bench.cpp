@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -24,6 +25,10 @@
 #include "aios/nn/intent_parser.hpp"
 #include "aios/nn/q8_transformer.hpp"
 #include "aios/nn/tensor.hpp"
+
+#if defined(__x86_64__) || defined(__i386__)
+#include <cpuid.h>
+#endif
 
 namespace aios::nn {
 namespace {
@@ -492,6 +497,56 @@ std::string to_json(const std::vector<CompletionCost>& costs) {
             c.memory_bytes, c.saves());
     }
     return s + "]}";
+}
+
+std::string cpu_brand() {
+    std::string brand;
+#if defined(__x86_64__) || defined(__i386__)
+    unsigned int max_leaf = 0;
+    unsigned int unused = 0;
+    if (__get_cpuid(0x80000000U, &max_leaf, &unused, &unused, &unused) != 0 && max_leaf >= 0x80000004U) {
+        for (unsigned int leaf = 0x80000002U; leaf <= 0x80000004U; ++leaf) {
+            unsigned int a = 0;
+            unsigned int b = 0;
+            unsigned int c = 0;
+            unsigned int d = 0;
+            if (__get_cpuid(leaf, &a, &b, &c, &d) == 0) {
+                return "unknown";
+            }
+            for (const unsigned int r : {a, b, c, d}) {
+                for (unsigned int shift = 0; shift < 32; shift += 8) {
+                    brand.push_back(static_cast<char>((r >> shift) & 0xffU));
+                }
+            }
+        }
+    }
+#endif
+    brand = brand.substr(0, brand.find('\0'));
+    const auto first = brand.find_first_not_of(' ');
+    if (first == std::string::npos) {
+        return "unknown";
+    }
+    return brand.substr(first, brand.find_last_not_of(' ') - first + 1);
+}
+
+std::string with_cpu(std::string_view json, std::string_view cpu) {
+    if (json.size() < 2 || json.front() != '{' || json.back() != '}') {
+        throw std::invalid_argument("with_cpu: not a JSON object");
+    }
+    std::string out(json.substr(0, json.size() - 1));
+    out += json.size() == 2 ? R"("cpu":")" : R"(,"cpu":")";
+    for (const char c : cpu) {
+        const auto byte = static_cast<unsigned char>(c);
+        if (c == '"' || c == '\\') {
+            out += '\\';
+            out += c;
+        } else if (byte < 0x20) {
+            out += std::format("\\u{:04x}", byte);
+        } else {
+            out += c;
+        }
+    }
+    return out + "\"}";
 }
 
 }  // namespace aios::nn

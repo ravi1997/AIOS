@@ -134,4 +134,12 @@ enum class CompleterWeights : std::uint8_t { F32, Q8_0 };
 /// One JSON object: {"completions":[{workload, weights, engine, k, steps, naive_steps, ns, memory_bytes, saves}...]}.
 [[nodiscard]] std::string to_json(const std::vector<CompletionCost>& costs);
 
+/// The machine a bench line was measured on (M5.114): the CPUID brand string with its padding trimmed, or
+/// "unknown" where the CPU has none.
+[[nodiscard]] std::string cpu_brand();
+/// `json` (one JSON object, as every aios-nn-bench line is) with a last "cpu" member naming `cpu`,
+/// escaped so any brand string stays one valid line. Throws std::invalid_argument unless `json` is an
+/// object ({...}).
+[[nodiscard]] std::string with_cpu(std::string_view json, std::string_view cpu);
+
 }  // namespace aios::nn
