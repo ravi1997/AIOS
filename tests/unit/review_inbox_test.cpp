@@ -162,7 +162,8 @@ TEST_CASE("ReviewInbox lists every review's suggestions, unused longest first, a
     REQUIRE(items.size() == 4);
     CHECK(items[0] == ReviewInbox::Item{Kind::Scope, kScope, std::nullopt, std::nullopt, 10});
     CHECK(items[1] == ReviewInbox::Item{Kind::Retention, kSpace, std::nullopt, ClaimId{5}, 20});
-    CHECK(items[2] == ReviewInbox::Item{Kind::Share, kSpace, kBob, std::nullopt, 30});  // Share before Retention
+    REQUIRE(items[2].grants.size() == 1);  // the one grant decision Bob is idle under (M2.88a)
+    CHECK(items[2] == ReviewInbox::Item{Kind::Share, kSpace, kBob, std::nullopt, 30, items[2].grants});  // Share first
     CHECK(items[3].record == ClaimId{6});
 
     // Decisions go to the review that made the item.
@@ -201,7 +202,7 @@ TEST_CASE("ReviewInbox refuses a decision on an item that has since been replace
     // Bob uses the grant at 210, goes idle again, and a later sweep suggests him anew.
     REQUIRE(h.memory.recall(h.caps(kBobSpace, kBob, Rights::Read), kBobSpace, {}, 210).has_value());
     r.sweep(400);
-    const ReviewInbox::Item fresh{Kind::Share, kSpace, kBob, std::nullopt, 210};
+    const ReviewInbox::Item fresh{Kind::Share, kSpace, kBob, std::nullopt, 210, stale.grants};
     REQUIRE(std::ranges::contains(inbox.items(), fresh));
 
     // The user acted on what they saw before: that is not the suggestion standing now.

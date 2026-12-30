@@ -31,6 +31,9 @@ public:
         std::optional<core::PrincipalId> with = std::nullopt;  ///< Share: the idle grantee.
         std::optional<core::ClaimId> record = std::nullopt;    ///< Retention: the unused record.
         core::Instant since{0};                                ///< Unused since.
+        /// Share: the grant decisions it is idle under (IdleGrant::grants, M2.88a).
+        std::vector<core::AuditId>
+            grants{};  // NOLINT(readability-redundant-member-init): keeps 5-field inits warning-free
 
         friend bool operator==(const Item&, const Item&) = default;
     };

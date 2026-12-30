@@ -47,10 +47,16 @@ struct IdleGrant {
     core::ObjectId space;
     core::PrincipalId with;
     core::Instant since{0};
+    /// The grant decisions it is idle under (Exposure::grants, M2.88a): a dismissal holds only
+    /// while they stay the same, so any re-grant lapses it.
+    std::vector<core::AuditId> grants{};  // NOLINT(readability-redundant-member-init): keeps shorter inits warning-free
 
     friend bool operator==(const IdleGrant&, const IdleGrant&) = default;
     /// Oldest first, then space and grantee id (review of #664): the documented order of pending() and dismissed().
-    friend auto order_key(const IdleGrant& i) noexcept { return std::tuple{i.since, i.space.v, i.with.v}; }
+    friend auto order_key(const IdleGrant& i) noexcept {
+        return std::tuple<core::Instant, std::uint64_t, std::uint64_t, const std::vector<core::AuditId>&>{
+            i.since, i.space.v, i.with.v, i.grants};
+    }
     friend auto operator<=>(const IdleGrant&, const IdleGrant&) = default;
 };
 
@@ -60,9 +66,9 @@ struct IdleGrant {
 ///
 /// Scheduling, dismissal and saved state are Review's: a dismissed grantee is not suggested again
 /// while idle from the same time. Once they recall something or are granted again, the dismissal
-/// lapses, and going idle again is a new suggestion. A grant's time is its decision's (M2.87), so a
-/// share decided no later than the dismissed idleness began but applied after the dismissal does
-/// not lapse it (review of #658): TODO(roadmap M2.88a) key dismissals by grant identity as well. A
+/// lapses, and going idle again is a new suggestion. A grant's time is its decision's (M2.87), so
+/// dismissals are keyed by the grant decisions too (M2.88a): a share decided no later than the
+/// dismissed idleness began but applied after the dismissal still lapses it (review of #658). A
 /// suggestion whose grantee is no longer idle (or no longer sees the space) is dropped at the next
 /// sweep.
 class ShareReviewSweep : public Review<ShareReviewSweep, IdleGrant> {
