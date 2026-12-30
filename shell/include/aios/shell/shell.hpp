@@ -89,6 +89,8 @@ private:
     friend struct ShellTestAccess;  ///< Tests act as another principal through it (M2.141).
     static core::ContractRegistry registry();
     static std::string help();
+    /// The words the help lines allow after a prefix ending in a space (M2.509).
+    static std::string next_words_from_help(std::string_view prefix);
     /// `help <command>` (M2.137): usage, what it changes and its contracts, or its help line.
     static std::string help(std::string_view command, std::string_view words = {});
     /// `help [<command>] count` (M2.413, M2.415): the count commands' help lines.

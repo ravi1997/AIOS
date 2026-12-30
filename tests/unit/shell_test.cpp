@@ -4440,6 +4440,16 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete offers the next words the help lines allow (M2.509)") {
+    Shell sh;
+    const auto by = sh.handle("complete history by ");
+    CHECK(has(by, "\nnext words from help: command, verdict\n"));
+    CHECK(has(by, "not run"));  // the model's guess is still only a proposal
+    CHECK(has(sh.handle("complete history count by "), "next words from help: command, verdict, reason\n"));
+    CHECK_FALSE(has(sh.handle("complete history b"), "next words"));  // the last word is not finished
+    CHECK_FALSE(has(sh.handle("complete zebra "), "next words"));
+}
+
 TEST_CASE("history names lists each command name with its kept and let-go entries (M2.508)") {
     Shell sh;
     CHECK(sh.handle("history names") == "no typed commands in history\n");
