@@ -191,6 +191,17 @@ add_test(NAME nn_export_q8_file_trailing_bytes
          COMMAND sh -c "d=\$(mktemp -d) && \"$0\" completer-gguf > \"\$d/c.gguf\" && printf x >> \"\$d/c.gguf\" && \"$0\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\" && grep -v kCompleterQ8SourceHash \"\$d/c.hpp\" > \"\$d/a\" && grep -v kCompleterQ8SourceHash \"$1\" > \"\$d/b\" && cmp \"\$d/a\" \"\$d/b\" && want=\$(\"$2\" < \"\$d/c.gguf\") && grep -q \"kCompleterQ8SourceHash = \$want;\" \"\$d/c.hpp\" && ! cmp -s \"\$d/c.hpp\" \"$1\"; rc=\$?; rm -rf \"\$d\"; exit \$rc"
                  $<TARGET_FILE:aios-nn-export-intent> ${PROJECT_SOURCE_DIR}/nn/include/aios/nn/freestanding/completer_q8_model.hpp
                  $<TARGET_FILE:nn_fnv1a64_file>)
+# M5.87: the kernel completer service and client take any window whose replies fit kTopText, so a passing
+# completer with a 25-position window bakes (and names its window), while a 26-position one is refused, exit 2.
+add_executable(nn_window_completer_gguf fixtures/window_completer_gguf.cpp)
+target_link_libraries(nn_window_completer_gguf PRIVATE aios::nn_judges)
+aios_set_warnings(nn_window_completer_gguf)
+add_test(NAME nn_export_q8_window_25
+         COMMAND sh -c "d=\$(mktemp -d) && \"$0\" 25 > \"\$d/c.gguf\" && \"$1\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\" && grep -q 'Q8TransformerRef{42, 32, 4, 32, 1, 25,' \"\$d/c.hpp\"; rc=\$?; rm -rf \"\$d\"; exit \$rc"
+                 $<TARGET_FILE:nn_window_completer_gguf> $<TARGET_FILE:aios-nn-export-intent>)
+add_test(NAME nn_export_q8_window_26_refused
+         COMMAND sh -c "d=\$(mktemp -d) && \"$0\" 26 > \"\$d/c.gguf\" && \"$1\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\"; rc=\$?; test -s \"\$d/c.hpp\" && rc=99; rm -rf \"\$d\"; test \$rc -eq 2"
+                 $<TARGET_FILE:nn_window_completer_gguf> $<TARGET_FILE:aios-nn-export-intent>)
 add_test(NAME nn_export_write_error
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
 # M5.86: a passing completer whose position embedding differs from the F32 blob bakes a header with its own

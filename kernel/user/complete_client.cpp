@@ -41,6 +41,12 @@ svc::Request request(const char* prefix, std::uint32_t length) noexcept {
     return req;
 }
 
+// M5.87: the window comes from the baked model, not a pinned 22; the exporter bakes only windows
+// whose replies fit and that leave room for the 12-character prefix below.
+constexpr std::uint32_t kMaxPrefix = static_cast<std::uint32_t>(aios::nn::fs::completer_q8_model().max_seq - 2);
+static_assert(svc::service_window_ok(aios::nn::fs::completer_q8_model().max_seq));
+static_assert(svc::kClientPrefix == 12, "the long-prefix check below sends 12 characters");
+
 svc::TopRequest top_request(std::uint32_t k, const char* prefix, std::uint32_t length) noexcept {
     svc::TopRequest req;
     req.k = k;
@@ -65,7 +71,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     const auto info = named.as<svc::Info>(svc::kInfoTag);
     if (!info || info->model_hash != aios::nn::fs::kCompleterQ8FileHash ||
         info->eval_set_hash != svc::kCompleterEvalSetHash || info->eval_floor != svc::kCompleterEvalFloor ||
-        info->max_prefix != 22 || info->weights != svc::kWeightsQ8_0 || info->reserved != 0) {
+        info->max_prefix != kMaxPrefix || info->weights != svc::kWeightsQ8_0 || info->reserved != 0) {
         return 17;
     }
     (void)user::print(console, "AIOS user: completer service runs the trained Q8_0 model (eval floor 20)\n");
@@ -88,7 +94,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t service)
     // and the malformed one-way send none.
     std::uint64_t steps_seen = std::uint64_t{one_steps} * 2;
 
-    // A 12-character prefix needs the full 24-position window: a 9-position one (M5.43) refuses it.
+    // A 12-character prefix needs a window of at least 14 positions: a 9-position one (M5.43) refuses it.
     if (!ask(service, user::Message::of(svc::kCompleteTag, request("say cancel g", 12)), r) || r.status != svc::kOk) {
         return 14;
     }
