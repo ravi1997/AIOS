@@ -1,5 +1,6 @@
 #include "aios/nn/slot_tagger.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -129,5 +130,35 @@ TEST_CASE("the slot tagger trains to the same bits on the reference backend and 
         CHECK(nn::avx2::matmul_kernel_calls() > before);
     } else {
         CHECK(nn::avx2::matmul_kernel_calls() == before);
+    }
+}
+
+TEST_CASE("extract's one forward pass agrees with tag() and confidences() (M5.116)") {
+    const auto& t = aios::nn::SlotTagger::default_model();
+    constexpr std::array<std::string_view, 4> kSentences{"move report.pdf into the archive folder",
+                                                         "open ~/notes/todo.txt", "cancel goal 42", "   "};
+    for (const std::string_view s : kSentences) {
+        CAPTURE(s);
+        const auto tags = t.tag(s);
+        const auto conf = t.confidences(s);
+        const auto slots = t.extract(s);
+        REQUIRE(tags.size() == conf.size());
+        // Each extracted span's confidence is the least confidence of its tokens, as before.
+        for (const auto tag : {aios::nn::SlotTag::Object, aios::nn::SlotTag::Destination}) {
+            float least = 2.0F;
+            std::size_t i = 0;
+            while (i < tags.size() && tags[i] != tag) {
+                ++i;
+            }
+            for (std::size_t k = i; k < tags.size() && tags[k] == tag; ++k) {
+                least = std::min(least, conf[k]);
+            }
+            const auto& text = tag == aios::nn::SlotTag::Object ? slots.object : slots.destination;
+            const float got = tag == aios::nn::SlotTag::Object ? slots.object_confidence : slots.destination_confidence;
+            CHECK(text.empty() == (i == tags.size()));
+            if (!text.empty()) {
+                CHECK(got == least);
+            }
+        }
     }
 }

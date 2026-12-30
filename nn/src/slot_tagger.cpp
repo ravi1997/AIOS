@@ -225,6 +225,32 @@ std::size_t argmax(std::span<const float> v) {
     return best;
 }
 
+/// The highest-scoring tag of each of the first `rows` rows of a logits tensor.
+std::vector<SlotTag> tags_of(const Tensor& logits, std::size_t rows) {
+    std::vector<SlotTag> tags;
+    tags.reserve(rows);
+    for (std::size_t r = 0; r < rows; ++r) {
+        tags.push_back(static_cast<SlotTag>(argmax(logits.data().subspan(r * kSlotTags, kSlotTags))));
+    }
+    return tags;
+}
+
+/// The softmax probability of each row's highest-scoring tag.
+std::vector<float> confidences_of(const Tensor& logits, std::size_t rows) {
+    std::vector<float> out;
+    out.reserve(rows);
+    for (std::size_t r = 0; r < rows; ++r) {
+        const auto row = logits.data().subspan(r * kSlotTags, kSlotTags);
+        const std::size_t best = argmax(row);
+        float s = 0.0F;
+        for (const float z : row) {
+            s = s + math::exp(z - row[best]);
+        }
+        out.push_back(1.0F / s);
+    }
+    return out;
+}
+
 /// Splits "word|o" into ("word", Object); unannotated tokens are None.
 std::pair<std::string_view, SlotTag> annotated(std::string_view token) {
     if (token.size() > 2 && token[token.size() - 2] == '|') {
@@ -300,42 +326,29 @@ const SlotTagger& SlotTagger::default_model() {
 
 std::vector<SlotTag> SlotTagger::tag(std::string_view text) const {
     const auto tokens = slot_tokens(text);
-    std::vector<SlotTag> tags;
     if (tokens.empty()) {
-        return tags;
+        return {};
     }
-    const Tensor logits = net_.forward(features_of(tokens));
-    tags.reserve(tokens.size());
-    for (std::size_t r = 0; r < tokens.size(); ++r) {
-        tags.push_back(static_cast<SlotTag>(argmax(logits.data().subspan(r * kSlotTags, kSlotTags))));
-    }
-    return tags;
+    return tags_of(net_.forward(features_of(tokens)), tokens.size());
 }
 
 std::vector<float> SlotTagger::confidences(std::string_view text) const {
     const auto tokens = slot_tokens(text);
-    std::vector<float> out;
     if (tokens.empty()) {
-        return out;
+        return {};
     }
-    const Tensor logits = net_.forward(features_of(tokens));
-    out.reserve(tokens.size());
-    for (std::size_t r = 0; r < tokens.size(); ++r) {
-        const auto row = logits.data().subspan(r * kSlotTags, kSlotTags);
-        const std::size_t best = argmax(row);
-        float s = 0.0F;
-        for (const float z : row) {
-            s = s + math::exp(z - row[best]);
-        }
-        out.push_back(1.0F / s);
-    }
-    return out;
+    return confidences_of(net_.forward(features_of(tokens)), tokens.size());
 }
 
 IntentSlots SlotTagger::extract(std::string_view text) const {
+    // One forward pass gives both the tags and their confidences (M5.116).
     const auto tokens = slot_tokens(text);
-    const auto tags = tag(text);
-    const auto conf = confidences(text);
+    if (tokens.empty()) {
+        return {};
+    }
+    const Tensor logits = net_.forward(features_of(tokens));
+    const auto tags = tags_of(logits, tokens.size());
+    const auto conf = confidences_of(logits, tokens.size());
     const auto least = [&conf](std::size_t from, std::size_t to) {
         float m = conf[from];
         for (std::size_t k = from + 1; k < to; ++k) {
