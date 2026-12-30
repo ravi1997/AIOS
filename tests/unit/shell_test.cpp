@@ -4440,6 +4440,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history by verdict and by command name the commands history holds for an unknown one (M2.504)") {
+    Shell sh;
+    CHECK(sh.handle("history by verdict zap") == "no zap commands reached the Governor\n");  // history is empty
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    CHECK(sh.handle("history by verdict zap") == "no zap commands in history; it holds note, scope\n");
+    CHECK(sh.handle("history by command zap") == "no zap commands in history; it holds note, scope\n");
+    CHECK(has(sh.handle("history by verdict note"), "allowed (1):"));
+    CHECK(sh.handle("history by verdict note since 5") == "no note commands reached the Governor since tick 5\n");
+}
+
 TEST_CASE("history refused by reason since <tick> keeps the commands typed from a tick on (M2.503)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4695,7 +4706,7 @@ TEST_CASE("history by verdict <command> keeps one command's entries (M2.486)") {
           "  tick 0 note: in knowledge scope#2001\n"
           "refused (1):\n"
           "  tick 0 note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n");
-    CHECK(sh.handle("history by verdict rename") == "no rename commands reached the Governor\n");
+    CHECK(sh.handle("history by verdict rename") == "no rename commands in history; it holds close, note, scope\n");
     CHECK(sh.handle("history by verdict note since 1") == "no note commands reached the Governor since tick 1\n");
     REQUIRE(has(sh.handle("scope trips"), "created"));
     for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
@@ -6109,7 +6120,7 @@ TEST_CASE("history by command <command> counts one command's entries and refusal
     REQUIRE(has(sh.handle("approve"), "closed"));
     CHECK(has(sh.handle("note chores dust"), "refused"));
     CHECK(sh.handle("history by command note") == "  note: 2 commands, 1 refused\n");
-    CHECK(sh.handle("history by command share") == "no share commands reached the Governor\n");
+    CHECK(sh.handle("history by command share") == "no share commands in history; it holds close, note, scope\n");
 }
 
 TEST_CASE("history by command counts the typed commands per command name, refused ones apart (M2.257)") {

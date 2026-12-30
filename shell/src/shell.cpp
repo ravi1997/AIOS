@@ -2128,6 +2128,24 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
     return order;
 }
 
+std::string Shell::command_names() const {
+    // The command names history holds, kept or let go, as " a, b, c," (M2.504): empty if none.
+    std::set<std::string, std::less<>> names;
+    for (const Typed& t : typed_) {
+        if (!t.what.empty()) {
+            names.insert(t.what.substr(0, t.what.find(':')));
+        }
+    }
+    for (const auto& [name, n] : typed_dropped_by_command_) {
+        names.insert(name);
+    }
+    std::string out;
+    for (const auto& name : names) {
+        out += " " + name + ",";
+    }
+    return out;
+}
+
 std::string Shell::history_by_verdict_command(const std::vector<std::string_view>& w) const {
     // `history by verdict` (M2.484), from a tick on (M2.485).
     // One command's entries only (M2.486).
@@ -2231,6 +2249,12 @@ std::string Shell::history_by_verdict(std::optional<core::Instant> since, const 
                                          " earlier let go: " + std::to_string(dropped - dropped_refused) +
                                          " allowed, " + std::to_string(dropped_refused) + " refused; audit has them)\n"
                                    : std::string{};
+    if (n_allowed + n_refused == 0 && only && dropped == 0) {
+        if (const std::string names = command_names(); !names.empty() && !names.contains(" " + *only + ",")) {
+            return "no " + *only + " commands in history; it holds " + names.substr(1, names.size() - 2) +
+                   "\n";  // M2.504
+        }
+    }
     if (n_allowed + n_refused == 0) {
         return (only ? "no " + *only + " commands" : std::string("no typed commands")) + " reached the Governor" +
                (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n" + partial + let_go;
@@ -2508,6 +2532,10 @@ std::string Shell::history_by_command(std::optional<core::Instant> since, const 
                "\n";
     }
     if (out.empty() && only) {
+        if (const std::string names = command_names(); !names.empty() && !names.contains(" " + *only + ",")) {
+            return "no " + *only + " commands in history; it holds " + names.substr(1, names.size() - 2) +
+                   "\n";  // M2.504
+        }
         return "no " + *only + " commands reached the Governor\n";
     }
     if (out.empty() && since) {
