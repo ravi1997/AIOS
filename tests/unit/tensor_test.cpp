@@ -196,6 +196,12 @@ TEST_CASE("sparse_matmul skips the zero entries of a and equals matmul bit for b
     CHECK(ref::sparse_matmul(ones, ones).error() == TensorError::ShapeMismatch);
     CHECK(ref::sparse_matmul(Tensor(Shape{3}), ones).error() == TensorError::RankMismatch);
     CHECK(ref::sparse_matmul(Tensor(Shape{2, 0}), Tensor(Shape{0, 3}))->numel() == 6);
+    // Zero output columns or an empty batch: no weight is read, the shapes match matmul's (review of #1387).
+    const auto one = *Tensor::from(Shape{1, 1}, {1.0F});
+    const Tensor no_cols(Shape{1, 0});
+    CHECK(bit_equal(*ref::sparse_matmul(one, no_cols), *ref::matmul(one, no_cols)));
+    const Tensor no_rows(Shape{0, 4});
+    CHECK(bit_equal(*ref::sparse_matmul(no_rows, ones), *ref::matmul(no_rows, ones)));
 }
 
 TEST_CASE("all_finite is false for any infinity or NaN (M5.125)") {

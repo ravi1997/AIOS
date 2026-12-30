@@ -186,6 +186,9 @@ std::expected<Tensor, TensorError> sparse_matmul(const Tensor& a, const Tensor& 
         return std::unexpected(TensorError::ShapeMismatch);
     }
     Tensor out(Shape{m, n});  // starts at +0: the empty sum
+    if (out.numel() == 0 || k == 0) {
+        return out;  // nothing to add, and b may hold no element to index (as in matmul_into)
+    }
     const auto av = a.data();
     const auto bv = b.data();
     const auto ov = out.data();
