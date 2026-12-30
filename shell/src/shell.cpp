@@ -263,15 +263,15 @@ std::string Shell::handle(std::string_view line) {
         awaiting_.reset();
     }
     if (cmd == "help") {
-        if (w.size() == 3 && w[2] == "count") {  // one command's count forms (M2.415)
-            return help_count(w[1]);
-        }
-        if (w.size() >= 3 && w[1] == "count") {  // count forms with these words (M2.444)
-            std::string joined{w[2]};
-            for (std::size_t k = 3; k < w.size(); ++k) {
-                joined += " " + std::string(w[k]);
+        if (w.size() >= 3 && (w[1] == "count" || w[2] == "count")) {
+            // One command's count forms (M2.415), count forms with these words (M2.444), or both
+            // (M2.447).
+            const bool all = w[1] == "count";
+            std::string joined;
+            for (std::size_t k = all ? 2 : 3; k < w.size(); ++k) {
+                joined += (joined.empty() ? "" : " ") + std::string(w[k]);
             }
-            return help_count({}, joined);
+            return help_count(all ? std::string_view{} : w[1], joined);
         }
         return w.size() == 2 ? help(w[1]) : help();
     }
@@ -1443,7 +1443,7 @@ std::string Shell::help() {
            "session:\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  help [<command>] count  every count command (or one command's), in one place\n"
-           "  help count <words>     only the count commands whose form holds the words\n"
+           "  help [<command>] count <words>  only the count commands whose form holds the words\n"
            "  quit                   leave\n";
 }
 
