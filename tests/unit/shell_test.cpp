@@ -4440,6 +4440,13 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete help <heading>: offers count, for headings of several words too (M2.538)") {
+    Shell sh;
+    CHECK(has(sh.handle("complete help history: "), "\nnext words from help: count\n"));
+    CHECK(has(sh.handle("complete help goals and models: "), "\nnext words from help: count\n"));
+    CHECK(has(sh.handle("complete help history: c"), "\nwords from help that finish \"c\": count\n"));
+}
+
 TEST_CASE("history names by verdict <command> shows one command's allowed and refused entries (M2.537)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));

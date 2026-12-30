@@ -1788,6 +1788,18 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
     const std::string_view partial = prefix.substr(cut);
     prefix = prefix.substr(0, cut);
     const std::string all = help();
+    // A heading of several words typed after `help ` stands for the form's `<heading>:` (M2.538).
+    std::string typed_head(prefix);
+    for (std::size_t at = 0; at < all.size();) {
+        const std::size_t end = all.find('\n', at);
+        const std::string line = all.substr(at, end - at);
+        at = end == std::string::npos ? all.size() : end + 1;
+        if (line.ends_with(':') && !line.starts_with(' ') && typed_head.starts_with("help " + line + " ")) {
+            typed_head = "help <heading>: " + typed_head.substr(6 + line.size());
+            break;
+        }
+    }
+    prefix = typed_head;
     std::vector<std::string> forms;
     for (std::size_t at = 0; at < all.size();) {
         const std::size_t end = all.find('\n', at);
