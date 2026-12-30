@@ -4440,6 +4440,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history by verdict shows a refused command's decisions and reasons (M2.487)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    const auto out = sh.handle("history by verdict");
+    CHECK(has(out,
+              "refused (1):\n  tick 0 note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n"));
+    CHECK(has(out, "  tick 0 scope: create knowledge scope \"chores\"\n"));  // allowed ones stay plain
+    CHECK(has(sh.handle("history refused"),
+              "note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n"));
+}
+
 TEST_CASE("history by verdict <command> keeps one command's entries (M2.486)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4451,7 +4465,7 @@ TEST_CASE("history by verdict <command> keeps one command's entries (M2.486)") {
           "allowed (1):\n"
           "  tick 0 note: in knowledge scope#2001\n"
           "refused (1):\n"
-          "  tick 0 note: in knowledge scope#2001\n");
+          "  tick 0 note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n");
     CHECK(sh.handle("history by verdict rename") == "no rename commands reached the Governor\n");
     CHECK(sh.handle("history by verdict note since 1") == "no note commands reached the Governor since tick 1\n");
     REQUIRE(has(sh.handle("scope trips"), "created"));
@@ -4498,7 +4512,7 @@ TEST_CASE("history by verdict lists the kept typed commands, allowed then refuse
           "  tick 0 note: in knowledge scope#2001\n"
           "  tick 0 close: knowledge scope#2001\n"
           "refused (1):\n"
-          "  tick 0 note: in knowledge scope#2001\n");
+          "  tick 0 note: in knowledge scope#2001: Denied (MissingCapability) knowledge.assert\n");
     REQUIRE(has(sh.handle("scope trips"), "created"));
     for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
         REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
