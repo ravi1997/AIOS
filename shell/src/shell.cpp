@@ -1143,6 +1143,22 @@ constexpr std::array<CommandHelp, 12> kCommandHelp{{
 
 }  // namespace
 
+std::string Shell::help_section(std::string_view heading) {
+    // The lines under one heading of the full help, the heading too (M2.500).
+    const std::string all = help();
+    const std::string h(heading);
+    const std::size_t at = all.starts_with(h + "\n") ? 0 : all.find("\n" + h + "\n");
+    if (at == std::string::npos) {
+        return "no help heading " + h + "; type help\n";
+    }
+    const std::size_t from = at == 0 ? 0 : at + 1;
+    std::size_t to = all.find('\n', from) + 1;
+    while (to < all.size() && all.compare(to, 2, "  ") == 0) {
+        to = all.find('\n', to) + 1;
+    }
+    return all.substr(from, to - from);
+}
+
 std::string Shell::help(std::string_view command, std::string_view words) {
     for (const CommandHelp& h : kCommandHelp) {
         if (h.name == command && words.empty()) {
@@ -1159,17 +1175,7 @@ std::string Shell::help(std::string_view command, std::string_view words) {
     // `help <heading>:` (M2.500): the lines under one heading of the full help, the heading too.
     if (const std::string heading = std::string(command) + (words.empty() ? "" : " ") + std::string(words);
         heading.ends_with(':')) {
-        const std::string all = help();
-        const std::size_t at = all.starts_with(heading + "\n") ? 0 : all.find("\n" + heading + "\n");
-        if (at == std::string::npos) {
-            return "no help heading " + heading + "; type help\n";
-        }
-        const std::size_t from = at == 0 ? 0 : at + 1;
-        std::size_t to = all.find('\n', from) + 1;
-        while (to < all.size() && all.compare(to, 2, "  ") == 0) {
-            to = all.find('\n', to) + 1;
-        }
-        return all.substr(from, to - from);
+        return help_section(heading);
     }
     // A command that changes nothing: its line from the full help.
     const std::string all = help();
@@ -1260,8 +1266,16 @@ std::string Shell::help_count(std::string_view command, std::string_view words) 
     // `help count` (M2.413): every `<command> count ...` line of the full help, in its order; with
     // a command, that command's count forms only (M2.415). A form that is only another order of
     // the line before it is listed once, with one note at the end (M2.443). With words, only the
-    // forms whose command text holds them (M2.444).
-    const std::string all = help();
+    // forms whose command text holds them (M2.444). With a heading (`help <heading>: count`,
+    // M2.529), only the count forms under that heading.
+    const bool heading = command.ends_with(':');
+    std::string all = heading ? help_section(command) : help();
+    if (heading) {
+        if (all.starts_with("no help heading")) {
+            return all;
+        }
+        command = {};
+    }
     std::string out;
     bool other_order = false;
     for (std::size_t at = 0; at < all.size();) {
@@ -1613,6 +1627,7 @@ std::string Shell::help() {
            "  help headings [<words>]  each heading of this list, how many forms it holds (that hold the words) and "
            "its first\n"
            "  help [<command>] count headings  how many count forms (of one command) each heading of this list holds\n"
+           "  help <heading>: count  only the count forms under one heading of this list\n"
            "  quit                   leave\n";
 }
 
