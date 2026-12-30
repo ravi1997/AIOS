@@ -434,6 +434,11 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.100 `aios-nn-bench --intent` also times the freestanding intent service (fs::intent_service) on the same held-out sentences beside the hosted classifier, as M5.84 does for the completer
 - [x] M5.101 Replay test for the intent classifier and slot tagger: every held-out sentence classifies and tags to the same bits under avx2::ForceReference and AVX2
 - [x] M5.102 `aios-nn-bench --eval <file>` prints the candidate's weight type (f32, q8_0 or q4_0) in its score line, so a reader sees which engine was scored
+- [x] M5.103 Mlp backprop runs its weight and input gradients through avx2::matmul like the forward pass (M5.101), and a test trains the same model under avx2::ForceReference and AVX2 to the same golden parameter hash
+- [ ] M5.104 The freestanding intent service's matvecs use the four-column fs::matvec of M5.79 (or an SSE2 kernel with the canonical order), cutting its per-sentence time in `--intent` (M5.100 measured about 15x the hosted classifier)
+- [ ] M5.105 `aios-nn-bench --intent` names the backend each entry ran on (avx2 or reference), as the completer bench does
+- [ ] M5.106 The slot tagger's held-out sentences are also scored through fs::intent_service reply spans (source, destination, goal) in `--intent`, so the kernel service's slots are scored, not only its intent kind
+- [ ] M5.107 Replay test for the default slot tagger and completer training: train_default() under avx2::ForceReference and AVX2 gives the same model_hash
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
@@ -618,19 +623,20 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
     - [x] M14.3c1 Find \_S5 by walking the DSDT's AML terms: Scope and Device bodies walked into, Method/If/Buffer/Field and the like stepped over whole (hosted-tested; QEMU's DSDT still powers off)
     - [x] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there (hosted-tested; QEMU's q35 reset register is an I/O port)
-- [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
+- [x] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
   - [x] M14.4a NVMe controller registers, admin and read commands, and submission/completion rings with phase tags (hosted-tested)
   - [x] M14.4b The kernel finds the NVMe controller on PCI, resets and enables it with an admin queue, and identifies it in QEMU (`-device nvme`)
-  - [ ] M14.4c An NVMe driver domain: one I/O queue pair, reads a sector through the block protocol (M7.3d) in QEMU
+  - [x] M14.4c An NVMe driver domain: one I/O queue pair, reads a sector through the block protocol (M7.3d) in QEMU
     - [x] M14.4c1 I/O queue pairs created through the admin queue, polled reads, and Identify Namespace (block count, block size) (hosted-tested)
     - [x] M14.4c2 An NVMe driver domain (polled) reads LBA 0 of namespace 1 and prints it in QEMU
-    - [ ] M14.4c3 The NVMe driver domain serves sector reads over the block protocol to a client domain, completions on MSI-X
+    - [x] M14.4c3 The NVMe driver domain serves sector reads over the block protocol to a client domain, completions on MSI-X
       - [x] M14.4c3a Polled: the driver serves 512-byte sector reads (stage, write and flush refused as read-only) to client domain 55 on endpoint 16
-      - [ ] M14.4c3b Completions on MSI-X: the kernel binds the I/O completion queue's vector to an endpoint and the driver waits on it instead of polling
+      - [x] M14.4c3b Completions on MSI-X: the kernel binds the I/O completion queue's vector to an endpoint and the driver waits on it instead of polling
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
 - [ ] M14.7 Boot on one physical x86-64 machine from USB (UEFI); record what breaks in docs/hardware.md and fix it
 - [ ] M14.8 DMA containment: the VT-d IOMMU (DMAR) confines each driver domain's bus-master DMA to the DMA frames it holds; until then driver domains (virtio-blk, NVMe) are trusted for DMA. Negative test in QEMU (`-device intel-iommu`): a driver aiming DMA outside its frames faults
+- [ ] M14.9 Timed waits: a Wait with a deadline (or a timer notification) so a driver waiting on a lost interrupt gets a timeout; the NVMe driver's InterruptWait uses it and QueuePair::run reports CommandTimeout, answered to the client as kDeviceError
 
 ## M15. Application model and SDK
 

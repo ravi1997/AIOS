@@ -123,6 +123,19 @@ constexpr Command create_io_completion_queue(std::uint16_t cid, std::uint16_t qu
             .cdw11 = 1U};
 }
 
+/// Which MSI-X table entry (or MSI vector) a completion queue signals.
+struct InterruptVector {
+    std::uint16_t value = 0;
+};
+
+/// A physically contiguous I/O completion queue whose completions raise interrupt `vector`.
+constexpr Command create_io_completion_queue(std::uint16_t cid, std::uint16_t queue, std::uint16_t entries,
+                                             std::uint64_t base, InterruptVector vector) noexcept {
+    Command c = create_io_completion_queue(cid, queue, entries, base);
+    c.cdw11 = (std::uint32_t{vector.value} << 16) | 2U | 1U;  // IV, IEN, PC
+    return c;
+}
+
 /// A physically contiguous I/O submission queue feeding completion queue `completion`.
 constexpr Command create_io_submission_queue(std::uint16_t cid, std::uint16_t queue, std::uint16_t entries,
                                              std::uint64_t base, std::uint16_t completion) noexcept {
