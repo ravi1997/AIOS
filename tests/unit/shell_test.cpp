@@ -4441,6 +4441,52 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("every command that is not a reader drops a pending yes/no question (M2.452)") {
+    const std::vector<std::string> acting{"do read 1",
+                                          "say find the budget",
+                                          "approve",
+                                          "cancel",
+                                          "share 1 7",
+                                          "unshare 1 7",
+                                          "unshare all 7",
+                                          "scope trips",
+                                          "rename 2001 x",
+                                          "note plans a",
+                                          "remember buy milk",
+                                          "declare chore",
+                                          "forget 1",
+                                          "close 2001",
+                                          "drop 1",
+                                          "keep 1",
+                                          "snooze 1 5",
+                                          "reconsider 1",
+                                          "retract 1",
+                                          "restore 1",
+                                          "promote 1 2001",
+                                          "model use intent 1",
+                                          "reviews",
+                                          "export",
+                                          "ask plans scope.name"};
+    for (const auto& line : acting) {
+        CAPTURE(line);
+        Shell sh;
+        REQUIRE(has(sh.handle("scope plans"), "created"));
+        REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+        sh.handle(line);
+        if (line.starts_with("say ")) {
+            continue;  // say asks its own question
+        }
+        CHECK(has(sh.handle("yes"), "nothing to confirm"));
+    }
+    for (const char* line : {"history", "help", "complete hist", "records", "scopes", "explain"}) {
+        CAPTURE(line);
+        Shell sh;
+        REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
+        sh.handle(line);
+        CHECK_FALSE(has(sh.handle("yes"), "nothing to confirm"));  // a reader keeps the question
+    }
+}
+
 TEST_CASE("records count by kind by use unused lists only kinds with a record never recalled (M2.451)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "records count by kind by use [since <tick>] [unused]"));
