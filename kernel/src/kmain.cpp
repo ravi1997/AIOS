@@ -1,6 +1,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <optional>
 #include <span>
 
@@ -949,6 +950,11 @@ bool run_virtio_blk_domain() noexcept {
             ok = false;
             return;
         }
+        if (root_count == std::size(roots)) {  // a miscount fails closed, never past the array
+            (void)t.remove(cap::kBootRootSpace, *root);
+            ok = false;
+            return;
+        }
         roots[root_count++] = *root;
         ok = ok && t.delegate(cap::kBootRootSpace, *root, kSpace, rights).has_value();
     };
@@ -1503,9 +1509,10 @@ bool identify_nvme() noexcept {
     return ok;
 }
 
-// Domain 54 is the polled NVMe driver (kernel/user/nvme.cpp, roadmap M14.4c2). It gets the console,
+// Domain 54 is the NVMe driver (kernel/user/nvme.cpp, roadmap M14.4c2). It gets the console,
 // five DMA pages, BAR0 as far as I/O queue 1's doorbells and its service endpoint, never the MSI-X
-// table: the kernel refuses to start it if the table sits in those pages. Domain 55
+// table: the kernel refuses to start it if the table sits in those pages. The kernel aims MSI-X
+// entry 0 at endpoint 17, on which the driver waits for I/O completions (M14.4c3b). Domain 55
 // (kernel/user/nvme_client.cpp) reads through it over the block protocol (M14.4c3a).
 bool run_nvme_domain(const char* cmdline) noexcept {
     namespace cap = aios::kernel::cap;
@@ -1517,27 +1524,51 @@ bool run_nvme_domain(const char* cmdline) noexcept {
         return true;
     }
     auto* config = static_cast<volatile std::uint8_t*>(mm::phys_to_virt(mm::PhysAddr{g_nvme_config}));
-    if (auto msix = aios::kernel::pci::find_msix([&](std::size_t at) { return config[at]; }); msix) {
-        // A table in another BAR cannot overlap; one in BAR0 must lie outside the driver's pages.
-        const std::uint64_t table = g_nvme_bar + msix->table_offset;
-        if (msix->table_bar == 0 && !aios::kernel::pci::msix_entry0_placement_ok(table, g_nvme_bar, g_nvme_bar_pages)) {
-            serial::write("AIOS kernel: NVMe MSI-X table inside the driver's pages\n");
-            return false;
-        }
+    // I/O completions raise MSI-X entry 0, which the kernel aims at a vector that notifies endpoint
+    // 17 (M14.4c3b). Only the kernel writes the table: it must lie outside the driver's pages.
+    constexpr std::uint32_t kIrqEndpoint = 17;
+    auto msix = aios::kernel::pci::find_msix([&](std::size_t at) { return config[at]; });
+    if (!msix || msix->table_bar != 0 ||
+        !aios::kernel::pci::msix_entry0_placement_ok(g_nvme_bar + msix->table_offset, g_nvme_bar, g_nvme_bar_pages)) {
+        serial::write("AIOS kernel: NVMe MSI-X table missing, not in BAR0, or inside the driver's pages\n");
+        return false;
     }
+    const std::uint64_t table_phys = g_nvme_bar + msix->table_offset;
+    auto table_page = mm::map_mmio(mm::PhysAddr{table_phys & ~(mm::kPageSize - 1)});
+    const auto vector = table_page ? aios::kernel::bind_device_interrupt(kIrqEndpoint, 1) : std::nullopt;
+    if (!vector) {
+        serial::write("AIOS kernel: no interrupt vector for the NVMe driver\n");
+        return false;
+    }
+    auto* entry0 = reinterpret_cast<volatile std::uint32_t*>(static_cast<volatile std::uint8_t*>(*table_page) +
+                                                             (table_phys & (mm::kPageSize - 1)));
+    auto* msix_control = reinterpret_cast<volatile std::uint16_t*>(config + msix->cap_offset + 2);
+    const auto e =
+        aios::kernel::pci::msix_entry(static_cast<std::uint8_t>(aios::kernel::arch::lapic::local_apic_id()), *vector);
+    entry0[0] = e.address_low;
+    entry0[1] = e.address_high;
+    entry0[2] = e.data;
+    // `nvme-msix-masked` (a negative test) leaves the entry masked: no completion interrupt arrives.
+    entry0[3] = aios::kernel::cmdline::has_flag(cmdline, "nvme-msix-masked") ? 1U : e.control;
+    *msix_control = aios::kernel::pci::msix_control_enabled(*msix_control);
     constexpr cap::SpaceId kSpace = 54;
     constexpr cap::KObject kConsole{.type = cap::KObjectType::IoPort, .id = 0x3F8};
     constexpr std::size_t kDmaPages = 5;
     constexpr std::uint64_t kMaxBarPages = 16;
     const auto rw = cap::KRights::Read | cap::KRights::Write;
     auto& t = cap::tables();
-    cap::CapHandle roots[2 + kDmaPages + kMaxBarPages] = {};
+    cap::CapHandle roots[3 + kDmaPages + kMaxBarPages] = {};
     cap::CapHandle dma[kDmaPages] = {};
     std::size_t root_count = 0;
     std::size_t dma_count = 0;
     bool ok = true;
     auto give = [&](std::expected<cap::CapHandle, cap::CapError> root, cap::KRights rights) {
         if (!root) {
+            ok = false;
+            return;
+        }
+        if (root_count == std::size(roots)) {  // a miscount fails closed, never past the array
+            (void)t.remove(cap::kBootRootSpace, *root);
             ok = false;
             return;
         }
@@ -1564,6 +1595,9 @@ bool run_nvme_domain(const char* cmdline) noexcept {
         t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kServiceEndpoint},
                  cap::KRights::Send | cap::KRights::Receive | cap::KRights::Delegate);
     give(service, cap::KRights::Receive);
+    give(t.create(cap::kBootRootSpace, cap::KObject{.type = cap::KObjectType::Endpoint, .id = kIrqEndpoint},
+                  cap::KRights::Receive | cap::KRights::Delegate),
+         cap::KRights::Receive);
     auto client_service =
         service ? t.delegate(cap::kBootRootSpace, *service, kClientSpace, cap::KRights::Send) : service;
     auto client_console = t.delegate(cap::kBootRootSpace, roots[0], kClientSpace, cap::KRights::Write);
@@ -1583,6 +1617,8 @@ bool run_nvme_domain(const char* cmdline) noexcept {
                   .limit = g_nvme_bar_pages * mm::kPageSize};
     const nvme::Capabilities caps = nvme::decode_capabilities(regs.read64(nvme::kRegCapabilities));
     const bool stopped = nvme::disable(regs, caps).has_value();
+    entry0[3] = 1;  // masked, and MSI-X off again until a driver needs it
+    *msix_control = static_cast<std::uint16_t>(*msix_control & ~0x8000U);
     std::uint64_t dma_phys[kDmaPages] = {};
     for (std::size_t i = 0; i < dma_count; ++i) {
         dma_phys[i] = t.lookup(cap::kBootRootSpace, dma[i], cap::KRights::Read)->object.id;
@@ -1605,9 +1641,21 @@ bool run_nvme_domain(const char* cmdline) noexcept {
     const auto exit = aios::kernel::exit_of(54);
     const auto client_exit = aios::kernel::exit_of(55);
     if (!ran || exit.faulted || exit.status != 0 || client_exit.faulted || client_exit.status != 0) {
+        serial::write("AIOS kernel: the NVMe driver domain did not finish serving its client\n");
         return false;
     }
-    serial::write("AIOS kernel: the NVMe driver domain served a client through its own queues\n");
+    // A completion already posted when the driver looks needs no wait, so success alone does not
+    // show that MSI-X works: the kernel's own count of interrupts on the vector must too, and the
+    // driver exits 0 only after it woke on at least one notification (kernel/user/nvme.cpp).
+    const std::uint64_t interrupts = aios::kernel::device_interrupt_count(*vector);
+    if (interrupts == 0) {
+        serial::write("AIOS kernel: the NVMe driver domain finished without a single MSI-X interrupt\n");
+        return false;
+    }
+    serial::write("AIOS kernel: NVMe MSI-X interrupts delivered to endpoint 17: ");
+    serial::write_dec(interrupts);
+    serial::write("\n");
+    serial::write("AIOS kernel: the NVMe driver domain served a client, woken by MSI-X\n");
     return true;
 }
 

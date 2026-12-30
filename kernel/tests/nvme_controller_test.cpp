@@ -64,6 +64,9 @@ struct FakeController {
     std::uint64_t io_reads = 0;
     std::uint64_t last_read_lba = 0;
     std::uint8_t lbads = 9;
+    std::uint32_t io_cq_cdw11 = 0;
+    bool io_deferred = false;  // I/O completions wait for deliver_io(), as if behind an interrupt
+    std::uint16_t io_doorbell = 0;
 
     std::uint32_t read32(std::size_t off) const {
         if (off == nvme::kRegStatus) {
@@ -96,7 +99,10 @@ struct FakeController {
             cq_head_doorbell = static_cast<std::uint16_t>(v);
         } else if (off == nvme::kDoorbellBase + 8) {
             CHECK(io_sq_made);
-            run_io_until(static_cast<std::uint16_t>(v));
+            io_doorbell = static_cast<std::uint16_t>(v);
+            if (!io_deferred) {
+                run_io_until(io_doorbell);
+            }
         } else if (off == nvme::kDoorbellBase + 12) {
             CHECK(io_cq_made);
         } else {
@@ -156,6 +162,7 @@ struct FakeController {
                     status = 0x101;  // command specific: invalid queue identifier (already in use)
                 }
                 if (status == 0) {
+                    io_cq_cdw11 = c.cdw11;
                     io_cq_made = true;
                 }
             } else if (opcode == nvme::kCreateIoSubmissionQueue) {
@@ -193,6 +200,8 @@ struct FakeController {
             }
         }
     }
+
+    void deliver_io() { run_io_until(io_doorbell); }
 
     void run_io_until(std::uint16_t tail) {
         while (io_sq_head != tail) {
@@ -379,6 +388,57 @@ TEST_CASE("an I/O queue pair is created through the admin queue and polled reads
         CHECK(f.page[0] == std::byte{static_cast<std::uint8_t>(lba)});
     }
     CHECK(f.fake.io_reads == 10);
+}
+
+TEST_CASE("an interrupt-driven I/O queue waits through the caller's waiter, not the clock") {
+    Fixture f;
+    auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+    REQUIRE(admin.has_value());
+    auto io = admin->create_io_queue(1, f.io_memory(), nvme::InterruptVector{0});
+    REQUIRE(io.has_value());
+    CHECK(f.fake.io_cq_cdw11 == 3U);  // vector 0, interrupts on, contiguous
+    f.fake.io_deferred = true;
+    const int ticks = f.fake.ticks;
+    int waits = 0;
+    for (std::uint64_t lba = 0; lba < 6; ++lba) {
+        auto done = io->run(nvme::read(0, 1, lba, 1, kIdentifyPhys), [&] {
+            ++waits;
+            f.fake.deliver_io();
+            return true;
+        });
+        REQUIRE(done.has_value());
+        CHECK(f.page[0] == std::byte{static_cast<std::uint8_t>(lba)});
+    }
+    CHECK(waits == 6);
+    CHECK(f.fake.ticks == ticks);  // never fell back to the millisecond clock
+}
+
+TEST_CASE("a waiter that gives up ends the command as timed out and the queue stays broken") {
+    Fixture f;
+    auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+    REQUIRE(admin.has_value());
+    auto io = admin->create_io_queue(1, f.io_memory(), nvme::InterruptVector{0});
+    REQUIRE(io.has_value());
+    f.fake.io_deferred = true;
+    CHECK(io->run(nvme::read(0, 1, 0, 1, kIdentifyPhys), [] { return false; }).error() ==
+          nvme::BringUpError::CommandTimeout);
+    // The late completion must not be taken for a later command's.
+    f.fake.deliver_io();
+    CHECK(io->run(nvme::read(0, 1, 1, 1, kIdentifyPhys), [] { return true; }).error() ==
+          nvme::BringUpError::ControllerFatal);
+}
+
+TEST_CASE("a waiter that never sees the completion stops after the command timeout") {
+    Fixture f;
+    auto admin = nvme::AdminQueue<FakeController>::enable(f.fake, f.memory());
+    REQUIRE(admin.has_value());
+    auto io = admin->create_io_queue(1, f.io_memory(), nvme::InterruptVector{0});
+    REQUIRE(io.has_value());
+    f.fake.io_deferred = true;
+    std::uint32_t waits = 0;
+    CHECK(io->run(nvme::read(0, 1, 0, 1, kIdentifyPhys), [&] { return ++waits > 0; }).error() ==
+          nvme::BringUpError::CommandTimeout);
+    CHECK(waits == nvme::kAdminCommandTimeoutMs);
 }
 
 TEST_CASE("I/O queue creation refuses bad ids and rings, and undoes the completion queue on failure") {
