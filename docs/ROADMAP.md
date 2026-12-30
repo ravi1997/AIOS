@@ -269,7 +269,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.137 Shell `help <command>` shows one command's usage, what it changes and which contracts it uses
 - [x] M2.138 Shell `forget` with believed promoted copies offers one approval that retracts the copies first, then forgets (every Step shown in full, re-checked on approve), instead of only refusing
 - [x] M2.139 Shell `scopes <scope>` lists one subtree only (list_scopes under that scope)
-- [ ] M2.140 Shell `ask <scope> <predicate>` lists only the believed Claims with that predicate (a Pattern on predicate)
+- [x] M2.140 Shell `ask <scope> <predicate>` lists only the believed Claims with that predicate (a Pattern on predicate)
 - [ ] M2.141 Shell `shares` shows each grant's last recall by the principal it was shared with (GrantEntry::last_recall), or "never recalled"
 - [ ] M2.142 Shell keeps its typed-command record bounded (the last N entries; history says how many earlier ones were dropped), so a long session's memory stays bounded
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
@@ -464,7 +464,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.116 SlotTagger::extract takes its tags and confidences from one forward pass (it ran the network twice and tokenized three times; tagging was already one batched matmul per layer over all tokens); --intent slot_spans median_ns went from about 6.0µs to 3.2µs on this container
 - [ ] M5.117 The freestanding intent service's per-sentence time in `--intent` is within 4x the hosted classifier's median (M5.104 cut its local worst case to about 11µs); if not, profile and record which fs:: step dominates
 - [x] M5.118 CI's native ci-gcc job runs `aios-nn-bench --all` (in place of `--eval`) and keeps its output as nn-eval.json in the nn-bench artifact, so every run records the held-out scores and the intent and completer timings beside the CPU they ran on (judge costs stay in nn-judges.json)
-- [ ] M5.119 SlotTagger features find "after a preposition" in one pass over the sentence (each token now re-lowercases every earlier token), replay-equal; record --intent slot_spans median_ns before and after
+- [x] M5.119 SlotTagger features find "after a preposition" in one pass over the sentence (each token re-lowercased every earlier token), replay-equal (slot model hash and blob unchanged); --intent slot_spans median_ns about 3.2µs before and 2.9-3.2µs after on this container, so within noise at these sentence lengths
 - [ ] M5.120 The freestanding slot service takes tags and confidences from one forward pass, as the hosted SlotTagger does since M5.116 (if it still runs two), replay-equal with the hosted tagger
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set

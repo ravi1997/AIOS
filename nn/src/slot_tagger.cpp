@@ -166,7 +166,18 @@ bool all_digits(std::string_view s) {
     return !s.empty() && std::ranges::all_of(s, is_digit);
 }
 
-void token_features(std::span<const std::string_view> tokens, std::size_t i, std::span<float> f) {
+/// A preposition a destination follows (M5.36a), compared without case and without allocating (M5.119).
+bool is_preposition(std::string_view t) {
+    const auto equals = [t](std::string_view word) {
+        return t.size() == word.size() && std::ranges::equal(t, word, [](char a, char b) { return lower(a) == b; });
+    };
+    return equals("into") || equals("to") || equals("in") || equals("under") || equals("onto");
+}
+
+/// `after_prep`: a preposition came earlier in the sentence. A destination follows its preposition, often
+/// after "the" and more words, so the immediate neighbours do not show it (M5.36a); the caller carries the
+/// flag along the sentence in one pass (M5.119).
+void token_features(std::span<const std::string_view> tokens, std::size_t i, bool after_prep, std::span<float> f) {
     const std::string w = lowered(tokens[i]);
     f[fnv("w:" + w) % kSelf] = 1.0F;
     const std::string padded = " " + w + " ";
@@ -185,14 +196,6 @@ void token_features(std::span<const std::string_view> tokens, std::size_t i, std
     for (const char c : t) {
         has_digit = has_digit || is_digit(c);
     }
-    // A destination follows its preposition, often after "the" and more words, so the immediate
-    // neighbours do not show it (M5.36a).
-    bool after_prep = false;
-    for (std::size_t k = 0; k < i; ++k) {
-        const std::string before = lowered(tokens[k]);
-        after_prep =
-            after_prep || before == "into" || before == "to" || before == "in" || before == "under" || before == "onto";
-    }
     const std::array<bool, 9> shape{has_slash,
                                     has_dot,
                                     t.front() == '~' || t.front() == '/' || t.starts_with("./"),
@@ -209,8 +212,10 @@ void token_features(std::span<const std::string_view> tokens, std::size_t i, std
 
 Tensor features_of(std::span<const std::string_view> tokens) {
     Tensor x(Shape{tokens.size(), kSlotFeatures});
+    bool after_prep = false;
     for (std::size_t i = 0; i < tokens.size(); ++i) {
-        token_features(tokens, i, x.data().subspan(i * kSlotFeatures, kSlotFeatures));
+        token_features(tokens, i, after_prep, x.data().subspan(i * kSlotFeatures, kSlotFeatures));
+        after_prep = after_prep || is_preposition(tokens[i]);
     }
     return x;
 }
