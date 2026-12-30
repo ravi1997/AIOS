@@ -326,3 +326,41 @@ TEST_CASE("AVX2 q4_matmul matches the reference bit for bit (M5.30c)") {
     broken.quants.pop_back();
     CHECK(avx2::q4_matmul(Tensor(Shape{2, 32}), broken).error() == TensorError::ShapeMismatch);
 }
+
+TEST_CASE("avx2::sparse_matmul equals matmul bit for bit and counts as a kernel call (M5.126)") {
+    struct Case {
+        std::size_t m, k, n;
+    };
+    SplitMix64 rng(126);
+    // n = 24 and 16 are the hosted hidden widths; 7, 9 and 17 leave scalar tails; k = 5000 crosses a block.
+    for (const Case c :
+         {Case{1, 128, 24}, Case{1, 201, 16}, Case{3, 37, 7}, Case{2, 5000, 9}, Case{4, 64, 17}, Case{1, 3, 8}}) {
+        CAPTURE(c.n);
+        Tensor a(Shape{c.m, c.k});
+        Tensor b(Shape{c.k, c.n});
+        for (float& v : a.data()) {
+            const float u = rng.uniform();
+            v = u < 0.83F ? (u < 0.41F ? -0.0F : 0.0F) : ((u * 2e3F) - 1.8e3F);
+        }
+        for (float& v : b.data()) {
+            v = (rng.uniform() * 2.0F) - 1.0F;
+        }
+        b.data()[0] = 1e30F;
+        a.data()[1] = std::numeric_limits<float>::quiet_NaN();  // a kept term, canonicalised
+        const std::uint64_t before = avx2::matmul_kernel_calls();
+        const auto sparse = avx2::sparse_matmul(a, b);
+        const std::uint64_t ran = avx2::matmul_kernel_calls() - before;
+        REQUIRE(sparse.has_value());
+        CHECK(bit_equal(*sparse, *ref::matmul(a, b)));
+        CHECK(ran == (avx2::available() && c.n >= 8 ? 1U : 0U));
+    }
+    // Empty shapes and shape errors behave as ref::sparse_matmul, and never count.
+    const std::uint64_t before = avx2::matmul_kernel_calls();
+    const auto one = *Tensor::from(Shape{1, 1}, {1.0F});
+    CHECK(bit_equal(*avx2::sparse_matmul(one, Tensor(Shape{1, 0})), Tensor(Shape{1, 0})));
+    CHECK(bit_equal(*avx2::sparse_matmul(Tensor(Shape{0, 4}), Tensor(Shape{4, 16})), Tensor(Shape{0, 16})));
+    CHECK(bit_equal(*avx2::sparse_matmul(Tensor(Shape{2, 4}), Tensor(Shape{4, 16})), Tensor(Shape{2, 16})));
+    CHECK(avx2::sparse_matmul(Tensor(Shape{2, 4}), Tensor(Shape{5, 16})).error() == TensorError::ShapeMismatch);
+    CHECK(avx2::sparse_matmul(Tensor(Shape{4}), Tensor(Shape{4, 16})).error() == TensorError::RankMismatch);
+    CHECK(avx2::matmul_kernel_calls() == before);
+}
