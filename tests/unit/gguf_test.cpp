@@ -145,6 +145,37 @@ TEST_CASE("duplicate keys, unknown value types and out-of-range tensors are refu
     CHECK(parse_gguf(t.out).error() == GgufError::TensorOutOfRange);
 }
 
+TEST_CASE("duplicate checks stay linear: many unique names parse, a late duplicate is still refused") {
+    // M5.77 review: the duplicate checks used to scan every earlier entry, so a file within the
+    // byte limit could hold enough unique keys for ~10^11 comparisons. 50,000 entries is quick now.
+    constexpr std::uint64_t kN = 50'000;
+    const auto key_file = [&](bool duplicate_last) {
+        Writer w;
+        w.num(kMagic).num<std::uint32_t>(3).num<std::uint64_t>(0).num<std::uint64_t>(kN + 1);
+        for (std::uint64_t i = 0; i < kN; ++i) {
+            w.str("k" + std::to_string(i)).num<std::uint32_t>(4).num<std::uint32_t>(1);
+        }
+        w.str(duplicate_last ? "k0" : "last").num<std::uint32_t>(4).num<std::uint32_t>(1);
+        w.pad_to(32);  // the (empty) data section starts aligned
+        return w.out;
+    };
+    const auto unique = parse_gguf(key_file(false));
+    REQUIRE(unique.has_value());
+    CHECK(unique->metadata.size() == kN + 1);
+    CHECK(parse_gguf(key_file(true)).error() == GgufError::DuplicateKey);
+
+    Writer t;  // kN one-element F32 tensors, then one more named like the first
+    t.num(kMagic).num<std::uint32_t>(3).num<std::uint64_t>(kN + 1).num<std::uint64_t>(0);
+    for (std::uint64_t i = 0; i <= kN; ++i) {
+        t.str(i == kN ? std::string("t0") : "t" + std::to_string(i))
+            .num<std::uint32_t>(1)
+            .num<std::uint64_t>(1)
+            .num<std::uint32_t>(0)
+            .num<std::uint64_t>(0);
+    }
+    CHECK(parse_gguf(t.out).error() == GgufError::DuplicateTensor);
+}
+
 TEST_CASE("F16 tensors convert exactly, including subnormals, infinities and NaN") {
     CHECK(f16_to_f32(0x3C00) == 1.0F);
     CHECK(f16_to_f32(0xC000) == -2.0F);
