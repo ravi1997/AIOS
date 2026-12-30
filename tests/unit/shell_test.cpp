@@ -4440,6 +4440,19 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names <command> shows one command's kept and let-go entries (M2.524)") {
+    Shell sh;
+    CHECK(sh.handle("history names rename") == "no typed commands in history\n");
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history names rename") == "  rename: 256 kept, 44 let go\n");
+    CHECK(sh.handle("history names scope") == "  scope: 0 kept, 1 let go\n");
+    CHECK(sh.handle("history names note") == "no note commands in history; it holds rename, scope\n");
+    CHECK(has(sh.handle("help history"), "  history names <command> "));
+}
+
 TEST_CASE("complete says when no help form starts with the typed words (M2.523)") {
     Shell sh;
     CHECK(has(sh.handle("complete zebra "), "\nno help form starts with these words; type help\n"));
@@ -4518,7 +4531,7 @@ TEST_CASE("history names since <tick> counts only the kept entries typed from a 
     CHECK(sh.handle("history names since 0") == "  rename: 1 kept\n  scope: 1 kept\n");
     CHECK(sh.handle("history names refused since 1") == "no refused typed commands in history since tick 1\n");
     CHECK(sh.handle("history names since x") ==
-          "usage: history names [refused] [since <tick>] | history names by verdict\n");
+          "usage: history names [refused] [since <tick>] | history names by verdict | history names <command>\n");
     for (int i = 0; i < 300; ++i) {
         REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));
     }
