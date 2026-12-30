@@ -158,7 +158,16 @@ inline void matvec_rows_wide(const float* x, const std::uint16_t* rows, std::siz
     F4 total[Groups] = {};
     for (std::size_t r = 0; r < count;) {
         const std::size_t begin = (rows[r] / kBlock) * kBlock;
-        F4 lane[kLanes][Groups] = {};
+        // The lanes are zeroed by stores of a +0 the compiler cannot see through: a plain = {} of
+        // this size becomes a memset call, which freestanding images do not have.
+        F4 zero = {};
+        asm("" : "+x"(zero));  // NOLINT(hicpp-no-assembler)
+        F4 lane[kLanes][Groups];
+        for (std::size_t l = 0; l < kLanes; ++l) {
+            for (std::size_t g = 0; g < groups; ++g) {
+                lane[l][g] = zero;
+            }
+        }
         for (; r < count && rows[r] < begin + kBlock; ++r) {
             const std::size_t i = rows[r];
             const F4 xi = {x[i], x[i], x[i], x[i]};
