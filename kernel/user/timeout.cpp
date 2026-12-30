@@ -1,7 +1,7 @@
 // Checks the Timeout system call (roadmap M14.9a) on an endpoint nobody else notifies: a timeout
 // wakes a Wait no earlier than asked, arming again replaces the earlier timeout, bits 0 cancels it,
-// and a capability without Receive (the console's) is refused. Exits with 0 when all of that holds, else the
-// failed check's number.
+// and a capability without both Send and Receive (the console's, or Receive alone) is refused.
+// Exits with 0 when all of that holds, else the failed check's number.
 
 #include <cstdint>
 #include <optional>
@@ -24,7 +24,10 @@ std::optional<std::uint64_t> next_bits(std::uint64_t endpoint) noexcept {
 }  // namespace
 
 extern "C" std::uint64_t aios_main(std::uint64_t console, std::uint64_t endpoint) noexcept {
-    if (user::timeout(console, 0x1, 1) != user::SysError::InsufficientRights) {  // no Receive on it
+    // The console's capability is no endpoint with Send and Receive; the next handle holds this
+    // endpoint with Receive alone, which may wait there but not have the kernel notify it.
+    if (user::timeout(console, 0x1, 1) != user::SysError::InsufficientRights ||
+        user::timeout(endpoint + 1, 0x1, 1) != user::SysError::InsufficientRights) {
         return 1;
     }
     aios::kernel::sys::ClockReading before{};
