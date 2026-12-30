@@ -3278,7 +3278,7 @@ TEST_CASE("help groups its commands under headings, and help <command> still fin
     const auto memory = all.find("\nmemory:\n");
     const auto knowledge = all.find("\nknowledge:\n");
     const auto reviews = all.find("\nreviews:\n");
-    const auto audit = all.find("\nhistory and audit:\n");
+    const auto audit = all.find("\nhistory:\n");
     REQUIRE(goals != std::string::npos);
     REQUIRE(audit != std::string::npos);
     CHECK(goals < memory);
@@ -4438,6 +4438,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
           "2 live grants made since tick 2: principal#7 1 with an end, 0 without; principal#8 0 with an end, 1 "
           "without\n");
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
+}
+
+TEST_CASE("help lists the history lines and the audit lines under their own headings (M2.499)") {
+    Shell sh;
+    const auto help = sh.handle("help");
+    const auto history = help.find("\nhistory:\n");
+    const auto audit = help.find("\naudit:\n");
+    REQUIRE(history != std::string::npos);
+    REQUIRE(audit != std::string::npos);
+    CHECK(history < audit);
+    CHECK(help.find("\n  history ", audit) == std::string::npos);  // no history line under audit
+    const auto first_audit = help.find("\n  audit ");
+    CHECK(first_audit > audit);  // no audit line under history
+    CHECK_FALSE(has(help, "history and audit:"));
 }
 
 TEST_CASE("history <command> refused is history refused <command> (M2.497)") {
