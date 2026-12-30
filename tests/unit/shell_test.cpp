@@ -4440,6 +4440,15 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help history says how many typed commands history keeps (M2.473)") {
+    Shell sh;
+    const auto help = sh.handle("help history");
+    CHECK(help.starts_with("  history [<n>]"));
+    CHECK(has(help, "\n  (history keeps your last " + std::to_string(Shell::kMaxTyped) +
+                        " typed commands and says how many it let go; the audit log keeps every one)\n"));
+    CHECK_FALSE(has(sh.handle("help audit"), "history keeps"));
+}
+
 TEST_CASE("history count by command by verdict shows each command's let-go entries (M2.472)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
