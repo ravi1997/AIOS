@@ -455,7 +455,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.112 Every `--intent` and `--completer` bench entry keeps each input's time (IntentEvalCost::input_ns) and reports `median_ns` beside worst_ns, so one slow outlier on a busy runner no longer hides the typical per-input cost
 - [x] M5.113 `aios-nn-bench --completer` gains a third entry: the hosted Q8CommandCompleter over the GGUF Q8_0 file the kernel blob was baked from (`completer_q8`, weights q8_0), so the hosted and kernel Q8_0 costs compare like for like
 - [x] M5.114 Bench JSON lines name the machine they were measured on (`"cpu"`: the CPUID brand string, or "unknown"), so recorded timings in PRs can be compared
-- [ ] M5.115 `aios-nn-bench --all` prints the --eval, --intent and --completer lines in one run and exits 1 if any entry is below its floor; one ctest runs it in place of three
+- [x] M5.115 `aios-nn-bench --all` prints the --eval, --intent and --completer lines in one run and exits 1 if any entry is below its floor; one ctest runs it in place of three
 - [ ] M5.116 The hosted SlotTagger tags a sentence with one batched avx2::matmul per layer over all its tokens (if it still runs one matvec per token), replay-equal under ForceReference; record --intent slot_spans median_ns before and after
 - [ ] M5.117 The freestanding intent service's per-sentence time in `--intent` is within 4x the hosted classifier's median (M5.104 cut its local worst case to about 11µs); if not, profile and record which fs:: step dominates
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
