@@ -437,7 +437,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.106 The slot tagger's held-out sentences are also scored through fs::intent_service reply spans (source, destination, goal) in `--intent`, so the kernel service's slots are scored, not only its intent kind
 - [x] M5.107 Replay test for the default slot tagger and completer training: train_default() under avx2::ForceReference and AVX2 gives the same model_hash
 - [x] M5.108 `aios-nn-bench --intent` also scores the hosted SlotTagger::extract per slot (the M5.106 rule), so the hosted and kernel slot scores sit side by side and a divergence shows as two numbers
-- [ ] M5.109 Replay test over the slot tagger's held-out set: every fs::intent_service reply's slot confidence bits equal SlotTagger::extract's, under avx2::ForceReference and on AVX2
+- [x] M5.109 Replay test over the slot tagger's held-out set: every fs::intent_service reply's slot confidence bits equal SlotTagger::extract's, under avx2::ForceReference and on AVX2
 - [ ] M5.110 kSlotServiceFloor is bound into the slot eval set hash (or a service eval hash) so an activation payload changes when the service floor moves; agree the hash change with the core thread first
 - [ ] M5.111 `aios-nn-bench --completer` also times the freestanding completer service (fs::complete_service) on the completer's held-out lines, scored against the same floor, as M5.100 does for intent
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)

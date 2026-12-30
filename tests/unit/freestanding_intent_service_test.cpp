@@ -2,11 +2,13 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #include <doctest/doctest.h>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/eval.hpp"
 #include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/intent_classifier.hpp"
@@ -193,5 +195,37 @@ TEST_CASE("a client accepts has_goal only as 0 or 1, and a goal only with has_go
         const svc::Reply real = svc::answer(request(line, size));
         CHECK(svc::valid(real, size));
         CHECK(real.has_goal <= 1);
+    }
+}
+
+TEST_CASE(
+    "over the slot held-out set the service's slot confidences are the hosted tagger's bits, both backends (M5.109)") {
+    const auto sentences = slot_eval_inputs();
+    REQUIRE(sentences.size() == 20);
+    for (const bool force : {true, false}) {
+        CAPTURE(force);
+        std::optional<avx2::ForceReference> reference;
+        if (force) {
+            reference.emplace();
+        }
+        const std::uint64_t before = avx2::matmul_kernel_calls();
+        for (const std::string_view t : sentences) {
+            CAPTURE(t);
+            const svc::Reply r = svc::answer(request(t, static_cast<std::uint32_t>(t.size())));
+            REQUIRE(svc::valid(r, static_cast<std::uint32_t>(t.size())));
+            const IntentSlots slots = SlotTagger::default_model().extract(t);
+            CHECK(t.substr(r.object_begin, r.object_len) == slots.object);
+            CHECK(t.substr(r.destination_begin, r.destination_len) == slots.destination);
+            CHECK(r.object_confidence_bits == std::bit_cast<std::uint32_t>(slots.object_confidence));
+            CHECK(r.destination_confidence_bits == std::bit_cast<std::uint32_t>(slots.destination_confidence));
+            CHECK(r.goal_confidence_bits == std::bit_cast<std::uint32_t>(slots.goal_confidence));
+        }
+        // The hosted side really ran the AVX2 row kernel when it could, so the bits are compared across
+        // two backends, not the reference with itself.
+        if (!force && avx2::available()) {
+            CHECK(avx2::matmul_kernel_calls() > before);
+        } else {
+            CHECK(avx2::matmul_kernel_calls() == before);
+        }
     }
 }
