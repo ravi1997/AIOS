@@ -124,18 +124,23 @@ aios_add_test(nn_tests
   unit/freestanding_service_stats_test.cpp)
 target_link_libraries(nn_tests PRIVATE aios::nn_judges aios::nn_bench)
 add_test(NAME nn_bench_smoke COMMAND aios-nn-bench --quick)
-add_test(NAME nn_bench_completer COMMAND aios-nn-bench --completer)
-# M5.111: the second line scores the kernel completer service on the held-out lines.
-add_test(NAME nn_bench_completer_service
-         COMMAND sh -c "\"$0\" --completer | grep -q '^{\"completer_eval\":\[{\"model\":\"command_completer\",.*{\"model\":\"completer_service\",\"correct\":[0-9]*,\"total\":21,\"floor\":20,\"passes\":true,\"inputs\":21,.*{\"model\":\"completer_q8\",\"correct\":[0-9]*,\"total\":21,\"floor\":20,\"passes\":true,\"inputs\":21,'"
-                 $<TARGET_FILE:aios-nn-bench>)
 add_test(NAME nn_bench_completer_prefix COMMAND aios-nn-bench --completer rem)
-# Held-out accuracy of the default judges stays at or above its pinned floors (M5.39).
-add_test(NAME nn_eval COMMAND aios-nn-bench --eval)
-# The intent bench prints both held-out scores with their times and passes their floors (M5.96),
-# then the freestanding intent service's on the same sentences (M5.100).
-add_test(NAME nn_bench_intent
-         COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service\",\"correct\":[0-9]*,\"total\":36,\"floor\":32,\"passes\":true,\"inputs\":36,' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service_slots\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,' && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_spans\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,'"
+# M5.115: one run of --all replaces the --eval, --intent and --completer runs and checks all of:
+# held-out accuracy of the default judges at or above its pinned floors (M5.39, exit code); both intent
+# held-out scores with their times (M5.96) and the freestanding intent service's (M5.100); the kernel
+# completer service and the hosted Q8_0 completer on the held-out lines (M5.111, M5.113); and every line
+# naming the CPU it was measured on, as its last member (M5.114).
+add_test(NAME nn_bench_all
+         COMMAND sh -c "out=\$(\"$0\" --all) && test \$(printf '%s\\n' \"\$out\" | grep -c ',\"cpu\":\"[^\"]*\"}$') -eq 4 && printf '%s' \"\$out\" | grep -q '^{\"eval\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_tagger\",\"correct\":[0-9]*,\"total\":[0-9]*,\"floor\":[0-9]*,\"passes\":true,\"inputs\":20,\"worst_ns\":' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service\",\"correct\":[0-9]*,\"total\":36,\"floor\":32,\"passes\":true,\"inputs\":36,' && printf '%s' \"\$out\" | grep -q '\"model\":\"intent_service_slots\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,' && printf '%s' \"\$out\" | grep -q '\"model\":\"slot_spans\",\"correct\":60,\"total\":60,\"floor\":60,\"passes\":true,\"inputs\":20,' && printf '%s' \"\$out\" | grep -q '^{\"completer_eval\":\[{\"model\":\"command_completer\",.*{\"model\":\"completer_service\",\"correct\":[0-9]*,\"total\":21,\"floor\":20,\"passes\":true,\"inputs\":21,.*{\"model\":\"completer_q8\",\"correct\":[0-9]*,\"total\":21,\"floor\":20,\"passes\":true,\"inputs\":21,'"
+                 $<TARGET_FILE:aios-nn-bench>)
+# Each report still dispatches on its own flag (M5.115 review): --eval, --intent and --completer with no prefix
+# exit 0 and print their first line.
+add_test(NAME nn_bench_eval_dispatch
+         COMMAND sh -c "out=\$(\"$0\" --eval) && printf '%s' \"\$out\" | grep -q '^{\"eval\":\\[{\"model\":'" $<TARGET_FILE:aios-nn-bench>)
+add_test(NAME nn_bench_intent_dispatch
+         COMMAND sh -c "out=\$(\"$0\" --intent) && printf '%s' \"\$out\" | grep -q '^{\"intent\":\\[{\"model\":'" $<TARGET_FILE:aios-nn-bench>)
+add_test(NAME nn_bench_completer_dispatch
+         COMMAND sh -c "out=\$(\"$0\" --completer) && printf '%s' \"\$out\" | grep -q '^{\"completions\":\\[{\"workload\":\"complete\",\"weights\":\"f32\"' && printf '%s' \"\$out\" | grep -q '^{\"completer_eval\":'"
                  $<TARGET_FILE:aios-nn-bench>)
 # Every bench line names the CPU it was measured on, as its last member (M5.114).
 add_test(NAME nn_bench_names_cpu
