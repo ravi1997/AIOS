@@ -72,6 +72,9 @@ struct IntentEvalCost {
     std::size_t inputs{0};      ///< held-out sentences judged
     std::uint64_t worst_ns{0};  ///< the slowest input
     std::uint64_t total_ns{0};  ///< all inputs together
+    /// What ran it (M5.105): "avx2" or "reference" for the hosted models, "scalar" for the freestanding
+    /// intent service, which never uses AVX2.
+    std::string backend;
 };
 
 /// `aios-nn-bench --intent`: the intent classifier, the slot tagger and the freestanding intent service
@@ -79,7 +82,7 @@ struct IntentEvalCost {
 /// their held-out sentences and timed per sentence. Throws std::invalid_argument when repeats is 0.
 [[nodiscard]] std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats);
 
-/// One JSON object: {"intent":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns}...]}.
+/// One JSON object: {"intent":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, backend}...]}.
 [[nodiscard]] std::string to_json(const std::vector<IntentEvalCost>& costs);
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.

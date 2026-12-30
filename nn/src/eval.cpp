@@ -8,6 +8,7 @@
 #include <stdexcept>
 #include <string_view>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/intent_classifier.hpp"
@@ -296,6 +297,10 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
     out[0].score = score_intent(classifier, timed(out[0]));
     out[1].score = score_slots(SlotTagger::default_model(), timed(out[1]));
     out[2].score = score_service(timed(out[2]));
+    const std::string hosted = avx2::available() ? "avx2" : "reference";
+    out[0].backend = hosted;
+    out[1].backend = hosted;
+    out[2].backend = "scalar";
     return out;
 }
 
@@ -304,9 +309,9 @@ std::string to_json(const std::vector<IntentEvalCost>& costs) {
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const IntentEvalCost& c = costs[i];
         out += std::format(
-            R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{}}})",
+            R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{},"backend":"{}"}})",
             i == 0 ? "" : ",", c.score.model, c.score.correct, c.score.total, c.score.floor,
-            c.score.passes() ? "true" : "false", c.inputs, c.worst_ns, c.total_ns);
+            c.score.passes() ? "true" : "false", c.inputs, c.worst_ns, c.total_ns, c.backend);
     }
     return out + "]}";
 }

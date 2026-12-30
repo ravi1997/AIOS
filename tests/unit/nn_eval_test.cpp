@@ -219,3 +219,23 @@ TEST_CASE("the intent bench also times the freestanding intent service on the he
     CHECK(service.total_ns >= service.worst_ns);
     CHECK(to_json(costs).find(R"({"model":"intent_service","correct":)") != std::string::npos);
 }
+
+TEST_CASE("the intent bench names the backend each entry ran on (M5.105)") {
+    const std::string hosted = aios::nn::avx2::available() ? "avx2" : "reference";
+    std::vector<IntentEvalCost> costs = measure_intent_eval(1);
+    REQUIRE(costs.size() == 3);
+    CHECK(costs[0].backend == hosted);
+    CHECK(costs[1].backend == hosted);
+    CHECK(costs[2].backend == "scalar");  // the freestanding service never uses AVX2
+    CHECK(to_json(costs).ends_with(R"(,"backend":"scalar"}]})"));
+    {
+        const aios::nn::avx2::ForceReference force;
+        costs = measure_intent_eval(1);
+    }
+    CHECK(costs[0].backend == "reference");
+    CHECK(costs[1].backend == "reference");
+    const std::string json = to_json(costs);
+    const auto first = json.find('}');
+    REQUIRE(first != std::string::npos);
+    CHECK(json.substr(0, first + 1).ends_with(R"(,"backend":"reference"})"));
+}
