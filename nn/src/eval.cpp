@@ -344,6 +344,16 @@ std::uint64_t slot_first_layer_macs(std::string_view text) {
     return macs;
 }
 
+// M5.131: the tagger's output layer runs once per token.
+std::uint64_t slot_second_layer_macs(std::string_view text) {
+    std::array<fs::TextSpan, fs::intent_service::kMaxTokens> tokens{};
+    const std::size_t count = fs::slot_tokens(text.data(), text.size(), tokens.data(), tokens.size());
+    if (count == fs::kTooManyTokens) {
+        throw std::logic_error(std::format("eval: '{}' has too many tokens for the slot service", text));
+    }
+    return static_cast<std::uint64_t>(count) * fs::kSlotHidden * fs::kSlotTags;
+}
+
 constexpr auto kUntimed = [](const auto& once) { return once(); };
 
 /// Records one input's best time on its bench entry (M5.112 keeps every time for median_ns()).
@@ -496,10 +506,14 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
     for (const auto& c : kIntentHeldOut) {
         out[0].first_layer_macs += classifier.first_layer_macs(c.text);  // M5.129
         out[5].first_layer_macs += intent_first_layer_macs(c.text);
+        out[0].second_layer_macs += fs::kIntentHidden * fs::kIntentKinds;  // M5.131
+        out[5].second_layer_macs += fs::kIntentHidden * fs::kIntentKinds;
     }
     for (const auto& c : kSlotHeldOut) {
         out[1].first_layer_macs += SlotTagger::default_model().first_layer_macs(c.text);
         out[6].first_layer_macs += slot_first_layer_macs(c.text);
+        out[1].second_layer_macs += slot_second_layer_macs(c.text);
+        out[6].second_layer_macs += slot_second_layer_macs(c.text);
     }
     return out;
 }
@@ -589,10 +603,11 @@ std::string to_json(const std::vector<IntentEvalCost>& costs, std::string_view k
     for (std::size_t i = 0; i < costs.size(); ++i) {
         const IntentEvalCost& c = costs[i];
         out += std::format(
-            R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{},"median_ns":{},"backend":"{}"{}}})",
+            R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{},"median_ns":{},"backend":"{}"{}{}}})",
             i == 0 ? "" : ",", c.score.model, c.score.correct, c.score.total, c.score.floor,
             c.score.passes() ? "true" : "false", c.inputs, c.worst_ns, c.total_ns, c.median_ns(), c.backend,
-            c.first_layer_macs == 0 ? std::string() : std::format(R"(,"first_layer_macs":{})", c.first_layer_macs));
+            c.first_layer_macs == 0 ? std::string() : std::format(R"(,"first_layer_macs":{})", c.first_layer_macs),
+            c.second_layer_macs == 0 ? std::string() : std::format(R"(,"second_layer_macs":{})", c.second_layer_macs));
     }
     return out + "]}";
 }

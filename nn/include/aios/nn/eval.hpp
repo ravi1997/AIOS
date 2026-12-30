@@ -88,6 +88,9 @@ struct IntentEvalCost {
     /// as the freestanding steps' fs::matvec_rows does them. Counted, not timed, so it does not move with
     /// the runner's load. 0 (and absent from the JSON) for entries that do not count it.
     std::uint64_t first_layer_macs{0};
+    /// The dense hidden-to-output layer's multiply-adds over all inputs (M5.131): hidden width times
+    /// outputs, per sentence (intents) or per token (slots). 0 (and absent) where first_layer_macs is.
+    std::uint64_t second_layer_macs{0};
 };
 
 /// `aios-nn-bench --intent`: the intent classifier, the slot tagger and the freestanding intent service
@@ -107,9 +110,9 @@ struct IntentEvalCost {
 [[nodiscard]] std::vector<IntentEvalCost> measure_completer_eval(std::size_t repeats);
 
 /// One JSON object: {"<key>":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, median_ns,
-/// backend[, first_layer_macs]}...]}; key is "intent" for --intent and "completer_eval" for --completer's
-/// second line. first_layer_macs appears only where it is nonzero (M5.124; the hosted classifier and tagger too,
-/// M5.129).
+/// backend[, first_layer_macs, second_layer_macs]}...]}; key is "intent" for --intent and "completer_eval" for
+/// --completer's second line. first_layer_macs appears only where it is nonzero (M5.124; the hosted classifier and
+/// tagger too, M5.129).
 [[nodiscard]] std::string to_json(const std::vector<IntentEvalCost>& costs, std::string_view key = "intent");
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.
