@@ -1552,6 +1552,7 @@ std::string Shell::help() {
            "  history names          the command names history holds, with how many entries are kept and let go\n"
            "  history names refused  only the command names with refused entries, and how many, kept and let go\n"
            "  history names [refused] since <tick>  the same, counting only the kept entries typed at or after a tick\n"
+           "  history names by verdict  each command name's kept entries the Governor allowed and refused\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
            "  history by command since <tick>  the same, only the commands typed at or after a tick\n"
            "  history by command <command> [since <tick>]  the same, for one command's entries only (from a tick on)\n"
@@ -2345,6 +2346,15 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
 
 std::string Shell::history_names_command(const std::vector<std::string_view>& w) const {
     // `history names [refused] [since <tick>]` (M2.508, M2.513, M2.517).
+    if (w.size() == 4 && w[2] == "by" && w[3] == "verdict") {
+        // `history names by verdict` (M2.521): each name's kept entries the Governor allowed and
+        // refused, in one line each.
+        std::string out;
+        for (const auto& [name, c] : command_counts(std::nullopt)) {
+            out += std::format("  {}: {} allowed, {} refused\n", name, c.first - c.second, c.second);
+        }
+        return out.empty() ? "no typed commands in history\n" : out;
+    }
     const bool refused_only = w.size() >= 3 && w[2] == "refused";
     const std::size_t rest = refused_only ? 3 : 2;
     if (w.size() == rest) {
@@ -2356,7 +2366,7 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& w)
             return history_names(refused_only, core::Instant{*since});
         }
     }
-    return "usage: history names [refused] [since <tick>]\n";
+    return "usage: history names [refused] [since <tick>] | history names by verdict\n";
 }
 
 std::string Shell::history_names(bool refused_only, std::optional<core::Instant> since) const {
