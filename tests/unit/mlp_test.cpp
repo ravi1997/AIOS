@@ -1,6 +1,7 @@
 #include "aios/nn/mlp.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -195,4 +196,41 @@ TEST_CASE("forward_sparse skips zero inputs on the reference backend, to forward
     net.mutable_layers()[1].w.data()[0] = std::numeric_limits<float>::infinity();  // later layers don't count
     net.mutable_layers()[0].w.data()[17] = 0.5F;
     CHECK(net.first_layer_finite());
+}
+
+TEST_CASE("train_step_sparse trains to train_step's bits on sparse inputs, on both backends (M5.127)") {
+    const std::array<std::size_t, 3> sizes{300, 24, 5};
+    Tensor x(Shape{12, 300});
+    SplitMix64 rng(127);
+    for (float& v : x.data()) {
+        v = rng.uniform() < 0.9F ? 0.0F : 1.0F;
+    }
+    std::array<std::size_t, 12> labels{};
+    for (std::size_t i = 0; i < labels.size(); ++i) {
+        labels.at(i) = i % 5;
+    }
+    const auto trained = [&](bool sparse) {
+        Mlp net(sizes, Activation::Tanh, 127);
+        for (int step = 0; step < 40; ++step) {
+            const float a = sparse ? net.train_step_sparse(x, labels, 0.3F) : net.train_step(x, labels, 0.3F);
+            CHECK(std::isfinite(a));
+        }
+        return net.param_hash();
+    };
+    const std::uint64_t dense = trained(false);
+    CHECK(trained(true) == dense);
+    {
+        const avx2::ForceReference force;
+        CHECK(trained(false) == dense);
+        CHECK(trained(true) == dense);
+    }
+
+    // A non-finite first-layer weight makes it fall back to train_step, NaNs and all.
+    Mlp a(sizes, Activation::Tanh, 1);
+    Mlp b(sizes, Activation::Tanh, 1);
+    a.mutable_layers()[0].w.data()[3] = std::numeric_limits<float>::infinity();
+    b.mutable_layers()[0].w.data()[3] = std::numeric_limits<float>::infinity();
+    (void)a.train_step(x, labels, 0.3F);
+    (void)b.train_step_sparse(x, labels, 0.3F);
+    CHECK(a.param_hash() == b.param_hash());
 }

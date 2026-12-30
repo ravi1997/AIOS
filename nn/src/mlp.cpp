@@ -124,8 +124,10 @@ bool Mlp::first_layer_finite() const noexcept {
     return ref::all_finite(layers_.front().w);
 }
 
-float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, std::vector<Dense>* grads) const {
-    const Trace t = run(x);
+float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, std::vector<Dense>* grads,
+                         bool sparse_input) const {
+    // The sparse first layer is bit-identical only for finite weights (M5.127).
+    const Trace t = run(x, sparse_input && first_layer_finite());
     const Tensor& logits = t.acts.back();
     const std::size_t batch = logits.shape()[0];
     const std::size_t classes = logits.shape()[1];
@@ -170,7 +172,13 @@ float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, s
     for (std::size_t l = layers_.size(); l-- > 0;) {
         const Tensor& a_prev = t.acts[l];
         Dense& g = (*grads)[l];
-        g.w = unwrap(avx2::matmul(unwrap(ref::transpose(a_prev), "transpose"), dz), "dW");
+        const Tensor a_t = unwrap(ref::transpose(a_prev), "transpose");
+        // dW of a sparse input skips its zero entries when dz is finite, to the same bits (M5.127). On
+        // AVX2 the dense row kernel is already faster here: x^T has one row per feature, and folding
+        // 16 lanes per row costs more than the zeros it skips.
+        g.w = unwrap(sparse_input && l == 0 && !avx2::available() && ref::all_finite(dz) ? ref::sparse_matmul(a_t, dz)
+                                                                                         : avx2::matmul(a_t, dz),
+                     "dW");
         g.b = Tensor(Shape{dz.shape()[1]});
         for (std::size_t c = 0; c < dz.shape()[1]; ++c) {
             g.b.data()[c] = ref::sum_strided(&dz.data()[c], dz.shape()[1], dz.shape()[0]);
@@ -196,8 +204,16 @@ std::vector<Dense> Mlp::gradients(const Tensor& x, std::span<const std::size_t> 
 }
 
 float Mlp::train_step(const Tensor& x, std::span<const std::size_t> labels, float lr) {
+    return train_step_with(x, labels, lr, false);
+}
+
+float Mlp::train_step_sparse(const Tensor& x, std::span<const std::size_t> labels, float lr) {
+    return train_step_with(x, labels, lr, true);
+}
+
+float Mlp::train_step_with(const Tensor& x, std::span<const std::size_t> labels, float lr, bool sparse_input) {
     std::vector<Dense> g;
-    const float l = loss_and_grad(x, labels, &g);
+    const float l = loss_and_grad(x, labels, &g, sparse_input);
     for (std::size_t i = 0; i < layers_.size(); ++i) {
         sgd(layers_[i].w, g[i].w, lr);
         sgd(layers_[i].b, g[i].b, lr);
