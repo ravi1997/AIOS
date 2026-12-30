@@ -4440,6 +4440,26 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history refused <command> says how many of that command's refused entries were let go (M2.468)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("history refused note"), "note: "));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history refused note") ==
+          "the Governor refused none of your note commands still kept; 1 earlier refused note command was let go "
+          "(audit has them)\n");
+    CHECK(sh.handle("history refused rename") == "the Governor refused none of your rename commands\n");
+    CHECK(sh.handle("history refused note since 1") ==
+          "the Governor refused none of your note commands since tick 1\n");
+}
+
 TEST_CASE("the typed history keeps kMaxTyped named commands; range markers take no slot (M2.467)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));

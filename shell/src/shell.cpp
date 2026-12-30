@@ -2186,7 +2186,17 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     // `history <n>`: only the last n typed commands, saying how many earlier ones it skipped (M2.146).
     const std::size_t skipped = last && *last < lines.size() ? lines.size() - *last : 0;
     std::string typed;
-    if (refused && typed_dropped_refused_ > 0) {  // `history refused` counts the refused ones let go (M2.235)
+    // `history refused <command>` counts that command's refused entries let go (M2.468).
+    const auto refused_dropped =
+        only ? typed_dropped_refused_by_command_.find(*only) : typed_dropped_refused_by_command_.end();
+    const std::size_t only_refused_dropped =
+        refused_dropped != typed_dropped_refused_by_command_.end() && !since ? refused_dropped->second : 0;
+    if (refused && only) {
+        if (only_refused_dropped > 0) {
+            typed = "  (" + std::to_string(only_refused_dropped) + " earlier refused " + *only + " command" +
+                    (only_refused_dropped == 1 ? "" : "s") + " not kept; audit has them)\n";
+        }
+    } else if (refused && typed_dropped_refused_ > 0) {  // `history refused` counts the refused ones let go (M2.235)
         typed = "  (" + std::to_string(typed_dropped_refused_) + " earlier refused command" +
                 (typed_dropped_refused_ == 1 ? "" : "s") + " not kept; audit has them)\n";
     } else if (!refused && only) {  // `history <command>` counts that command's entries let go (M2.466)
@@ -2211,7 +2221,12 @@ std::string Shell::history(std::optional<std::size_t> last, const std::optional<
     }
     if (only && refused && lines.empty()) {
         return "the Governor refused none of your " + *only + " commands" +
-               (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n";
+               (since ? " since tick " + std::to_string(*since) : std::string{}) +
+               (only_refused_dropped > 0
+                    ? " still kept; " + std::to_string(only_refused_dropped) + " earlier refused " + *only +
+                          " command" + (only_refused_dropped == 1 ? " was" : "s were") + " let go (audit has them)"
+                    : std::string{}) +
+               "\n";
     }
     if (only && lines.empty()) {
         if (since) {
@@ -3864,12 +3879,14 @@ void Shell::push_typed(Typed entry) {
                 continue;
             }
             ++typed_dropped_;
-            ++typed_dropped_by_command_[typed_[i].what.substr(0, typed_[i].what.find(':'))];
+            const std::string command = typed_[i].what.substr(0, typed_[i].what.find(':'));
+            ++typed_dropped_by_command_[command];
             // A dropped entry's range ends where the next kept or dropped one starts (M2.235).
             const std::size_t to = std::min(typed_[i + 1].audit_from, entries.size());
             for (std::size_t k = typed_[i].audit_from; k < to; ++k) {
                 if (entries[k].verdict == core::Verdict::Denied) {
                     ++typed_dropped_refused_;
+                    ++typed_dropped_refused_by_command_[command];
                     break;
                 }
             }
