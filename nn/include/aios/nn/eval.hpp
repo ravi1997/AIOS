@@ -74,8 +74,9 @@ struct IntentEvalCost {
     std::uint64_t total_ns{0};  ///< all inputs together
 };
 
-/// `aios-nn-bench --intent`: the intent classifier and the slot tagger, in that order, scored on their
-/// held-out sentences and timed per sentence. Throws std::invalid_argument when repeats is 0.
+/// `aios-nn-bench --intent`: the intent classifier, the slot tagger and the freestanding intent service
+/// (M5.100, scored on the classifier's held-out sentences by the reply's kind), in that order, scored on
+/// their held-out sentences and timed per sentence. Throws std::invalid_argument when repeats is 0.
 [[nodiscard]] std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats);
 
 /// One JSON object: {"intent":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns}...]}.
