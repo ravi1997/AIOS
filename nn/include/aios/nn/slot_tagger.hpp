@@ -53,6 +53,9 @@ public:
     /// original text. A goal span must be one token of decimal digits (optionally after '#') that fits 64 bits.
     [[nodiscard]] IntentSlots extract(std::string_view text) const;
 
+    /// The first-layer multiply-adds tag(text) does (M5.129): the nonzero features of every token
+    /// times the first layer's width, as fs::matvec_rows counts them for the freestanding step.
+    [[nodiscard]] std::uint64_t first_layer_macs(std::string_view text) const;
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
     /// The trained network, for the freestanding exporter (M5.34).
     [[nodiscard]] const Mlp& net() const noexcept { return net_; }

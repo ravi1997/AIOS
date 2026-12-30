@@ -108,7 +108,8 @@ struct IntentEvalCost {
 
 /// One JSON object: {"<key>":[{model, correct, total, floor, passes, inputs, worst_ns, total_ns, median_ns,
 /// backend[, first_layer_macs]}...]}; key is "intent" for --intent and "completer_eval" for --completer's
-/// second line. first_layer_macs appears only where it is nonzero (M5.124).
+/// second line. first_layer_macs appears only where it is nonzero (M5.124; the hosted classifier and tagger too,
+/// M5.129).
 [[nodiscard]] std::string to_json(const std::vector<IntentEvalCost>& costs, std::string_view key = "intent");
 
 /// One JSON object: {"eval":[{model, correct, total, floor, passes}...]}.

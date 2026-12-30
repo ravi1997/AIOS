@@ -1,6 +1,8 @@
 #include "aios/nn/intent_classifier.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <span>
 #include <utility>
 
@@ -207,6 +209,13 @@ std::expected<core::Proposal<IntentKind>, core::JudgeError> IntentClassifier::ju
                                           .judge = core::JudgeId{model_hash()}};
     }
     return std::unexpected(core::JudgeError{.code = core::JudgeErrorCode::NoAnswer, .detail = "no intent claim"});
+}
+
+std::uint64_t IntentClassifier::first_layer_macs(std::string_view text) const {
+    const std::array<std::string_view, 1> one{text};
+    const Tensor x = features_of(one);
+    return static_cast<std::uint64_t>(std::ranges::count_if(x.data(), [](float v) { return v != 0.0F; })) *
+           net_.layers()[0].w.shape()[1];
 }
 
 }  // namespace aios::nn

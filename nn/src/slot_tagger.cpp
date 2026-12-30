@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <span>
 #include <utility>
 
@@ -400,6 +401,16 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
         i = j;
     }
     return out;
+}
+
+std::uint64_t SlotTagger::first_layer_macs(std::string_view text) const {
+    const auto tokens = slot_tokens(text);
+    if (tokens.empty()) {
+        return 0;
+    }
+    const Tensor x = features_of(tokens);
+    return static_cast<std::uint64_t>(std::ranges::count_if(x.data(), [](float v) { return v != 0.0F; })) *
+           net_.layers()[0].w.shape()[1];
 }
 
 }  // namespace aios::nn

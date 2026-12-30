@@ -494,9 +494,11 @@ std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
     out[5].backend = "scalar";
     out[6].backend = "scalar";
     for (const auto& c : kIntentHeldOut) {
+        out[0].first_layer_macs += classifier.first_layer_macs(c.text);  // M5.129
         out[5].first_layer_macs += intent_first_layer_macs(c.text);
     }
     for (const auto& c : kSlotHeldOut) {
+        out[1].first_layer_macs += SlotTagger::default_model().first_layer_macs(c.text);
         out[6].first_layer_macs += slot_first_layer_macs(c.text);
     }
     return out;
