@@ -1,11 +1,15 @@
 #include "aios/shell/shell.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cctype>
 #include <charconv>
 #include <format>
+#include <limits>
+#include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -13,7 +17,9 @@
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
 #include "aios/nn/intent_parser.hpp"
+#include "aios/sim/close_tree_runner.hpp"
 #include "aios/sim/goal_runner.hpp"
+#include "aios/sim/unshare_all_runner.hpp"
 
 namespace aios::shell {
 namespace {
@@ -26,6 +32,30 @@ constexpr core::ObjectId kMemorySpace{1000};  ///< The user's Memory space: wher
 /// How many ticks of the shell's clock (one per intent) something may go unused before `reviews`
 /// suggests it (M2.100).
 constexpr core::Instant kReviewIdle = 5;
+/// Step ids for `drop` (M2.106a), far from goal, intent and activation ids.
+constexpr std::uint64_t kDropSteps = std::uint64_t{1} << 41;
+/// Step ids for `share` and `scope` (M2.111), far from the others.
+constexpr std::uint64_t kShareSteps = std::uint64_t{1} << 42;
+constexpr std::uint64_t kScopeSteps = std::uint64_t{1} << 43;
+/// The object Knowledge scopes are created under, and where their ids and name Claims start.
+constexpr core::ObjectId kKnowledgeRoot{1001};
+constexpr std::uint64_t kScopeBase = 2000;
+/// Knowledge Claim ids for the retractions a `drop` of a scope makes (M2.106b).
+constexpr std::uint64_t kRetractionClaims = std::uint64_t{1} << 44;
+/// Step and Knowledge Claim ids for `note` (M2.117).
+constexpr std::uint64_t kNotes = std::uint64_t{1} << 45;
+/// Step ids for `forget` (M2.122).
+constexpr std::uint64_t kForgetSteps = std::uint64_t{1} << 46;
+/// Step ids and retraction Claim ids for `close` (M2.123).
+constexpr std::uint64_t kCloseSteps = std::uint64_t{1} << 47;
+/// `rename` Steps and Claims (M2.126): 2n retracts the old name, 2n + 1 asserts the new one.
+constexpr std::uint64_t kRenames = std::uint64_t{1} << 48;
+/// `retract` and `restore` Steps and Claims (M2.130).
+constexpr std::uint64_t kRetracts = std::uint64_t{1} << 49;
+constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
+/// `promote` Steps and Claims (M2.135).
+constexpr std::uint64_t kPromotes = std::uint64_t{1} << 51;
+constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
 // Any ASCII whitespace separates words, so tabs and the '\r' of CRLF input are not part of one.
@@ -139,9 +169,22 @@ Shell::Shell() {
         caps_.add(*cap);
     }
     (void)memory_.open_space(kMemorySpace, kUser);
-    if (auto cap = table_.mint_root(kUser, kMemorySpace, core::Rights::Read | core::Rights::Create)) {
+    // Delete lets the user forget their own records (M2.106a), Write and Delegate share them
+    // (M2.111); the Governor still asks each time.
+    if (auto cap = table_.mint_root(kUser, kMemorySpace,
+                                    core::Rights::Read | core::Rights::Create | core::Rights::Delete |
+                                        core::Rights::Write | core::Rights::Delegate)) {
         caps_.add(*cap);
     }
+    if (auto cap = table_.mint_root(kUser, kKnowledgeRoot, core::Rights::Create)) {
+        caps_.add(*cap);
+    }
+    // Audit times and Knowledge reads are on the shell's clock, so the reviews can tell when a
+    // grant was made and when a scope was last read.
+    log_.set_clock([this] { return now_; });
+    knowledge_.set_read_clock([this] { return now_; });
+    // A scope has one name at a time: renaming retracts the old one first (M2.126).
+    knowledge_.declare_single_valued("scope.name");
     share_review_ = std::make_unique<sim::ShareReviewSweep>(review_queue_, memory_, caps_, kReviewIdle, 1);
     scope_review_ = std::make_unique<sim::ScopeReview>(review_queue_, knowledge_, caps_, kReviewIdle, 1);
     retention_review_ = std::make_unique<sim::RetentionReview>(review_queue_, memory_, caps_, kReviewIdle, 1);
@@ -168,12 +211,19 @@ std::string Shell::handle(std::string_view line) {
         return {};
     }
     const std::string_view cmd = w[0];
+    // Every command starts its own audit range in history, closing the typed command before it:
+    // what a command audits without naming itself (a drop's precheck, a model activation) is
+    // never listed under an earlier typed command (review of #701).
+    if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
+        typed_.push_back(Typed{now_, {}, log_.entries().size()});
+    }
     // yes and no answer the question just asked: anything that acts in between drops it.
-    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel") {
+    if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
+        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore" || cmd == "promote") {
         awaiting_.reset();
     }
     if (cmd == "help") {
-        return help();
+        return w.size() == 2 ? help(w[1]) : help();
     }
     if (cmd == "ls") {
         return list();
@@ -232,6 +282,145 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "outbox") {
         return outbox();
     }
+    if (cmd == "share" || cmd == "unshare") {
+        const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
+        const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
+        if (!claim || !with) {
+            return "usage: " + std::string(cmd) + " <memory claim id> <principal id>\n";
+        }
+        return not_explained([&] {
+            return cmd == "share" ? share(core::ClaimId{*claim}, core::PrincipalId{*with})
+                                  : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
+        });
+    }
+    if (cmd == "shares") {
+        return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
+    }
+    if (cmd == "rename") {
+        if (w.size() < 3) {
+            return "usage: rename <scope> <name>\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        std::string name;
+        for (std::size_t i = 2; i < w.size(); ++i) {
+            name += (i > 2 ? " " : "") + std::string(w[i]);
+        }
+        return rename(*scope, name);
+    }
+    if (cmd == "scopes") {
+        if (w.size() == 1) {
+            return scopes();
+        }
+        if (w.size() != 2) {
+            return "usage: scopes [<scope>]\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? scopes(*scope) : scope.error();
+    }
+    if (cmd == "scope") {
+        // `scope <name> under <scope id>` creates it below one of the user's scopes (M2.127);
+        // `limit <n>` caps its believed Claims, its name included (M2.131).
+        constexpr const char* kUsage = "usage: scope <name> [under <scope id>] [limit <n>]\n";
+        std::size_t end = w.size();
+        std::optional<std::size_t> limit;
+        if (end >= 4 && w[end - 2] == "limit") {
+            if (w[end - 1] == "0") {
+                return "a scope's limit is at least 1: its name is its first claim\n";
+            }
+            const auto n = number(w[end - 1]);  // a positive number
+            if (!n) {
+                return kUsage;
+            }
+            limit = static_cast<std::size_t>(*n);
+            end -= 2;
+        }
+        std::optional<core::ObjectId> under;
+        if (end >= 4 && w[end - 2] == "under") {
+            const auto parent = scope_ref(w[end - 1]);
+            if (!parent) {
+                return parent.error();
+            }
+            under = *parent;
+            end -= 2;
+        }
+        std::string name;
+        for (std::size_t i = 1; i < end; ++i) {
+            name += (i > 1 ? " " : "") + std::string(w[i]);
+        }
+        if (name.empty()) {
+            return kUsage;
+        }
+        if (under && !scope_names_.contains(*under)) {
+            return "no knowledge scope#" + std::to_string(under->v) + " named here\n";
+        }
+        return not_explained([&] { return make_scope(name, under.value_or(kKnowledgeRoot), limit); });
+    }
+    if (cmd == "promote") {
+        const auto record = w.size() == 3 ? number(w[1]) : std::nullopt;
+        if (!record) {
+            return "usage: promote <memory claim id> <scope>\n";
+        }
+        const auto scope = scope_ref(w[2]);
+        if (!scope) {
+            return scope.error();
+        }
+        return promote(core::ClaimId{*record}, *scope);
+    }
+    if (cmd == "retract" || cmd == "restore") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        if (!claim) {
+            return "usage: " + std::string(cmd) + " <claim id>\n";
+        }
+        return cmd == "retract" ? retract(core::ClaimId{*claim}) : restore(core::ClaimId{*claim});
+    }
+    if (cmd == "why") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
+    }
+    if (cmd == "ask") {
+        if (w.size() != 2 && w.size() != 3) {
+            return "usage: ask <scope> [<predicate>]\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        return ask(*scope, w.size() == 3 ? std::optional<std::string>(w[2]) : std::nullopt);
+    }
+    if (cmd == "note") {
+        if (w.size() < 3) {
+            return "usage: note <scope> <text>\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        std::string text;
+        for (std::size_t i = 2; i < w.size(); ++i) {
+            text += (i > 2 ? " " : "") + std::string(w[i]);
+        }
+        return note(*scope, text);
+    }
+    if (cmd == "close") {
+        if (w.size() != 2) {
+            return "usage: close <scope>\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        if (!scope) {
+            return scope.error();
+        }
+        return close(*scope);
+    }
+    if (cmd == "forget") {
+        const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
+        if (!claim) {
+            return "usage: forget <memory claim id>\n";
+        }
+        return forget(core::ClaimId{*claim});
+    }
     if (cmd == "reviews") {
         return w.size() == 1 ? reviews() : "usage: reviews (no arguments)\n";
     }
@@ -243,11 +432,109 @@ std::string Shell::handle(std::string_view line) {
         }
         return keep(n);
     }
+    if (cmd == "kept") {
+        return w.size() == 1 ? kept() : "usage: kept (no arguments)\n";
+    }
+    if (cmd == "reconsider") {
+        std::size_t n = 0;
+        if (w.size() != 2 ||
+            std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
+            return "usage: reconsider <n> (a number from kept)\n";
+        }
+        return reconsider(n);
+    }
+    if (cmd == "snooze") {
+        std::size_t n = 0;
+        core::Instant ticks = 0;
+        const auto parse = [](std::string_view word, auto& value) {
+            const auto [end, ec] = std::from_chars(word.data(), word.data() + word.size(), value);
+            return ec == std::errc{} && end == word.data() + word.size();
+        };
+        if (w.size() != 3 || !parse(w[1], n) || !parse(w[2], ticks) || ticks == 0) {
+            return "usage: snooze <n> <ticks> (a number from reviews, and how many ticks to hide it)\n";
+        }
+        return snooze(n, ticks);
+    }
+    if (cmd == "drop") {
+        std::size_t n = 0;
+        if (w.size() != 2 ||
+            std::from_chars(w[1].data(), w[1].data() + w[1].size(), n).ptr != w[1].data() + w[1].size()) {
+            return "usage: drop <n> (a number from reviews)\n";
+        }
+        return not_explained([&] { return drop(n); });  // its precheck is not the last goal's (review of #682)
+    }
     if (cmd == "quit" || cmd == "exit") {
         done_ = true;
         return "bye\n";
     }
     return "unknown command '" + std::string(cmd) + "'; try help\n";
+}
+
+namespace {
+
+/// What a command that changes something does, for `help <command>` (M2.137).
+struct CommandHelp {
+    std::string_view name;
+    std::string_view usage;
+    std::string_view changes;
+    std::string_view contracts;
+};
+
+constexpr std::array<CommandHelp, 12> kCommandHelp{{
+    {"share", "share <claim> <principal>", "lets a principal recall one of your memory records", "memory.share"},
+    {"unshare", "unshare <claim> <principal>", "stops one principal recalling one record", "memory.unshare"},
+    {"scope", "scope <name> [under <scope>] [limit <n>]", "creates a knowledge scope and names it",
+     "knowledge.create_scope, knowledge.assert"},
+    {"note", "note <scope> <text>", "adds a claim of yours to a scope", "knowledge.assert"},
+    {"rename", "rename <scope> <name>", "retracts a scope's name and asserts the new one",
+     "knowledge.retract, knowledge.assert"},
+    {"retract", "retract <claim>", "stops believing one of your knowledge claims (restore undoes it)",
+     "knowledge.retract"},
+    {"restore", "restore <claim>", "believes a claim you retracted again, as a new claim", "knowledge.restore"},
+    {"promote", "promote <claim> <scope>", "copies one of your memory records into a scope", "knowledge.promote"},
+    {"forget", "forget <claim>",
+     "shows, then on approve retracts its believed knowledge copies and erases a memory record "
+     "and the records citing it; the erase cannot be undone",
+     "knowledge.retract, memory.forget"},
+    {"close", "close <scope>",
+     "shows, then on approve retracts every claim of a scope tree and closes it; "
+     "cannot be undone",
+     "knowledge.retract, knowledge.close_scope"},
+    {"drop", "drop <n>", "shows, then on approve forgets a record, stops a grant or closes a scope from reviews",
+     "memory.forget, memory.unshare, knowledge.retract, knowledge.close_scope"},
+    {"approve", "approve", "runs what waits for approval with your approval for those Steps only",
+     "those of the goal, drop, forget or close that waits"},
+}};
+
+}  // namespace
+
+std::string Shell::help(std::string_view command) {
+    for (const CommandHelp& h : kCommandHelp) {
+        if (h.name == command) {
+            return "usage: " + std::string(h.usage) + "\nchanges: " + std::string(h.changes) +
+                   "\ncontracts: " + std::string(h.contracts) + "\n";
+        }
+    }
+    // A command that changes nothing: its line from the full help.
+    const std::string all = help();
+    // The line's first column may list aliases ("yes / no"): match any of them by its first word.
+    for (std::size_t at = 0; at < all.size();) {
+        const std::size_t end = all.find('\n', at);
+        const std::string line = all.substr(at, end - at);
+        if (line.starts_with("  ")) {
+            const std::string_view head = std::string_view(line).substr(2, line.find("  ", 2) - 2);
+            for (std::size_t from = 0; from <= head.size();) {
+                const std::size_t bar = std::min(head.find(" / ", from), head.size());
+                const std::string_view alias = head.substr(from, bar - from);
+                if (alias.substr(0, alias.find(' ')) == command) {
+                    return line + "\n";
+                }
+                from = bar + 3;
+            }
+        }
+        at = end == std::string::npos ? all.size() : end + 1;
+    }
+    return "no command " + std::string(command) + "; type help\n";
 }
 
 std::string Shell::help() {
@@ -264,10 +551,29 @@ std::string Shell::help() {
            "  cancel                 drop the goal waiting for you\n"
            "  history                list the intents you have stated\n"
            "  explain                show the last goal's decisions and context\n"
-           "  audit                  verify the audit chain\n"
+           "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
+           "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  outbox                 show what left the machine\n"
+           "  share <claim> <principal>  share one of your memory records with a principal\n"
+           "  unshare <claim> <principal>  stop sharing one record with a principal\n"
+           "  shares                 list what you share, with whom and since when\n"
+           "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
+           "  rename <scope> <name>  give one of your scopes a new name\n"
+           "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
+           "  note <scope> <text>    write a note into one of your scopes\n"
+           "  ask <scope> [<predicate>]  list what a scope holds (or only that predicate)\n"
+           "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
+           "  retract <claim>        stop believing one of your knowledge claims\n"
+           "  restore <claim>        believe a claim you retracted again\n"
+           "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
+           "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
+           "  close <scope>          show the close of a scope and those under it; approve runs it\n"
            "  reviews                what has gone unused and could be dropped (only suggested)\n"
            "  keep <n>               keep item n of reviews; it is not suggested again until used\n"
+           "  snooze <n> <ticks>     hide item n of reviews for that many ticks\n"
+           "  kept                   list what you kept or snoozed\n"
+           "  reconsider <n>         take back keeping item n of kept\n"
+           "  drop <n>               show the step that drops item n of reviews; approve runs it\n"
            "  quit                   leave\n";
 }
 
@@ -386,7 +692,8 @@ std::string Shell::use_model(std::string_view name, std::uint32_t version) {
         return std::format("no version {} of {}\n", version, name);
     }
     // Typed by the user at this console: the user's own approval, for this Step only. The Governor
-    // still checks the capability and audits its decision.
+    // still checks the capability and audits its decision, listed in history as this command's.
+    name_range(std::format("model: activate {} v{}", name, version));
     auto auth = governor_.authorize(*proposal, caps_, kBudget, core::UserApproval{step, kUser});
     if (!auth) {
         return std::format("the governor refused to activate {} v{}\n", name, version);
@@ -435,15 +742,20 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return "internal error: intent not recorded\n";
     }
     const core::Claim& intent = *recorded_intent;
-    if (pending_) {
+    if (const auto* waiting = std::get_if<Pending>(&waiting_)) {
         // Kept in history, but not run: the goal waiting for approval comes first.
-        return "goal #" + std::to_string(pending_->goal.id().v) +
+        return "goal #" + std::to_string(waiting->goal.id().v) +
                " is waiting for approval; type approve or cancel first\n";
+    }
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
 
     const core::GoalId goal_id{next_goal_++};
-    pending_.reset();
     explain_from_ = log_.entries().size();
+    explain_skip_.clear();
+    typed_.push_back(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
+    explain_before_.clear();
     last_context_.clear();
     last_proposal_.clear();
     core::Goal goal{goal_id, kUser};
@@ -479,17 +791,48 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return out + "completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
     if (goal.state() == core::GoalState::AwaitingApproval && shown) {
-        pending_ = Pending{goal, intent.id, *shown};
+        waiting_ = Pending{.goal = goal,
+                           .intent = intent.id,
+                           .shown = *shown,
+                           .explain_from = explain_from_,
+                           .explain_to = log_.entries().size(),
+                           .proposal = {}};
     }
-    return out + result.question->text + (pending_ ? " Type approve to go ahead.\n" : "\n");
+    return out + result.question->text +
+           (std::holds_alternative<Pending>(waiting_) ? " Type approve to go ahead.\n" : "\n");
 }
 
 std::string Shell::approve() {
-    if (!pending_) {
+    // Whatever waited is taken out first: approve runs it at most once, whatever happens next.
+    Waiting waited = std::exchange(waiting_, std::monostate{});
+    if (const auto* close = std::get_if<PendingClose>(&waited)) {
+        const PendingClose& c = *close;
+        const auto plan = knowledge_.close_tree_plan(caps_, c.scope, c.goal, c.first);
+        if (!plan || core::plan_digest(plan->plan) != c.shown) {
+            return "knowledge scope#" + std::to_string(c.scope.v) + " changed since you saw it; nothing ran\n";
+        }
+        explain_as("close: knowledge scope#" + std::to_string(c.scope.v));
+        return run_close(c.scope, c.goal, c.first, core::ClaimId{kCloseRetractions + (next_close_ << 16)});
+    }
+    if (const auto* forget = std::get_if<PendingForget>(&waited)) {
+        return approve_forget(*forget);
+    }
+    if (const auto* drop = std::get_if<PendingDrop>(&waited)) {
+        return approve_drop(*drop);
+    }
+    auto* goal = std::get_if<Pending>(&waited);
+    if (goal == nullptr) {
         return "nothing is waiting for approval\n";
     }
-    Pending p = std::move(*pending_);
-    pending_.reset();
+    Pending p = std::move(*goal);
+    if (explain_from_ != p.explain_from || !explain_before_.empty()) {
+        // A typed command moved explain while this goal waited: explain this goal again, its own
+        // records before it waited and from this approval on, never the command's (M2.121).
+        explain_before_ = {{p.explain_from, p.explain_to}};
+        explain_from_ = log_.entries().size();
+        explain_skip_.clear();
+        last_proposal_ = p.proposal;
+    }
     planning::RulePlanner planner{core::JudgeId{1}, p.goal.id(), rules_};
     planning::AskUserJudge asker{core::JudgeId{2}};
     const auto assembled = view_of(p.intent, p.goal.id());
@@ -503,6 +846,7 @@ std::string Shell::approve() {
         return "the plan changed since you saw it; state the intent again\n";
     }
     // The approval is the user's own, typed at this console, for this goal only.
+    typed_.push_back(Typed{now_, {}, log_.entries().size()});  // the goal's, not a typed command's
     const auto result = sim::run_goal(p.goal, planner, asker, view, governor_, executor_, caps_, kBudget, kUser);
     if (result.outcome == sim::Outcome::Completed) {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
@@ -568,17 +912,21 @@ std::string Shell::answer(bool yes) {
         if (c->question.suggested_by && next_goal_ != goals_before) {
             last_proposal_ = std::format("you confirmed \"{}\", proposed by model {:016x}", c->question.text,
                                          c->question.suggested_by->v);
+            if (auto* waiting = std::get_if<Pending>(&waiting_)) {
+                waiting->proposal = last_proposal_;
+            }
         }
         return out;
     }
     const auto& cmd = std::get<planning::GoalCommand>(reading);
-    if (!pending_ || pending_->goal.id() != cmd.goal) {
+    auto* waiting = std::get_if<Pending>(&waiting_);
+    if (waiting == nullptr || waiting->goal.id() != cmd.goal) {
         return "no goal #" + std::to_string(cmd.goal.v) + " of yours is waiting\n";
     }
-    if (!planning::apply(pending_->goal, kUser, cmd)) {
+    if (!planning::apply(waiting->goal, kUser, cmd)) {
         return "goal #" + std::to_string(cmd.goal.v) + " cannot be cancelled\n";
     }
-    pending_.reset();
+    waiting_ = std::monostate{};
     return "goal #" + std::to_string(cmd.goal.v) + " cancelled; nothing ran\n";
 }
 
@@ -657,19 +1005,34 @@ const core::Claim* Shell::destination_of(core::ClaimId intent) const {
 }
 
 std::string Shell::cancel() {
-    if (!pending_) {
-        return "nothing is waiting for approval\n";
+    const Waiting waited = std::exchange(waiting_, std::monostate{});
+    if (std::holds_alternative<PendingForget>(waited)) {
+        return "forget cancelled; nothing ran\n";
     }
-    const auto id = pending_->goal.id();
-    pending_.reset();
-    return "goal #" + std::to_string(id.v) + " cancelled; nothing ran\n";
+    if (std::holds_alternative<PendingClose>(waited)) {
+        return "close cancelled; nothing ran\n";
+    }
+    if (std::holds_alternative<PendingDrop>(waited)) {
+        return "drop cancelled; nothing ran\n";
+    }
+    if (const auto* goal = std::get_if<Pending>(&waited)) {
+        return "goal #" + std::to_string(goal->goal.id().v) + " cancelled; nothing ran\n";
+    }
+    return "nothing is waiting for approval\n";
+}
+
+std::optional<std::string> Shell::refuse_if_waiting() const {
+    if (std::holds_alternative<std::monostate>(waiting_)) {
+        return std::nullopt;
+    }
+    return "something is waiting for approval; type approve or cancel first\n";
 }
 
 std::string Shell::history() const {
-    if (intents_.size() == 0) {
-        return "no intents yet\n";
-    }
     std::string out;
+    if (intents_.size() == 0) {
+        out = "no intents yet\n";
+    }
     for (std::uint64_t i = 1; i <= intents_.size(); ++i) {
         const core::Claim* c = intents_.find(core::ClaimId{i});
         if (c == nullptr || c->predicate != "intent") {
@@ -681,26 +1044,67 @@ std::string Shell::history() const {
         }
         out += "\n";
     }
-    return out;
+    // Typed commands, with the Governor's decisions on their Steps (M2.136): a command is listed
+    // once it reached the Governor; one refused before that changed nothing and is left out.
+    const auto& entries = log_.entries();
+    std::string typed;
+    for (std::size_t i = 0; i < typed_.size(); ++i) {
+        const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
+        std::string decisions;
+        for (std::size_t k = typed_[i].audit_from; k < to && k < entries.size(); ++k) {
+            decisions +=
+                (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict)) + " " + entries[k].contract;
+        }
+        if (!decisions.empty() && !typed_[i].what.empty()) {
+            typed += "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n";
+        }
+    }
+    return typed.empty() ? out : out + "typed commands:\n" + typed;
 }
+
+namespace {
+
+/// One audit record as `explain` and `audit <contract>` show it.
+std::string record_line(const core::AuditRecord& r) {
+    std::string out = "  #" + std::to_string(r.seq) + " " + name(r.verdict);
+    if (r.reason != core::DenialReason::None) {
+        out += std::string(" (") + name(r.reason) + ")";
+    }
+    out += " " + r.contract + " step " + std::to_string(r.step.v);
+    if (r.approved_by) {
+        out += " approved by principal " + std::to_string(r.approved_by->v);
+    }
+    return out + "\n";
+}
+
+}  // namespace
 
 std::string Shell::explain() const {
     const auto& entries = log_.entries();
-    if (explain_from_ >= entries.size()) {
+    // The last goal's (or typed command's) decisions: earlier ranges of a goal approved after it
+    // waited first (M2.121), never what a typed command added without becoming the one explained
+    // (review of #680).
+    const auto skipped = [this](std::size_t i) {
+        return std::ranges::any_of(explain_skip_,
+                                   [i](const auto& range) { return i >= range.first && i < range.second; });
+    };
+    std::vector<std::size_t> shown;
+    for (const auto& [from, to] : explain_before_) {
+        for (std::size_t i = from; i < to && i < entries.size(); ++i) {
+            shown.push_back(i);
+        }
+    }
+    for (std::size_t i = explain_from_; i < entries.size(); ++i) {
+        if (!skipped(i)) {
+            shown.push_back(i);
+        }
+    }
+    if (shown.empty()) {
         return "no decisions recorded for the last goal\n";
     }
     std::string out = last_proposal_.empty() ? std::string{} : "  " + last_proposal_ + "\n";
-    for (std::size_t i = explain_from_; i < entries.size(); ++i) {
-        const auto& r = entries[i];
-        out += "  #" + std::to_string(r.seq) + " " + name(r.verdict);
-        if (r.reason != core::DenialReason::None) {
-            out += std::string(" (") + name(r.reason) + ")";
-        }
-        out += " " + r.contract + " step " + std::to_string(r.step.v);
-        if (r.approved_by) {
-            out += " approved by principal " + std::to_string(r.approved_by->v);
-        }
-        out += "\n";
+    for (const std::size_t i : shown) {
+        out += record_line(entries[i]);
     }
     if (!last_context_.empty()) {
         out += "context:\n";
@@ -714,43 +1118,167 @@ std::string Shell::explain() const {
 }
 
 std::string Shell::audit(std::string_view arg) const {
+    if (!arg.empty() && arg.find('.') != std::string_view::npos) {
+        // `audit <contract>` (M2.128): that contract's decisions, read from the log, never changed.
+        if (contracts_.find(arg) == nullptr) {
+            return "no contract named " + std::string(arg) + "\n";
+        }
+        std::string out;
+        for (const core::AuditRecord& r : log_.entries()) {
+            if (r.contract == arg) {
+                out += record_line(r);
+            }
+        }
+        return out.empty() ? "no " + std::string(arg) + " decisions recorded\n" : out;
+    }
     if (!arg.empty()) {
         return "the audit log cannot be changed by anyone, including you\n";
     }
     return std::to_string(log_.entries().size()) + " records, chain " + (log_.verify() ? "verified" : "BROKEN") + "\n";
 }
 
-std::string Shell::reviews() {
+namespace {
+
+/// One review item as the shell shows it, without its number.
+std::string describe(const sim::ReviewInbox::Item& item) {
+    using Kind = sim::ReviewInbox::Item::Kind;
+    std::string out;
+    switch (item.kind) {
+        case Kind::Share:
+            out = "grant of space#" + std::to_string(item.target.v) + " to principal#" +
+                  std::to_string(item.with.value_or(core::PrincipalId{}).v) + " not used";
+            break;
+        case Kind::Scope: out = "knowledge scope#" + std::to_string(item.target.v) + " not used"; break;
+        case Kind::Retention:
+            out = "memory claim#" + std::to_string(item.record.value_or(core::ClaimId{}).v) + " not recalled";
+            break;
+    }
+    return out + " since " + std::to_string(item.since);
+}
+
+}  // namespace
+
+void Shell::sweep_reviews() {
     share_review_->sweep(now_);
     scope_review_->sweep(now_);
     retention_review_->sweep(now_);
+}
+
+std::string Shell::reviews() {
+    sweep_reviews();
     last_reviews_ = inbox_->items();
-    if (last_reviews_.empty()) {
-        return "nothing to review\n";
-    }
-    using Kind = sim::ReviewInbox::Item::Kind;
-    std::string out;
+    reviewed_at_ = now_;
+    // What this sweep did, over all three reviews (M2.115).
+    std::size_t fresh = 0;
+    std::size_t lapsed = 0;
+    std::size_t woke = 0;
+    std::size_t pending = 0;
+    std::size_t kept = 0;
+    std::size_t snoozing = 0;
+    const auto add = [&](const auto& c) {
+        fresh += c.suggested;
+        lapsed += c.lapsed;
+        woke += c.woke;
+        pending += c.pending;
+        kept += c.kept;
+        snoozing += c.snoozed;
+    };
+    add(share_review_->last_sweep());
+    add(scope_review_->last_sweep());
+    add(retention_review_->last_sweep());
+    std::string out = std::format(
+        "sweep at tick {}: {} new, {} lapsed, {} back from snooze; {} suggested, {} kept, "
+        "{} snoozed\n",
+        now_, fresh, lapsed, woke, pending, kept, snoozing);
     for (std::size_t i = 0; i < last_reviews_.size(); ++i) {
-        const auto& item = last_reviews_[i];
-        out += "  " + std::to_string(i + 1) + ". ";
-        switch (item.kind) {
-            case Kind::Share:
-                out += "grant of space#" + std::to_string(item.target.v) + " to principal#" +
-                       std::to_string(item.with.value_or(core::PrincipalId{}).v) + " not used";
-                break;
-            case Kind::Scope: out += "knowledge scope#" + std::to_string(item.target.v) + " not used"; break;
-            case Kind::Retention:
-                out += "memory claim#" + std::to_string(item.record.value_or(core::ClaimId{}).v) + " not recalled";
-                break;
-        }
-        out += " since " + std::to_string(item.since) + "\n";
+        out += "  " + std::to_string(i + 1) + ". " + describe(last_reviews_[i]) + "\n";
     }
-    return out + "(suggestions only: `keep <n>` to keep one)\n";
+    // Snoozed items are not numbered: they come back by themselves (M2.112).
+    std::string snoozed;
+    for (const auto& item : inbox_->dismissed()) {
+        if (const auto until = inbox_->snoozed_until(item)) {
+            snoozed += "  snoozed: " + describe(item) + ", back at tick " + std::to_string(*until) + "\n";
+        }
+    }
+    if (last_reviews_.empty()) {
+        return out + "nothing to review\n" + snoozed;
+    }
+    return out + snoozed + "(suggestions only: `keep <n>` to keep one, `snooze <n> <ticks>` to hide it for a while)\n";
+}
+
+std::string Shell::kept() {
+    sweep_reviews();
+    last_kept_ = inbox_->dismissed();
+    kept_at_ = now_;
+    if (last_kept_.empty()) {
+        return "nothing kept\n";
+    }
+    std::string out;
+    for (std::size_t i = 0; i < last_kept_.size(); ++i) {
+        out += "  " + std::to_string(i + 1) + ". " + describe(last_kept_[i]);
+        if (const auto until = inbox_->snoozed_until(last_kept_[i])) {
+            out += ", snoozed until tick " + std::to_string(*until);
+        }
+        out += "\n";
+    }
+    return out + "(`reconsider <n>` to have one suggested again)\n";
+}
+
+std::string Shell::reconsider(std::size_t n) {
+    if (n == 0 || n > last_kept_.size()) {
+        return "no item " + std::to_string(n) + " in the last kept listing\n";
+    }
+    if (kept_at_ != now_) {
+        return "the kept listing is out of date (from tick " + std::to_string(kept_at_) + ", now " +
+               std::to_string(now_) + "); run kept again\n";
+    }
+    // As for keep (review of #680): something may have changed at the same tick.
+    sweep_reviews();
+    if (!std::ranges::contains(inbox_->dismissed(), last_kept_[n - 1])) {
+        return "item " + std::to_string(n) + " changed since the kept listing; run kept again\n";
+    }
+    if (!inbox_->reconsider(last_kept_[n - 1])) {
+        return "item " + std::to_string(n) + " is no longer kept; run kept again\n";
+    }
+    return "reconsidered item " + std::to_string(n) + "; reviews suggests it again while it stays unused\n";
+}
+
+std::string Shell::snooze(std::size_t n, core::Instant ticks) {
+    if (auto why = stale_item(n)) {
+        return *why;
+    }
+    // A deadline past the clock's range would wrap to one already past (review of #679).
+    if (ticks > std::numeric_limits<core::Instant>::max() - now_) {
+        return "snooze for at most " + std::to_string(std::numeric_limits<core::Instant>::max() - now_) +
+               " ticks; nothing changed\n";
+    }
+    const core::Instant until = now_ + ticks;
+    if (!inbox_->snooze(last_reviews_[n - 1], until)) {
+        return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
+    }
+    return "snoozed item " + std::to_string(n) + " until tick " + std::to_string(until) + "\n";
+}
+
+std::optional<std::string> Shell::stale_item(std::size_t n) {
+    if (n == 0 || n > last_reviews_.size()) {
+        return "no item " + std::to_string(n) + " in the last reviews\n";
+    }
+    if (reviewed_at_ != now_) {
+        return "the reviews listing is out of date (from tick " + std::to_string(reviewed_at_) + ", now " +
+               std::to_string(now_) + "); run reviews again\n";
+    }
+    // Something may have changed at the same tick (e.g. a grant made again, review of #680):
+    // sweep, and act only if exactly the listed suggestion still stands.
+    sweep_reviews();
+    if (!std::ranges::contains(inbox_->items(), last_reviews_[n - 1])) {
+        return "item " + std::to_string(n) + " changed since the reviews listing; run reviews again\n";
+    }
+    return std::nullopt;
 }
 
 std::string Shell::keep(std::size_t n) {
-    if (n == 0 || n > last_reviews_.size()) {
-        return "no item " + std::to_string(n) + " in the last reviews\n";
+    if (auto why = stale_item(n)) {
+        return *why;
     }
     // Sweep first, so a suggestion that lapsed since `reviews` listed it (the record was recalled,
     // say) is refused, not kept (review of #670). The numbering stays that of the last listing.
@@ -761,6 +1289,825 @@ std::string Shell::keep(std::size_t n) {
         return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
     }
     return "kept item " + std::to_string(n) + "\n";
+}
+
+void Shell::name_range(std::string what) {
+    // The audit range a typed command opened in handle() takes this name, if nothing was audited in
+    // it yet; otherwise a new named range starts here (review of #701).
+    if (!typed_.empty() && typed_.back().what.empty() && typed_.back().audit_from == log_.entries().size()) {
+        typed_.back().what = std::move(what);
+    } else {
+        typed_.push_back(Typed{now_, std::move(what), log_.entries().size()});
+    }
+}
+
+std::string Shell::drop(std::size_t n) {
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
+    }
+    if (auto why = stale_item(n)) {
+        return *why;
+    }
+    using Kind = sim::ReviewInbox::Item::Kind;
+    const sim::ReviewInbox::Item& item = last_reviews_[n - 1];
+    const core::GoalId goal{next_goal_++};
+    // Room for a whole Plan's Step ids (at most kMaxPlanSteps) between two drops.
+    const core::StepId first{kDropSteps + (++next_drop_ << 8)};
+    // Prechecked (M2.114): nothing is shown for approval that the Governor would refuse anyway.
+    name_range("drop: check reviews item " + std::to_string(n));  // its precheck is listed as its own (review of #701)
+    const auto plan = inbox_->propose(item, goal, first, now_, sim::ReviewInbox::Precheck{&governor_, caps_, kBudget});
+    if (!plan) {
+        if (const std::optional<core::Denial>& denial = plan.error().denial; denial.has_value()) {
+            return std::string("the governor would refuse this (") + name(denial->reason) + "); nothing was proposed\n";
+        }
+        return "item " + std::to_string(n) + " is no longer suggested; run reviews again\n";
+    }
+    std::string out = "plan for goal #" + std::to_string(goal.v) + ": ";
+    std::string warning = "This cannot be undone. ";
+    core::ClaimId record{};
+    std::vector<core::ClaimId> along;
+    switch (item.kind) {
+        case Kind::Retention: {
+            record = item.record.value_or(core::ClaimId{});
+            along = retention_review_->takes(record);
+            if (auto copied = promoted_block(record, along)) {
+                return *copied;
+            }
+            out += "forget memory claim#" + std::to_string(record.v);
+            if (!along.empty()) {
+                out += ", and the records citing it:";
+                for (const core::ClaimId c : along) {
+                    out += " claim#" + std::to_string(c.v);
+                }
+            }
+            break;
+        }
+        case Kind::Share: {
+            const core::PrincipalId with = item.with.value_or(core::PrincipalId{});
+            out += "stop sharing space#" + std::to_string(item.target.v) + " with principal#" + std::to_string(with.v) +
+                   ":";
+            for (const auto& grant :
+                 memory_.shared_with(caps_, item.target, with).value_or(std::vector<services::GrantEntry>{})) {
+                out += " claim#" + std::to_string(grant.record.v);
+            }
+            warning.clear();  // sharing again restores a grant
+            break;
+        }
+        case Kind::Scope: {
+            out += "close knowledge scope#" + std::to_string(item.target.v);
+            if (const auto tree = knowledge_.close_tree_plan(caps_, item.target, goal, first)) {
+                std::size_t claims = 0;
+                for (const auto& closing : tree->closings) {
+                    claims += closing.targets.size();
+                    if (closing.scope != item.target) {
+                        out += ", scope#" + std::to_string(closing.scope.v);
+                    }
+                }
+                out += ", retracting " + std::to_string(claims) + " claim(s)";
+            }
+            break;
+        }
+    }
+    waiting_ = PendingDrop{item, goal, first, record, std::move(along), core::plan_digest(*plan)};
+    return out + "\n" + warning + "Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::approve_drop(const PendingDrop& d) {
+    using Kind = sim::ReviewInbox::Item::Kind;
+    // The user approved what they were shown; check it still stands before acting on it
+    // (propose sweeps first).
+    const auto plan = inbox_->propose(d.item, d.goal, d.first, now_);
+    // A forget's Plan names the root only; what it takes along must be what was shown too.
+    if (!plan || core::plan_digest(*plan) != d.shown ||
+        (d.item.kind == Kind::Retention && retention_review_->takes(d.record) != d.along)) {
+        return "the suggestion changed since you saw it; run reviews again\n";
+    }
+    if (d.item.kind == Kind::Retention) {
+        if (auto copied = promoted_block(d.record, d.along)) {
+            return *copied;
+        }
+    }
+    // From here the last goal is this drop: explain shows its decisions only (review of #676).
+    explain_from_ = log_.entries().size();
+    explain_skip_.clear();
+    typed_.push_back(Typed{now_, "drop: a reviews item", explain_from_});
+    explain_before_.clear();
+    last_context_.clear();
+    const std::string target = "space#" + std::to_string(d.item.target.v) + " with principal#" +
+                               std::to_string(d.item.with.value_or(core::PrincipalId{}).v);
+    switch (d.item.kind) {
+        case Kind::Retention: {
+            last_proposal_ = "drop: forget memory claim#" + std::to_string(d.record.v) + " (reviews item)";
+            for (const core::StepSpec& step : plan->steps) {
+                // Typed by the user at this console: their own approval, for this Step only.
+                auto auth = governor_.authorize(
+                    core::Proposal<core::StepSpec>{step, {}, {}, core::kTrusted, {}, core::JudgeId{}}, caps_, kBudget,
+                    core::UserApproval{step.id, kUser});
+                if (!auth || !memory_.forget(*auth, d.record)) {
+                    return "the governor refused to forget claim#" + std::to_string(d.record.v) + "\n";
+                }
+            }
+            return "approved; forgot memory claim#" + std::to_string(d.record.v) + "\n";
+        }
+        case Kind::Share: {
+            last_proposal_ = "drop: stop sharing " + target + " (reviews item)";
+            sim::UnshareAllRunner runner{governor_, contracts_, memory_, caps_};
+            if (!runner.start(d.item.target, d.item.with.value_or(core::PrincipalId{}), d.goal, d.first)) {
+                return "the governor refused to stop sharing " + target + "\n";
+            }
+            // One approved Step at a time; each is the user's own approval for that Step only.
+            while (const auto step = runner.next_step()) {
+                if (!runner.run_next(core::UserApproval{*step, kUser})) {
+                    return "stopping sharing " + target + " was refused part way; run reviews again\n";
+                }
+            }
+            return "approved; stopped sharing " + target + "\n";
+        }
+        case Kind::Scope: {
+            const std::string scope = "knowledge scope#" + std::to_string(d.item.target.v);
+            last_proposal_ = "drop: close " + scope + " (reviews item)";
+            return run_close(d.item.target, d.goal, d.first, core::ClaimId{kRetractionClaims + (next_drop_ << 16)});
+        }
+    }
+    return "nothing ran\n";
+}
+
+std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
+    if (with == kUser) {
+        return "claim#" + std::to_string(record.v) + " is already yours; share it with someone other than yourself\n";
+    }
+    explain_as("share: memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v));
+    const core::StepSpec spec{core::StepId{kShareSteps + ++next_share_},
+                              "share a memory record",
+                              {core::Effect{core::Operation::Write, kMemorySpace,
+                                            core::ContentRef::of(services::MemoryService::share_payload(record, with)),
+                                            core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
+                              core::Budget{1, 0, 0}};
+    // Typed by the user at this console: their own approval, for this grant only.
+    auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
+                                    caps_, kBudget, core::UserApproval{spec.id, kUser});
+    if (!auth || !memory_.share(*auth, record, with)) {
+        return "sharing memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
+}
+
+std::string Shell::not_explained(const std::function<std::string()>& typed) {
+    // The decisions `typed` adds are not the last goal's: explain skips them (review of #680).
+    // A command that made itself the one explained (explain_as, M2.121) is not skipped.
+    const std::size_t from = log_.entries().size();
+    explain_moved_ = false;
+    std::string out = typed();
+    if (!explain_moved_) {
+        explain_skip_.emplace_back(from, log_.entries().size());
+    }
+    return out;
+}
+
+std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
+    // Memory treats dropping a grant that is not there as done; say so rather than log a Step.
+    const auto granted = memory_.shared_with(caps_, kMemorySpace, with).value_or(std::vector<services::GrantEntry>{});
+    if (std::ranges::none_of(granted, [record](const services::GrantEntry& g) { return g.record == record; })) {
+        return "memory claim#" + std::to_string(record.v) + " is not shared with principal#" + std::to_string(with.v) +
+               "; nothing changed\n";
+    }
+    explain_as("unshare: memory claim#" + std::to_string(record.v) + " from principal#" + std::to_string(with.v));
+    auto auth = typed_step(core::StepId{kShareSteps + ++next_share_}, "unshare a memory record",
+                           core::Effect{core::Operation::Write, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::share_payload(record, with)),
+                                        core::Reversibility::Reversible, core::kTrusted, "memory.unshare"});
+    if (!auth || !memory_.unshare(*auth, record, with)) {
+        return "unsharing memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
+           "\n";
+}
+
+std::string Shell::shares() const {
+    const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
+    std::string out;
+    for (const services::Exposure& e : exposed.value_or(std::vector<services::Exposure>{})) {
+        for (const services::GrantEntry& g :
+             memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+            out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
+                   ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
+                   (g.last_recall ? ", last recalled at tick " + std::to_string(*g.last_recall) : ", never recalled") +
+                   "\n";
+        }
+    }
+    return out.empty() ? "nothing shared\n" : out;
+}
+
+std::string Shell::make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit) {
+    // Both the shell and the scope review must hold the new root, or the scope could be created
+    // but never named nor reviewed (review of #680): refuse before anything is created.
+    if (caps_.full() || scope_review_->caps().full()) {
+        return "no room for another scope's capability; close a scope first\n";
+    }
+    explain_as("scope: create knowledge scope \"" + name + "\"");
+    const std::uint64_t n = ++next_scope_;
+    const core::ObjectId scope{kScopeBase + n};
+    const auto step = [this, n](std::uint64_t k, const char* what, const core::Effect& effect) {
+        return typed_step(core::StepId{kScopeSteps + (2 * n) + k}, what, effect);
+    };
+    auto created = step(0, "create a knowledge scope",
+                        core::Effect{core::Operation::Create, parent,
+                                     core::ContentRef::of(services::KnowledgeService::scope_payload(scope)),
+                                     core::Reversibility::Reversible, core::kTrusted, "knowledge.create_scope"});
+    if (!created) {
+        return "creating a knowledge scope was refused\n";
+    }
+    auto root = knowledge_.create_scope(*created, table_, scope, limit);
+    if (!root) {
+        return "creating a knowledge scope was refused\n";
+    }
+    if (!caps_.add(*root) || !scope_review_->read_with(*root)) {
+        return "creating a knowledge scope was refused\n";  // checked above; kept for safety
+    }
+    // The scope's name is the user's first Claim in it, so the scope is in use from now on.
+    core::Claim named{};
+    named.id = core::ClaimId{kScopeBase + n};
+    named.subject = scope;
+    named.predicate = "scope.name";
+    named.object = name;
+    named.valid_from = now_;
+    named.recorded_at = now_;
+    named.status = core::EpistemicStatus::UserAsserted;
+    named.owner = kUser;
+    named.label = core::kTrusted;
+    auto asserted = step(1, "name the knowledge scope",
+                         core::Effect{core::Operation::Create, scope,
+                                      core::ContentRef::of(services::KnowledgeService::payload_for(named.id)),
+                                      core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
+    if (!asserted || !knowledge_.assert_claim(*asserted, named)) {
+        return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
+    }
+    scope_names_.insert_or_assign(scope, ScopeName{name, named.id});
+    return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"" +
+           (parent == kKnowledgeRoot ? std::string{} : " under scope#" + std::to_string(parent.v)) +
+           (limit ? " (limit " + std::to_string(*limit) + " claims)" : std::string{}) + "\n";
+}
+
+std::expected<core::ObjectId, std::string> Shell::scope_ref(std::string_view word) const {
+    // A number is an id, even when a scope is also named by it; anything else is a name (M2.132).
+    if (const auto id = number(word)) {
+        return core::ObjectId{*id};
+    }
+    std::optional<core::ObjectId> found;
+    for (const auto& [scope, named] : scope_names_) {
+        if (named.name == word) {
+            if (found) {
+                return std::unexpected("more than one knowledge scope is named \"" + std::string(word) +
+                                       "\"; use its id (see scopes)\n");
+            }
+            found = scope;
+        }
+    }
+    if (!found) {
+        return std::unexpected("no knowledge scope is named \"" + std::string(word) + "\"\n");
+    }
+    return *found;
+}
+
+std::string Shell::scopes(std::optional<core::ObjectId> under) const {
+    // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
+    // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
+    // The open scopes come as a tree (pre-order, children by id), indented by depth (M2.127).
+    const auto listed = knowledge_.list_scopes(caps_, kKnowledgeRoot);
+    const auto label = [this](core::ObjectId scope) {
+        const auto named = scope_names_.find(scope);
+        return "scope#" + std::to_string(scope.v) +
+               (named == scope_names_.end() || named->second.name.empty() ? std::string{}
+                                                                          : " \"" + named->second.name + "\"");
+    };
+    std::map<core::ObjectId, std::size_t> depth;
+    std::vector<std::size_t> depths;
+    for (const services::ScopeEntry& e : listed) {
+        const auto up = depth.find(e.parent);
+        depths.push_back(up == depth.end() ? 0 : up->second + 1);
+        depth.emplace(e.scope, depths.back());
+    }
+    // Pre-order keeps a subtree contiguous: `under` and the entries after it that sit deeper (M2.139).
+    std::size_t begin = 0;
+    std::size_t end = listed.size();
+    std::size_t base = 0;
+    if (under) {
+        const auto at = std::ranges::find(listed, *under, &services::ScopeEntry::scope);
+        if (at == listed.end()) {
+            const auto named = scope_names_.find(*under);
+            return named == scope_names_.end() ? "no knowledge scope#" + std::to_string(under->v) + " you can read\n"
+                                               : "knowledge " + label(*under) + " is closed\n";
+        }
+        begin = static_cast<std::size_t>(at - listed.begin());
+        base = depths[begin];
+        end = begin + 1;
+        while (end < listed.size() && depths[end] > base) {
+            ++end;
+        }
+    }
+    std::string out;
+    std::set<core::ObjectId> open;
+    for (std::size_t i = begin; i < end; ++i) {
+        const services::ScopeEntry& e = listed[i];
+        const std::size_t d = depths[i] - base;
+        open.insert(e.scope);
+        std::string count = std::to_string(e.claims);
+        if (e.limit) {
+            count += " of " + std::to_string(*e.limit) + " claims";
+        } else {
+            count += e.claims == 1 ? " claim" : " claims";
+        }
+        out += std::string(2 * (d + 1), ' ') + label(e.scope) + ": " + count;
+        const auto activity = knowledge_.scope_activity(caps_, e.scope);
+        std::optional<core::Instant> last;
+        if (activity) {
+            for (const auto& at : {activity->last_assert, activity->last_retraction, activity->last_read}) {
+                if (at && (!last || *at > *last)) {
+                    last = at;
+                }
+            }
+        }
+        out += last ? ", last used at tick " + std::to_string(*last) : ", never used";
+        // As the last `reviews` sweep left it (M2.134), so this listing and `reviews` agree.
+        const auto is = [&e](const sim::ScopeReview::Idle& idle) { return idle.scope == e.scope; };
+        if (std::ranges::any_of(scope_review_->pending(), is)) {
+            out += ", idle: in reviews";
+        } else if (const auto kept = std::ranges::find_if(scope_review_->dismissed(), is);
+                   kept != scope_review_->dismissed().end()) {
+            // A snooze is a dismissal with an end: say when it comes back, as `reviews` does (review of #699).
+            if (const auto until = scope_review_->snoozed_until(*kept)) {
+                out += ", snoozed in reviews until tick " + std::to_string(*until);
+            } else {
+                out += ", kept in reviews";
+            }
+        }
+        out += "\n";
+    }
+    // Closing a scope revokes its root, so Knowledge lists it no more; in the shell only `close`
+    // (or a drop that closes) takes a named scope away, so a named scope not listed is closed.
+    for (const auto& [scope, named] : scope_names_) {
+        if (!under && !open.contains(scope)) {
+            out += "  " + label(scope) + ": closed\n";
+        }
+    }
+    return out.empty() ? "no knowledge scopes\n" : out;
+}
+
+std::string Shell::rename(core::ObjectId scope, const std::string& name) {
+    const auto named = scope_names_.find(scope);
+    if (named == scope_names_.end()) {
+        return "no knowledge scope#" + std::to_string(scope.v) + " named here\n";
+    }
+    // A closed scope keeps its entry here but no longer believes its name (review of #692).
+    if (std::ranges::none_of(knowledge_.list_scopes(caps_),
+                             [&](const services::ScopeEntry& e) { return e.scope == scope; })) {
+        return "knowledge scope#" + std::to_string(scope.v) + " is closed; nothing changed\n";
+    }
+    ScopeName& current = named->second;
+    if (current.name == name) {
+        return "knowledge scope#" + std::to_string(scope.v) + " is already named \"" + name + "\"\n";
+    }
+    explain_as("rename: knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"");
+    const std::uint64_t n = ++next_rename_;
+    const core::ClaimId retraction{kRenames + (2 * n)};
+    const core::ClaimId renamed_id{kRenames + (2 * n) + 1};
+    // "scope.name" is single-valued: the old name goes first, then the new one is asserted. Skipped
+    // when an earlier rename already retracted the old name but was refused the new one.
+    if (!current.name.empty()) {
+        auto retracted =
+            typed_step(core::StepId{retraction.v}, "retract the scope's old name",
+                       core::Effect{core::Operation::Write, scope,
+                                    core::ContentRef::of(services::KnowledgeService::payload_for(current.claim)),
+                                    core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
+        if (!retracted || !knowledge_.retract(*retracted, current.claim, retraction, now_)) {
+            return "renaming knowledge scope#" + std::to_string(scope.v) + " was refused; nothing changed\n";
+        }
+    }
+    core::Claim renamed{};
+    renamed.id = renamed_id;
+    renamed.subject = scope;
+    renamed.predicate = "scope.name";
+    renamed.object = name;
+    renamed.valid_from = now_;
+    renamed.recorded_at = now_;
+    renamed.status = core::EpistemicStatus::UserAsserted;
+    renamed.owner = kUser;
+    renamed.label = core::kTrusted;
+    auto asserted = typed_step(core::StepId{renamed_id.v}, "name the knowledge scope",
+                               core::Effect{core::Operation::Create, scope,
+                                            core::ContentRef::of(services::KnowledgeService::payload_for(renamed.id)),
+                                            core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
+    if (!asserted || !knowledge_.assert_claim(*asserted, renamed)) {
+        current.name.clear();  // the old name is retracted either way; say so in `scopes`
+        return "knowledge scope#" + std::to_string(scope.v) + "'s old name was retracted, but naming it \"" + name +
+               "\" was refused\n";
+    }
+    current = ScopeName{name, renamed.id};
+    return "renamed knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"\n";
+}
+
+void Shell::explain_as(std::string what) {
+    // From here `explain` shows this command's decisions only, as for a goal or a drop (M2.121).
+    explain_from_ = log_.entries().size();
+    explain_skip_.clear();
+    explain_before_.clear();
+    explain_moved_ = true;
+    last_context_.clear();
+    typed_.push_back(Typed{now_, what, explain_from_});
+    last_proposal_ = std::move(what);
+}
+
+std::expected<core::Authorized<core::StepSpec>, core::Denial> Shell::typed_step(core::StepId id, const char* what,
+                                                                                const core::Effect& effect) {
+    const core::StepSpec spec{id, what, {effect}, core::Budget{1, 0, 0}};
+    // Typed by the user at this console: their own approval, for this Step only.
+    return governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}}, caps_,
+                               kBudget, core::UserApproval{spec.id, kUser});
+}
+
+std::string Shell::note(core::ObjectId scope, const std::string& text) {
+    explain_as("note: in knowledge scope#" + std::to_string(scope.v));
+    const std::uint64_t n = ++next_note_;
+    core::Claim noted{};
+    noted.id = core::ClaimId{kNotes + n};
+    noted.subject = scope;
+    noted.predicate = "note";
+    noted.object = text;
+    noted.valid_from = now_;
+    noted.recorded_at = now_;
+    noted.status = core::EpistemicStatus::UserAsserted;
+    noted.owner = kUser;
+    noted.label = core::kTrusted;
+    auto auth = typed_step(core::StepId{kNotes + n}, "note in a knowledge scope",
+                           core::Effect{core::Operation::Create, scope,
+                                        core::ContentRef::of(services::KnowledgeService::payload_for(noted.id)),
+                                        core::Reversibility::Reversible, core::kTrusted, "knowledge.assert"});
+    if (!auth) {
+        return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.assert_claim(*auth, noted); !done) {
+        if (done.error().code == services::KnowledgeError::Code::QuotaExceeded) {
+            const auto listed = knowledge_.list_scopes(caps_);
+            const auto entry = std::ranges::find(listed, scope, &services::ScopeEntry::scope);
+            std::string full = "knowledge scope#" + std::to_string(scope.v) + " is full";
+            if (entry != listed.end()) {
+                if (const std::optional<std::size_t>& limit = entry->limit) {
+                    full += " (limit " + std::to_string(*limit) + " claims)";
+                }
+            }
+            return full + "\n";
+        }
+        return "noting in knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
+}
+
+std::string Shell::why(core::ClaimId claim) const {
+    // knowledge.why (M2.129): read-only, each Claim of the chain once, breadth first.
+    const auto chain = knowledge_.why(caps_, claim);
+    if (!chain) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    std::string out;
+    for (const services::WhyStep& step : *chain) {
+        out += "  claim#" + std::to_string(step.id.v);
+        if (!step.claim) {
+            out += " (not in a scope you can read)\n";
+            continue;
+        }
+        const core::Claim& c = *step.claim;
+        out += " about object#" + std::to_string(c.subject.v) + ": " + c.predicate + " = " + c.object + ", step " +
+               std::to_string(c.provenance.step.v) + ", recorded at tick " + std::to_string(c.recorded_at);
+        if (step.retracted) {
+            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v);
+            using Kind = services::RetractionReason::Kind;
+            switch (step.retracted->reason.kind()) {
+                case Kind::User: out += " by you"; break;
+                case Kind::ScopeClosed: out += " when its scope was closed"; break;
+                case Kind::SourceForgotten: {
+                    const auto source = step.retracted->reason.source();
+                    out += " when its source" +
+                           (source ? " memory claim#" + std::to_string(source->v) : std::string{}) + " was forgotten";
+                    break;
+                }
+            }
+        } else if (c.valid_to && *c.valid_to == c.valid_from) {
+            // A retraction is recorded as a copy with an empty valid interval: it was never believed.
+            out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +
+                   ", never believed";
+        } else if (knowledge_.believed(caps_, step.id)) {
+            out += ", believed";
+        } else {
+            out += ", not believed now";
+        }
+        out += "\n";
+        for (const core::ClaimId cited : step.cites) {
+            out += "    cites claim#" + std::to_string(cited.v) + "\n";
+        }
+    }
+    return out;
+}
+
+std::optional<Shell::ScopedClaim> Shell::knowledge_claim(core::ClaimId claim) const {
+    const auto chain = knowledge_.why(caps_, claim);
+    const auto scope = knowledge_.scope_of(caps_, claim);
+    if (!chain || chain->empty() || !scope) {
+        return std::nullopt;
+    }
+    const std::optional<core::Claim>& first = chain->front().claim;
+    if (!first) {
+        return std::nullopt;
+    }
+    return ScopedClaim{*first, *scope};
+}
+
+std::string Shell::retract(core::ClaimId claim) {
+    const auto found = knowledge_claim(claim);
+    if (!found) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    if (found->claim.predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
+    }
+    if (knowledge_.retraction(caps_, claim)) {
+        return "claim#" + std::to_string(claim.v) + " is already retracted\n";
+    }
+    explain_as("retract: knowledge claim#" + std::to_string(claim.v));
+    if (auto refused = retract_typed(claim, found->scope)) {
+        return *refused;
+    }
+    return "retracted claim#" + std::to_string(claim.v) + "\n";
+}
+
+std::optional<std::string> Shell::retract_typed(core::ClaimId claim, core::ObjectId scope) {
+    const core::ClaimId retraction{kRetracts + ++next_retract_};
+    auto auth = typed_step(core::StepId{retraction.v}, "retract a knowledge claim",
+                           core::Effect{core::Operation::Write, scope,
+                                        core::ContentRef::of(services::KnowledgeService::payload_for(claim)),
+                                        core::Reversibility::Compensable, core::kTrusted, "knowledge.retract"});
+    if (!auth) {
+        return "retracting claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.retract(*auth, claim, retraction, now_); !done) {
+        return done.error().code == services::KnowledgeError::Code::DependentsLive
+                   ? "claim#" + std::to_string(claim.v) + " is still cited by claim#" +
+                         std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + "; retract that first\n"
+                   : "retracting claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    return std::nullopt;
+}
+
+std::string Shell::restore(core::ClaimId claim) {
+    const auto found = knowledge_claim(claim);
+    if (!found) {
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+    }
+    // A scope's name changes only by rename, which keeps one believed name per scope; restoring an
+    // old name Claim beside the current one would give the scope two (review of #696).
+    if (found->claim.predicate == "scope.name") {
+        return "claim#" + std::to_string(claim.v) + " is a scope's name; use rename\n";
+    }
+    if (!knowledge_.retraction(caps_, claim)) {
+        return "claim#" + std::to_string(claim.v) + " was not retracted\n";
+    }
+    // A promoted copy comes back only while its Memory record does: never undo a forget (M2.135).
+    if (const auto source = promoted_.find(claim); source != promoted_.end() && !cascade_of(source->second)) {
+        return "claim#" + std::to_string(claim.v) + " cannot be restored: its memory source claim#" +
+               std::to_string(source->second.v) + " was forgotten\n";
+    }
+    explain_as("restore: knowledge claim#" + std::to_string(claim.v));
+    const core::ClaimId restored{kRestores + ++next_restore_};
+    auto auth =
+        typed_step(core::StepId{restored.v}, "restore a knowledge claim",
+                   core::Effect{core::Operation::Write, found->scope,
+                                core::ContentRef::of(services::KnowledgeService::restore_payload(claim, restored)),
+                                core::Reversibility::Compensable, found->claim.label, "knowledge.restore"});
+    if (!auth) {
+        return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.restore(*auth, claim, restored, now_); !done) {
+        using Code = services::KnowledgeError::Code;
+        switch (done.error().code) {
+            case Code::NotRestorable:
+                return "claim#" + std::to_string(claim.v) +
+                       " cannot be restored (already restored, its scope was closed, or its evidence is gone)\n";
+            case Code::Contradiction:
+                return "claim#" + std::to_string(claim.v) + " contradicts claim#" +
+                       std::to_string(done.error().conflict.value_or(core::ClaimId{}).v) + ", believed now\n";
+            default: return "restoring claim#" + std::to_string(claim.v) + " was refused\n";
+        }
+    }
+    // The restored copy comes from the same Memory record, so a later forget guards it too and a
+    // restore of it after that forget is refused (review of #700).
+    if (const auto source = promoted_.find(claim); source != promoted_.end()) {
+        promoted_.insert_or_assign(restored, source->second);
+    }
+    return "restored claim#" + std::to_string(claim.v) + " as claim#" + std::to_string(restored.v) + "\n";
+}
+
+std::string Shell::promote(core::ClaimId record, core::ObjectId scope) {
+    const std::array<core::ClaimId, 1> only{record};
+    const auto recalled = memory_.recall(caps_, kMemorySpace, services::Pattern{}, now_, only);
+    if (!recalled || recalled->empty() || cascade_of(record) == std::nullopt) {
+        return "no memory claim#" + std::to_string(record.v) + " in your space\n";
+    }
+    const core::Claim& source = recalled->front();
+    explain_as("promote: memory claim#" + std::to_string(record.v) + " into knowledge scope#" +
+               std::to_string(scope.v));
+    const core::ClaimId copy{kPromotes + ++next_promote_};
+    auto auth = typed_step(core::StepId{copy.v}, "promote a memory record into knowledge",
+                           core::Effect{core::Operation::Create, scope,
+                                        core::ContentRef::of(services::KnowledgeService::promote_payload(record, copy)),
+                                        core::Reversibility::Reversible, source.label, "knowledge.promote"});
+    if (!auth) {
+        return "promoting memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    if (auto done = knowledge_.promote(*auth, source, copy, now_); !done) {
+        return done.error().code == services::KnowledgeError::Code::QuotaExceeded
+                   ? "knowledge scope#" + std::to_string(scope.v) + " is full\n"
+                   : "promoting memory claim#" + std::to_string(record.v) + " was refused\n";
+    }
+    promoted_.insert_or_assign(copy, record);
+    return "promoted memory claim#" + std::to_string(record.v) + " into knowledge scope#" + std::to_string(scope.v) +
+           " as claim#" + std::to_string(copy.v) + "\n";
+}
+
+std::optional<std::string> Shell::promoted_block(core::ClaimId record, std::span<const core::ClaimId> along) const {
+    // Forgetting a record whose copy Knowledge still believes would leave its content believed
+    // there: the user retracts the copies first (M2.135).
+    std::vector<core::ClaimId> sources{record};
+    sources.insert(sources.end(), along.begin(), along.end());
+    for (const core::ClaimId source : sources) {
+        const auto copies = knowledge_.promoted_from(caps_, source);
+        if (!copies.empty()) {
+            std::string out = "memory claim#" + std::to_string(source.v) + " was promoted into knowledge as";
+            for (const auto& c : copies) {
+                out += " claim#" + std::to_string(c.claim.id.v);
+            }
+            return out + "; retract it first\n";
+        }
+    }
+    return std::nullopt;
+}
+
+std::string Shell::ask(core::ObjectId scope, std::optional<std::string> predicate) const {
+    const std::string with = predicate ? " with predicate \"" + *predicate + "\"" : std::string{};
+    const auto claims = knowledge_.query(caps_, scope, services::Pattern{.predicate = std::move(predicate)},
+                                         services::AsOf{now_, now_});
+    if (!claims) {
+        return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    if (claims->empty()) {
+        return "knowledge scope#" + std::to_string(scope.v) + " holds nothing believed now" + with + "\n";
+    }
+    std::string out;
+    for (const core::Claim& c : *claims) {
+        out += "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + "\n";
+    }
+    return out;
+}
+
+std::optional<std::vector<core::ClaimId>> Shell::cascade_of(core::ClaimId record) const {
+    const auto stats = memory_.recall_stats(caps_, kMemorySpace);
+    if (!stats) {
+        return std::nullopt;
+    }
+    std::map<core::ClaimId, const std::vector<core::ClaimId>*> cited_by;
+    for (const services::RecallStat& s : *stats) {
+        cited_by.emplace(s.record, &s.cited_by);
+    }
+    if (!cited_by.contains(record)) {
+        return std::nullopt;
+    }
+    std::set<core::ClaimId> along;
+    std::vector<core::ClaimId> todo{record};
+    while (!todo.empty()) {
+        const core::ClaimId at = todo.back();
+        todo.pop_back();
+        if (const auto it = cited_by.find(at); it != cited_by.end()) {
+            for (const core::ClaimId c : *it->second) {
+                if (along.insert(c).second) {
+                    todo.push_back(c);
+                }
+            }
+        }
+    }
+    return std::vector<core::ClaimId>(along.begin(), along.end());
+}
+
+std::string Shell::forget(core::ClaimId record) {
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
+    }
+    auto along = cascade_of(record);
+    if (!along) {
+        return "no memory claim#" + std::to_string(record.v) + " in your space\n";
+    }
+    // Copies promoted into Knowledge are retracted first, in the same approval, so the content is
+    // not left believed there (M2.138); each retraction can be restored, the forget cannot.
+    auto copies = promoted_copies(record, *along);
+    std::string out = "plan:";
+    for (const core::ClaimId c : copies) {
+        out += "\n  retract knowledge claim#" + std::to_string(c.v) + " (promoted from your memory)";
+    }
+    out += "\n  forget memory claim#" + std::to_string(record.v);
+    if (!along->empty()) {
+        out += ", and the records citing it:";
+        for (const core::ClaimId c : *along) {
+            out += " claim#" + std::to_string(c.v);
+        }
+    }
+    waiting_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}, std::move(copies)};
+    return out + "\nThe forget cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::approve_forget(const PendingForget& f) {
+    // The user approved the cascade they were shown; check it still stands.
+    if (cascade_of(f.record) != std::optional{f.along}) {
+        return "what forgetting claim#" + std::to_string(f.record.v) + " takes changed; nothing ran\n";
+    }
+    if (promoted_copies(f.record, f.along) != f.copies) {
+        return "the knowledge copies of claim#" + std::to_string(f.record.v) + " changed; nothing ran\n";
+    }
+    explain_as("forget: memory claim#" + std::to_string(f.record.v));
+    std::string out = "approved;";
+    for (const core::ClaimId copy : f.copies) {
+        const auto found = knowledge_claim(copy);
+        if (!found) {
+            return out + " claim#" + std::to_string(copy.v) + " is gone; nothing was forgotten\n";
+        }
+        if (auto refused = retract_typed(copy, found->scope)) {
+            // Retractions already done stay done: each one can be restored (M2.130).
+            return out + " " + *refused + "nothing was forgotten\n";
+        }
+        out += " retracted claim#" + std::to_string(copy.v) + ",";
+    }
+    if (auto copied = promoted_block(f.record, f.along)) {
+        return out + " " + *copied;
+    }
+    // The Effect memory.forget checks; its Irreversible floor makes the Governor want the
+    // user's approval, which typing approve gives for this Step only.
+    auto auth = typed_step(f.step, "forget a memory record",
+                           core::Effect{core::Operation::Delete, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::payload_for(f.record)),
+                                        core::Reversibility::Irreversible, core::kTrusted, "memory.forget"});
+    if (!auth || !memory_.forget(*auth, f.record)) {
+        return out + " the governor refused to forget claim#" + std::to_string(f.record.v) + "\n";
+    }
+    return out + " forgot memory claim#" + std::to_string(f.record.v) + "\n";
+}
+
+std::vector<core::ClaimId> Shell::promoted_copies(core::ClaimId record, std::span<const core::ClaimId> along) const {
+    std::vector<core::ClaimId> sources{record};
+    sources.insert(sources.end(), along.begin(), along.end());
+    std::vector<core::ClaimId> copies;
+    for (const core::ClaimId source : sources) {
+        for (const auto& c : knowledge_.promoted_from(caps_, source)) {
+            copies.push_back(c.claim.id);
+        }
+    }
+    std::ranges::sort(copies);
+    const auto [first, last] = std::ranges::unique(copies);
+    copies.erase(first, last);
+    return copies;
+}
+
+std::string Shell::run_close(core::ObjectId scope, core::GoalId goal, core::StepId first, core::ClaimId retractions) {
+    const std::string name = "knowledge scope#" + std::to_string(scope.v);
+    sim::CloseTreeRunner runner{governor_, contracts_, knowledge_, table_, {caps_, retractions}};
+    if (!runner.start(scope, goal, first)) {
+        return "the governor refused to close " + name + "\n";
+    }
+    // One approved Step at a time; each is the user's own approval for that Step only.
+    while (const auto step = runner.next_step()) {
+        if (!runner.approve(core::UserApproval{*step, kUser}, now_)) {
+            return "closing " + name + " was refused part way\n";
+        }
+    }
+    return "approved; closed " + name + "\n";
+}
+
+std::string Shell::close(core::ObjectId scope) {
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
+    }
+    const core::GoalId goal{next_goal_++};
+    const core::StepId first{kCloseSteps + (++next_close_ << 8)};
+    const auto plan = knowledge_.close_tree_plan(caps_, scope, goal, first);
+    if (!plan) {
+        return "closing knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    std::size_t claims = 0;
+    std::string out = "plan for goal #" + std::to_string(goal.v) + ": close knowledge scope#" + std::to_string(scope.v);
+    for (const auto& closing : plan->closings) {
+        claims += closing.targets.size();
+        if (closing.scope != scope) {
+            out += ", scope#" + std::to_string(closing.scope.v);
+        }
+    }
+    waiting_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
+    return out + ", retracting " + std::to_string(claims) +
+           " claim(s)\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
 }
 
 std::string Shell::outbox() const {

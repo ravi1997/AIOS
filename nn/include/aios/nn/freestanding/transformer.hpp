@@ -82,13 +82,6 @@ inline constexpr float kNormEps = 1e-5F;  // must equal detail::kNormEps in tran
     return canonical_nan(total);
 }
 
-/// out[j] = x . w[:, j] for w row-major [k, n] (ref::matmul of a [1, k] row).
-inline void matvec(const float* x, std::size_t k, const float* w, std::size_t n, float* out) noexcept {
-    for (std::size_t j = 0; j < n; ++j) {
-        out[j] = dot_strided(x, 1, w + j, n, k);
-    }
-}
-
 /// ref::rms_norm_rows for one row.
 inline void rms_norm(const float* x, const float* gain, std::size_t n, float* out) noexcept {
     const float mean_sq = dot_strided(x, 1, x, 1, n) / static_cast<float>(n);

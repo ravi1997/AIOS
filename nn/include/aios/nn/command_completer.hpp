@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -39,6 +40,10 @@ public:
     /// vocabulary is kCommandAlphabet and its context holds a prompt and one more token (3 <= max_seq <= kMaxContext).
     explicit CommandCompleter(TinyTransformer model);
 
+    /// The same, but identified by `id` (for example fnv1a64 of the GGUF file it was read from, M5.98)
+    /// instead of the model_file_hash of its native file.
+    CommandCompleter(TinyTransformer model, std::uint64_t id);
+
     /// Completes `prefix` until the model ends the line or the context is full. nullopt when the prefix
     /// has a '\n' or a character outside kCommandAlphabet, or is longer than max_prefix().
     [[nodiscard]] std::optional<Completion> complete(std::string_view prefix) const;
@@ -54,7 +59,7 @@ public:
     [[nodiscard]] std::expected<core::Proposal<std::string>, core::JudgeError> judge(const core::ContextView& view,
                                                                                      core::Budget budget) const;
 
-    /// model_file_hash of the native model file. Also used as the JudgeId.
+    /// model_file_hash of the native model file, or the id it was given. Also used as the JudgeId.
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return hash_; }
     [[nodiscard]] const TinyTransformer& model() const noexcept { return model_; }
     /// Longest prefix completed: the prompt is '\n' + prefix and must leave room for one more token.
@@ -93,6 +98,26 @@ private:
     std::uint64_t hash_{0};
 };
 
+/// A completer over Q4_0 weights read from a GGUF file (roadmap M5.94): Q8CommandCompleter's decoding,
+/// judging, cost and contracts over q4_matmul, identified by the hash of the file it came from.
+class Q4CommandCompleter {
+public:
+    /// Throws std::invalid_argument unless the model fits kCommandAlphabet and kMaxContext.
+    Q4CommandCompleter(Q4Transformer model, std::uint64_t file_hash);
+
+    [[nodiscard]] std::optional<CommandCompleter::Completion> complete(std::string_view prefix) const;
+    [[nodiscard]] std::optional<std::vector<CommandCompleter::Completion>> complete_k(std::string_view prefix,
+                                                                                      std::size_t k) const;
+    [[nodiscard]] std::expected<core::Proposal<std::string>, core::JudgeError> judge(const core::ContextView& view,
+                                                                                     core::Budget budget) const;
+    [[nodiscard]] std::uint64_t model_hash() const noexcept { return hash_; }
+    [[nodiscard]] std::size_t max_prefix() const noexcept { return model_.config().max_seq - 2; }
+
+private:
+    Q4Transformer model_;
+    std::uint64_t hash_{0};
+};
+
 /// Why register_completer_file refused a file.
 enum class ModelFileRegistration : std::uint8_t {
     Malformed,         ///< neither a native model file (load_model) nor a GGUF transformer (M5.73)
@@ -105,6 +130,13 @@ enum class ModelFileRegistration : std::uint8_t {
 struct CompleterFile {
     core::JudgeId id;
     ModelRegistry<std::string>::Fn judge;
+    /// The loaded completer's complete and complete_k, so a candidate can be timed before `model use`
+    /// (M5.91), and its completer_working_set_bytes.
+    std::function<std::optional<CommandCompleter::Completion>(std::string_view)> complete;
+    std::function<std::optional<std::vector<CommandCompleter::Completion>>(std::string_view, std::size_t)> complete_k;
+    std::uint64_t working_set_bytes{0};
+    /// The weight type of the engine that answers (M5.102): "f32", "q8_0" or "q4_0".
+    std::string_view weights{"f32"};
 };
 
 /// The bytes one complete_k call holds for a completer of this shape (M5.73 review): two KV caches (the
@@ -120,9 +152,9 @@ inline constexpr std::uint64_t kMaxCompleterMacs = 4'000'000;
 
 /// Loads a native model file as a CommandCompleter without registering it (Malformed or NotACompleter
 /// on error). Since M5.73 a GGUF file (magic "GGUF") loads too: Q8_0 matrices as a Q8CommandCompleter,
-/// F32 ones as a CommandCompleter, identified by fnv1a64 of the whole file; a GGUF shape past
-/// completer_working_set_bytes or completer_macs bounds is NotACompleter. Used by register_completer_file and by
-/// callers that own another kind of registry.
+/// F32 ones as a CommandCompleter, Q4_0 ones as a Q4CommandCompleter (M5.94), identified by fnv1a64 of the whole file;
+/// a GGUF shape past completer_working_set_bytes or completer_macs bounds is NotACompleter. Used by
+/// register_completer_file and by callers that own another kind of registry.
 [[nodiscard]] std::expected<CompleterFile, ModelFileRegistration> load_completer_file(
     std::span<const std::uint8_t> file);
 
