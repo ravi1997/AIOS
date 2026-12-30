@@ -1302,8 +1302,9 @@ std::string Shell::help() {
            "recalled, "
            "in one line\n"
            "  shares count by use by principal [since <tick>] [unused]  the same, in the other order\n"
-           "  shares count by use [since <tick>]  how many live grants were recalled and how many never, in one line\n"
-           "  shares count by use <principal> [since <tick>]  the same, for the grants to one principal only\n"
+           "  shares count by use [since <tick>] [unused]  how many live grants were recalled and how many never, in "
+           "one line\n"
+           "  shares count by use <principal> [since <tick>] [unused]  the same, for the grants to one principal only\n"
            "  shares count by expiry [since <tick>]  how many live grants (made from a tick on) end and how many never "
            "do, in one line\n"
            "  shares count by expiry <principal> [since <tick>]  the same, for the grants to one principal only\n"
@@ -3156,14 +3157,16 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(ending) +
                " with an end, " + std::to_string(lasting) + " without\n";
     }
-    if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since") ||
-         (w.size() == 7 && w[4] != "since" && w[5] == "since")) &&
+    const bool name_unused_grants = w.size() > 4 && w.back() == "unused";  // M2.462
+    const std::size_t mg = w.size() - (name_unused_grants ? 1 : 0);
+    if ((mg == 4 || mg == 5 || (mg == 6 && w[4] == "since") || (mg == 7 && w[4] != "since" && w[5] == "since")) &&
         w[2] == "by" && w[3] == "use") {
         // `shares count by use` (M2.418): how many live grants were recalled and how many never, in
         // one line; only grants made from a tick on (M2.419), to one principal (M2.421), or both
-        // (M2.435). Reading grants notes no recall, so this is not use.
+        // (M2.435). A trailing `unused` names the grants never recalled (M2.462). Reading grants
+        // notes no recall, so this is not use.
         std::optional<core::PrincipalId> only;
-        if (w.size() == 5 || w.size() == 7) {
+        if (mg == 5 || mg == 7) {
             const auto with = number(w[4]);
             if (!with) {
                 return kUsage;
@@ -3171,8 +3174,8 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
             only = core::PrincipalId{*with};
         }
         core::Instant since = 0;
-        if (w.size() == 6 || w.size() == 7) {
-            const auto tick = w.back() == "0" ? std::optional<std::uint64_t>{0} : number(w.back());
+        if (mg == 6 || mg == 7) {
+            const auto tick = w[mg - 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[mg - 1]);
             if (!tick) {
                 return kUsage;
             }
@@ -3180,6 +3183,7 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
         }
         std::size_t used = 0;
         std::size_t unused = 0;
+        std::string names;
         for (const services::Exposure& e :
              memory_.exposure(caps_, kMemorySpace, now_).value_or(std::vector<services::Exposure>{})) {
             if (only && e.with != *only) {
@@ -3189,6 +3193,10 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
                  memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
                 if (live_grant(g.until) && (since == 0 || (g.granted_at && *g.granted_at >= since))) {
                     ++(g.last_recall ? used : unused);
+                    if (!g.last_recall) {
+                        names += (names.empty() ? " (" : ", ") + std::string("claim#") + std::to_string(g.record.v) +
+                                 " to principal#" + std::to_string(e.with.v);
+                    }
                 }
             }
         }
@@ -3196,7 +3204,8 @@ std::string Shell::shares_count_command(const std::vector<std::string_view>& w) 
         return std::to_string(total) + " live grant" + (total == 1 ? "" : "s") +
                (since > 0 ? " made since tick " + std::to_string(since) : std::string{}) +
                (only ? " to principal#" + std::to_string(only->v) : std::string{}) + ": " + std::to_string(used) +
-               " recalled, " + std::to_string(unused) + " never\n";
+               " recalled, " + std::to_string(unused) + " never" +
+               (name_unused_grants && !names.empty() ? names + ")" : std::string{}) + "\n";
     }
     const bool unused_only = w.size() > 6 && w.back() == "unused";  // M2.450
     const std::size_t m = w.size() - (unused_only ? 1 : 0);
