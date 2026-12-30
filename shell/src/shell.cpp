@@ -1162,7 +1162,11 @@ std::string Shell::help(std::string_view command, std::string_view words) {
     }
     if (!forms.empty() && command == "history" && words.empty()) {  // with the bound on what history keeps (M2.473)
         return forms + "  (history keeps your last " + std::to_string(kMaxTyped) +
-               " typed commands and says how many it let go; the audit log keeps every one)\n";
+               " typed commands and says how many it let go; the audit log keeps every one)\n"
+               "  (see help audit for every decision the Governor made, typed or not)\n";  // M2.494
+    }
+    if (!forms.empty() && command == "audit" && words.empty()) {  // M2.494
+        return forms + "  (see help history for your typed commands and what the Governor decided on each)\n";
     }
     if (!forms.empty()) {
         return forms;

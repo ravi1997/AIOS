@@ -582,9 +582,14 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.489 Shell `history count by verdict` and `history by verdict` agree: a test checks the counts of one equal the lengths of the other's sections
 - [x] M2.490 Shell `history by verdict refused` lists only the refused section (as `history refused` does, grouped by command)
 - [x] M2.491 Shell `history by verdict <n>` keeps only the last n commands of each section, saying how many it did not show
-- [ ] M2.492 Shell `audit by verdict` lists the audit decisions grouped Allowed / Approved / Denied, the list form of `audit count by verdict`
-- [ ] M2.493 Shell `audit by verdict <contract>` keeps one contract's decisions
-- [ ] M2.494 Shell `help audit` and `help history` both end with a pointer to the other (typed history vs. the full audit log)
+- [x] M2.492 Shell `audit by verdict` list form (dropped: `audit by verdict` already counts per verdict and `audit refused` lists the Denied decisions; a grouped list of every decision adds nothing a reader needs)
+- [x] M2.493 Shell `audit by verdict <contract>` list form (dropped with M2.492; `audit <contract>` lists one contract's decisions with their verdicts)
+- [x] M2.494 Shell `help audit` and `help history` both end with a pointer to the other (typed history vs. the full audit log)
+- [ ] M2.495 Shell `history refused by reason` counts the kept refused commands per denial reason, as `audit refused by reason` does for decisions
+- [ ] M2.496 Shell `history refused by reason <command>` keeps one command's refused entries
+- [ ] M2.497 Shell `history <command> refused` is accepted as `history refused <command>` (either order), as `history by command refused` already accepts both
+- [ ] M2.498 Shell `history by verdict` marks a command refused only in part (some Steps allowed) apart from one refused outright
+- [ ] M2.499 Shell `help` groups the history lines and the audit lines under their own headings
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 

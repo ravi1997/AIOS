@@ -4440,6 +4440,15 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help audit and help history each point to the other (M2.494)") {
+    Shell sh;
+    CHECK(
+        sh.handle("help history").ends_with("  (see help audit for every decision the Governor made, typed or not)\n"));
+    CHECK(sh.handle("help audit")
+              .ends_with("  (see help history for your typed commands and what the Governor decided on each)\n"));
+    CHECK_FALSE(has(sh.handle("help audit refused"), "see help history"));  // a filtered list stays plain
+}
+
 TEST_CASE("history by verdict <n> keeps the last n of each section (M2.491)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
@@ -4680,7 +4689,7 @@ TEST_CASE("help <command> lists every form of a reader command (M2.480)") {
         std::size_t at = 0;
         while (at < help.size()) {
             const std::size_t end = help.find('\n', at);
-            CHECK(help.compare(at, prefix.size(), prefix) == 0);
+            CHECK((help.compare(at, prefix.size(), prefix) == 0 || help.compare(at, 7, "  (see ") == 0));
             at = end + 1;
         }
     }
@@ -4694,7 +4703,7 @@ TEST_CASE("help history lists every history form (M2.479)") {
     CHECK(has(help, "\n  history refused <command> "));
     CHECK(has(help, "\n  history count by verdict "));
     CHECK(has(help, "\n  history by command "));
-    CHECK(help.ends_with("the audit log keeps every one)\n"));
+    CHECK(has(help, "the audit log keeps every one)\n"));
     CHECK_FALSE(has(help, "\n  audit "));
 }
 
