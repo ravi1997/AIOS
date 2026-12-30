@@ -4441,6 +4441,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help count names the trailing filters its forms take (M2.460)") {
+    Shell sh;
+    const auto all = sh.handle("help count");
+    CHECK(has(all,
+              "  (filters: unused, nonempty, retracted, ending, unread, denied, refused; each form shows the "
+              "ones it takes)\n"));
+    CHECK(has(sh.handle("help shares count"), "  (filters: unused, ending; each form shows the ones it takes)\n"));
+    CHECK_FALSE(has(sh.handle("help count by verdict"), "unused"));
+    CHECK_FALSE(has(sh.handle("help history count by command [since"), "(filters:"));
+}
+
 TEST_CASE("scopes count by notes by use ... unread lists only scopes never read before (M2.459)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "scopes count by notes by use [under <scope>] [since <tick>] [unread]"));

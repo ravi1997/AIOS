@@ -1175,6 +1175,18 @@ std::string Shell::help_count(std::string_view command, std::string_view words) 
     if (out.empty()) {
         return "no count command for " + std::string(command) + "; type help count\n";
     }
+    // One line names the filters the listed forms take, so they can be found by name (M2.460).
+    static constexpr std::array<std::string_view, 7> kFilters{"unused", "nonempty", "retracted", "ending",
+                                                              "unread", "denied",   "refused"};
+    std::string filters;
+    for (const std::string_view f : kFilters) {
+        if (out.find("[" + std::string(f) + "]") != std::string::npos) {
+            filters += (filters.empty() ? "" : ", ") + std::string(f);
+        }
+    }
+    if (!filters.empty()) {
+        out += "  (filters: " + filters + "; each form shows the ones it takes)\n";
+    }
     return other_order ? out + "  (each `by A by B` form also takes `by B by A`)\n" : out;
 }
 
