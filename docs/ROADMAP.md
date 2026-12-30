@@ -621,7 +621,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.528 Shell `history names refused <command>` shows one command's refused kept and let-go entries
 - [x] M2.529 Shell `help <heading>: count` lists only the count forms under one heading
 - [x] M2.530 Shell `help <heading>: count <words>` keeps only the count forms under one heading that hold the words
-- [ ] M2.531 Shell `history names` marks the names whose every kept entry was refused with "(all refused)"
+- [x] M2.531 Shell `history names` marks the names whose every kept entry was refused with "(all refused)"
 - [ ] M2.532 Shell `complete help ` lists `<heading>:` once as a placeholder group instead of every heading when the line would pass 200 characters
 - [ ] M2.533 Shell `history names count` gives only how many command names history holds, kept and let go, in one line
 - [ ] M2.534 Shell `help headings` and `help count headings` say "(no heading holds a count form)" when that is so, instead of nothing
