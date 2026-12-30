@@ -189,6 +189,10 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t /*unus
     const std::uint64_t service = kFirstBarCap + bar_pages;
     // A completion already posted when the driver looks needs no wait, so the boot test asks for at
     // least one real wake on a notification, not just a delivered interrupt (below).
+    // Its timeouts may not use the bit MSI-X notifies with (roadmap M14.9c): one never passes for it.
+    if (user::timeout(service + 1, kInterruptBit, 1) != user::SysError::BitsInUse) {
+        return 12;
+    }
     WaitState waits{};
     const InterruptWait irq{.endpoint = service + 1, .state = &waits};
     auto ring = [&](Dma sq, Dma cq) {
