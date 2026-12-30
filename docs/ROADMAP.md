@@ -578,7 +578,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.485 Shell `history by verdict since <tick>` keeps only the commands typed from a tick on, with M2.483's partial-list note
 - [x] M2.486 Shell `history by verdict <command>` keeps one command's entries only
 - [x] M2.487 Shell `history by verdict` shows each refused command's Denied contracts and reasons, as `history refused` does
-- [ ] M2.488 Shell `help` lists `history by verdict` under the history and audit section in the order the forms were added, checked by a test that every handled `history` form has a help line
+- [x] M2.488 Shell `help` lists `history by verdict` under the history and audit section in the order the forms were added, checked by a test that every handled `history` form has a help line
 - [ ] M2.489 Shell `history count by verdict` and `history by verdict` agree: a test checks the counts of one equal the lengths of the other's sections
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
