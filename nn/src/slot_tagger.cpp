@@ -334,7 +334,7 @@ std::vector<SlotTag> SlotTagger::tag(std::string_view text) const {
     if (tokens.empty()) {
         return {};
     }
-    return tags_of(net_.forward(features_of(tokens)), tokens.size());
+    return tags_of(run_net(features_of(tokens)), tokens.size());
 }
 
 std::vector<float> SlotTagger::confidences(std::string_view text) const {
@@ -342,7 +342,7 @@ std::vector<float> SlotTagger::confidences(std::string_view text) const {
     if (tokens.empty()) {
         return {};
     }
-    return confidences_of(net_.forward(features_of(tokens)), tokens.size());
+    return confidences_of(run_net(features_of(tokens)), tokens.size());
 }
 
 IntentSlots SlotTagger::extract(std::string_view text) const {
@@ -351,7 +351,7 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
     if (tokens.empty()) {
         return {};
     }
-    const Tensor logits = net_.forward(features_of(tokens));
+    const Tensor logits = run_net(features_of(tokens));
     const auto tags = tags_of(logits, tokens.size());
     const auto conf = confidences_of(logits, tokens.size());
     const auto least = [&conf](std::size_t from, std::size_t to) {

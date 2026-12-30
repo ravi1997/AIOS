@@ -1,7 +1,11 @@
 #include "aios/nn/reference_ops.hpp"
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <functional>
+#include <span>
+#include <vector>
 
 #include "aios/nn/reduce.hpp"
 
@@ -169,6 +173,72 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
     }
     return into_new(Shape{a.shape()[0], b.shape()[1]},
                     [&](TensorView out) { return matmul_into(view_of(a), view_of(b), out); });
+}
+
+std::expected<Tensor, TensorError> sparse_matmul(const Tensor& a, const Tensor& b) {
+    if (a.shape().rank() != 2 || b.shape().rank() != 2) {
+        return std::unexpected(TensorError::RankMismatch);
+    }
+    const std::size_t m = a.shape()[0];
+    const std::size_t k = a.shape()[1];
+    const std::size_t n = b.shape()[1];
+    if (b.shape()[0] != k) {
+        return std::unexpected(TensorError::ShapeMismatch);
+    }
+    Tensor out(Shape{m, n});  // starts at +0: the empty sum
+    if (out.numel() == 0 || k == 0) {
+        return out;  // nothing to add, and b may hold no element to index (as in matmul_into)
+    }
+    const auto av = a.data();
+    const auto bv = b.data();
+    const auto ov = out.data();
+    // lanes[j * kReduceLanes + l] is lane l of output column j inside the current block.
+    std::vector<float> lanes(n * kReduceLanes, 0.0F);
+    const auto fold_into = [&](std::span<float> row) {
+        for (std::size_t j = 0; j < n; ++j) {
+            float* lane = &lanes[j * kReduceLanes];
+            for (std::size_t h = kReduceLanes / 2; h > 0; h /= 2) {
+                for (std::size_t l = 0; l < h; ++l) {
+                    lane[l] = lane[l] + lane[l + h];
+                }
+            }
+            row[j] = row[j] + lane[0];
+            std::fill_n(lane, kReduceLanes, 0.0F);
+        }
+    };
+    for (std::size_t i = 0; i < m; ++i) {
+        const auto row = ov.subspan(i * n, n);
+        bool open = false;  // the current block holds at least one kept term
+        std::size_t block = 0;
+        for (std::size_t p = 0; p < k; ++p) {
+            const float x = av[(i * k) + p];
+            if (x == 0.0F) {
+                continue;  // +-0 times a finite weight is +-0, which leaves a lane unchanged
+            }
+            if (open && p / kReduceBlock != block) {
+                fold_into(row);  // block partials go in ascending block order; empty blocks add +0
+            }
+            block = p / kReduceBlock;
+            open = true;
+            const std::size_t l = (p % kReduceBlock) % kReduceLanes;
+            const float* w = &bv[p * n];
+            for (std::size_t j = 0; j < n; ++j) {
+                const float prod = x * w[j];
+                lanes[(j * kReduceLanes) + l] = lanes[(j * kReduceLanes) + l] + prod;
+            }
+        }
+        if (open) {
+            fold_into(row);
+        }
+        for (float& z : row) {
+            z = canonical_nan(z);
+        }
+    }
+    return out;
+}
+
+bool all_finite(const Tensor& a) noexcept {
+    return std::ranges::all_of(a.data(), [](float v) { return std::isfinite(v); });
 }
 
 float sum(const Tensor& a) noexcept {
