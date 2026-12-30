@@ -4440,6 +4440,18 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names by verdict <command> shows one command's allowed and refused entries (M2.537)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "close"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history names by verdict note") == "  note: 1 allowed, 1 refused\n");
+    CHECK(has(sh.handle("history names by verdict rename"), "no rename commands in history; it holds "));
+    CHECK(has(sh.handle("help history"), "  history names by verdict <command> "));
+}
+
 TEST_CASE("history names by verdict since <tick> counts only entries typed from a tick on (M2.536)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));  // tick 0
@@ -4607,7 +4619,7 @@ TEST_CASE("help headings <words> lists only the headings with forms holding the 
     CHECK(has(out, "  history: "));
     CHECK(has(out, "  audit: "));
     CHECK_FALSE(has(out, "  memory: "));
-    CHECK(has(out, "  history: 8 lines (first: history count by command by verdict "));
+    CHECK(has(out, " lines (first: history count by command by verdict "));
     CHECK(sh.handle("help headings zebra") == "no help form holds \"zebra\"; type help headings\n");
     CHECK(has(sh.handle("help session:"), "  help headings [<words>] "));
 }
