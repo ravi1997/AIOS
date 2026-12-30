@@ -116,7 +116,8 @@ private:
     /// "; K earlier let go: A allowed, R refused (audit has them)" for `history count by verdict` (M2.469).
     [[nodiscard]] std::string let_go_by_verdict(const std::optional<std::string>& only, bool since) const;
     [[nodiscard]] std::string history_count_command(const std::vector<std::string_view>& w) const;
-    [[nodiscard]] std::string history_count(bool refused_only, core::Instant since = 0) const;
+    [[nodiscard]] std::string history_count(bool refused_only, core::Instant since = 0,
+                                            const std::optional<std::string>& only = std::nullopt) const;
     /// Per command name: (typed commands that reached the Governor, how many it refused).
     [[nodiscard]] std::map<std::string, std::pair<std::size_t, std::size_t>> command_counts(
         std::optional<core::Instant> since) const;

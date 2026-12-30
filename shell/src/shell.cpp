@@ -1429,6 +1429,7 @@ std::string Shell::help() {
            "  history refused <n>    list only the last n refused typed commands\n"
            "  history count [refused] [since <tick>]  only how many typed commands (or refused ones) reached the "
            "Governor (from a tick on)\n"
+           "  history count refused <command> [since <tick>]  only how many of one command's entries were refused\n"
            "  history count by command [since <tick>]  how many typed commands there are (from a tick on), and of each "
            "command, in one line\n"
            "  history count by command refused [since <tick>]  how many typed commands were refused (from a tick "
@@ -2112,32 +2113,48 @@ std::string Shell::history_count_command(const std::vector<std::string_view>& w)
                (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + each + let_go + "\n";
     }
     const bool refused = w.size() >= 3 && w[2] == "refused";
-    const std::size_t at = refused ? 3 : 2;  // where `since <tick>` would start
+    // `history count refused <command>` (M2.471): one command's refused entries.
+    const bool one = refused && w.size() >= 4 && w[3] != "since";
+    const std::size_t at = std::size_t{2} + (refused ? 1U : 0U) + (one ? 1U : 0U);  // where `since <tick>` would start
     std::optional<std::uint64_t> since{0};
     if (w.size() == at + 2 && w[at] == "since") {
         since = w[at + 1] == "0" ? std::optional<std::uint64_t>{0} : number(w[at + 1]);
     } else if (w.size() != at) {
         since = std::nullopt;
     }
-    return since ? history_count(refused, core::Instant{*since})
-                 : "usage: history count [refused] [since <tick>] | history count by command [since <tick>]\n";
+    return since ? history_count(refused, core::Instant{*since},
+                                 one ? std::optional<std::string>{std::string(w[3])} : std::nullopt)
+                 : "usage: history count [refused [<command>]] [since <tick>] | history count by command [since "
+                   "<tick>]\n";
 }
 
-std::string Shell::history_count(bool refused_only, core::Instant since) const {
+std::string Shell::history_count(bool refused_only, core::Instant since, const std::optional<std::string>& only) const {
     // `history count [refused]` (M2.326): only how many typed commands reached the Governor (or
-    // how many of them it refused), as `history by command` counts them.
+    // how many of them it refused), as `history by command` counts them; `only` keeps one
+    // command's entries (M2.471).
     std::size_t n = 0;
     for (const auto& [name, c] : command_counts(since > 0 ? std::optional{since} : std::nullopt)) {
-        n += refused_only ? c.second : c.first;
+        if (!only || name == *only) {
+            n += refused_only ? c.second : c.first;
+        }
     }
     // Commands the bounded history let go are said apart, never added in: refused ones (M2.464),
-    // or all of them (M2.465).
-    const std::size_t dropped = refused_only ? typed_dropped_refused_ : typed_dropped_;
-    const std::string let_go = since == 0 && dropped > 0 ? ", and " + std::to_string(dropped) + " earlier " +
-                                                               (refused_only ? "refused" : "typed") + " command" +
-                                                               (dropped == 1 ? "" : "s") + " let go (audit has them)"
-                                                         : std::string{};
-    return std::to_string(n) + " typed command" + (n == 1 ? "" : "s") + (refused_only ? " refused" : " in history") +
+    // or all of them (M2.465), or one command's refused ones (M2.471).
+    std::size_t dropped = refused_only ? typed_dropped_refused_ : typed_dropped_;
+    if (only) {
+        const auto it = typed_dropped_refused_by_command_.find(*only);
+        dropped = it == typed_dropped_refused_by_command_.end() ? 0 : it->second;
+    }
+    std::string what = refused_only ? "refused" : "typed";
+    if (only) {
+        what = "refused " + *only;
+    }
+    const std::string let_go = since == 0 && dropped > 0
+                                   ? ", and " + std::to_string(dropped) + " earlier " + what + " command" +
+                                         (dropped == 1 ? "" : "s") + " let go (audit has them)"
+                                   : std::string{};
+    return std::to_string(n) + " typed " + (only ? *only + " " : std::string{}) + "command" + (n == 1 ? "" : "s") +
+           (refused_only ? " refused" : " in history") +
            (since > 0 ? " since tick " + std::to_string(since) : std::string{}) + let_go + "\n";
 }
 
