@@ -685,6 +685,17 @@ TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)
     }
 }
 
+TEST_CASE("rename refuses a closed scope instead of calling it already named (review of #692)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    CHECK(sh.handle("rename 2001 plans") == "knowledge scope#2001 is closed; nothing changed\n");
+    CHECK(sh.handle("rename 2001 trips") == "knowledge scope#2001 is closed; nothing changed\n");
+    REQUIRE(has(sh.handle("scope notes"), "created"));
+    CHECK(has(sh.handle("rename 2002 notes"), "is already named \"notes\""));  // open: still a no-op
+}
+
 TEST_CASE("rename <scope> <name> retracts the old name and asserts the new one, as the user's Steps (M2.126)") {
     Shell sh;
     CHECK(has(sh.handle("help"), "rename <scope> <name>"));

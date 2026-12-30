@@ -1364,6 +1364,11 @@ std::string Shell::rename(core::ObjectId scope, const std::string& name) {
     if (named == scope_names_.end()) {
         return "no knowledge scope#" + std::to_string(scope.v) + " named here\n";
     }
+    // A closed scope keeps its entry here but no longer believes its name (review of #692).
+    if (std::ranges::none_of(knowledge_.list_scopes(caps_),
+                             [&](const services::ScopeEntry& e) { return e.scope == scope; })) {
+        return "knowledge scope#" + std::to_string(scope.v) + " is closed; nothing changed\n";
+    }
     ScopeName& current = named->second;
     if (current.name == name) {
         return "knowledge scope#" + std::to_string(scope.v) + " is already named \"" + name + "\"\n";
