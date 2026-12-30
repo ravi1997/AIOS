@@ -4440,6 +4440,27 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history count by command by verdict shows each command's let-go entries (M2.472)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "noted"));
+    REQUIRE(has(sh.handle("close 2001"), "approve"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    for (int i = 0; i < 300; ++i) {
+        REQUIRE(has(sh.handle("rename 2002 t" + std::to_string(i)), "renamed"));
+    }
+    CHECK(sh.handle("history count by command by verdict refused") ==
+          "256 typed commands in history, 0 refused: note 0 of 0 refused (+2 let go, 1 refused); 49 earlier let go: "
+          "48 allowed, 1 refused (audit has them)\n");
+    const auto all = sh.handle("history count by verdict by command");
+    CHECK(has(all, "rename 0 of 256 refused (+44 let go, 0 refused)"));
+    CHECK(has(all, "scope 0 of 0 refused (+2 let go, 0 refused)"));
+    CHECK(sh.handle("history count by command by verdict since 1") ==
+          "0 typed commands in history since tick 1, 0 refused\n");
+}
+
 TEST_CASE("history count refused <command> counts one command's refused entries and those let go (M2.471)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));

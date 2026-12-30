@@ -2037,20 +2037,41 @@ std::string Shell::history_count_command(const std::vector<std::string_view>& w)
         if (!since) {
             return "usage: history count by command by verdict [refused] [since <tick>]\n";
         }
+        // Without a tick, each command's let-go entries, allowed and refused apart, stand beside
+        // its kept ones, so a command whose entries were all let go still has its line (M2.472).
+        struct Counts {
+            std::size_t kept = 0, kept_refused = 0, dropped = 0, dropped_refused = 0;
+        };
+        std::map<std::string, Counts, std::less<>> per;
+        for (const auto& [name, c] : command_counts(*since > 0 ? std::optional{core::Instant{*since}} : std::nullopt)) {
+            per[name].kept = c.first;
+            per[name].kept_refused = c.second;
+        }
+        for (const auto& [name, dropped] : typed_dropped_by_command_) {
+            if (*since == 0) {
+                per[name].dropped = dropped;
+                const auto denied = typed_dropped_refused_by_command_.find(name);
+                per[name].dropped_refused = denied == typed_dropped_refused_by_command_.end() ? 0 : denied->second;
+            }
+        }
         std::size_t total = 0;
         std::size_t refused = 0;
         std::string each;
-        for (const auto& [name, c] : command_counts(*since > 0 ? std::optional{core::Instant{*since}} : std::nullopt)) {
-            if (!only_refused || c.second > 0) {
-                each += (each.empty() ? ": " : ", ") + name + " " + std::to_string(c.second) + " of " +
-                        std::to_string(c.first) + " refused";
+        for (const auto& [name, c] : per) {
+            if (!only_refused || c.kept_refused > 0 || c.dropped_refused > 0) {
+                each += (each.empty() ? ": " : ", ") + name + " " + std::to_string(c.kept_refused) + " of " +
+                        std::to_string(c.kept) + " refused";
+                if (c.dropped > 0) {
+                    each += " (+" + std::to_string(c.dropped) + " let go, " + std::to_string(c.dropped_refused) +
+                            " refused)";
+                }
             }
-            total += c.first;
-            refused += c.second;
+            total += c.kept;
+            refused += c.kept_refused;
         }
         return std::to_string(total) + " typed command" + (total == 1 ? "" : "s") + " in history" +
                (*since > 0 ? " since tick " + std::to_string(*since) : std::string{}) + ", " + std::to_string(refused) +
-               " refused" + each + "\n";
+               " refused" + each + let_go_by_verdict(std::nullopt, *since > 0) + "\n";
     }
     if (w.size() >= 5 && w[2] == "by" && w[3] == "command" &&
         (w.size() == 5
