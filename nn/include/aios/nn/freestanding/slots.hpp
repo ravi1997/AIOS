@@ -211,11 +211,26 @@ struct SlotModel {
     }
     const SlotModel m = slot_model();
     float x[kSlotFeatures];
-    float scratch[2 * kSlotHidden];
+    std::uint16_t rows[kSlotFeatures];
+    float hidden[kSlotHidden];
     float logits[kSlotTags];
     for (std::size_t i = 0; i < count; ++i) {
         slot_features(text, tokens, count, i, x);
-        const bool ran = mlp_forward(m.layers, SlotModel::kLayers, Act::Tanh, x, scratch, 2 * kSlotHidden, logits);
+        // The features are one-hot (about 15 of kSlotFeatures set), so the first layer sums only the
+        // set rows (M5.121): bit-equal to mlp_forward's matvec because the baked weights are finite
+        // (freestanding_slots_test). Then tanh(z + b) and the linear output layer, as mlp_forward.
+        std::size_t set = 0;
+        for (std::size_t k = 0; k < kSlotFeatures; ++k) {
+            if (x[k] != 0.0F) {
+                rows[set++] = static_cast<std::uint16_t>(k);
+            }
+        }
+        const DenseRef& first = m.layers[0];
+        matvec_rows(x, rows, set, first.w, kSlotHidden, hidden);
+        for (std::size_t j = 0; j < kSlotHidden; ++j) {
+            hidden[j] = math::tanh(hidden[j] + first.b[j]);
+        }
+        const bool ran = mlp_forward(&m.layers[1], 1, Act::Tanh, hidden, nullptr, 0, logits);
         const std::size_t best = ran ? argmax(logits, kSlotTags) : 0;  // the baked shapes always run
         tags[i] = static_cast<std::uint8_t>(best);
         if (confidences != nullptr) {
