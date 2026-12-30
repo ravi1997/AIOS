@@ -256,7 +256,7 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.124 Shell `scopes` lists the user's Knowledge scopes with their names, Claim counts and last use (list_scopes, scope_activity)
 - [x] M2.125 The shell keeps one waiting-for-approval state (a variant of goal, drop, forget and close) instead of four optionals, so every command checks one place
 - [x] M2.126 Shell `rename <scope> <name>`: the scope's "scope.name" becomes single-valued per scope (declare_single_valued), so a rename retracts the old name Claim and asserts the new one, both as the user's typed Steps
-- [ ] M2.127 Shell `scopes` shows the scope tree (list_scopes under the root, indented by depth) and marks a closed scope as closed rather than as empty
+- [x] M2.127 Shell `scopes` shows the scope tree (list_scopes under the root, indented by depth; `scope <name> under <scope>` nests one) and lists a closed scope as closed (close revokes its root, so Knowledge no longer lists it)
 - [ ] M2.128 Shell `audit <contract>` lists the audit records of one contract (seq, verdict, step, approved_by), read-only, beside the chain check `audit` already does
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
@@ -434,6 +434,11 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M5.100 `aios-nn-bench --intent` also times the freestanding intent service (fs::intent_service) on the same held-out sentences beside the hosted classifier, as M5.84 does for the completer
 - [x] M5.101 Replay test for the intent classifier and slot tagger: every held-out sentence classifies and tags to the same bits under avx2::ForceReference and AVX2
 - [x] M5.102 `aios-nn-bench --eval <file>` prints the candidate's weight type (f32, q8_0 or q4_0) in its score line, so a reader sees which engine was scored
+- [x] M5.103 Mlp backprop runs its weight and input gradients through avx2::matmul like the forward pass (M5.101), and a test trains the same model under avx2::ForceReference and AVX2 to the same golden parameter hash
+- [ ] M5.104 The freestanding intent service's matvecs use the four-column fs::matvec of M5.79 (or an SSE2 kernel with the canonical order), cutting its per-sentence time in `--intent` (M5.100 measured about 15x the hosted classifier)
+- [ ] M5.105 `aios-nn-bench --intent` names the backend each entry ran on (avx2 or reference), as the completer bench does
+- [ ] M5.106 The slot tagger's held-out sentences are also scored through fs::intent_service reply spans (source, destination, goal) in `--intent`, so the kernel service's slots are scored, not only its intent kind
+- [ ] M5.107 Replay test for the default slot tagger and completer training: train_default() under avx2::ForceReference and AVX2 gives the same model_hash
 - [x] M5.47 `aios-nn-bench --eval` for a candidate completer file: score a registered file on the held-out lines before `model use` may activate it (activation refused below the built-in model's floor)
   - [x] M5.47a `evaluate_completer(fn)` scores any completer on the held-out lines (refusal = miss, default floor 20/21); `completer_eval_set_hash()` names the set
   - [x] M5.47b `model use completer <v>` scores the candidate first and does not propose the Step below the floor; a passing score and the set hash go into the model.activate payload and Claim (agreed with the core thread: a quality gate in the shell, not Governor authority)
