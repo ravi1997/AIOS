@@ -29,8 +29,10 @@ Tensor unwrap(std::expected<Tensor, TensorError> t, const char* what) {
 
 /// x * w + b, b broadcast over rows. The product goes through avx2::matmul, which is bit-identical to
 /// ref::matmul and falls back to it without AVX2 (M5.101).
-Tensor affine(const Tensor& x, const Dense& layer) {
-    Tensor z = unwrap(avx2::matmul(x, layer.w), "aios::nn::Mlp: input width does not match the layer");
+Tensor affine(const Tensor& x, const Dense& layer, bool sparse = false) {
+    // On the reference backend a sparse input skips its zero terms, to the same bits (M5.125).
+    Tensor z = unwrap(sparse && !avx2::available() ? ref::sparse_matmul(x, layer.w) : avx2::matmul(x, layer.w),
+                      "aios::nn::Mlp: input width does not match the layer");
     const std::size_t cols = z.shape()[1];
     if (layer.b.shape().rank() != 1 || layer.b.shape()[0] != cols) {
         throw std::invalid_argument("aios::nn::Mlp: bias must have one entry per output");
@@ -96,14 +98,14 @@ Mlp::Mlp(std::span<const std::size_t> sizes, Activation activation, std::uint64_
     }
 }
 
-Mlp::Trace Mlp::run(const Tensor& x) const {
+Mlp::Trace Mlp::run(const Tensor& x, bool sparse_input) const {
     if (x.shape().rank() != 2 || x.shape()[1] != layers_.front().w.shape()[0]) {
         throw std::invalid_argument("aios::nn::Mlp: input must be [batch, inputs]");
     }
     Trace t;
     t.acts.push_back(x);
     for (std::size_t l = 0; l < layers_.size(); ++l) {
-        t.pre.push_back(affine(t.acts.back(), layers_[l]));
+        t.pre.push_back(affine(t.acts.back(), layers_[l], sparse_input && l == 0));
         const bool hidden = l + 1 < layers_.size();
         t.acts.push_back(hidden ? activate(t.pre.back(), activation_) : t.pre.back());
     }
@@ -112,6 +114,14 @@ Mlp::Trace Mlp::run(const Tensor& x) const {
 
 Tensor Mlp::forward(const Tensor& x) const {
     return run(x).acts.back();
+}
+
+Tensor Mlp::forward_sparse(const Tensor& x) const {
+    return run(x, true).acts.back();
+}
+
+bool Mlp::first_layer_finite() const noexcept {
+    return ref::all_finite(layers_.front().w);
 }
 
 float Mlp::loss_and_grad(const Tensor& x, std::span<const std::size_t> labels, std::vector<Dense>* grads) const {

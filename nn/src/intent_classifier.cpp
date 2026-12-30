@@ -173,7 +173,7 @@ IntentClassifier IntentClassifier::train_default() {
 
 IntentClassifier::Prediction IntentClassifier::classify(std::string_view text) const {
     const std::array<std::string_view, 1> one{text};
-    const Tensor logits = net_.forward(features_of(one));
+    const Tensor logits = run_net(features_of(one));
     const auto row = logits.data();
     const std::size_t best = argmax(row);
     // Softmax probability of the winner, shifted by the max logit: 1 / sum_j exp(z_j - z_best).

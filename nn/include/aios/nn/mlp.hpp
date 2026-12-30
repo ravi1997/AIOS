@@ -29,6 +29,14 @@ public:
 
     /// Logits [batch, classes] for inputs [batch, inputs]. Throws std::invalid_argument on a shape mismatch.
     [[nodiscard]] Tensor forward(const Tensor& x) const;
+    /// forward for sparse inputs such as hashed feature vectors (roadmap M5.125): on the reference backend
+    /// (avx2::available() false) the first layer adds only the terms whose input is nonzero, through
+    /// ref::sparse_matmul; on AVX2 it is forward. Bit-identical to forward when first_layer_finite(); a
+    /// caller that cannot vouch for that calls forward. Same exceptions as forward.
+    [[nodiscard]] Tensor forward_sparse(const Tensor& x) const;
+    /// True when every weight of the first layer is finite, the condition forward_sparse needs. Checked
+    /// once by owners whose weights no longer change, such as the IntentClassifier and the SlotTagger.
+    [[nodiscard]] bool first_layer_finite() const noexcept;
     /// Mean cross-entropy of the batch against labels (one class index per row).
     [[nodiscard]] float loss(const Tensor& x, std::span<const std::size_t> labels) const;
     /// d loss / d parameters, one Dense per layer.
@@ -44,7 +52,7 @@ public:
 
 private:
     struct Trace;
-    [[nodiscard]] Trace run(const Tensor& x) const;
+    [[nodiscard]] Trace run(const Tensor& x, bool sparse_input = false) const;
     [[nodiscard]] float loss_and_grad(const Tensor& x, std::span<const std::size_t> labels,
                                       std::vector<Dense>* grads) const;
 
