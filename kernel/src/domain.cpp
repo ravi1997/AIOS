@@ -488,10 +488,14 @@ sys::SysError port_in(std::uint64_t handle, std::uint64_t out) noexcept {
     return result;
 }
 
-/// Timeout (roadmap M14.9a): arms, replaces or (bits 0) cancels the caller's one timeout. Only a
-/// thread that may wait on the endpoint (Receive) may have the kernel notify it.
+/// Timeout (roadmap M14.9a, c): arms, replaces or (bits 0) cancels the caller's one timeout. The
+/// kernel then notifies the endpoint for the caller, and the first thread waiting there takes the
+/// bits, so it needs Send (the right to deliver to the endpoint) as well as Receive (the right to
+/// wait there), and bits that a device interrupt notifies the endpoint with are refused: a timeout
+/// never passes for that device's interrupt.
 sys::SysError arm_timeout(std::uint64_t handle, std::uint64_t bits, std::uint64_t ms) noexcept {
-    auto ep = capability(handle, cap::KObjectType::Endpoint, cap::KRights::Receive, "missing Receive right");
+    auto ep = capability(handle, cap::KObjectType::Endpoint, cap::KRights::Send | cap::KRights::Receive,
+                         "missing Send and Receive rights");
     if (!ep) {
         return ep.error();
     }
@@ -500,10 +504,17 @@ sys::SysError arm_timeout(std::uint64_t handle, std::uint64_t bits, std::uint64_
         g_timeouts.cancel(self);
         return sys::SysError::Ok;
     }
+    const auto id = static_cast<ipc::EndpointId>(ep->object.id);
+    for (const InterruptBinding& b : g_interrupts) {
+        if (b.used && b.endpoint == id && (b.bits & bits) != 0) {
+            deny("timeout bits taken by a device interrupt");
+            return sys::SysError::BitsInUse;
+        }
+    }
     const std::uint64_t now = arch::lapic::ticks();
     const std::uint64_t wait = time::ticks_for_ms(ms, arch::lapic::kTickHz);
     const std::uint64_t deadline = wait > UINT64_MAX - now ? UINT64_MAX : now + wait;
-    (void)g_timeouts.arm(self, static_cast<std::uint32_t>(ep->object.id), bits, deadline);
+    (void)g_timeouts.arm(self, static_cast<std::uint32_t>(id), bits, deadline);
     return sys::SysError::Ok;
 }
 
