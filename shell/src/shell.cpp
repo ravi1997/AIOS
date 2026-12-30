@@ -213,7 +213,7 @@ std::string Shell::handle(std::string_view line) {
     const std::string_view cmd = w[0];
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
-        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore") {
+        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore" || cmd == "promote") {
         awaiting_.reset();
     }
     if (cmd == "help") {

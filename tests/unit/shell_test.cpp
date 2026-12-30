@@ -287,8 +287,8 @@ TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
     REQUIRE(has(sh.handle("rename 2001 trips"), "renamed"));
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
     CHECK_FALSE(has(sh.handle("history"), "move"));
-    // So do retract and restore (M2.130).
-    for (const char* line : {"retract 1", "restore 1"}) {
+    // So do retract and restore (M2.130), and promote (M2.135).
+    for (const char* line : {"retract 1", "restore 1", "promote 1 2001"}) {
         CAPTURE(line);
         REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
         sh.handle(line);
