@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -44,15 +45,16 @@ namespace aios::shell {
 /// Governor as any agent; the shell holds no authority the user did not delegate to it.
 ///
 /// Commands: help, ls, do <verb> <object>, say <request>, complete <prefix>, models, model use, shadow, yes, no,
-/// approve, cancel, history, explain, audit, outbox, share <claim> <principal>, unshare <claim> <principal>, shares,
-/// scope <name>, note <scope> <text>, ask <scope>, forget <claim>, close <scope>, reviews, keep <n>, snooze <n>
-/// <ticks>, drop <n>, quit. `say` lets the nn IntentParser propose a reading of free text (M5.32b2); the resolver turns
-/// it into a question, and only the user's `yes` records the intent or runs the command. `complete` shows the nn
-/// CommandCompleter's suggestion for a line (M5.38b) and never runs it; candidate completers run beside it in shadow
-/// and `shadow` lists where they disagreed (M5.44b). `reviews` lists what the review sweeps suggest (idle grants,
-/// unused scopes, intents not used for a while) and `keep <n>` dismisses one (M2.100); `drop <n>` shows the Step that
-/// acts on one and runs it only after `approve`: forgetting a record (M2.106a), or stopping a grant or closing a scope
-/// through UnshareAllRunner and CloseTreeRunner (M2.106b). Nothing there is ever done without its own approved Step.
+/// approve, cancel, history, explain, audit [contract], outbox, share <claim> <principal>, unshare <claim> <principal>,
+/// shares, scope <name> [under <scope>], scopes, rename <scope> <name>, note <scope> <text>, ask <scope>, why <claim>,
+/// forget <claim>, close <scope>, reviews, keep <n>, snooze <n> <ticks>, drop <n>, quit. `say` lets the nn IntentParser
+/// propose a reading of free text (M5.32b2); the resolver turns it into a question, and only the user's `yes` records
+/// the intent or runs the command. `complete` shows the nn CommandCompleter's suggestion for a line (M5.38b) and never
+/// runs it; candidate completers run beside it in shadow and `shadow` lists where they disagreed (M5.44b). `reviews`
+/// lists what the review sweeps suggest (idle grants, unused scopes, intents not used for a while) and `keep <n>`
+/// dismisses one (M2.100); `drop <n>` shows the Step that acts on one and runs it only after `approve`: forgetting a
+/// record (M2.106a), or stopping a grant or closing a scope through UnshareAllRunner and CloseTreeRunner (M2.106b).
+/// Nothing there is ever done without its own approved Step.
 /// TODO(roadmap M9.1b): the same shell on the kernel's serial console.
 class Shell {
 public:
@@ -114,11 +116,23 @@ private:
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
     std::string not_explained(const std::function<std::string()>& typed);
-    std::string make_scope(const std::string& name);
+    std::string make_scope(const std::string& name, core::ObjectId parent);
+    /// `scopes` (M2.124): each Knowledge scope the user can read, its name, believed Claims and last use.
+    std::string scopes() const;
+    /// `rename <scope> <name>` (M2.126): retracts the scope's "scope.name" Claim and asserts the new one.
+    std::string rename(core::ObjectId scope, const std::string& name);
     /// `note <scope> <text>`: asserts the user's text as a Claim in one of their scopes (M2.117).
     std::string note(core::ObjectId scope, const std::string& text);
     /// `ask <scope>`: lists the Claims believed in a scope now; a read the scope review counts.
     std::string ask(core::ObjectId scope) const;
+    /// `why <claim>` (M2.129): the Claim's evidence chain (knowledge.why) and any retraction's reason.
+    std::string why(core::ClaimId claim) const;
+    /// A Knowledge Claim the user can read, as `why` shows it; nullopt otherwise.
+    std::optional<core::Claim> knowledge_claim(core::ClaimId claim) const;
+    /// `retract <claim>` and `restore <claim>` (M2.130): Compensable knowledge.retract and
+    /// knowledge.restore, each the user's own typed Step. A scope's name changes only by rename.
+    std::string retract(core::ClaimId claim);
+    std::string restore(core::ClaimId claim);
     /// Starts `explain`'s window at this command, titled `what` (M2.121).
     void explain_as(std::string what);
     /// A Step the user typed at this console, authorised with their own approval for it only.
@@ -229,15 +243,26 @@ private:
         std::string candidate_text;  ///< "(no answer)" when the candidate refused
     };
     std::vector<ShadowDisagreement> shadow_log_;
-    std::optional<Pending> pending_;
-    std::optional<PendingDrop> pending_drop_;
-    std::optional<PendingForget> pending_forget_;
-    std::optional<PendingClose> pending_close_;
+    /// The one thing waiting for approve or cancel (M2.125): a goal, drop, forget or close. Every
+    /// command that would start another checks here, through refuse_if_waiting.
+    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose>;
+    Waiting waiting_;
+    /// The refusal for a command that would start something while anything waits; nullopt if none.
+    [[nodiscard]] std::optional<std::string> refuse_if_waiting() const;
     std::uint64_t next_close_{0};
     std::uint64_t next_forget_{0};
     std::uint64_t next_drop_{0};
     std::uint64_t next_share_{0};
     std::uint64_t next_scope_{0};
+    /// Each scope's current name and the "scope.name" Claim that holds it there (M2.124, M2.126).
+    struct ScopeName {
+        std::string name;  ///< Empty once a rename retracted the old name but the new one was refused.
+        core::ClaimId claim;
+    };
+    std::map<core::ObjectId, ScopeName> scope_names_;
+    std::uint64_t next_rename_{0};
+    std::uint64_t next_retract_{0};
+    std::uint64_t next_restore_{0};
     std::uint64_t next_note_{0};
     /// The reading `say` proposed, waiting for the user's yes or no.
     std::optional<std::variant<planning::Confirmation, planning::GoalCommand>> awaiting_;

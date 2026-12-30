@@ -30,6 +30,9 @@ bool start_timer_on_this_cpu() noexcept;
 /// the kernel takes it at its next `sti`, so no wake-up is lost.
 void send_wake(std::uint32_t apic_id) noexcept;
 
+/// The rate the kernel runs the timer at: one tick per millisecond.
+inline constexpr std::uint32_t kTickHz = 1000;
+
 /// Ticks since start_timer, counted by the boot CPU's timer interrupt only: the kernel's clock.
 std::uint64_t ticks() noexcept;
 

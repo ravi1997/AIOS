@@ -86,8 +86,21 @@ class AdminQueue;
 template <class Regs>
 class QueuePair {
 public:
-    /// Submits `command` under the next command id and waits for its completion.
+    /// Submits `command` under the next command id and waits for its completion, polling once a
+    /// millisecond.
     std::expected<Completion, BringUpError> run(Command command) noexcept {
+        return run(command, [this] {
+            regs_->wait_ms();
+            return true;
+        });
+    }
+
+    /// Like run(command), but between looks at the completion queue calls `wait()`, which blocks
+    /// until the queue's interrupt may have fired. It returns false to give up. A completion is
+    /// still recognised only by its phase tag, so a spurious wake-up costs one more wait. After
+    /// kAdminCommandTimeoutMs waits without the completion the command has timed out.
+    template <class Wait>
+    std::expected<Completion, BringUpError> run(Command command, Wait wait) noexcept {
         if (broken_) {
             return std::unexpected(BringUpError::ControllerFatal);
         }
@@ -111,11 +124,10 @@ public:
                 }
                 return *done;
             }
-            if (waited == kAdminCommandTimeoutMs) {
+            if (waited == kAdminCommandTimeoutMs || !wait()) {
                 broken_ = true;  // a late completion would be taken for the next command's
                 return std::unexpected(BringUpError::CommandTimeout);
             }
-            regs_->wait_ms();
         }
     }
 
@@ -228,14 +240,18 @@ public:
 
     /// Creates I/O completion queue `id`, then I/O submission queue `id` feeding it, with interrupts
     /// off. If the submission queue is refused, the completion queue is deleted again.
-    std::expected<QueuePair<Regs>, BringUpError> create_io_queue(std::uint16_t id, QueueMemory memory) noexcept {
+    /// With `interrupt`, the completion queue raises that interrupt vector; run it with a waiter.
+    std::expected<QueuePair<Regs>, BringUpError> create_io_queue(
+        std::uint16_t id, QueueMemory memory, std::optional<InterruptVector> interrupt = std::nullopt) noexcept {
         const auto rings = QueuePair<Regs>::rings(memory, admin_.caps_.max_queue_entries);
         if (id == 0 || !rings) {
             return std::unexpected(BringUpError::QueueTooLarge);
         }
         // 65536 slots wrap to 0 here; the builders send the zero-based size, 0xFFFF.
         const auto n = static_cast<std::uint16_t>(memory.submission.size());
-        if (auto cq = admin_.run(create_io_completion_queue(0, id, n, memory.completion_phys)); !cq) {
+        const Command make_cq = interrupt ? create_io_completion_queue(0, id, n, memory.completion_phys, *interrupt)
+                                          : create_io_completion_queue(0, id, n, memory.completion_phys);
+        if (auto cq = admin_.run(make_cq); !cq) {
             return std::unexpected(cq.error());
         }
         if (auto sq = admin_.run(create_io_submission_queue(0, id, n, memory.submission_phys, id)); !sq) {
