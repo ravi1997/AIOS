@@ -253,8 +253,11 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M2.121 Shell `explain` covers share, unshare, scope and note (each sets the explain window as `drop` does), so every Step typed at the shell can be explained
 - [x] M2.122 Shell `forget <claim>` forgets one of the user's records directly, showing what its cascade takes and running only on `approve`, not only through `reviews`
 - [x] M2.123 Shell `close <scope>` closes a scope tree directly through CloseTreeRunner, shown first and run only on `approve`
-- [ ] M2.124 Shell `scopes` lists the user's Knowledge scopes with their names, Claim counts and last use (list_scopes, scope_activity)
-- [ ] M2.125 The shell keeps one waiting-for-approval state (a variant of goal, drop, forget and close) instead of four optionals, so every command checks one place
+- [x] M2.124 Shell `scopes` lists the user's Knowledge scopes with their names, Claim counts and last use (list_scopes, scope_activity)
+- [x] M2.125 The shell keeps one waiting-for-approval state (a variant of goal, drop, forget and close) instead of four optionals, so every command checks one place
+- [x] M2.126 Shell `rename <scope> <name>`: the scope's "scope.name" becomes single-valued per scope (declare_single_valued), so a rename retracts the old name Claim and asserts the new one, both as the user's typed Steps
+- [x] M2.127 Shell `scopes` shows the scope tree (list_scopes under the root, indented by depth; `scope <name> under <scope>` nests one) and lists a closed scope as closed (close revokes its root, so Knowledge no longer lists it)
+- [ ] M2.128 Shell `audit <contract>` lists the audit records of one contract (seq, verdict, step, approved_by), read-only, beside the chain check `audit` already does
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on
 
@@ -620,16 +623,22 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
   - [x] M14.3c Find \_S5 by walking the DSDT's AML objects and scopes (not by byte match), and memory-space reset registers
     - [x] M14.3c1 Find \_S5 by walking the DSDT's AML terms: Scope and Device bodies walked into, Method/If/Buffer/Field and the like stepped over whole (hosted-tested; QEMU's DSDT still powers off)
     - [x] M14.3c2 Memory-space reset registers: map the FADT reset register's page and write the reset value there (hosted-tested; QEMU's q35 reset register is an I/O port)
-- [ ] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
+- [x] M14.4 NVMe driver domain (admin queue and one I/O queue) tested in QEMU
   - [x] M14.4a NVMe controller registers, admin and read commands, and submission/completion rings with phase tags (hosted-tested)
   - [x] M14.4b The kernel finds the NVMe controller on PCI, resets and enables it with an admin queue, and identifies it in QEMU (`-device nvme`)
-  - [ ] M14.4c An NVMe driver domain: one I/O queue pair, reads a sector through the block protocol (M7.3d) in QEMU
+  - [x] M14.4c An NVMe driver domain: one I/O queue pair, reads a sector through the block protocol (M7.3d) in QEMU
     - [x] M14.4c1 I/O queue pairs created through the admin queue, polled reads, and Identify Namespace (block count, block size) (hosted-tested)
-    - [ ] M14.4c2 An NVMe driver domain (polled) reads LBA 0 of namespace 1 and prints it in QEMU
-    - [ ] M14.4c3 The NVMe driver domain serves sector reads over the block protocol to a client domain, completions on MSI-X
+    - [x] M14.4c2 An NVMe driver domain (polled) reads LBA 0 of namespace 1 and prints it in QEMU
+    - [x] M14.4c3 The NVMe driver domain serves sector reads over the block protocol to a client domain, completions on MSI-X
+      - [x] M14.4c3a Polled: the driver serves 512-byte sector reads (stage, write and flush refused as read-only) to client domain 55 on endpoint 16
+      - [x] M14.4c3b Completions on MSI-X: the kernel binds the I/O completion queue's vector to an endpoint and the driver waits on it instead of polling
 - [ ] M14.5 xHCI host controller and USB keyboard (HID boot protocol)
 - [ ] M14.6 Driver supervision: a crashed driver domain is restarted without rebooting and its crash becomes an Observation
 - [ ] M14.7 Boot on one physical x86-64 machine from USB (UEFI); record what breaks in docs/hardware.md and fix it
+- [ ] M14.8 DMA containment: the VT-d IOMMU (DMAR) confines each driver domain's bus-master DMA to the DMA frames it holds; until then driver domains (virtio-blk, NVMe) are trusted for DMA. Negative test in QEMU (`-device intel-iommu`): a driver aiming DMA outside its frames faults
+- [ ] M14.9 Timed waits: a Wait with a deadline (or a timer notification) so a driver waiting on a lost interrupt gets a timeout; the NVMe driver's InterruptWait uses it and QueuePair::run reports CommandTimeout, answered to the client as kDeviceError
+  - [x] M14.9a Timeout system call (12): (endpoint cap with Receive, bits, ms) arms the calling thread's one timeout, which notifies the endpoint with the bits after at least ms; arming again replaces it, bits 0 cancels it, exit drops it. Tested hosted (time/timeouts.hpp) and in QEMU (domain 56 on endpoint 18)
+  - [ ] M14.9b The NVMe driver arms a timeout around each interrupt wait, so a lost interrupt ends in CommandTimeout and kDeviceError; the masked MSI-X scenario then sees the driver exit instead of hitting the domain deadline
 
 ## M15. Application model and SDK
 
