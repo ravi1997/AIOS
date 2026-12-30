@@ -76,20 +76,50 @@ struct Regs {
     }
 };
 
-/// Blocks until the interrupt endpoint is notified. False if waiting failed.
-/// TODO(roadmap M14.9): the wait has no deadline, so a lost interrupt stalls the read until the
-/// kernel's domain deadline instead of reaching QueuePair::run's CommandTimeout.
+/// The bit the kernel notifies the interrupt endpoint with on MSI-X entry 0 (kmain binds it), and
+/// the two bits this driver's own timeouts use on the same endpoint, alternately.
+constexpr std::uint64_t kInterruptBit = 1;
+constexpr std::uint64_t kTimeoutBits[2] = {2, 4};
+/// How long one wait for a completion interrupt may take before the command counts as lost.
+constexpr std::uint64_t kInterruptTimeoutMs = 500;
+
+/// What the waits share (user images have no .data/.bss, so it lives in aios_main).
+struct WaitState {
+    std::uint64_t wakes = 0;  ///< notifications actually woken on
+    std::uint64_t arms = 0;   ///< timeouts armed, whose parity picks the timeout bit
+};
+
+/// Blocks until the interrupt endpoint is notified, or until a timeout (roadmap M14.9b) says the
+/// interrupt is not coming: then false, so QueuePair::run reports CommandTimeout. Successive waits
+/// arm their timeouts with alternating bits: the previous wait's timeout may have fired after its
+/// interrupt and before it was cancelled, and its bit, pending until this wait takes it, is then
+/// told apart from this wait's own and ignored.
 struct InterruptWait {
     std::uint64_t endpoint;
-    /// Notifications actually woken on (user images have no .data/.bss, so it lives in aios_main).
-    std::uint64_t* wakes;
+    WaitState* state;
     bool operator()() const noexcept {
-        user::Message note;
-        if (user::wait(endpoint, note) != user::SysError::Ok || note.tag != aios::kernel::ipc::kNotificationTag) {
-            return false;
+        const std::uint64_t mine = kTimeoutBits[state->arms++ % 2];
+        if (user::timeout(endpoint, mine, kInterruptTimeoutMs) != user::SysError::Ok) {
+            return false;  // without a timeout a lost interrupt would block for good
         }
-        ++*wakes;
-        return true;
+        for (;;) {
+            user::Message note;
+            const auto bits = user::wait(endpoint, note) == user::SysError::Ok
+                                  ? note.as<std::uint64_t>(aios::kernel::ipc::kNotificationTag)
+                                  : std::nullopt;
+            if (!bits) {
+                return false;
+            }
+            if ((*bits & kInterruptBit) != 0) {
+                (void)user::timeout(endpoint, 0, 0);
+                ++state->wakes;
+                return true;
+            }
+            if ((*bits & mine) != 0) {
+                return false;  // this wait's own timeout: the interrupt is lost
+            }
+            // Only the previous wait's timeout: keep waiting.
+        }
     }
 };
 
@@ -159,8 +189,8 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t /*unus
     const std::uint64_t service = kFirstBarCap + bar_pages;
     // A completion already posted when the driver looks needs no wait, so the boot test asks for at
     // least one real wake on a notification, not just a delivered interrupt (below).
-    std::uint64_t wakes = 0;
-    const InterruptWait irq{.endpoint = service + 1, .wakes = &wakes};
+    WaitState waits{};
+    const InterruptWait irq{.endpoint = service + 1, .state = &waits};
     auto ring = [&](Dma sq, Dma cq) {
         return nvme::QueueMemory{.submission = {reinterpret_cast<nvme::Command*>(page(sq)), kEntries},
                                  .completion = {reinterpret_cast<nvme::Completion*>(page(cq)), kEntries},
@@ -206,7 +236,7 @@ extern "C" std::uint64_t aios_main(std::uint64_t bar_pages, std::uint64_t /*unus
             (void)user::debug_write(kConsole, bytes, len);
             (void)user::print(kConsole, "\n");
             failed = ns->block_size == 512 ? serve(service, *io, irq, ns->blocks, phys[Data]) : 72;
-            if (failed == 0 && wakes == 0) {
+            if (failed == 0 && waits.wakes == 0) {
                 failed = 73;  // every completion was already there: the interrupt path never ran
             } else if (failed == 0) {
                 (void)user::print(kConsole, "AIOS user: NVMe driver woke on an MSI-X notification\n");
