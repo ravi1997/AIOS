@@ -3,6 +3,7 @@
 #include "aios/shell/shell.hpp"
 
 #include <string>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -635,4 +636,46 @@ TEST_CASE("a goal approved after typed commands ran while it waited explains its
     CHECK_FALSE(has(why, "knowledge."));
     CHECK_FALSE(has(why, "memory.share"));
     CHECK_FALSE(has(why, "memory.unshare"));
+}
+
+TEST_CASE("scopes lists each scope's name, believed Claims and last use, and listing is not use (M2.124)") {
+    Shell sh;
+    CHECK(has(sh.handle("scopes"), "no knowledge scopes"));
+    CHECK(has(sh.handle("scopes x"), "usage: scopes"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    REQUIRE(has(sh.handle("scope trips"), "created knowledge scope#2002"));
+    REQUIRE(has(sh.handle("note 2001 call the bank"), "noted"));
+    const auto listed = sh.handle("scopes");
+    CHECK(has(listed, "scope#2001 \"plans\": 2 claims, last used at tick"));
+    CHECK(has(listed, "scope#2002 \"trips\": 1 claim, last used at tick"));
+    CHECK(has(sh.handle("help"), "scopes"));
+
+    // A later listing does not count as a read: last use stays where the note left it.
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // moves the clock
+    CHECK(sh.handle("scopes") == listed);
+    REQUIRE(has(sh.handle("ask 2002"), "scope.name"));  // a real read is use
+    CHECK(sh.handle("scopes") != listed);
+}
+
+TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {
+    // Each kind of waiting state refuses every command that would start another, and approve or
+    // cancel always acts on the one that waits.
+    const std::vector<std::string> starts{"do mail 2", "forget 1", "close 2001"};
+    for (const auto& waiting : starts) {
+        CAPTURE(waiting);
+        Shell sh;
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+        REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+        REQUIRE(has(sh.handle(waiting), "approve"));
+        for (const auto& other : starts) {
+            CHECK(has(sh.handle(other), "waiting for approval"));
+        }
+        CHECK(has(sh.handle("drop 1"), "waiting for approval"));
+        CHECK(has(sh.handle("cancel"), "nothing ran"));
+        CHECK(has(sh.handle("cancel"), "nothing is waiting"));
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));
+        REQUIRE(has(sh.handle(waiting), "approve"));             // nothing ran, so it can be asked again
+        CHECK(sh.handle("approve").starts_with("approved; "));   // the re-asked one runs
+        CHECK(has(sh.handle("approve"), "nothing is waiting"));  // approve runs it once
+    }
 }

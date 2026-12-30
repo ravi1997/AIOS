@@ -281,6 +281,9 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "shares") {
         return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
     }
+    if (cmd == "scopes") {
+        return w.size() == 1 ? scopes() : "usage: scopes (no arguments)\n";
+    }
     if (cmd == "scope") {
         std::string name;
         for (std::size_t i = 1; i < w.size(); ++i) {
@@ -388,6 +391,7 @@ std::string Shell::help() {
            "  share <claim> <principal>  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
            "  shares                 list what you share, with whom and since when\n"
+           "  scopes                 list your knowledge scopes, their claims and last use\n"
            "  scope <name>           create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope>            list what a scope holds\n"
@@ -566,17 +570,16 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return "internal error: intent not recorded\n";
     }
     const core::Claim& intent = *recorded_intent;
-    if (pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
-    }
-    if (pending_) {
+    if (const auto* waiting = std::get_if<Pending>(&waiting_)) {
         // Kept in history, but not run: the goal waiting for approval comes first.
-        return "goal #" + std::to_string(pending_->goal.id().v) +
+        return "goal #" + std::to_string(waiting->goal.id().v) +
                " is waiting for approval; type approve or cancel first\n";
+    }
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
 
     const core::GoalId goal_id{next_goal_++};
-    pending_.reset();
     explain_from_ = log_.entries().size();
     explain_skip_.clear();
     explain_before_.clear();
@@ -615,20 +618,22 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
         return out + "completed (" + std::to_string(result.steps_committed) + " steps)\n";
     }
     if (goal.state() == core::GoalState::AwaitingApproval && shown) {
-        pending_ = Pending{.goal = goal,
+        waiting_ = Pending{.goal = goal,
                            .intent = intent.id,
                            .shown = *shown,
                            .explain_from = explain_from_,
                            .explain_to = log_.entries().size(),
                            .proposal = {}};
     }
-    return out + result.question->text + (pending_ ? " Type approve to go ahead.\n" : "\n");
+    return out + result.question->text +
+           (std::holds_alternative<Pending>(waiting_) ? " Type approve to go ahead.\n" : "\n");
 }
 
 std::string Shell::approve() {
-    if (pending_close_) {
-        const PendingClose c = *pending_close_;
-        pending_close_.reset();
+    // Whatever waited is taken out first: approve runs it at most once, whatever happens next.
+    Waiting waited = std::exchange(waiting_, std::monostate{});
+    if (const auto* close = std::get_if<PendingClose>(&waited)) {
+        const PendingClose& c = *close;
         const auto plan = knowledge_.close_tree_plan(caps_, c.scope, c.goal, c.first);
         if (!plan || core::plan_digest(plan->plan) != c.shown) {
             return "knowledge scope#" + std::to_string(c.scope.v) + " changed since you saw it; nothing ran\n";
@@ -636,21 +641,17 @@ std::string Shell::approve() {
         explain_as("close: knowledge scope#" + std::to_string(c.scope.v));
         return run_close(c.scope, c.goal, c.first, core::ClaimId{kCloseRetractions + (next_close_ << 16)});
     }
-    if (pending_forget_) {
-        const PendingForget f = *pending_forget_;
-        pending_forget_.reset();
-        return approve_forget(f);
+    if (const auto* forget = std::get_if<PendingForget>(&waited)) {
+        return approve_forget(*forget);
     }
-    if (pending_drop_) {
-        const PendingDrop d = *pending_drop_;
-        pending_drop_.reset();
-        return approve_drop(d);
+    if (const auto* drop = std::get_if<PendingDrop>(&waited)) {
+        return approve_drop(*drop);
     }
-    if (!pending_) {
+    auto* goal = std::get_if<Pending>(&waited);
+    if (goal == nullptr) {
         return "nothing is waiting for approval\n";
     }
-    Pending p = std::move(*pending_);
-    pending_.reset();
+    Pending p = std::move(*goal);
     if (explain_from_ != p.explain_from || !explain_before_.empty()) {
         // A typed command moved explain while this goal waited: explain this goal again, its own
         // records before it waited and from this approval on, never the command's (M2.121).
@@ -737,20 +738,21 @@ std::string Shell::answer(bool yes) {
         if (c->question.suggested_by && next_goal_ != goals_before) {
             last_proposal_ = std::format("you confirmed \"{}\", proposed by model {:016x}", c->question.text,
                                          c->question.suggested_by->v);
-            if (pending_) {
-                pending_->proposal = last_proposal_;
+            if (auto* waiting = std::get_if<Pending>(&waiting_)) {
+                waiting->proposal = last_proposal_;
             }
         }
         return out;
     }
     const auto& cmd = std::get<planning::GoalCommand>(reading);
-    if (!pending_ || pending_->goal.id() != cmd.goal) {
+    auto* waiting = std::get_if<Pending>(&waiting_);
+    if (waiting == nullptr || waiting->goal.id() != cmd.goal) {
         return "no goal #" + std::to_string(cmd.goal.v) + " of yours is waiting\n";
     }
-    if (!planning::apply(pending_->goal, kUser, cmd)) {
+    if (!planning::apply(waiting->goal, kUser, cmd)) {
         return "goal #" + std::to_string(cmd.goal.v) + " cannot be cancelled\n";
     }
-    pending_.reset();
+    waiting_ = std::monostate{};
     return "goal #" + std::to_string(cmd.goal.v) + " cancelled; nothing ran\n";
 }
 
@@ -829,24 +831,27 @@ const core::Claim* Shell::destination_of(core::ClaimId intent) const {
 }
 
 std::string Shell::cancel() {
-    if (pending_forget_) {
-        pending_forget_.reset();
+    const Waiting waited = std::exchange(waiting_, std::monostate{});
+    if (std::holds_alternative<PendingForget>(waited)) {
         return "forget cancelled; nothing ran\n";
     }
-    if (pending_close_) {
-        pending_close_.reset();
+    if (std::holds_alternative<PendingClose>(waited)) {
         return "close cancelled; nothing ran\n";
     }
-    if (pending_drop_) {
-        pending_drop_.reset();
+    if (std::holds_alternative<PendingDrop>(waited)) {
         return "drop cancelled; nothing ran\n";
     }
-    if (!pending_) {
-        return "nothing is waiting for approval\n";
+    if (const auto* goal = std::get_if<Pending>(&waited)) {
+        return "goal #" + std::to_string(goal->goal.id().v) + " cancelled; nothing ran\n";
     }
-    const auto id = pending_->goal.id();
-    pending_.reset();
-    return "goal #" + std::to_string(id.v) + " cancelled; nothing ran\n";
+    return "nothing is waiting for approval\n";
+}
+
+std::optional<std::string> Shell::refuse_if_waiting() const {
+    if (std::holds_alternative<std::monostate>(waiting_)) {
+        return std::nullopt;
+    }
+    return "something is waiting for approval; type approve or cancel first\n";
 }
 
 std::string Shell::history() const {
@@ -1077,8 +1082,8 @@ std::string Shell::keep(std::size_t n) {
 }
 
 std::string Shell::drop(std::size_t n) {
-    if (pending_ || pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
     if (auto why = stale_item(n)) {
         return *why;
@@ -1139,7 +1144,7 @@ std::string Shell::drop(std::size_t n) {
             break;
         }
     }
-    pending_drop_ = PendingDrop{item, goal, first, record, std::move(along), core::plan_digest(*plan)};
+    waiting_ = PendingDrop{item, goal, first, record, std::move(along), core::plan_digest(*plan)};
     return out + "\n" + warning + "Type approve to go ahead, or cancel.\n";
 }
 
@@ -1306,7 +1311,35 @@ std::string Shell::make_scope(const std::string& name) {
     if (!asserted || !knowledge_.assert_claim(*asserted, named)) {
         return "created knowledge scope#" + std::to_string(scope.v) + ", but naming it was refused\n";
     }
+    scope_names_.insert_or_assign(scope, name);
     return "created knowledge scope#" + std::to_string(scope.v) + " \"" + name + "\"\n";
+}
+
+std::string Shell::scopes() const {
+    // Listing is not use: list_scopes and scope_activity note no read, so `scopes` never keeps a
+    // scope out of the reviews (M2.124). Names come from the shell, as `find` would note a read.
+    const auto listed = knowledge_.list_scopes(caps_);
+    if (listed.empty()) {
+        return "no knowledge scopes\n";
+    }
+    std::string out;
+    for (const services::ScopeEntry& e : listed) {
+        const auto named = scope_names_.find(e.scope);
+        out += "  scope#" + std::to_string(e.scope.v) +
+               (named == scope_names_.end() ? std::string{} : " \"" + named->second + "\"") + ": " +
+               std::to_string(e.claims) + (e.claims == 1 ? " claim" : " claims");
+        const auto activity = knowledge_.scope_activity(caps_, e.scope);
+        std::optional<core::Instant> last;
+        if (activity) {
+            for (const auto& at : {activity->last_assert, activity->last_retraction, activity->last_read}) {
+                if (at && (!last || *at > *last)) {
+                    last = at;
+                }
+            }
+        }
+        out += last ? ", last used at tick " + std::to_string(*last) + "\n" : ", never used\n";
+    }
+    return out;
 }
 
 void Shell::explain_as(std::string what) {
@@ -1394,8 +1427,8 @@ std::optional<std::vector<core::ClaimId>> Shell::cascade_of(core::ClaimId record
 }
 
 std::string Shell::forget(core::ClaimId record) {
-    if (pending_ || pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
     auto along = cascade_of(record);
     if (!along) {
@@ -1408,7 +1441,7 @@ std::string Shell::forget(core::ClaimId record) {
             out += " claim#" + std::to_string(c.v);
         }
     }
-    pending_forget_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}};
+    waiting_ = PendingForget{record, std::move(*along), core::StepId{kForgetSteps + ++next_forget_}};
     return out + "\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
 }
 
@@ -1446,8 +1479,8 @@ std::string Shell::run_close(core::ObjectId scope, core::GoalId goal, core::Step
 }
 
 std::string Shell::close(core::ObjectId scope) {
-    if (pending_ || pending_drop_ || pending_forget_ || pending_close_) {
-        return "something is waiting for approval; type approve or cancel first\n";
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
     }
     const core::GoalId goal{next_goal_++};
     const core::StepId first{kCloseSteps + (++next_close_ << 8)};
@@ -1463,7 +1496,7 @@ std::string Shell::close(core::ObjectId scope) {
             out += ", scope#" + std::to_string(closing.scope.v);
         }
     }
-    pending_close_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
+    waiting_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
     return out + ", retracting " + std::to_string(claims) +
            " claim(s)\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
 }

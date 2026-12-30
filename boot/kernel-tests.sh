@@ -173,11 +173,19 @@ run user-fault "qemu-exit selftest-user-fault" 33 \
   "AIOS kernel: domain 1 killed by #PF" "AIOS kernel: ready"
 
 # An NVMe controller next to the virtio disk (roadmap M14.4b): the kernel resets it, enables it
-# with an admin queue, identifies it and stops it again. Without one the boot only says so.
+# with an admin queue, identifies it and stops it again. Then the polled driver domain (M14.4c2)
+# brings it up itself, reads LBA 0 through I/O queue 1 and serves the block protocol to domain 55
+# (M14.4c3a), whose client checks this image (so only with `nvme-test`). Without a controller the
+# boot only says so.
 printf 'AIOS nvme: namespace 1\n' >"${out}/nvme.img"
 truncate -s 1M "${out}/nvme.img"
-AIOS_NVME="${out}/nvme.img" run nvme "qemu-exit" 33 \
-  "AIOS kernel: NVMe controller \"QEMU NVMe Ctrl\"" "AIOS kernel: ready"
+printf 'AIOS nvme: sector 1 served over IPC\n' | dd of="${out}/nvme.img" bs=512 seek=1 conv=notrunc status=none
+AIOS_NVME="${out}/nvme.img" run nvme "qemu-exit nvme-test" 33 \
+  "AIOS kernel: NVMe controller \"QEMU NVMe Ctrl\"" "AIOS user: NVMe driver domain enabled \"QEMU NVMe Ctrl\"" \
+  "AIOS user: NVMe LBA 0: AIOS nvme: namespace 1" "AIOS kernel: domain 54 exited with code 0" \
+  "AIOS user: NVMe client got sector 1: AIOS nvme: sector 1 served over IPC" \
+  "AIOS user: NVMe client: a sector past the end and a write were refused" \
+  "AIOS kernel: the NVMe driver domain served a client through its own queues" "AIOS kernel: ready"
 
 # The core Governor suite (tests/unit/governor_test.cpp) compiled into a kernel image and run at boot.
 run_image "${kernel%.elf}-governor-tests.elf" governor-suite "qemu-exit" 33 \

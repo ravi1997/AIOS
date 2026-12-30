@@ -33,7 +33,7 @@ constexpr std::uint64_t kUserStackTop = 0x7ffffffff000;
 constexpr std::uint64_t kUserStackPages = 4;
 constexpr std::uint64_t kUserStackBottom = kUserStackTop - kUserStackPages * 4096;
 constexpr std::size_t kMaxThreads = 16;  // a slot is reused once its domain is torn down
-constexpr std::size_t kMaxEndpoints = 16;
+constexpr std::size_t kMaxEndpoints = 32;
 constexpr std::size_t kKernelStack = 16 * 1024;
 
 struct Thread {
