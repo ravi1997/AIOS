@@ -306,7 +306,7 @@ TEST_CASE("the intent bench scores the hosted slot tagger's spans beside the ser
 
 TEST_CASE("the completer bench scores and times the kernel completer service on the held-out lines (M5.111)") {
     const std::vector<IntentEvalCost> costs = measure_completer_eval(1);
-    REQUIRE(costs.size() == 2);
+    REQUIRE(costs.size() == 3);
     const EvalScore hosted = evaluate_default_models().at(2);
     CHECK(costs[0].score.model == "command_completer");
     CHECK(costs[0].score.correct == hosted.correct);  // the same score as --eval
@@ -324,4 +324,20 @@ TEST_CASE("the completer bench scores and times the kernel completer service on 
     const std::string json = to_json(costs, "completer_eval");
     CHECK(json.starts_with(R"({"completer_eval":[{"model":"command_completer",)"));
     CHECK(json.find(R"({"model":"completer_service","correct":)") != std::string::npos);
+}
+
+TEST_CASE("the completer bench also times the hosted Q8_0 completer over the file the kernel blob came from (M5.113)") {
+    const std::vector<IntentEvalCost> costs = measure_completer_eval(1);
+    REQUIRE(costs.size() == 3);
+    const IntentEvalCost& q8 = costs[2];
+    CHECK(q8.score.model == "completer_q8");
+    CHECK(q8.score.weights == "q8_0");
+    CHECK(q8.backend == (aios::nn::avx2::available() ? "avx2" : "reference"));
+    CHECK(q8.inputs == costs[1].inputs);  // the same held-out lines as the service
+    CHECK(q8.score.total == costs[1].score.total);
+    CHECK(q8.score.floor == costs[1].score.floor);
+    // The same Q8_0 weights greedy-decoded both ways (M5.46c2), so both get the same lines right.
+    CHECK(q8.score.correct == costs[1].score.correct);
+    CHECK(q8.score.passes());
+    CHECK(to_json(costs, "completer_eval").find(R"(,{"model":"completer_q8","correct":)") != std::string::npos);
 }
