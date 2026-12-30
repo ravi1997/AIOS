@@ -201,3 +201,23 @@ TEST_CASE("a ScopeReview destroyed while a sweep is queued is not touched by it 
     queue.run();
     CHECK(queue.empty());
 }
+
+TEST_CASE("ScopeReview lists suggestions and dismissals oldest first, not by scope id (review of #661)") {
+    Host h;
+    EventQueue queue;
+    h.knowledge.set_read_clock([] { return Instant{0}; });
+    h.create(kA);
+    h.create(kB);
+    h.know(2, kB, 10);
+    h.know(1, kA, 20);  // the lower id was used more recently
+    ScopeReview review{queue, h.knowledge, h.roots, 100, 50};
+    review.sweep(150);
+    REQUIRE(review.pending().size() == 2);
+    CHECK(review.pending()[0] == ScopeReview::Idle{kB, 10});
+    CHECK(review.pending()[1] == ScopeReview::Idle{kA, 20});
+    REQUIRE(review.dismiss(kA));  // dismissed newest first
+    REQUIRE(review.dismiss(kB));
+    REQUIRE(review.dismissed().size() == 2);
+    CHECK(review.dismissed()[0] == ScopeReview::Idle{kB, 10});
+    CHECK(review.dismissed()[1] == ScopeReview::Idle{kA, 20});
+}

@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -18,6 +19,8 @@ struct IdleScope {
     core::Instant since{0};
 
     friend bool operator==(const IdleScope&, const IdleScope&) = default;
+    /// Oldest first, then scope id (review of #661): the documented order of pending() and dismissed().
+    friend auto order_key(const IdleScope& i) noexcept { return std::tuple{i.since, i.scope.v}; }
     friend auto operator<=>(const IdleScope&, const IdleScope&) = default;
 };
 
@@ -58,7 +61,8 @@ public:
     [[nodiscard]] const core::CapSet& caps() const noexcept { return caps_; }
     /// Reviews with one more capability from now on, e.g. the root of a scope the user just
     /// created (M2.111). The next sweep sees the scopes it can read.
-    void read_with(const core::Cap& cap) { caps_.add(cap); }
+    /// False (and nothing changes) when its capability set is full.
+    [[nodiscard]] bool read_with(const core::Cap& cap) { return caps_.add(cap); }
 
 private:
     const services::KnowledgeService* knowledge_;

@@ -1,11 +1,18 @@
 #include "aios/nn/eval.hpp"
 
+#include <algorithm>
 #include <array>
+#include <charconv>
+#include <chrono>
+#include <cstdint>
 #include <format>
+#include <optional>
 #include <stdexcept>
 #include <string_view>
 
+#include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
+#include "aios/nn/freestanding/intent_service.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/slot_tagger.hpp"
 
@@ -102,28 +109,44 @@ constexpr std::array<std::string_view, 21> kCompleterHeldOut{
 // Pinned from the deterministic score: raise it when a training change improves it.
 constexpr std::size_t kCompleterFloor = 20;  // M5.40b: the corpus has varied ids (was 12)
 
+// FNV-1a 64, one byte at a time.
+class Fnv {
+public:
+    void byte(std::uint64_t b) noexcept { h_ = (h_ ^ b) * 0x100000001b3ULL; }
+    void line(std::string_view text) noexcept {
+        for (const char c : text) {
+            byte(static_cast<std::uint8_t>(c));
+        }
+        byte('\n');
+    }
+    [[nodiscard]] std::uint64_t value() const noexcept { return h_; }
+
+private:
+    std::uint64_t h_ = 0xcbf29ce484222325ULL;
+};
+
 std::size_t argmax_kind(const IntentClassifier& c, std::string_view text) {
     return static_cast<std::size_t>(c.classify(text).kind);
 }
 
-}  // namespace
-
-std::vector<EvalScore> evaluate_default_models() {
-    // Pinned from the deterministic scores (M5.39): raise these when a training change improves them.
-    constexpr std::size_t kIntentFloor = 32;
-    constexpr std::size_t kSlotFloor = 62;
-
-    const IntentClassifier classifier = IntentClassifier::train_default();
-    EvalScore intent{.model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentFloor};
+// Scores the classifier on its held-out sentences; `judge` runs each one (so a caller can time it).
+template <typename Judge>
+EvalScore score_intent(const IntentClassifier& classifier, const Judge& judge) {
+    EvalScore intent{
+        .model = "intent_classifier", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentEvalFloor};
     for (const auto& c : kIntentHeldOut) {
-        intent.correct += argmax_kind(classifier, c.text) == static_cast<std::size_t>(c.kind) ? 1U : 0U;
+        const std::size_t kind = judge([&] { return argmax_kind(classifier, c.text); });
+        intent.correct += kind == static_cast<std::size_t>(c.kind) ? 1U : 0U;
     }
+    return intent;
+}
 
-    const SlotTagger& tagger = SlotTagger::default_model();
-    EvalScore slots{.model = "slot_tagger", .correct = 0, .total = 0, .floor = kSlotFloor};
+template <typename Judge>
+EvalScore score_slots(const SlotTagger& tagger, const Judge& judge) {
+    EvalScore slots{.model = "slot_tagger", .correct = 0, .total = 0, .floor = kSlotEvalFloor};
     constexpr std::string_view kLetters = "nodg";
     for (const auto& c : kSlotHeldOut) {
-        const auto tags = tagger.tag(c.text);
+        const auto tags = judge([&] { return tagger.tag(c.text); });
         if (tags.size() != c.tags.size()) {
             throw std::logic_error(
                 std::format("eval: '{}' has {} tokens, labelled {}", c.text, tags.size(), c.tags.size()));
@@ -133,6 +156,123 @@ std::vector<EvalScore> evaluate_default_models() {
         }
         slots.total += tags.size();
     }
+    return slots;
+}
+
+// M5.100: the freestanding intent service (the kernel's) on the classifier's held-out sentences, one
+// fs::intent_service::answer per sentence, scored on the reply's kind.
+template <typename Judge>
+EvalScore score_service(const Judge& judge) {
+    namespace svc = aios::nn::fs::intent_service;
+    EvalScore score{.model = "intent_service", .correct = 0, .total = kIntentHeldOut.size(), .floor = kIntentEvalFloor};
+    for (const auto& c : kIntentHeldOut) {
+        if (c.text.size() > svc::kMaxText) {
+            throw std::logic_error(std::format("eval: '{}' does not fit an intent service request", c.text));
+        }
+        svc::Request req;
+        req.length = static_cast<std::uint32_t>(c.text.size());
+        std::ranges::copy(c.text, static_cast<char*>(req.text));
+        const std::uint32_t kind = judge([&] { return svc::answer(req).kind; });
+        score.correct += kind == static_cast<std::uint32_t>(c.kind) ? 1U : 0U;
+    }
+    return score;
+}
+
+// The slots the labels name, by the rule SlotTagger::extract applies to its own tags: the first run
+// of each tag is that slot, written from its first token's start to its last token's end; a goal run
+// is a goal only when it reads as a (#-prefixed) decimal id.
+struct LabelledSlots {
+    std::string_view object;
+    std::string_view destination;
+    std::optional<std::uint64_t> goal;
+};
+
+LabelledSlots labelled_slots(std::string_view text, std::string_view tags) {
+    const auto tokens = slot_tokens(text);
+    if (tokens.size() != tags.size()) {
+        throw std::logic_error(std::format("eval: '{}' has {} tokens, labelled {}", text, tokens.size(), tags.size()));
+    }
+    LabelledSlots out;
+    bool seen_goal = false;
+    for (std::size_t i = 0; i < tokens.size();) {
+        std::size_t j = i + 1;
+        while (j < tokens.size() && tags[j] == tags[i]) {
+            ++j;
+        }
+        const auto begin = static_cast<std::size_t>(tokens[i].data() - text.data());
+        const auto end = static_cast<std::size_t>(tokens[j - 1].data() - text.data()) + tokens[j - 1].size();
+        const std::string_view span = text.substr(begin, end - begin);
+        if (tags[i] == 'o' && out.object.empty()) {
+            out.object = span;
+        } else if (tags[i] == 'd' && out.destination.empty()) {
+            out.destination = span;
+        } else if (tags[i] == 'g' && !seen_goal) {
+            seen_goal = true;
+            std::string_view digits = span;
+            if (digits.starts_with('#')) {
+                digits.remove_prefix(1);
+            }
+            std::uint64_t id = 0;
+            const auto r = std::from_chars(digits.data(), digits.data() + digits.size(), id);
+            if (!digits.empty() && r.ec == std::errc{} && r.ptr == digits.data() + digits.size()) {
+                out.goal = id;
+            }
+        }
+        i = j;
+    }
+    return out;
+}
+
+// M5.106: the freestanding intent service on the slot tagger's held-out sentences, one answer per
+// sentence, scored per slot (object span, destination span, goal id; absent must come back absent).
+template <typename Judge>
+EvalScore score_service_slots(const Judge& judge) {
+    namespace svc = aios::nn::fs::intent_service;
+    EvalScore score{
+        .model = "intent_service_slots", .correct = 0, .total = 3 * kSlotHeldOut.size(), .floor = kSlotServiceFloor};
+    for (const auto& c : kSlotHeldOut) {
+        if (c.text.size() > svc::kMaxText) {
+            throw std::logic_error(std::format("eval: '{}' does not fit an intent service request", c.text));
+        }
+        svc::Request req;
+        req.length = static_cast<std::uint32_t>(c.text.size());
+        std::ranges::copy(c.text, static_cast<char*>(req.text));
+        const svc::Reply r = judge([&] { return svc::answer(req); });
+        if (!svc::valid(r, req.length)) {  // kOk, known kind, both spans inside the request
+            throw std::logic_error(std::format("eval: the intent service gave no valid reply to '{}'", c.text));
+        }
+        const LabelledSlots want = labelled_slots(c.text, c.tags);
+        const std::string_view object = c.text.substr(r.object_begin, r.object_len);
+        const std::string_view destination = c.text.substr(r.destination_begin, r.destination_len);
+        const std::optional<std::uint64_t> goal = r.has_goal == 1 ? std::optional<std::uint64_t>(r.goal) : std::nullopt;
+        score.correct += (object == want.object ? 1U : 0U) + (destination == want.destination ? 1U : 0U) +
+                         (goal == want.goal ? 1U : 0U);
+    }
+    return score;
+}
+
+// M5.108: the hosted tagger's SlotTagger::extract on the same sentences, scored by the same per-slot rule
+// as score_service_slots, so the two numbers sit side by side.
+template <typename Judge>
+EvalScore score_slot_spans(const SlotTagger& tagger, const Judge& judge) {
+    EvalScore score{.model = "slot_spans", .correct = 0, .total = 3 * kSlotHeldOut.size(), .floor = kSlotServiceFloor};
+    for (const auto& c : kSlotHeldOut) {
+        const IntentSlots got = judge([&] { return tagger.extract(c.text); });
+        const LabelledSlots want = labelled_slots(c.text, c.tags);
+        score.correct += (got.object == want.object ? 1U : 0U) + (got.destination == want.destination ? 1U : 0U) +
+                         (got.goal == want.goal ? 1U : 0U);
+    }
+    return score;
+}
+
+constexpr auto kUntimed = [](const auto& once) { return once(); };
+
+}  // namespace
+
+std::vector<EvalScore> evaluate_default_models() {
+    const IntentClassifier classifier = IntentClassifier::train_default();
+    const EvalScore intent = score_intent(classifier, kUntimed);
+    const EvalScore slots = score_slots(SlotTagger::default_model(), kUntimed);
     const CommandCompleter completer = CommandCompleter::train_default();
     const EvalScore lines = evaluate_completer([&completer](std::string_view line) -> std::optional<std::string> {
         const auto done = completer.complete(line);
@@ -154,25 +294,131 @@ EvalScore evaluate_completer(const std::function<std::optional<std::string>(std:
     return lines;
 }
 
-std::uint64_t completer_eval_set_hash() noexcept {
-    std::uint64_t h = 0xcbf29ce484222325ULL;
-    const auto mix = [&h](std::uint64_t byte) { h = (h ^ byte) * 0x100000001b3ULL; };
-    for (const std::string_view line : kCompleterHeldOut) {
-        for (const char c : line) {
-            mix(static_cast<std::uint8_t>(c));
-        }
-        mix('\n');
+std::expected<EvalScore, ModelFileRegistration> evaluate_completer_file(std::span<const std::uint8_t> file) {
+    auto loaded = load_completer_file(file);
+    if (!loaded) {
+        return std::unexpected(loaded.error());
     }
-    mix(kCompleterFloor);
-    return h;
+    EvalScore score = evaluate_completer([&loaded](std::string_view line) -> std::optional<std::string> {
+        core::Claim typed{};
+        typed.predicate = "command_prefix";
+        typed.object = std::string(line);
+        typed.status = core::EpistemicStatus::UserAsserted;
+        const core::ContextView view({typed}, CommandCompleter::kCost);
+        auto r = loaded->judge(view, CommandCompleter::kCost);
+        return r ? std::optional<std::string>(std::move(r->value)) : std::nullopt;
+    });
+    score.weights = loaded->weights;
+    return score;
+}
+
+std::uint64_t completer_eval_set_hash() noexcept {
+    Fnv h;
+    for (const std::string_view line : kCompleterHeldOut) {
+        h.line(line);
+    }
+    h.byte(kCompleterFloor);
+    return h.value();
+}
+
+std::vector<std::string_view> intent_eval_inputs() {
+    std::vector<std::string_view> out;
+    out.reserve(kIntentHeldOut.size());
+    for (const auto& c : kIntentHeldOut) {
+        out.push_back(c.text);
+    }
+    return out;
+}
+
+std::vector<std::string_view> slot_eval_inputs() {
+    std::vector<std::string_view> out;
+    out.reserve(kSlotHeldOut.size());
+    for (const auto& c : kSlotHeldOut) {
+        out.push_back(c.text);
+    }
+    return out;
+}
+
+std::uint64_t intent_eval_set_hash() noexcept {
+    Fnv h;
+    for (const auto& c : kIntentHeldOut) {
+        h.line(c.text);
+        h.byte(static_cast<std::uint64_t>(c.kind));
+    }
+    h.byte(kIntentEvalFloor);
+    return h.value();
+}
+
+std::uint64_t slot_eval_set_hash() noexcept {
+    Fnv h;
+    for (const auto& c : kSlotHeldOut) {
+        h.line(c.text);
+        h.line(c.tags);
+    }
+    h.byte(kSlotEvalFloor);
+    return h.value();
+}
+
+std::vector<IntentEvalCost> measure_intent_eval(std::size_t repeats) {
+    if (repeats == 0) {
+        throw std::invalid_argument("measure_intent_eval: repeats must be at least 1");
+    }
+    // Runs one input `repeats` times, keeps its fastest time, and returns its (deterministic) result.
+    const auto timed = [repeats](IntentEvalCost& cost) {
+        return [&cost, repeats](const auto& once) {
+            std::uint64_t best = UINT64_MAX;
+            auto result = once();
+            for (std::size_t r = 0; r < repeats; ++r) {
+                const auto start = std::chrono::steady_clock::now();
+                result = once();
+                const auto ns =
+                    std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start);
+                best = std::min(best, static_cast<std::uint64_t>(std::max<std::int64_t>(ns.count(), 1)));
+            }
+            ++cost.inputs;
+            cost.worst_ns = std::max(cost.worst_ns, best);
+            cost.total_ns += best;
+            return result;
+        };
+    };
+    std::vector<IntentEvalCost> out(5);
+    const IntentClassifier classifier = IntentClassifier::train_default();
+    out[0].score = score_intent(classifier, timed(out[0]));
+    out[1].score = score_slots(SlotTagger::default_model(), timed(out[1]));
+    out[2].score = score_service(timed(out[2]));
+    out[3].score = score_service_slots(timed(out[3]));
+    out[4].score = score_slot_spans(SlotTagger::default_model(), timed(out[4]));
+    const std::string hosted = avx2::available() ? "avx2" : "reference";
+    out[0].backend = hosted;
+    out[1].backend = hosted;
+    out[2].backend = "scalar";
+    out[3].backend = "scalar";
+    out[4].backend = hosted;
+    return out;
+}
+
+std::string to_json(const std::vector<IntentEvalCost>& costs) {
+    std::string out = "{\"intent\":[";
+    for (std::size_t i = 0; i < costs.size(); ++i) {
+        const IntentEvalCost& c = costs[i];
+        out += std::format(
+            R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{},"inputs":{},"worst_ns":{},"total_ns":{},"backend":"{}"}})",
+            i == 0 ? "" : ",", c.score.model, c.score.correct, c.score.total, c.score.floor,
+            c.score.passes() ? "true" : "false", c.inputs, c.worst_ns, c.total_ns, c.backend);
+    }
+    return out + "]}";
 }
 
 std::string to_json(const std::vector<EvalScore>& scores) {
     std::string out = "{\"eval\":[";
     for (std::size_t i = 0; i < scores.size(); ++i) {
         const EvalScore& s = scores[i];
-        out += std::format(R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{}}})", i == 0 ? "" : ",",
+        out += std::format(R"({}{{"model":"{}","correct":{},"total":{},"floor":{},"passes":{})", i == 0 ? "" : ",",
                            s.model, s.correct, s.total, s.floor, s.passes() ? "true" : "false");
+        if (!s.weights.empty()) {
+            out += std::format(R"(,"weights":"{}")", s.weights);
+        }
+        out += '}';
     }
     return out + "]}";
 }
