@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <vector>
 
 #include <doctest/doctest.h>
 
@@ -167,6 +169,28 @@ TEST_CASE("extract's one forward pass agrees with tag() and confidences() (M5.11
             if (!text.empty()) {
                 CHECK(got == least);
             }
+        }
+    }
+}
+
+TEST_CASE("the slot tagger gives AVX2's bits on the reference backend, which skips zero features (M5.125)") {
+    const auto& t = nn::SlotTagger::default_model();
+    REQUIRE(t.net().first_layer_finite());
+    for (const std::string_view s : {"move report.pdf into the archive folder", "open ~/notes/todo.txt", "x"}) {
+        CAPTURE(s);
+        const auto fast = t.confidences(s);
+        const auto tags = t.tag(s);
+        std::vector<float> ref;
+        std::vector<nn::SlotTag> ref_tags;
+        {
+            const nn::avx2::ForceReference force;
+            ref = t.confidences(s);
+            ref_tags = t.tag(s);
+        }
+        REQUIRE(ref.size() == fast.size());
+        CHECK(ref_tags == tags);
+        for (std::size_t i = 0; i < ref.size(); ++i) {
+            CHECK(std::bit_cast<std::uint32_t>(ref[i]) == std::bit_cast<std::uint32_t>(fast[i]));
         }
     }
 }

@@ -10,6 +10,7 @@
 
 #include "aios/nn/reduce.hpp"
 #include "aios/nn/reference_ops.hpp"
+#include "aios/nn/rng.hpp"
 
 using namespace aios::nn;
 
@@ -153,4 +154,56 @@ TEST_CASE("transpose swaps the two axes of a matrix") {
     CHECK(t->shape() == Shape{3, 2});
     CHECK(bit_equal(*t, *Tensor::from(Shape{3, 2}, {1, 4, 2, 5, 3, 6})));
     CHECK(ref::transpose(Tensor(Shape{3})).error() == TensorError::RankMismatch);
+}
+
+TEST_CASE("sparse_matmul skips the zero entries of a and equals matmul bit for bit (M5.125)") {
+    struct Case {
+        std::size_t m, k, n;
+    };
+    SplitMix64 rng(125);
+    // k = 5000 crosses a reduction block; n = 1 and k = 3 are the narrow edges.
+    for (const Case c : {Case{1, 128, 24}, Case{3, 37, 7}, Case{2, 5000, 3}, Case{4, 3, 1}, Case{1, 16, 5}}) {
+        Tensor a(Shape{c.m, c.k});
+        Tensor b(Shape{c.k, c.n});
+        for (float& v : a.data()) {
+            const float u = rng.uniform();
+            // About one entry in six is nonzero; the zeros carry both signs.
+            v = u < 0.83F ? (u < 0.41F ? -0.0F : 0.0F) : ((u * 2e3F) - 1.8e3F);
+        }
+        for (float& v : b.data()) {
+            v = (rng.uniform() * 2.0F) - 1.0F;
+        }
+        b.data()[0] = 1e30F;  // a huge term that later terms of the same lane cannot move
+        const auto dense = ref::matmul(a, b);
+        const auto sparse = ref::sparse_matmul(a, b);
+        REQUIRE(dense.has_value());
+        REQUIRE(sparse.has_value());
+        CHECK(bit_equal(*sparse, *dense));
+    }
+
+    // An all-zero row gives +0 on every output, as the empty sum does.
+    const Tensor zeros(Shape{1, 4});
+    const auto ones = *Tensor::from(Shape{4, 2}, {1, 1, 1, 1, 1, 1, 1, 1});
+    CHECK(bit_equal(*ref::sparse_matmul(zeros, ones), *ref::matmul(zeros, ones)));
+    CHECK(std::bit_cast<std::uint32_t>(ref::sparse_matmul(zeros, ones)->data()[0]) == 0U);
+
+    // A NaN in a is a nonzero term, so it is kept and canonicalised like matmul's.
+    auto nan_row = *Tensor::from(Shape{1, 2}, {std::numeric_limits<float>::quiet_NaN(), 0.0F});
+    const auto col = *Tensor::from(Shape{2, 1}, {1, 1});
+    CHECK(bit_equal(*ref::sparse_matmul(nan_row, col), *ref::matmul(nan_row, col)));
+
+    // The same shape errors as matmul.
+    CHECK(ref::sparse_matmul(ones, ones).error() == TensorError::ShapeMismatch);
+    CHECK(ref::sparse_matmul(Tensor(Shape{3}), ones).error() == TensorError::RankMismatch);
+    CHECK(ref::sparse_matmul(Tensor(Shape{2, 0}), Tensor(Shape{0, 3}))->numel() == 6);
+}
+
+TEST_CASE("all_finite is false for any infinity or NaN (M5.125)") {
+    auto t = *Tensor::from(Shape{3}, {1, -0.0F, 3e38F});
+    CHECK(ref::all_finite(t));
+    t.data()[1] = std::numeric_limits<float>::infinity();
+    CHECK_FALSE(ref::all_finite(t));
+    t.data()[1] = -std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(ref::all_finite(t));
+    CHECK(ref::all_finite(Tensor(Shape{0})));
 }

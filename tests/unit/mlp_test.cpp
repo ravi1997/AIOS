@@ -3,6 +3,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 #include <doctest/doctest.h>
@@ -167,4 +168,31 @@ TEST_CASE("malformed batches and parameters are rejected") {
     net.mutable_layers()[0].b = Tensor(Shape{1});
     const Tensor x(Shape{1, 2});
     CHECK_THROWS_AS((void)net.forward(x), std::invalid_argument);
+}
+
+TEST_CASE("forward_sparse skips zero inputs on the reference backend, to forward's bits (M5.125)") {
+    const std::array<std::size_t, 3> sizes{300, 24, 5};
+    Mlp net(sizes, Activation::Tanh, 125);
+    REQUIRE(net.first_layer_finite());
+    Tensor x(Shape{3, 300});
+    SplitMix64 rng(7);
+    for (float& v : x.data()) {
+        const float u = rng.uniform();
+        v = u < 0.9F ? 0.0F : 1.0F;  // binary hashed features, mostly zero
+    }
+    const Tensor dense = net.forward(x);
+    CHECK(bit_equal(net.forward_sparse(x), dense));
+    {
+        const avx2::ForceReference force;
+        CHECK(bit_equal(net.forward(x), dense));
+        CHECK(bit_equal(net.forward_sparse(x), dense));
+    }
+
+    net.mutable_layers()[0].w.data()[17] = std::numeric_limits<float>::infinity();
+    CHECK_FALSE(net.first_layer_finite());
+    net.mutable_layers()[0].w.data()[17] = std::numeric_limits<float>::quiet_NaN();
+    CHECK_FALSE(net.first_layer_finite());
+    net.mutable_layers()[1].w.data()[0] = std::numeric_limits<float>::infinity();  // later layers don't count
+    net.mutable_layers()[0].w.data()[17] = 0.5F;
+    CHECK(net.first_layer_finite());
 }

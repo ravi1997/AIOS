@@ -59,9 +59,15 @@ public:
     [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
 
 private:
-    explicit SlotTagger(Mlp net) : net_(std::move(net)) {}
+    explicit SlotTagger(Mlp net) : net_(std::move(net)), sparse_ok_(net_.first_layer_finite()) {}
+
+    /// Logits of hashed features: forward_sparse when the first layer is finite, checked once here (M5.125).
+    [[nodiscard]] Tensor run_net(const Tensor& x) const {
+        return sparse_ok_ ? net_.forward_sparse(x) : net_.forward(x);
+    }
 
     Mlp net_;
+    bool sparse_ok_;
     float training_accuracy_{0.0F};
 };
 
