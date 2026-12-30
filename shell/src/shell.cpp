@@ -1799,6 +1799,9 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
     }
     // After `help `, each heading of the full help may come next too, as `help <heading>:` takes it
     // (M2.516); a heading of several words is offered whole.
+    // With no word begun, the headings are one `<heading>:` placeholder, named on a line of their
+    // own, so the next-word line stays short (M2.532).
+    std::string headings;
     if (prefix == "help ") {
         for (std::size_t at = 0; at < all.size();) {
             const std::size_t end = all.find('\n', at);
@@ -1807,8 +1810,15 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
             // A heading with no lines of its own (as `help headings` leaves out) is not offered.
             if (line.ends_with(':') && !line.starts_with(' ') && line.starts_with(partial) &&
                 all.compare(at, 2, "  ") == 0) {
-                words.push_back(std::move(line));
+                if (partial.empty()) {
+                    headings.append(headings.empty() ? "" : ", ").append(line);
+                } else {
+                    words.push_back(std::move(line));
+                }
             }
+        }
+        if (!headings.empty()) {
+            words.emplace_back("<heading>:");
         }
     }
     // A `<placeholder>` is not a word to type: it is named apart from the literal words (M2.510).
@@ -1847,7 +1857,11 @@ std::string Shell::next_words_from_help(std::string_view prefix) {
     if (!placeholders.empty()) {
         out.append("; or one of your own: ").append(placeholders);
     }
-    return out + "\n";
+    out.append("\n");
+    if (!headings.empty()) {
+        out.append("<heading>: is one of: ").append(headings).append("\n");
+    }
+    return out;
 }
 
 std::string Shell::shadow() const {
