@@ -21,6 +21,7 @@
 #include "aios/kernel/sync/irq_lock.hpp"
 #include "aios/kernel/sync/ticket_lock.hpp"
 #include "aios/kernel/syscall.hpp"
+#include "aios/kernel/time/timeouts.hpp"
 
 namespace aios::kernel {
 namespace {
@@ -101,6 +102,9 @@ struct InterruptBinding {
     bool used = false;
 };
 InterruptBinding g_interrupts[kDeviceVectors];
+
+/// Each thread's one Timeout (roadmap M14.9a), expired by the boot CPU's tick.
+time::Timeouts<kMaxThreads> g_timeouts;
 std::atomic<std::uint64_t> g_interrupt_counts[kDeviceVectors] = {};  // deliveries per bound vector
 std::atomic<bool> g_running{false};  // run_until_idle is running: application processors may pick
 sync::TicketLock g_kernel_lock;
@@ -149,6 +153,10 @@ void hold_kernel_lock_probe() noexcept {
 bool other_cpu_busy() noexcept;
 
 void on_tick(arch::InterruptFrame& frame) noexcept {
+    if (this_cpu_index() == 0) {
+        g_timeouts.expire(arch::lapic::ticks(),
+                          [](std::uint32_t endpoint, std::uint64_t bits) { g_ipc.notify(endpoint, bits); });
+    }
     if (this_cpu_index() == 0 && other_cpu_busy() && g_hold_requested.exchange(false, std::memory_order_acq_rel)) {
         hold_kernel_lock_probe();
     }
@@ -282,6 +290,7 @@ void yield_to_scheduler() noexcept {
     g_kernel_lock.unlock();
     handoff().lock();  // the scheduler switched back to holds it
     current().exit = how;
+    g_timeouts.cancel(this_cpu().current);
     g_ipc.exit(this_cpu().current);
     arch::KernelContext discarded;
     arch::switch_context(discarded, this_cpu().scheduler);
@@ -477,6 +486,25 @@ sys::SysError port_in(std::uint64_t handle, std::uint64_t out) noexcept {
         deny(port_denial(result, io::PortAccess::In));
     }
     return result;
+}
+
+/// Timeout (roadmap M14.9a): arms, replaces or (bits 0) cancels the caller's one timeout. Only a
+/// thread that may wait on the endpoint (Receive) may have the kernel notify it.
+sys::SysError arm_timeout(std::uint64_t handle, std::uint64_t bits, std::uint64_t ms) noexcept {
+    auto ep = capability(handle, cap::KObjectType::Endpoint, cap::KRights::Receive, "missing Receive right");
+    if (!ep) {
+        return ep.error();
+    }
+    const ipc::ThreadId self = this_cpu().current;
+    if (bits == 0) {
+        g_timeouts.cancel(self);
+        return sys::SysError::Ok;
+    }
+    const std::uint64_t now = arch::lapic::ticks();
+    const std::uint64_t wait = time::ticks_for_ms(ms, arch::lapic::kTickHz);
+    const std::uint64_t deadline = wait > UINT64_MAX - now ? UINT64_MAX : now + wait;
+    (void)g_timeouts.arm(self, static_cast<std::uint32_t>(ep->object.id), bits, deadline);
+    return sys::SysError::Ok;
 }
 
 /// PortOut (roadmap M14.1b2a).
@@ -786,6 +814,7 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
                 for (const InterruptBinding& b : g_interrupts) {
                     can_progress = can_progress || (b.used && g_ipc.has_receivers(b.endpoint));
                 }
+                can_progress = can_progress || g_timeouts.any_armed();  // a timeout will notify
             }
             if (!can_progress) {
                 break;
@@ -820,6 +849,7 @@ std::uint32_t run_until_idle(std::uint64_t deadline) noexcept {
             serial::write(" stopped at its deadline\n");
             g_threads[t].exit = DomainExit{.faulted = true, .status = 0};
             g_threads[t].reported = true;
+            g_timeouts.cancel(t);
             g_ipc.exit(t);
         }
     }
@@ -1019,6 +1049,7 @@ std::uint64_t dispatch_syscall(std::uint64_t nr, std::uint64_t a0, std::uint64_t
         case Number::Clock: return static_cast<std::uint64_t>(aios::kernel::read_clock(a0));
         case Number::PortIn: return static_cast<std::uint64_t>(aios::kernel::port_in(a0, a1));
         case Number::PortOut: return static_cast<std::uint64_t>(aios::kernel::port_out(a0, a1));
+        case Number::Timeout: return static_cast<std::uint64_t>(aios::kernel::arm_timeout(a0, a1, a2));
     }
     return static_cast<std::uint64_t>(SysError::UnknownCall);
 }
