@@ -573,7 +573,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.480 Shell `help <command>` lists every form of any reader command (audit, records, shares, scopes, kinds, retractions), as `help history` does
 - [x] M2.481 Shell `help <command> <words>` lists only the forms of one command whose text holds the words, as `help count <words>` does
 - [x] M2.482 Shell `audit count by contract` before any typed command: the shell's setup writes no audit record, so every decision the audit log holds comes from a typed command or goal (pinned by a test; nothing to add)
-- [ ] M2.483 Shell `history since <tick>` says when commands before that tick were let go, so a since-list never hides that it is partial
+- [x] M2.483 Shell `history since <tick>` says when commands before that tick were let go, so a since-list never hides that it is partial
 - [ ] M2.484 Shell `history by verdict` lists each typed command's verdicts grouped as allowed / refused, the list form of `history count by verdict`
 - [x] M2.14a Context explanation: each assembled view keeps why every readable candidate Claim is in it (relevance tag, similarity, recency, rank, cost) or was cut for budget; `ContextService::explain(view)`
 - [x] M2.14b The shell's explain shows the context explanation of the view a goal was judged on

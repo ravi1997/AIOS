@@ -486,7 +486,8 @@ private:
     std::size_t typed_dropped_refused_{0};  ///< Of those, the ones the Governor refused in part (M2.235).
     std::map<std::string, std::size_t, std::less<>> typed_dropped_by_command_;  ///< Of those, per command (M2.466).
     std::map<std::string, std::size_t, std::less<>>
-        typed_dropped_refused_by_command_;  ///< Refused, per command (M2.468).
+        typed_dropped_refused_by_command_;                ///< Refused, per command (M2.468).
+    std::optional<core::Instant> typed_dropped_last_at_;  ///< Tick of the latest command let go (M2.483).
     void push_typed(Typed entry);
     /// The typed command whose range holds `step`'s audit record, if a named one does (M2.191).
     [[nodiscard]] std::optional<Typed> typed_for_step(core::StepId step) const;

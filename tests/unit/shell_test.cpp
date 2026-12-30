@@ -4440,6 +4440,24 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history since <tick> says when commands from that tick on were let go (M2.483)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));        // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));        // tick 1
+    REQUIRE(has(sh.handle("rename 2001 early"), "renamed"));  // tick 1
+    REQUIRE(has(sh.handle("do read 2"), "completed"));        // tick 2
+    CHECK_FALSE(has(sh.handle("history since 1"), "were let go"));
+    for (std::size_t i = 0; i < Shell::kMaxTyped; ++i) {
+        REQUIRE(has(sh.handle("rename 2001 t" + std::to_string(i)), "renamed"));  // tick 2
+    }
+    const std::string note =
+        "  (commands typed up to tick 1 were let go; this list may miss some since tick 1; "
+        "audit has them)\n";
+    CHECK(has(sh.handle("history since 1"), note));
+    CHECK_FALSE(has(sh.handle("history since 2"), "were let go"));
+    CHECK(sh.handle("history scope since 1") == "no scope commands since tick 1\n" + note);
+}
+
 TEST_CASE("the shell's setup writes no audit record, so audit counts start at the first command (M2.482)") {
     Shell sh;
     CHECK(sh.handle("audit count by contract") == "0 decisions in the audit log\n");
