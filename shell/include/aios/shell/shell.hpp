@@ -59,6 +59,8 @@ namespace aios::shell {
 class Shell {
 public:
     static constexpr core::PrincipalId kUser{1};
+    /// How many command ranges `history` keeps for its typed-commands section (M2.142).
+    static constexpr std::size_t kMaxTyped = 256;
     /// The object that names the shell's model registry; model.activate Steps write to it.
     static constexpr core::ObjectId kModelsObject{1000};
 
@@ -105,17 +107,21 @@ private:
     std::vector<core::ObjectId> lookup(std::string_view name) const;
     std::string approve();
     std::string cancel();
-    std::string history() const;
+    /// `history [<n>]`: with n, only the last n typed commands (M2.146).
+    std::string history(std::optional<std::size_t> last = std::nullopt) const;
     std::string explain() const;
     std::string audit(std::string_view arg) const;
     std::string outbox() const;
     /// `share <claim> <principal>`: shares one of the user's memory records with a principal, as
     /// the user's own memory.share Step (M2.111). Unused grants then show up in `reviews`.
-    std::string share(core::ClaimId record, core::PrincipalId with);
+    /// `share <claim> <principal> [until <tick>]`; with an end, the grant lapses then (M2.150).
+    std::string share(core::ClaimId record, core::PrincipalId with, std::optional<core::Instant> until = std::nullopt);
     /// `unshare <claim> <principal>`: drops one grant as the user's own memory.unshare Step (M2.120).
     std::string unshare(core::ClaimId record, core::PrincipalId with);
-    /// `shares`: every grant of the user's space, by grantee then record, with when it was made.
-    std::string shares() const;
+    /// `shares [<principal>]`: every grant, or only those to `only` (M2.143).
+    /// Whether a grant ending at `until` still holds now (review of #715): what recall enforces.
+    [[nodiscard]] bool live_grant(const std::optional<core::Instant>& until) const;
+    std::string shares(std::optional<core::PrincipalId> only = std::nullopt) const;
     /// `scope <name>`: creates a Knowledge scope and asserts its name in it, as the user's own
     /// Steps (M2.111). The scope review reads it from then on, so an unused scope shows in `reviews`.
     std::string not_explained(const std::function<std::string()>& typed);
@@ -134,6 +140,13 @@ private:
     std::string ask(core::ObjectId scope, std::optional<std::string> predicate = std::nullopt) const;
     /// `why <claim>` (M2.129): the Claim's evidence chain (knowledge.why) and any retraction's reason.
     std::string why(core::ClaimId claim) const;
+    /// `why <claim>` for one of the user's Memory records (M2.144): content, kind, what it cites,
+    /// what cites it, its grants and promoted copies; nullopt if the space has no such record.
+    std::optional<std::string> why_memory(core::ClaimId record) const;
+    /// `retractions <scope> [all]` (M2.145): the scope's retractions, newest first, with why; the
+    /// latest kShownRetractions only unless `all`.
+    std::string retractions(core::ObjectId scope, bool all) const;
+    static constexpr std::size_t kShownRetractions = 10;
     /// A Knowledge Claim the user can read, as `why` shows it, and its scope; nullopt otherwise.
     using ScopedClaim = services::ScopedClaim;
     std::optional<ScopedClaim> knowledge_claim(core::ClaimId claim) const;
@@ -211,6 +224,32 @@ private:
         core::StepId first;
         core::Digest shown;  ///< Digest of the close_tree_plan the user was shown.
     };
+    /// An `unshare all <principal>` waiting for approve or cancel (M2.147).
+    struct PendingUnshareAll {
+        core::PrincipalId with;
+        core::GoalId goal;
+        core::StepId first;
+        core::Digest shown;  ///< Digest of the unshare_all_plan the user was shown.
+        /// Set when the user shares or unshares with `with` while this waits: a regrant of the
+        /// same record keeps the plan's digest but is a new grant, never the one approved.
+        bool changed{false};
+    };
+    /// Marks a waiting `unshare all` for `with` as changed (review of #712).
+    void grants_changed(core::PrincipalId with);
+    /// `unshare all <principal>`: shows every grant to `with` as unshare Steps and waits.
+    std::string unshare_all(core::PrincipalId with);
+    /// `records` (M2.148): the user's Memory records without content (memory.list), not a recall.
+    std::string records() const;
+    /// `remember <text>` (M2.152): records a user-asserted note in Memory through a typed Step.
+    std::string remember_text(const std::string& text);
+    std::uint64_t next_remember_{0};
+    /// `usage` (M2.151): memory bytes against the quota, each scope's Claims against its limit.
+    std::string usage() const;
+    /// `recall <claim>` (M2.149): one of the user's records, read as a use (memory.recall).
+    std::string recall(core::ClaimId record) const;
+    /// `approve` for it: re-plans, checks the digest, runs it through UnshareAllRunner.
+    std::string approve_unshare_all(const PendingUnshareAll& u);
+    std::uint64_t next_unshare_all_{0};
     /// `close <scope>`: shows the close of a scope tree (close_tree_plan) and waits for approve.
     std::string close(core::ObjectId scope);
     /// Runs a scope tree's close through CloseTreeRunner, each Step with the user's approval.
@@ -264,7 +303,7 @@ private:
     std::vector<ShadowDisagreement> shadow_log_;
     /// The one thing waiting for approve or cancel (M2.125): a goal, drop, forget or close. Every
     /// command that would start another checks here, through refuse_if_waiting.
-    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose>;
+    using Waiting = std::variant<std::monostate, Pending, PendingDrop, PendingForget, PendingClose, PendingUnshareAll>;
     Waiting waiting_;
     /// The refusal for a command that would start something while anything waits; nullopt if none.
     [[nodiscard]] std::optional<std::string> refuse_if_waiting() const;
@@ -308,6 +347,8 @@ private:
     std::vector<Typed> typed_;
     /// Names the audit range the current typed command opened (review of #701).
     void name_range(std::string what);
+    std::size_t typed_dropped_{0};  ///< Named entries let go from the front of typed_ (M2.142).
+    void push_typed(Typed entry);
     /// Earlier audit ranges of the last goal, shown before [explain_from_, end): a goal approved
     /// after typed commands ran while it waited skips their records.
     std::vector<std::pair<std::size_t, std::size_t>> explain_before_;

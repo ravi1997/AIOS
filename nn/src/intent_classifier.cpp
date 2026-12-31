@@ -1,6 +1,8 @@
 #include "aios/nn/intent_classifier.hpp"
 
+#include <algorithm>
 #include <array>
+#include <cstdint>
 #include <span>
 #include <utility>
 
@@ -155,7 +157,7 @@ IntentClassifier IntentClassifier::train_default() {
     const Tensor x = features_of(texts);
     Mlp net(kSizes, Activation::Tanh, kSeed);
     for (int step = 0; step < kSteps; ++step) {
-        (void)net.train_step(x, labels, kLearningRate);
+        (void)net.train_step_sparse(x, labels, kLearningRate);
     }
 
     IntentClassifier c(std::move(net));
@@ -173,7 +175,7 @@ IntentClassifier IntentClassifier::train_default() {
 
 IntentClassifier::Prediction IntentClassifier::classify(std::string_view text) const {
     const std::array<std::string_view, 1> one{text};
-    const Tensor logits = net_.forward(features_of(one));
+    const Tensor logits = run_net(features_of(one));
     const auto row = logits.data();
     const std::size_t best = argmax(row);
     // Softmax probability of the winner, shifted by the max logit: 1 / sum_j exp(z_j - z_best).
@@ -207,6 +209,13 @@ std::expected<core::Proposal<IntentKind>, core::JudgeError> IntentClassifier::ju
                                           .judge = core::JudgeId{model_hash()}};
     }
     return std::unexpected(core::JudgeError{.code = core::JudgeErrorCode::NoAnswer, .detail = "no intent claim"});
+}
+
+std::uint64_t IntentClassifier::first_layer_macs(std::string_view text) const {
+    const std::array<std::string_view, 1> one{text};
+    const Tensor x = features_of(one);
+    return static_cast<std::uint64_t>(std::ranges::count_if(x.data(), [](float v) { return v != 0.0F; })) *
+           net_.layers()[0].w.shape()[1];
 }
 
 }  // namespace aios::nn

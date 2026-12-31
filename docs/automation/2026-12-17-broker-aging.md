@@ -23,3 +23,7 @@ Fast-forward candidate from b25599e047662cddf0ddb013af315f88c464973c to include 
 ## 2026-12-28 detached reconciliation
 
 Prepared on main 87a266971bd78f03be6fcdcd1582216beb03f0b6 with this existing draft bd48b1483252f61d892c0a503ea45f0627a62ed8 as first parent. Verified all three ROADMAP blob IDs and reviewed the exact delta: only the existing two M8.2b entries, keeping capability-backed grants open. The tested broker header, implementation, and regression test blobs remain unchanged. Previous [exact-head CI](https://github.com/ravi1997/AIOS/actions/runs/52131901020) passed 7/7 on the older base; new full-integrated CI is unverified. Hold branch publication while #240 uses the CI runners, then re-fetch the current head/base and verify no competing work. Eligible independent approval remains required.
+
+## 2026-12-31 detached reconciliation
+
+Pinned base 0efb14679bf3eaebb0c63cb870af37d008ef7686. ROADMAP was the sole overlap; preserved broker code/test blobs. No local tests run on this candidate; process isolation could not start. Check live refs before publication. The December 30 review policy requires substantive review and fresh complete CI.
