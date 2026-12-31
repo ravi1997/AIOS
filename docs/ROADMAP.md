@@ -636,7 +636,7 @@ system agent. That is M1 to M4, the M5 items marked (v0.1), M6 up to the QEMU se
 - [x] M2.543 Shell `complete history names by verdict ` names the commands history holds beside `<command>`
 - [x] M2.544 Shell `history names since <tick> by verdict` is read the same as `history names by verdict since <tick>`
 - [x] M2.545 Shell `help count headings count` gives only how many count forms the help has, and under how many headings
-- [ ] M2.546 Shell `history names refused since <tick> ` and `history names refused <command> since <tick>` count one command's refused kept entries from a tick on
+- [x] M2.546 Shell `history names refused since <tick> ` and `history names refused <command> since <tick>` count one command's refused kept entries from a tick on
 - [ ] M2.547 Shell `complete help headings ` offers `count` and says the rest are your own words
 - [ ] M2.548 Shell `history names by verdict` ends with a totals line ("in all: A allowed, R refused")
 - [ ] M2.549 Shell `help headings` marks the heading the last typed command's form sits under

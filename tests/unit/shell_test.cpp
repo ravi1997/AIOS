@@ -4440,6 +4440,20 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names refused <command> since <tick> counts its refused kept entries from a tick on (M2.546)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("close 2001"), "close"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));  // tick 0
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("note 2001 sweep"), "refused"));  // tick 1
+    CHECK(sh.handle("history names refused note since 1") == "  note: 1 refused kept\n");
+    CHECK(sh.handle("history names refused note since 0") == "  note: 2 refused kept\n");
+    CHECK(sh.handle("history names refused scope since 0") == "no refused scope commands in history since tick 0\n");
+    CHECK(sh.handle("history names refused note since x") == "usage: history names refused <command> [since <tick>]\n");
+}
+
 TEST_CASE("help count headings count gives how many count forms there are, under how many headings (M2.545)") {
     Shell sh;
     const auto out = sh.handle("help count headings count");
@@ -4636,7 +4650,7 @@ TEST_CASE("history names refused <command> shows one command's refused entries (
     REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
     CHECK(sh.handle("history names refused note") == "  note: 1 refused kept, 0 let go\n");
     CHECK(sh.handle("history names refused scope") == "no refused scope commands in history\n");
-    CHECK(has(sh.handle("help history"), "  history names refused <command> "));
+    CHECK(has(sh.handle("help history"), "  history names refused <command> [since <tick>] "));
 }
 
 TEST_CASE("help headings come in the order of the full help (M2.527)") {
