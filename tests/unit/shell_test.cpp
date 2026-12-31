@@ -4440,6 +4440,13 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete help headings offers count and says the rest are your own words (M2.547)") {
+    Shell sh;
+    CHECK(has(sh.handle("complete help headings "), "\nnext words from help: count; or one of your own: <words>\n"));
+    CHECK(has(sh.handle("complete help count headings "),
+              "\nnext words from help: count; or one of your own: <words>\n"));
+}
+
 TEST_CASE("history names refused <command> since <tick> counts its refused kept entries from a tick on (M2.546)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));
