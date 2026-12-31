@@ -4440,6 +4440,17 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names by verdict refused lists only the names with refused kept entries (M2.541)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    CHECK(sh.handle("history names by verdict refused") == "no refused typed commands in history\n");
+    REQUIRE(has(sh.handle("close 2001"), "close"));
+    REQUIRE(has(sh.handle("approve"), "closed"));
+    REQUIRE(has(sh.handle("note 2001 dust"), "refused"));
+    CHECK(sh.handle("history names by verdict refused") == "  note: 0 allowed, 1 refused\n");
+    CHECK(has(sh.handle("help history"), "  history names by verdict refused "));
+}
+
 TEST_CASE("help headings count gives how many headings and forms the help has (M2.540)") {
     Shell sh;
     const auto out = sh.handle("help headings count");

@@ -1601,6 +1601,7 @@ std::string Shell::help() {
            "  history names by verdict [since <tick>]  each command name's kept entries (typed from a tick on) the "
            "Governor allowed and refused\n"
            "  history names by verdict <command>  the same, for one command only\n"
+           "  history names by verdict refused  only the names with refused kept entries\n"
            "  history names count    only how many command names history holds, kept and let go, in one line\n"
            "  history names count since <tick>  only how many names have kept entries typed at or after a tick\n"
            "  history names refused <command>  one command's refused entries, kept and let go\n"
@@ -2504,8 +2505,10 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& w)
     }
     if ((w.size() == 4 || w.size() == 5 || (w.size() == 6 && w[4] == "since")) && w[2] == "by" && w[3] == "verdict") {
         // One command's line only (M2.537).
+        // `refused` keeps only the names with refused kept entries (M2.541).
+        const bool refused = w.size() == 5 && w[4] == "refused";
         const std::optional<std::string> only =
-            w.size() == 5 ? std::optional<std::string>(std::string(w[4])) : std::nullopt;
+            w.size() == 5 && !refused ? std::optional<std::string>(std::string(w[4])) : std::nullopt;
         // `history names by verdict` (M2.521): each name's kept entries the Governor allowed and
         // refused, in one line each; from a tick on, only the entries typed then (M2.536).
         std::optional<core::Instant> since;
@@ -2518,10 +2521,13 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& w)
         }
         std::string out;
         for (const auto& [name, c] : command_counts(since)) {
-            if ((since && c.first == 0) || (only && name != *only)) {
+            if ((since && c.first == 0) || (only && name != *only) || (refused && c.second == 0)) {
                 continue;
             }
             out += std::format("  {}: {} allowed, {} refused\n", name, c.first - c.second, c.second);
+        }
+        if (out.empty() && refused) {
+            return "no refused typed commands in history\n";
         }
         if (out.empty() && only) {
             const std::string names = command_names();
