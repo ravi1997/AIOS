@@ -4440,6 +4440,14 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("complete history names by verdict names the commands history holds (M2.543)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    const auto out = sh.handle("complete history names by verdict ");
+    CHECK(has(out, "\nnext words from help: since, refused; or one of your own: <command> (one of: "));
+    CHECK(has(out, "\ncommands history holds: scope\n"));
+}
+
 TEST_CASE("help headings <words> takes several words in any order (M2.542)") {
     Shell sh;
     // `history count by verdict` holds both words, but not side by side in this order.
