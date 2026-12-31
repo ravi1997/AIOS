@@ -295,6 +295,8 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [x] M3.1a Content-addressed immutable object store: SHA-256 versions, dedup, old versions readable by digest
 - [x] M3.1b Object names become Claims: bind, rename and unbind as bitemporal `name` Claims; one name per object, one object per name
 - [ ] M3.2 Transactions over service contracts: reversible undo log, compensable inverses, outbound effects only after commit
+  - [x] M3.2a Executor authorisations are single-use: validate and stage first, then consume at the commit boundary; replayed or foreign authorisations are refused without local or outbound publication and audited when audit storage is available
+  - [ ] M3.2b Reversible undo log and compensable contract inverses
 - [ ] M3.3 Event system: typed events from Steps become Observations, then Claims
 - [ ] M3.4 Run recorder and replayer (E3 at service level: seed, judge versions, model hashes, inputs)
 - [ ] M3.5 E4 at service level: reorganise 500 objects through the Governor, abort, identical store hash

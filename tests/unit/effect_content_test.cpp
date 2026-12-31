@@ -67,12 +67,20 @@ TEST_CASE("the executor writes the content a reference names") {
 TEST_CASE("the executor refuses a reference to content nobody stored, and changes nothing") {
     World w;
     const auto digest_before = w.store.digest();
-    auto ran = w.executor.run(w.authorize(write(core::ContentRef::of("never stored"))));
+    auto authorized = w.authorize(write(core::ContentRef::of("never stored")));
+    auto ran = w.executor.run(authorized);
     REQUIRE_FALSE(ran.has_value());
     CHECK(ran.error() == sim::ExecError::MissingContent);
     CHECK(w.store.get(kDoc) == "before");
     CHECK(w.store.digest() == digest_before);
     CHECK(w.executor.effects_committed() == 0);
+
+    // Validation failures do not spend the authorisation: after its referenced content arrives,
+    // the exact same authorised Step may be retried and committed once.
+    CHECK(w.store.content().put("never stored") == core::ContentRef::of("never stored"));
+    REQUIRE(w.executor.run(authorized).has_value());
+    CHECK(w.store.get(kDoc) == "never stored");
+    CHECK(w.executor.effects_committed() == 1);
 }
 
 TEST_CASE("an outbound effect with missing content is refused before anything commits") {
