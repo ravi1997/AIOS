@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <expected>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <utility>
@@ -131,6 +132,13 @@ public:
         const Proposal<Plan>& proposal, const CapSet& delegated, const Budget& available,
         std::optional<UserApproval> approval = std::nullopt);
 
+    /// Preflight of a whole Plan (M1.9): well-formedness, contracts (5), capabilities (1) and the
+    /// summed budget (6), through the same path as authorize(), without the approval rules (2-4).
+    /// A pass is audited as Prechecked, one record per effect, and denials as usual. It returns
+    /// nothing executable: the Plan and every Step must still be authorised before they run.
+    [[nodiscard]] std::expected<void, Denial> check(const Proposal<Plan>& proposal, const CapSet& delegated,
+                                                    const Budget& available);
+
     /// Rechecks rule 1 just before an authorised Step commits: every effect must still be
     /// covered by a live capability, so revoking one after authorisation stops the commit.
     /// A failed recheck is a decision, audited as Aborted. Returns true when the Step may commit.
@@ -153,7 +161,7 @@ public:
     /// consumed, or if another Governor minted it (even one sharing this audit log), so one
     /// authorisation commits at most once whichever component holds it. Call it after all
     /// fallible staging and immediately before the first change; it may throw std::bad_alloc,
-    /// changing nothing.
+    /// changing nothing. An exhausted audit log cannot record the refusal; it still refuses.
     /// The seen-set grows by one issuer-local id per committed authorisation. It is not on the
     /// allocation-free authorize/deny/revalidate path. TODO(roadmap M1.5c): bound it, e.g. by an epoch.
     [[nodiscard]] bool consume(const Authorized<StepSpec>& authorized);
@@ -162,12 +170,18 @@ private:
     [[nodiscard]] PrincipalId actor_of(const CapSet& delegated) const;
     /// The effects decide() checks, read in place: one Step's, or every Step of a Plan in order.
     class Checked;
+    /// Authorize runs every rule; Precheck stops before the approval rules and audits a pass as Prechecked.
+    enum class Mode : std::uint8_t { Authorize, Precheck };
+    /// Well-formedness and the summed budget of `plan`, then decide() over every effect it could perform.
+    std::expected<AuditId, Denial> decide_plan(const Proposal<Plan>& proposal, const CapSet& delegated,
+                                               const Budget& available, std::optional<PrincipalId> approver, Mode mode);
     /// Rules 5, 1, 6, 2-4 over `step`'s effects, audited under `goal` (zero for a direct Step), each record naming
     /// the Step its effect belongs to. `approver` is the user whose approval matched this decision. A `forced`
     /// denial skips the rules but is still audited. Allocates nothing when the log has room reserved.
     std::expected<AuditId, Denial> decide(GoalId goal, const Checked& step, const Label& evidence, JudgeId judge,
                                           const CapSet& delegated, const Budget& available,
-                                          std::optional<PrincipalId> approver, std::optional<Denial> forced);
+                                          std::optional<PrincipalId> approver, std::optional<Denial> forced,
+                                          Mode mode = Mode::Authorize);
     [[nodiscard]] bool held(const Effect& effect, const ServiceContract& contract, const CapSet& delegated) const;
     void audit_abort(const Authorized<StepSpec>& authorized, DenialReason reason);
 
@@ -179,7 +193,7 @@ private:
 
     std::uint64_t instance_;
     std::uint64_t next_authorization_{1};
-    std::vector<std::uint64_t> consumed_;  ///< issuer-local ids already committed, append-only
+    std::set<std::uint64_t> consumed_;  ///< issuer-local ids already committed, append-only
 };
 
 }  // namespace aios::core

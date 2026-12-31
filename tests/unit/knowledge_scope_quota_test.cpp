@@ -149,3 +149,16 @@ TEST_CASE("list_scopes shows each scope's believed Claim count and limit") {
     CHECK(scopes[1].claims == 2);
     CHECK(scopes[1].limit == std::nullopt);
 }
+
+TEST_CASE("scope_of names a Claim's scope, believed or retracted, only to a caller who can read it (M2.135)") {
+    Harness h;
+    h.know(claim(1));
+    h.know(claim(2), kOther);
+    CHECK(h.knowledge.scope_of(h.mine(h.root), ClaimId{1}) == kScope);
+    CHECK_FALSE(h.knowledge.scope_of(h.mine(h.root), ClaimId{2}).has_value());  // no Read on kOther
+    CHECK(h.knowledge.scope_of(h.mine(h.other_root), ClaimId{2}) == kOther);
+    CHECK_FALSE(h.knowledge.scope_of(h.mine(h.root), ClaimId{99}).has_value());
+    REQUIRE(h.retract(1, 11).has_value());
+    CHECK(h.knowledge.scope_of(h.mine(h.root), ClaimId{1}) == kScope);  // still named once retracted
+    CHECK_FALSE(h.knowledge.believed(h.mine(h.root), ClaimId{1}).has_value());
+}

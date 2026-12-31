@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -42,8 +43,9 @@ struct KnowledgeError {
         RetractionsMismatch,  ///< close_scope: the Step does not retract exactly the scope's believed Claims.
         UnknownScope,         ///< close_scope/move_scope: no scope of that id was created here.
         QuotaExceeded,        ///< assert/promote: the scope already holds its Claim limit (M2.43).
-        ScopeCycle,           ///< move_scope: the new parent is the scope or lies under it (M2.49).
+        ScopeCycle,           ///< move_scope/create_scope: the parent is the scope or lies under it (M2.49).
         ScopeHasChildren,     ///< close_scope: an open scope still has this one as its parent (M2.57).
+        NotRestorable,        ///< restore: not retracted by a user, already restored, or its evidence is gone (M2.69).
         PlanTooLarge,         ///< close_tree_plan: more than kMaxPlanSteps Steps, or a Step over EffectSet's capacity.
     };
     Code code{Code::NotAuthorized};
@@ -91,6 +93,9 @@ private:
 struct RetractionNote {
     ClaimId retraction;
     RetractionReason reason;
+    /// The audit id the Governor returned for the retracting Step (its last record when the Step
+    /// has several effects), so a review can find who decided it and when (M2.81).
+    std::optional<core::AuditId> audit = std::nullopt;
 };
 
 /// One entry of `KnowledgeService::retractions` (M2.66): the Claim as it was believed, and its
@@ -98,7 +103,27 @@ struct RetractionNote {
 struct RetractedClaim {
     Claim claim;
     RetractionNote note;
-    Instant at{0};  ///< When the retraction was recorded.
+    Instant at{0};     ///< When the retraction was recorded.
+    ObjectId scope{};  ///< The scope the Claim was in (M2.82).
+};
+
+/// Where a page of `KnowledgeService::retractions_page` ended (M2.73): the last entry's
+/// retraction time and Claim id.
+struct RetractionCursor {
+    Instant at{0};
+    ClaimId id;
+
+    constexpr bool operator==(const RetractionCursor&) const = default;
+};
+
+/// One page of retractions (M2.73); `next` is nullopt on the last page.
+struct RetractionPage {
+    std::vector<RetractedClaim> entries;
+    /// Where to resume: the last entry of this page, or the `after` it was asked with when it
+    /// holds none (limit 0). Nullopt then means "from the start", so read `more`, not `next`, to
+    /// tell whether entries remain.
+    std::optional<RetractionCursor> next;
+    bool more{false};  ///< Entries remain after this page.
 };
 
 /// One link of `KnowledgeService::why`: a Claim on the evidence chain and what it cites.
@@ -124,6 +149,18 @@ struct ScopeEntry {
     ObjectId parent;                   ///< The object it was created under.
     std::size_t claims{0};             ///< Believed Claims in it now (M2.43).
     std::optional<std::size_t> limit;  ///< Its Claim limit; nullopt if unbounded.
+};
+
+/// When a scope was last used (`KnowledgeService::scope_activity`, M2.90); nullopt if never.
+struct ScopeActivity {
+    /// The latest record time of a Claim added to it other than a retraction (assert, promote,
+    /// restore, import).
+    std::optional<Instant> last_assert;
+    std::optional<Instant> last_retraction;  ///< The latest record time of a retraction in it.
+    /// The latest read clock time at which a read of it succeeded (see `set_read_clock`).
+    std::optional<Instant> last_read;
+
+    friend bool operator==(const ScopeActivity&, const ScopeActivity&) = default;
 };
 
 /// One Step of `KnowledgeService::close_tree_plan`: the scope it closes and the believed Claims
@@ -174,8 +211,8 @@ public:
     KnowledgeService(core::Governor& governor, const core::CapTable& caps, const Embedder& embedder)
         : governor_(&governor), caps_(&caps), index_(std::in_place, embedder) {}
 
-    /// Adds knowledge.query, knowledge.assert, knowledge.retract, knowledge.promote and
-    /// knowledge.create_scope.
+    /// Adds knowledge.query, knowledge.assert, knowledge.retract, knowledge.promote,
+    /// knowledge.create_scope and the other knowledge.* contracts (knowledge.restore since M2.69).
     /// Returns false if any of them is already registered.
     static bool register_contracts(core::ContractRegistry& registry);
 
@@ -185,6 +222,23 @@ public:
     [[nodiscard]] static std::string promote_payload(ClaimId source, ClaimId new_id);
     /// The payload of a knowledge.create_scope effect: binds the one scope it creates.
     [[nodiscard]] static std::string scope_payload(ObjectId scope);
+
+    /// scope_activity over a scope tree (M2.98): the latest of each kind of activity over `scope`
+    /// and every scope created under it that `caps` can read (unreadable ones are skipped, as in
+    /// list_scopes). Needs Read on `scope`; UnknownScope unless `scope` was created here.
+    [[nodiscard]] std::expected<ScopeActivity, KnowledgeError> scope_activity_tree(const core::CapSet& caps,
+                                                                                   ObjectId scope) const;
+
+    /// Read time for `scope_activity` (M2.90): Knowledge reads take no `now` (AsOf is the time
+    /// asked about, not the time of asking), so the host gives a clock, as AuditLog's. Without
+    /// one, reads are not noted. query (and so subjects_matching, follow and the path reads),
+    /// semantic_query and find note a successful read of their scope at the clock's time.
+    void set_read_clock(std::function<Instant()> clock) { read_clock_ = std::move(clock); }
+
+    /// When `scope` was last asserted into, retracted from and read (M2.90), for the same
+    /// "unused" review as Memory's shares. Needs Read on the scope; asking is not a read.
+    [[nodiscard]] std::expected<ScopeActivity, KnowledgeError> scope_activity(const core::CapSet& caps,
+                                                                              ObjectId scope) const;
 
     /// One Claim by id, for a caller holding Read on its scope. A Claim the caller may not read
     /// is reported exactly like one that does not exist.
@@ -256,6 +310,9 @@ public:
     /// `id` and its scope if it is believed now (neither retracted nor superseded) and the caller
     /// can read its scope; nothing otherwise (M2.54).
     [[nodiscard]] std::optional<ScopedClaim> believed(const core::CapSet& caps, ClaimId id) const;
+    /// The scope `id` was recorded in, believed or not, when the caller can read that scope;
+    /// nothing otherwise (M2.135). Notes no read: it reveals no content.
+    [[nodiscard]] std::optional<ObjectId> scope_of(const core::CapSet& caps, ClaimId id) const;
 
     /// The retraction of `id` and why (M2.65), when it was retracted and the caller can read its
     /// scope; nothing otherwise.
@@ -268,10 +325,33 @@ public:
 
     /// knowledge.retractions (M2.66): the Claims of `scope` retracted at or after `since`, each
     /// with its retraction and reason, oldest retraction first (ties by Claim id), so the user
-    /// can review what was removed. Needs Read on the scope; the scope may be closed.
-    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions(const core::CapSet& caps,
-                                                                                         ObjectId scope,
-                                                                                         Instant since) const;
+    /// can review what was removed. With `kinds`, only retractions whose reason is one of them
+    /// (M2.79), e.g. what the system removed on its own; empty lists every reason. Needs Read on
+    /// the scope; the scope may be closed.
+    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions(
+        const core::CapSet& caps, ObjectId scope, Instant since,
+        std::span<const RetractionReason::Kind> kinds = {}) const;
+
+    /// knowledge.retractions over a scope tree (M2.82): `scope` and every scope created under it,
+    /// as one list in `retractions` order. Needs Read on `scope`; descendants the caller cannot
+    /// read are skipped, as in list_scopes. A closed scope is listed only under a live Read on it:
+    /// close_scope revokes the scope's root and every delegation of it, so a closed descendant is
+    /// skipped unless the capability table minted a new Read on it afterwards (as `retractions`
+    /// and `query` also need). UnknownScope unless `scope` was created here.
+    [[nodiscard]] std::expected<std::vector<RetractedClaim>, KnowledgeError> retractions_tree(
+        const core::CapSet& caps, ObjectId scope, Instant since,
+        std::span<const RetractionReason::Kind> kinds = {}) const;
+
+    /// knowledge.retractions in pages (M2.73): the same entries as `retractions`, in (retraction
+    /// time, Claim id) order, at most `limit` of them, starting after `after`. The cursor names a
+    /// position, not an entry, so retractions recorded later land on a later page; one recorded
+    /// with the same time at or before the cursor's key is not seen by later pages. With `limit` 0
+    /// the page is empty and `next` repeats `after` (there is no synthetic "before first" key, which
+    /// could collide with a real (0, ClaimId 0) entry); `more` says whether entries remain.
+    /// `kinds` filters before paging.
+    [[nodiscard]] std::expected<RetractionPage, KnowledgeError> retractions_page(
+        const core::CapSet& caps, ObjectId scope, Instant since, std::size_t limit,
+        std::optional<RetractionCursor> after, std::span<const RetractionReason::Kind> kinds = {}) const;
 
     /// knowledge.query by meaning: the `k` Claims in `scope` most similar to `text`, among those
     /// believed and valid at `t`. Most similar first.
@@ -293,6 +373,22 @@ public:
     std::expected<void, KnowledgeError> retract(const core::Authorized<core::StepSpec>& auth, ClaimId target,
                                                 ClaimId retraction_id, Instant now,
                                                 RetractionReason reason = RetractionReason::user());
+
+    /// The payload of a knowledge.restore effect: binds the retracted Claim and the new id.
+    [[nodiscard]] static std::string restore_payload(ClaimId target, ClaimId new_id);
+
+    /// knowledge.restore (M2.69): undoes a retraction whose reason is User by recording `new_id`,
+    /// a copy of `target` that cites the retraction, then the target's own evidence. The contract
+    /// is Compensable: under the default policy the user approves it, and only a policy threshold
+    /// or standing grant the user set waives that, as for every Compensable contract. Refused with NotRestorable when
+    /// the target was retracted for another reason (a closed scope or a forgotten source stays gone), was already
+    /// restored, or cites a Knowledge Claim no longer believed; Contradiction and QuotaExceeded apply as for assert.
+    /// LabelMismatch when the target is tainted (or model inferred) but the effect's argument label is not, so the
+    /// Governor saw the taint and asked. A restored promotion keeps its Memory source; Knowledge does not ask Memory
+    /// whether that source is still live, so if it was forgotten the next ForgetPropagation sweep proposes retracting
+    /// the restored Claim and the user approves or declines as usual. The retraction itself stays in the log.
+    std::expected<void, KnowledgeError> restore(const core::Authorized<core::StepSpec>& auth, ClaimId target,
+                                                ClaimId new_id, Instant now);
 
     /// knowledge.promote: copies `source` (from Memory or a Judgment) into Knowledge as `new_id`,
     /// keeping its status and label and citing it, then its own evidence, as evidence. The
@@ -407,6 +503,11 @@ private:
     std::map<ObjectId, std::size_t> claim_limit_;    ///< Scopes created with a Claim limit (M2.43).
     std::map<ClaimId, std::set<ClaimId>> promoted_;  ///< Source -> Claims promoted from it (M2.47).
     std::map<ClaimId, RetractionNote> retracted_;    ///< Retracted Claim -> its retraction (M2.65).
+    std::function<Instant()> read_clock_;            ///< See set_read_clock (M2.90).
+    /// When each scope was last read (M2.90). Reads are const, so this is bookkeeping.
+    mutable std::map<ObjectId, Instant> last_read_;
+    void note_read(ObjectId scope) const;
+    std::set<ClaimId> restored_;  ///< Retracted Claims restored once (M2.69).
     /// Believed Claims with a non-empty interval in `scope`.
     [[nodiscard]] std::size_t believed_in(ObjectId scope) const;
     /// The ids of the believed Claims with a non-empty interval in `scope`.

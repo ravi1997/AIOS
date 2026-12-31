@@ -72,10 +72,11 @@ std::expected<UndoReceipt, ExecError> Executor::run_with_receipt(const core::Aut
     if (!ran) {
         return std::unexpected(ran.error());
     }
-    if (!*ran) {
+    auto& receipt = ran.value();
+    if (!receipt.has_value()) {
         return std::unexpected(ExecError::NoLocalEffects);
     }
-    return std::move(**ran);
+    return std::move(receipt.value());
 }
 
 std::expected<std::optional<UndoReceipt>, ExecError> Executor::run_impl(const core::Authorized<core::StepSpec>& step,

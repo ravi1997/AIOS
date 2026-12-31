@@ -45,6 +45,9 @@ public:
 
     /// Identifies the model (weights and architecture). Also used as the JudgeId.
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
+    /// The first-layer multiply-adds classify(text) does (M5.129): its nonzero features times the
+    /// first layer's width, as fs::matvec_rows counts them for the freestanding step.
+    [[nodiscard]] std::uint64_t first_layer_macs(std::string_view text) const;
     [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
     /// The trained network, read-only (exported as a freestanding blob by aios-nn-export-intent).
     [[nodiscard]] const Mlp& net() const noexcept { return net_; }
@@ -59,9 +62,15 @@ public:
     static constexpr core::Budget kCost{.cpu_ns = 100'000, .memory_bytes = 64 * 1024, .tokens = 0};
 
 private:
-    explicit IntentClassifier(Mlp net) : net_(std::move(net)) {}
+    explicit IntentClassifier(Mlp net) : net_(std::move(net)), sparse_ok_(net_.first_layer_finite()) {}
+
+    /// Logits of hashed features: forward_sparse when the first layer is finite, checked once here (M5.125).
+    [[nodiscard]] Tensor run_net(const Tensor& x) const {
+        return sparse_ok_ ? net_.forward_sparse(x) : net_.forward(x);
+    }
 
     Mlp net_;
+    bool sparse_ok_;
     float training_accuracy_{0.0F};
 };
 

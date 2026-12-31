@@ -52,6 +52,12 @@ struct ContentStoreState {
         std::uint64_t holds;
     };
 
+    ContentStoreState() = default;
+    ContentStoreState(const ContentStoreState&) = delete;
+    ContentStoreState& operator=(const ContentStoreState&) = delete;
+    ContentStoreState(ContentStoreState&&) = delete;
+    ContentStoreState& operator=(ContentStoreState&&) = delete;
+
     ~ContentStoreState() {
         for (auto& [key, blob] : blobs) {
             wipe(blob.bytes);

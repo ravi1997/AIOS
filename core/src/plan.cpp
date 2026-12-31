@@ -118,6 +118,7 @@ void put(Sha256& h, std::string_view text) {
 
 Digest plan_digest(const Plan& plan) {
     Sha256 h;
+    bool guarded = false;
     put(h, plan.goal.v);
     put(h, plan.steps.size());
     for (const auto& s : plan.steps) {
@@ -135,22 +136,30 @@ Digest plan_digest(const Plan& plan) {
             put(h, static_cast<std::uint64_t>(e.reversibility));
             put(h, static_cast<std::uint64_t>(e.argument_label.integrity));
             put(h, e.contract);
-            // Backward compatible for unguarded Effects: existing approval digest vectors remain
-            // bit-identical. 0xFF cannot be an Operation byte, so guarded suffixes are distinct.
-            if (e.expected_version.required || e.expected_version.version.has_value()) {
-                const std::array<std::uint8_t, 2> precondition{
-                    0xFFU, static_cast<std::uint8_t>(e.expected_version.version.has_value())};
-                h.update(precondition);
-                if (e.expected_version.version) {
-                    h.update(*e.expected_version.version);
-                }
-            }
+            guarded = guarded || e.expected_version != VersionPrecondition{};
         }
     }
     put(h, plan.edges.size());
     for (const auto& e : plan.edges) {
         put(h, e.before);
         put(h, e.after);
+    }
+    // The legacy Plan is fully delimited by the Step, effect, text and edge counts. A
+    // versioned trailer preserves its unguarded encoding and keeps guard data away from
+    // Step/effect boundaries. Emit both flags for each effect in canonical Plan order.
+    if (guarded) {
+        put(h, "AIOS.Plan.VersionPreconditions.v1");
+        for (const auto& s : plan.steps) {
+            for (const auto& e : s.effects) {
+                const auto& guard = e.expected_version;
+                const std::array flags{static_cast<std::uint8_t>(guard.required),
+                                       static_cast<std::uint8_t>(guard.version.has_value())};
+                h.update(flags);
+                if (guard.version.has_value()) {
+                    h.update(guard.version.value());
+                }
+            }
+        }
     }
     return h.finish();
 }

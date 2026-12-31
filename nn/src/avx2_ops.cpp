@@ -1,8 +1,10 @@
 #include "aios/nn/avx2_ops.hpp"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <limits>
 #include <stdexcept>
 #include <vector>
@@ -24,7 +26,15 @@ std::atomic<int>& force_reference_count() noexcept {
     static std::atomic<int> count{0};
     return count;
 }
+std::atomic<std::uint64_t>& matmul_kernel_count() noexcept {
+    static std::atomic<std::uint64_t> count{0};
+    return count;
+}
 }  // namespace
+
+std::uint64_t matmul_kernel_calls() noexcept {
+    return matmul_kernel_count().load();
+}
 
 ForceReference::ForceReference() noexcept {
     force_reference_count().fetch_add(1);
@@ -96,7 +106,73 @@ std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
             z[(i * n) + j] = ref::dot_strided(x + (i * k), 1, y + j, n, k);
         }
     }
+    if (n >= 8) {
+        matmul_kernel_count().fetch_add(1);  // at least one matmul_row8 ran
+    }
     return c;
+}
+
+std::expected<Tensor, TensorError> sparse_matmul(const Tensor& a, const Tensor& b) {
+    if (!available()) {
+        return ref::sparse_matmul(a, b);
+    }
+    if (a.shape().rank() != 2 || b.shape().rank() != 2) {
+        return std::unexpected(TensorError::RankMismatch);
+    }
+    const std::size_t m = a.shape()[0];
+    const std::size_t k = a.shape()[1];
+    const std::size_t n = b.shape()[1];
+    if (b.shape()[0] != k) {
+        return std::unexpected(TensorError::ShapeMismatch);
+    }
+    Tensor out(Shape{m, n});
+    if (out.numel() == 0 || k == 0) {
+        return out;  // zeros, as ref::sparse_matmul; never form pointers into empty storage
+    }
+    const float* x = a.data().data();
+    const float* w = b.data().data();
+    // lanes[l * n + j] is lane l of output column j in the current block: lane-major, so one kept row
+    // updates n contiguous floats of its lane, eight columns per vector.
+    std::vector<float> lanes(kReduceLanes * n, 0.0F);
+    float* lane = lanes.data();
+    bool ran = false;
+    const auto fold_into = [&](float* row) {
+        for (std::size_t h = kReduceLanes / 2; h > 0; h /= 2) {
+            for (std::size_t l = 0; l < h; ++l) {
+                kernels::add_into(lane + (l * n), lane + ((l + h) * n), n);
+            }
+        }
+        kernels::add_into(row, lane, n);
+        std::ranges::fill(lanes, 0.0F);
+    };
+    for (std::size_t i = 0; i < m; ++i) {
+        float* row = out.data().data() + (i * n);
+        bool open = false;
+        std::size_t block = 0;
+        for (std::size_t p = 0; p < k; ++p) {
+            const float xv = x[(i * k) + p];
+            if (xv == 0.0F) {
+                continue;  // +-0 times a finite weight leaves a lane unchanged (see ref::sparse_matmul)
+            }
+            if (open && p / kReduceBlock != block) {
+                fold_into(row);
+            }
+            block = p / kReduceBlock;
+            open = true;
+            kernels::axpy(xv, w + (p * n), lane + (((p % kReduceBlock) % kReduceLanes) * n), n);
+            ran = true;
+        }
+        if (open) {
+            fold_into(row);
+        }
+        for (std::size_t j = 0; j < n; ++j) {
+            row[j] = canonical_nan(row[j]);
+        }
+    }
+    if (ran && n >= 8) {
+        matmul_kernel_count().fetch_add(1);  // the eight-column row kernel ran
+    }
+    return out;
 }
 
 Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps) {
@@ -290,6 +366,9 @@ float dot(std::span<const float> a, std::span<const float> b) {
 }
 std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b) {
     return ref::matmul(a, b);
+}
+std::expected<Tensor, TensorError> sparse_matmul(const Tensor& a, const Tensor& b) {
+    return ref::sparse_matmul(a, b);
 }
 Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps) {
     return ref::rms_norm_rows(x, gain, eps);

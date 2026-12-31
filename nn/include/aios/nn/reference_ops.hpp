@@ -22,6 +22,14 @@ namespace aios::nn::ref {
 [[nodiscard]] Tensor relu(const Tensor& a);
 /// [m,k] x [k,n] -> [m,n]. Each output is the canonical dot (see reduce.hpp) of row i of a and column j of b.
 [[nodiscard]] std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b);
+/// matmul that adds only the terms whose a entry is nonzero (roadmap M5.125), for sparse inputs such as
+/// hashed feature vectors. Each kept term stays in its block and lane of the canonical dot, and a lane
+/// starts at +0 and never turns -0, so when every element of b is finite (all_finite) the skipped terms
+/// were all +-0 and the result is bit-identical to matmul. A non-finite b would make a skipped 0 * inf a
+/// NaN, so callers check b first. Same errors as matmul.
+[[nodiscard]] std::expected<Tensor, TensorError> sparse_matmul(const Tensor& a, const Tensor& b);
+/// True when no element of a is an infinity or a NaN.
+[[nodiscard]] bool all_finite(const Tensor& a) noexcept;
 /// Canonical sum (see reduce.hpp) of all elements in row-major order.
 [[nodiscard]] float sum(const Tensor& a) noexcept;
 /// [m,n] -> [n,m].
