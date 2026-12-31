@@ -2444,8 +2444,14 @@ std::vector<std::pair<std::string, std::size_t>> Shell::refused_reasons(const st
     return order;
 }
 
-std::string Shell::history_names_command(const std::vector<std::string_view>& w) const {
+std::string Shell::history_names_command(const std::vector<std::string_view>& words) const {
     // `history names [refused] [since <tick>]` (M2.508, M2.513, M2.517).
+    // `history names since <tick> by verdict` is read as `history names by verdict since <tick>`
+    // (M2.544).
+    std::vector<std::string_view> w = words;
+    if (w.size() == 6 && w[2] == "since" && w[4] == "by" && w[5] == "verdict") {
+        w = {w[0], w[1], w[4], w[5], w[2], w[3]};
+    }
     if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[2] != "refused" && w[2] != "since" && w[2] != "by" &&
         w[2] != "count") {
         // `history names <command>` (M2.524): one command's kept and let-go entries; from a tick

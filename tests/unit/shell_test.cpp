@@ -4440,6 +4440,15 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("history names since <tick> by verdict reads as by verdict since <tick> (M2.544)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope chores"), "created"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("rename 2001 a"), "renamed"));
+    CHECK(sh.handle("history names since 1 by verdict") == sh.handle("history names by verdict since 1"));
+    CHECK(sh.handle("history names since 1 by verdict") == "  rename: 1 allowed, 0 refused\n");
+}
+
 TEST_CASE("complete history names by verdict names the commands history holds (M2.543)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope trips"), "created"));

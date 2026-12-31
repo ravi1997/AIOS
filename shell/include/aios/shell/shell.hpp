@@ -134,7 +134,7 @@ private:
     /// `history names` (M2.508).
     [[nodiscard]] std::string history_names(bool refused_only = false,
                                             std::optional<core::Instant> since = std::nullopt) const;
-    [[nodiscard]] std::string history_names_command(const std::vector<std::string_view>& w) const;
+    [[nodiscard]] std::string history_names_command(const std::vector<std::string_view>& words) const;
     /// The command names history holds, as " a, b," (M2.504).
     [[nodiscard]] std::string command_names() const;
     /// Parses `history by verdict ...` apart from handle().
