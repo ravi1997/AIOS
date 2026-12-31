@@ -69,6 +69,15 @@ struct Reply {
 inline constexpr std::uint32_t kTop = 3;
 inline constexpr std::uint32_t kTopText = 24;
 
+/// The windows the kernel completer service and its client take (M5.87): every alternative of a model
+/// with max_seq <= kMaxServiceWindow fits kTopText, and the client completes a kClientPrefix-character
+/// prefix, so the window needs kClientPrefix + 2 positions (the '\n' frame and one to complete).
+inline constexpr std::size_t kMaxServiceWindow = kTopText + 1;
+inline constexpr std::size_t kClientPrefix = 12;
+[[nodiscard]] constexpr bool service_window_ok(std::size_t max_seq) noexcept {
+    return max_seq >= kClientPrefix + 2 && max_seq <= kMaxServiceWindow;
+}
+
 struct Alternative {
     std::uint32_t length = 0;
     std::uint32_t confidence_bits = 0;
