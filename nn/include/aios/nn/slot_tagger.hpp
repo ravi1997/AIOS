@@ -53,15 +53,24 @@ public:
     /// original text. A goal span must be one token of decimal digits (optionally after '#') that fits 64 bits.
     [[nodiscard]] IntentSlots extract(std::string_view text) const;
 
+    /// The first-layer multiply-adds tag(text) does (M5.129): the nonzero features of every token
+    /// times the first layer's width, as fs::matvec_rows counts them for the freestanding step.
+    [[nodiscard]] std::uint64_t first_layer_macs(std::string_view text) const;
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
     /// The trained network, for the freestanding exporter (M5.34).
     [[nodiscard]] const Mlp& net() const noexcept { return net_; }
     [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
 
 private:
-    explicit SlotTagger(Mlp net) : net_(std::move(net)) {}
+    explicit SlotTagger(Mlp net) : net_(std::move(net)), sparse_ok_(net_.first_layer_finite()) {}
+
+    /// Logits of hashed features: forward_sparse when the first layer is finite, checked once here (M5.125).
+    [[nodiscard]] Tensor run_net(const Tensor& x) const {
+        return sparse_ok_ ? net_.forward_sparse(x) : net_.forward(x);
+    }
 
     Mlp net_;
+    bool sparse_ok_;
     float training_accuracy_{0.0F};
 };
 

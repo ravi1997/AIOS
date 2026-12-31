@@ -1,7 +1,9 @@
 // M5.39/M5.40: held-out evaluation of the intent classifier, slot tagger and command completer, with
 // pinned accuracy floors.
 #include <algorithm>
+#include <array>
 #include <bit>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -15,6 +17,8 @@
 #include "aios/nn/avx2_ops.hpp"
 #include "aios/nn/command_completer.hpp"
 #include "aios/nn/eval.hpp"
+#include "aios/nn/freestanding/intent.hpp"
+#include "aios/nn/freestanding/slots.hpp"
 #include "aios/nn/gguf_transformer.hpp"
 #include "aios/nn/intent_classifier.hpp"
 #include "aios/nn/model_file.hpp"
@@ -122,7 +126,7 @@ TEST_CASE("evaluate_completer_file scores native and GGUF completer files throug
 TEST_CASE("the intent bench times the classifier and slot tagger per held-out input beside their scores (M5.96)") {
     const std::vector<IntentEvalCost> costs = measure_intent_eval(2);
     const std::vector<EvalScore> scores = evaluate_default_models();
-    REQUIRE(costs.size() == 5);
+    REQUIRE(costs.size() == 7);
     // The same scores as --eval, for the same two models in the same order.
     for (std::size_t i = 0; i < 2; ++i) {
         CAPTURE(i);
@@ -240,7 +244,7 @@ TEST_CASE("every held-out sentence classifies and tags to the same bits on both 
 
 TEST_CASE("the intent bench also times the freestanding intent service on the held-out sentences (M5.100)") {
     const std::vector<IntentEvalCost> costs = measure_intent_eval(1);
-    REQUIRE(costs.size() == 5);
+    REQUIRE(costs.size() == 7);
     const IntentEvalCost& service = costs[2];
     CHECK(service.score.model == "intent_service");
     CHECK(service.inputs == 36);  // one fs::intent_service::answer per held-out sentence
@@ -257,13 +261,16 @@ TEST_CASE("the intent bench also times the freestanding intent service on the he
 TEST_CASE("the intent bench names the backend each entry ran on (M5.105)") {
     const std::string hosted = aios::nn::avx2::available() ? "avx2" : "reference";
     std::vector<IntentEvalCost> costs = measure_intent_eval(1);
-    REQUIRE(costs.size() == 5);
+    REQUIRE(costs.size() == 7);
     CHECK(costs[0].backend == hosted);
     CHECK(costs[1].backend == hosted);
     CHECK(costs[2].backend == "scalar");  // the freestanding service never uses AVX2
     CHECK(costs[3].backend == "scalar");
     CHECK(to_json(costs).find(R"(,"backend":"scalar"})") != std::string::npos);
-    CHECK(to_json(costs).ends_with(R"(,"backend":")" + hosted + R"("}]})"));  // M5.108's hosted slot_spans
+    const std::string spans = to_json(costs).substr(to_json(costs).find(R"({"model":"slot_spans")"));
+    CHECK(spans.substr(0, spans.find('}') + 1).ends_with(R"(,"backend":")" + hosted + R"("})"));  // M5.108
+    CHECK(costs[5].backend == "scalar");  // M5.122's freestanding steps
+    CHECK(costs[6].backend == "scalar");
     {
         const aios::nn::avx2::ForceReference force;
         costs = measure_intent_eval(1);
@@ -273,12 +280,14 @@ TEST_CASE("the intent bench names the backend each entry ran on (M5.105)") {
     const std::string json = to_json(costs);
     const auto first = json.find('}');
     REQUIRE(first != std::string::npos);
-    CHECK(json.substr(0, first + 1).ends_with(R"(,"backend":"reference"})"));
+    // The classifier's first_layer_macs follows its backend (M5.129).
+    CHECK(json.substr(0, first + 1)
+              .ends_with(std::format(R"(,"backend":"reference","first_layer_macs":{}}})", costs[0].first_layer_macs)));
 }
 
 TEST_CASE("the intent bench scores the intent service's slot spans on the slot tagger's held-out set (M5.106)") {
     const std::vector<IntentEvalCost> costs = measure_intent_eval(1);
-    REQUIRE(costs.size() == 5);
+    REQUIRE(costs.size() == 7);
     const IntentEvalCost& slots = costs[3];
     CHECK(slots.score.model == "intent_service_slots");
     CHECK(slots.inputs == 20);       // one fs::intent_service::answer per held-out slot sentence
@@ -292,7 +301,7 @@ TEST_CASE("the intent bench scores the intent service's slot spans on the slot t
 
 TEST_CASE("the intent bench scores the hosted slot tagger's spans beside the service's (M5.108)") {
     const std::vector<IntentEvalCost> costs = measure_intent_eval(1);
-    REQUIRE(costs.size() == 5);
+    REQUIRE(costs.size() == 7);
     const IntentEvalCost& hosted = costs[4];
     CHECK(hosted.score.model == "slot_spans");
     CHECK(hosted.inputs == 20);  // one SlotTagger::extract per held-out slot sentence
@@ -302,6 +311,58 @@ TEST_CASE("the intent bench scores the hosted slot tagger's spans beside the ser
     CHECK(hosted.score.correct == costs[3].score.correct);
     CHECK(hosted.backend == (aios::nn::avx2::available() ? "avx2" : "reference"));
     CHECK(to_json(costs).find(R"({"model":"slot_spans","correct":60,"total":60,)") != std::string::npos);
+}
+
+TEST_CASE("the intent bench times the intent service's two steps on their own (M5.122)") {
+    const std::vector<IntentEvalCost> costs = measure_intent_eval(1);
+    REQUIRE(costs.size() == 7);
+    const IntentEvalCost& classify = costs[5];
+    CHECK(classify.score.model == "fs_classify_intent");
+    CHECK(classify.inputs == 36);  // one fs::classify_intent per held-out sentence
+    CHECK(classify.score.total == costs[2].score.total);
+    CHECK(classify.score.floor == costs[2].score.floor);
+    CHECK(classify.score.correct == costs[2].score.correct);  // the service's kind is this step's
+    const IntentEvalCost& slots = costs[6];
+    CHECK(slots.score.model == "fs_extract_slots");
+    CHECK(slots.inputs == 20);  // one fs::extract_slots per held-out slot sentence
+    CHECK(slots.score.total == costs[3].score.total);
+    CHECK(slots.score.floor == costs[3].score.floor);
+    CHECK(slots.score.correct == costs[3].score.correct);  // the service's spans are this step's
+    for (const IntentEvalCost* c : {&classify, &slots}) {
+        CHECK(c->backend == "scalar");
+        CHECK(c->worst_ns > 0);
+        CHECK(c->total_ns >= c->worst_ns);
+    }
+    const std::string json = to_json(costs);
+    CHECK(json.find(R"({"model":"fs_classify_intent","correct":)") != std::string::npos);
+    CHECK(json.find(R"({"model":"fs_extract_slots","correct":60,"total":60,)") != std::string::npos);
+}
+
+TEST_CASE("the freestanding steps report their first-layer multiply-adds, the same on every run (M5.124)") {
+    const std::vector<IntentEvalCost> a = measure_intent_eval(1);
+    const std::vector<IntentEvalCost> b = measure_intent_eval(1);
+    REQUIRE(a.size() == 7);
+    // The freestanding steps and the hosted classifier and tagger count them (M5.129); the services
+    // and slot_spans leave 0 and print no field.
+    for (const std::size_t i : std::array<std::size_t, 3>{2, 3, 4}) {
+        CAPTURE(i);
+        CHECK(a[i].first_layer_macs == 0);
+    }
+    // Each is a whole number of first-layer rows: set features times the layer's width.
+    CHECK(a[5].first_layer_macs > 0);
+    CHECK(a[5].first_layer_macs % fs::kIntentHidden == 0);
+    CHECK(a[6].first_layer_macs > 0);
+    CHECK(a[6].first_layer_macs % fs::kSlotHidden == 0);
+    // Fewer than the dense pass would do: every sentence leaves most features unset.
+    CHECK(a[5].first_layer_macs < a[5].inputs * fs::kIntentFeatures * fs::kIntentHidden / 2);
+    CHECK(a[5].first_layer_macs == b[5].first_layer_macs);  // counted, not timed: no runner noise
+    CHECK(a[6].first_layer_macs == b[6].first_layer_macs);
+    const std::string json = to_json(a);
+    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{}}})", a[5].first_layer_macs)) !=
+          std::string::npos);
+    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{}}})", a[6].first_layer_macs)) !=
+          std::string::npos);
+    CHECK(json.find(R"("first_layer_macs":0)") == std::string::npos);
 }
 
 TEST_CASE("the completer bench scores and times the kernel completer service on the held-out lines (M5.111)") {
@@ -340,4 +401,25 @@ TEST_CASE("the completer bench also times the hosted Q8_0 completer over the fil
     CHECK(q8.score.correct == costs[1].score.correct);
     CHECK(q8.score.passes());
     CHECK(to_json(costs, "completer_eval").find(R"(,{"model":"completer_q8","correct":)") != std::string::npos);
+}
+
+TEST_CASE("the hosted classifier and tagger do the freestanding steps' first-layer work (M5.129)") {
+    const std::vector<IntentEvalCost> a = measure_intent_eval(1);
+    REQUIRE(a.size() == 7);
+    // Same held-out sets and features, so the same set rows times the same widths.
+    CHECK(a[0].first_layer_macs > 0);
+    CHECK(a[0].first_layer_macs == a[5].first_layer_macs);
+    CHECK(a[1].first_layer_macs > 0);
+    CHECK(a[1].first_layer_macs == a[6].first_layer_macs);
+    const std::string json = to_json(a);
+    CHECK(json.find(R"({"model":"intent_classifier",)") != std::string::npos);
+    CHECK(json.find(std::format(R"(,"first_layer_macs":{}}})", a[0].first_layer_macs)) != std::string::npos);
+    // Per sentence: the classifier's count is its nonzero features times its hidden width.
+    const IntentClassifier classifier = IntentClassifier::train_default();
+    CHECK(classifier.first_layer_macs("") == 0);
+    CHECK(classifier.first_layer_macs("find my notes") % fs::kIntentHidden == 0);
+    CHECK(classifier.first_layer_macs("find my notes") > 0);
+    CHECK(SlotTagger::default_model().first_layer_macs("") == 0);
+    CHECK(SlotTagger::default_model().first_layer_macs("move it to docs") % fs::kSlotHidden == 0);
+    CHECK(SlotTagger::default_model().first_layer_macs("move it to docs") > 0);
 }

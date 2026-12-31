@@ -301,7 +301,7 @@ TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
     CHECK_FALSE(has(sh.handle("history"), "move"));
     // So do retract and restore (M2.130), and promote (M2.135).
-    for (const char* line : {"retract 1", "restore 1", "promote 1 2001"}) {
+    for (const char* line : {"retract 1", "restore 1", "promote 1 2001", "remember buy milk"}) {
         CAPTURE(line);
         REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
         sh.handle(line);
@@ -733,6 +733,279 @@ TEST_CASE("shares shows when each grant was last recalled by the principal it wa
     const auto listed = sh.handle("shares");
     CHECK(has(listed, "claim#1 with principal#7, granted at tick 2, last recalled at tick 3\n"));
     CHECK(has(listed, "claim#2 with principal#8, granted at tick 2, never recalled\n"));
+}
+
+TEST_CASE("history keeps a bounded record of typed commands and says how many it let go (M2.142)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    constexpr std::size_t kNotes = 200;
+    for (std::size_t i = 0; i < kNotes; ++i) {
+        REQUIRE(has(sh.handle("note plans item " + std::to_string(i)), "noted"));
+    }
+    const auto listed = sh.handle("history");
+    const auto typed = listed.substr(listed.find("typed commands:"));
+    std::size_t shown = 0;
+    for (auto at = typed.find("note: in"); at != std::string::npos; at = typed.find("note: in", at + 1)) {
+        ++shown;
+    }
+    // Each typed command opens its own range and names it: two entries per note at most.
+    CHECK(shown <= Shell::kMaxTyped / 2 + 1);
+    CHECK(shown >= Shell::kMaxTyped / 2 - 1);
+    const std::string dropped = std::to_string(kNotes + 1 - shown);  // the scope's creation too
+    CHECK(has(typed, "(" + dropped + " earlier typed commands not kept; audit has them)"));
+    CHECK_FALSE(has(typed, "scope: create"));    // the oldest went first
+    CHECK(has(sh.handle("audit"), "verified"));  // the audit log keeps every record
+}
+
+TEST_CASE("shares <principal> lists only the grants to that principal (M2.143)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "shares [<principal>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    const auto seven = sh.handle("shares 7");
+    CHECK(has(seven, "claim#1 with principal#7, granted at tick 2, never recalled\n"));
+    CHECK_FALSE(has(seven, "principal#8"));
+    CHECK(has(sh.handle("shares 9"), "nothing shared with principal#9"));
+    CHECK(has(sh.handle("shares x"), "usage: shares [<principal>]"));
+    CHECK(has(sh.handle("shares 7 8"), "usage"));
+}
+
+TEST_CASE("why <memory claim> explains one of the user's Memory records (M2.144)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // memory claim#1
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    const auto promoted = sh.handle("promote 1 plans");
+    const auto from = promoted.find("as claim#") + 9;
+    const std::string copy = promoted.substr(from, promoted.find('\n') - from);
+    const auto told = sh.handle("why 1");
+    CHECK(has(told, "memory claim#1 intent: read"));
+    CHECK(has(told, "recorded at tick"));
+    CHECK(has(told, "cites nothing"));
+    CHECK(has(told, "no record cites it"));
+    CHECK(has(told, "shared with principal#7\n"));
+    CHECK(has(told, "promoted into knowledge as claim#" + copy));
+    CHECK(has(sh.handle("why 99"), "no knowledge claim#99 you can read, and no memory claim#99 in your space"));
+    CHECK(sh.handle("why 1") == told);  // read-only: asking again changes nothing
+}
+
+TEST_CASE("retractions <scope> lists what was retracted there, newest first, and why (M2.145)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "retractions <scope> [all]"));
+    REQUIRE(has(sh.handle("scope plans"), "created knowledge scope#2001"));
+    CHECK(has(sh.handle("retractions plans"), "nothing was retracted in knowledge scope#2001"));
+    std::vector<std::string> notes;
+    for (int i = 0; i < 12; ++i) {
+        const auto out = sh.handle("note plans item" + std::to_string(i));
+        const auto from = out.find("claim#") + 6;
+        notes.push_back(out.substr(from, out.find_first_not_of("0123456789", from) - from));
+    }
+    for (const auto& n : notes) {
+        REQUIRE(has(sh.handle("retract " + n), "retracted"));
+    }
+    const auto listed = sh.handle("retractions plans");
+    CHECK(has(listed, "claim#" + notes[11] + " note: item11, retracted by you"));
+    CHECK(listed.find("item11") < listed.find("item10"));  // newest first
+    CHECK_FALSE(has(listed, "item1,"));                    // the two oldest are not shown
+    CHECK(has(listed, "(2 earlier; retractions 2001 all lists every one)"));
+    const auto every = sh.handle("retractions 2001 all");
+    CHECK(has(every, "item0, retracted by you"));
+    CHECK_FALSE(has(every, "earlier"));
+    CHECK(has(sh.handle("retractions plans some"), "usage: retractions <scope> [all]"));
+    CHECK(has(sh.handle("retractions nothing"), "no knowledge scope is named"));
+}
+
+TEST_CASE("history <n> shows only the last n typed commands (M2.146)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "history [<n>]"));
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    REQUIRE(has(sh.handle("note plans one"), "noted"));
+    REQUIRE(has(sh.handle("rename plans trips"), "renamed"));
+    const auto last = sh.handle("history 2");
+    CHECK(has(last, "note: in knowledge scope#2001"));
+    CHECK(has(last, "rename: knowledge scope#2001"));
+    CHECK_FALSE(has(last, "scope: create"));
+    CHECK(has(last, "(1 earlier typed command not shown; history lists them)"));
+    const auto all = sh.handle("history 5");
+    CHECK(has(all, "scope: create"));
+    CHECK_FALSE(has(all, "not shown"));
+    CHECK(sh.handle("history 3") == sh.handle("history"));  // exactly all of them
+    CHECK(has(sh.handle("history 0"), "usage: history [<n>]"));
+    CHECK(has(sh.handle("history x"), "usage"));
+}
+
+TEST_CASE("unshare all <principal> ends every grant to them in one approval (M2.147)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "unshare all <principal>"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("share 2 8"), "shared"));
+    CHECK(has(sh.handle("unshare all 9"), "nothing shared with principal#9"));
+    const auto shown = sh.handle("unshare all 7");
+    CHECK(has(shown, "stop sharing with principal#7"));
+    CHECK(has(shown, "memory claim#1"));
+    CHECK(has(shown, "memory claim#2"));
+    CHECK(has(shown, "approve"));
+    CHECK(has(sh.handle("forget 1"), "waiting for approval"));  // one thing waits at a time
+    CHECK(has(sh.handle("cancel"), "unshare cancelled; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+
+    // A grant made while it waits is not what the user approved: nothing runs.
+    REQUIRE(has(sh.handle("do read 3"), "completed"));
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 3 7"), "shared"));
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#3 with principal#7"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
+    CHECK(has(sh.handle("shares 7"), "nothing shared with principal#7"));
+    CHECK(has(sh.handle("shares 8"), "claim#2 with principal#8"));  // other principals keep theirs
+    CHECK(has(sh.handle("explain"), "memory.unshare"));
+    CHECK(has(sh.handle("history"), "unshare all: with principal#7:"));
+    CHECK(has(sh.handle("unshare all x"), "usage: unshare all <principal id>"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("records lists the user's Memory records without recalling them (M2.148)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "records"));
+    CHECK(has(sh.handle("records"), "no memory records"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));
+    const auto listed = sh.handle("records");
+    CHECK(has(listed, "claim#1 "));
+    CHECK(has(listed, ", shared with 2 principals\n"));
+    CHECK(has(listed, "claim#2 "));
+    CHECK(has(listed, ", not shared\n"));
+    CHECK(has(listed, "recorded at tick"));
+    CHECK(has(sh.handle("records x"), "usage"));
+}
+
+TEST_CASE("recall <claim> reads a record as a use, so it leaves the Retention review (M2.149)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "recall <claim>"));
+    for (int i = 0; i < 7; ++i) {
+        REQUIRE(has(sh.handle("do read 1"), "completed"));
+    }
+    const auto listed = sh.handle("reviews");
+    REQUIRE(has(listed, "1. memory claim#"));
+    const auto from = listed.find("claim#") + 6;
+    const std::string claim = listed.substr(from, listed.find(' ', from) - from);
+    CHECK(has(sh.handle("records"), "claim#" + claim));  // listing is not use
+    CHECK(has(sh.handle("reviews"), "memory claim#" + claim + " not recalled"));
+    CHECK(has(sh.handle("recall " + claim), "claim#" + claim + " intent: read (recalled at tick"));
+    CHECK_FALSE(has(sh.handle("reviews"), "memory claim#" + claim + " not recalled"));
+    CHECK(has(sh.handle("recall 99"), "no memory claim#99 you can recall"));
+    CHECK(has(sh.handle("recall"), "usage: recall <memory claim id>"));
+}
+
+TEST_CASE("share <claim> <principal> until <tick> grants until that tick (M2.150)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "share <claim> <principal> [until <tick>]"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));  // now tick 1
+    CHECK(has(sh.handle("share 1 7 until 1"), "tick 1 is not after now (tick 1)"));
+    CHECK(has(sh.handle("share 1 7 until 9"), "shared memory claim#1 with principal#7 until tick 9"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7, granted at tick 1, until tick 9, never recalled\n"));
+    CHECK(has(sh.handle("explain"), "memory.share"));
+    CHECK(has(sh.handle("share 1 7 until x"), "usage: share <memory claim id> <principal id> [until <tick>]"));
+    CHECK(has(sh.handle("share 1 8"), "shared memory claim#1 with principal#8\n"));  // open-ended as before
+    CHECK_FALSE(has(sh.handle("shares 8"), "until"));
+    for (int i = 0; i < 9; ++i) {
+        REQUIRE(has(sh.handle("do read 2"), "completed"));  // past tick 9
+    }
+    CHECK(has(sh.handle("shares 7"), "nothing shared with principal#7"));  // the grant lapsed
+}
+
+TEST_CASE("usage shows memory against its quota and each scope against its limit (M2.151)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "usage "));
+    CHECK(has(sh.handle("usage"), "memory: 0 records, 0 bytes, no quota"));
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("scope plans limit 3"), "created"));
+    REQUIRE(has(sh.handle("scope trips"), "created"));
+    REQUIRE(has(sh.handle("note plans call the bank"), "noted"));
+    const auto used = sh.handle("usage");
+    CHECK(has(used, "memory: 1 record, "));
+    CHECK_FALSE(has(used, "memory: 1 record, 0 bytes"));
+    CHECK(has(used, "scope#2001 \"plans\": 2 of 3 claims allowed"));
+    CHECK(has(used, "scope#2002 \"trips\": 1 claim, no limit"));
+    CHECK(has(sh.handle("usage now"), "usage: usage (no arguments)"));
+}
+
+TEST_CASE("remember <text> keeps a note in the user's memory (M2.152)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "remember <text>"));
+    CHECK(has(sh.handle("remember"), "usage: remember <text>"));
+    const auto kept = sh.handle("remember call the dentist");
+    REQUIRE(has(kept, "remembered as memory claim#"));
+    const auto from = kept.find("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find('\n') - from);
+    CHECK(has(sh.handle("records"), "claim#" + id + " note, recorded at tick"));
+    CHECK(has(sh.handle("recall " + id), "note: call the dentist"));
+    CHECK(has(sh.handle("explain"), "memory.record"));
+    CHECK(has(sh.handle("history"), "remember: a note in your memory:"));
+    REQUIRE(has(sh.handle("forget " + id), "approve"));
+    CHECK(has(sh.handle("approve"), "forgot memory claim#" + id));
+    CHECK(has(sh.handle("records"), "no memory records"));
+    CHECK(has(sh.handle("audit"), "verified"));
+}
+
+TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("scope plans"), "created"));
+    const auto id_of = [&](const std::string& text) {
+        const auto out = sh.handle("note plans " + text);
+        const auto from = out.find("claim#") + 6;
+        return out.substr(from, out.find_first_not_of("0123456789", from) - from);
+    };
+    const std::string a = id_of("first");
+    const std::string b = id_of("second");
+    REQUIRE(has(sh.handle("retract " + b), "retracted"));  // the higher id first...
+    REQUIRE(has(sh.handle("retract " + a), "retracted"));  // ...then the lower, at the same tick
+    const auto listed = sh.handle("retractions plans");
+    CHECK(listed.find("note: first") < listed.find("note: second"));  // a was retracted last
+}
+
+TEST_CASE("unshare all refuses once the same grant was made again while it waited (review of #712)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // the same pair, a new grant, the same tick
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("unshare 1 7"), "stopped sharing"));
+    REQUIRE(has(sh.handle("share 1 7"), "shared"));  // unshare then share back: same plan, new grant
+    CHECK(has(sh.handle("approve"), "changed since you saw it; nothing ran"));
+
+    REQUIRE(has(sh.handle("unshare all 7"), "approve"));
+    REQUIRE(has(sh.handle("share 1 8"), "shared"));  // another principal's grant changes nothing here
+    CHECK(has(sh.handle("approve"), "approved; stopped sharing with principal#7"));
+}
+
+TEST_CASE("shares, records and why leave out a grant that has ended (review of #715)") {
+    Shell sh;
+    REQUIRE(has(sh.handle("do read 1"), "completed"));
+    REQUIRE(has(sh.handle("do read 2"), "completed"));  // tick 2
+    REQUIRE(has(sh.handle("share 1 7 until 4"), "shared"));
+    REQUIRE(has(sh.handle("share 2 7"), "shared"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 3: still live
+    CHECK(has(sh.handle("shares 7"), "claim#1 with principal#7"));
+    REQUIRE(has(sh.handle("do read 3"), "completed"));  // tick 4: ended exactly now
+    const auto listed = sh.handle("shares 7");
+    CHECK_FALSE(has(listed, "claim#1 with principal#7"));
+    CHECK(has(listed, "claim#2 with principal#7"));  // the open grant stays
+    CHECK(has(sh.handle("records"), "claim#1 intent, recorded at tick 1, not shared"));
+    CHECK_FALSE(has(sh.handle("why 1"), "shared with principal#7"));
 }
 
 TEST_CASE("one thing waits for approval at a time, whichever kind it is (M2.125)") {

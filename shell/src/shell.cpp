@@ -12,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "aios/nn/command_completer.hpp"
@@ -23,6 +24,19 @@
 
 namespace aios::shell {
 namespace {
+
+/// Why a Claim was retracted, as `why` and `retractions` say it (M2.129, M2.145).
+std::string reason_text(const services::RetractionReason& reason) {
+    using Kind = services::RetractionReason::Kind;
+    switch (reason.kind()) {
+        case Kind::User: return " by you";
+        case Kind::ScopeClosed: return " when its scope was closed";
+        case Kind::SourceForgotten: break;
+    }
+    const auto source = reason.source();
+    return " when its source" + (source ? " memory claim#" + std::to_string(source->v) : std::string{}) +
+           " was forgotten";
+}
 
 constexpr core::Budget kBudget{1'000'000, 0, 0};
 constexpr std::uint64_t kObjects = 4;
@@ -55,6 +69,10 @@ constexpr std::uint64_t kRetracts = std::uint64_t{1} << 49;
 constexpr std::uint64_t kRestores = std::uint64_t{1} << 50;
 /// `promote` Steps and Claims (M2.135).
 constexpr std::uint64_t kPromotes = std::uint64_t{1} << 51;
+/// `remember` records and their Steps (M2.152): kRemembers + n.
+constexpr std::uint64_t kRemembers = std::uint64_t{1} << 53;
+/// `unshare all` Steps (M2.147): kUnshareAllSteps + (n << 8) + k for the n-th one's k-th Step.
+constexpr std::uint64_t kUnshareAllSteps = std::uint64_t{1} << 52;
 constexpr std::uint64_t kCloseRetractions = (std::uint64_t{1} << 44) + (std::uint64_t{1} << 40);
 constexpr core::Budget kViewBudget{0, std::uint64_t{64} * 1024, std::uint64_t{16} * 1024};
 
@@ -216,11 +234,12 @@ std::string Shell::handle(std::string_view line) {
     // what a command audits without naming itself (a drop's precheck, a model activation) is
     // never listed under an earlier typed command (review of #701).
     if (typed_.empty() || !typed_.back().what.empty() || typed_.back().audit_from != log_.entries().size()) {
-        typed_.push_back(Typed{now_, {}, log_.entries().size()});
+        push_typed(Typed{now_, {}, log_.entries().size()});
     }
     // yes and no answer the question just asked: anything that acts in between drops it.
     if (cmd == "do" || cmd == "say" || cmd == "approve" || cmd == "cancel" || cmd == "share" || cmd == "unshare" ||
-        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore" || cmd == "promote") {
+        cmd == "scope" || cmd == "rename" || cmd == "retract" || cmd == "restore" || cmd == "promote" ||
+        cmd == "remember") {
         awaiting_.reset();
     }
     if (cmd == "help") {
@@ -266,7 +285,11 @@ std::string Shell::handle(std::string_view line) {
         return w.size() == 1 ? answer(cmd == "yes") : "usage: " + std::string(cmd) + " (no arguments)\n";
     }
     if (cmd == "history") {
-        return w.size() == 1 ? history() : "usage: history (no arguments)\n";
+        if (w.size() == 1) {
+            return history();
+        }
+        const auto last = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return last ? history(static_cast<std::size_t>(*last)) : "usage: history [<n>]\n";
     }
     if (cmd == "approve" || cmd == "cancel") {
         if (w.size() != 1) {
@@ -283,6 +306,20 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "outbox") {
         return outbox();
     }
+    if (cmd == "unshare" && w.size() == 3 && w[1] == "all") {
+        const auto with = number(w[2]);
+        return with ? unshare_all(core::PrincipalId{*with}) : "usage: unshare all <principal id>\n";
+    }
+    if (cmd == "share" && w.size() == 5 && w[3] == "until") {
+        const auto claim = number(w[1]);
+        const auto with = number(w[2]);
+        const auto until = number(w[4]);
+        if (!claim || !with || !until) {
+            return "usage: share <memory claim id> <principal id> [until <tick>]\n";
+        }
+        return not_explained(
+            [&] { return share(core::ClaimId{*claim}, core::PrincipalId{*with}, core::Instant{*until}); });
+    }
     if (cmd == "share" || cmd == "unshare") {
         const auto claim = w.size() == 3 ? number(w[1]) : std::nullopt;
         const auto with = w.size() == 3 ? number(w[2]) : std::nullopt;
@@ -294,8 +331,29 @@ std::string Shell::handle(std::string_view line) {
                                   : unshare(core::ClaimId{*claim}, core::PrincipalId{*with});
         });
     }
+    if (cmd == "recall") {
+        const auto record = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return record ? recall(core::ClaimId{*record}) : "usage: recall <memory claim id>\n";
+    }
+    if (cmd == "remember") {
+        std::string text;
+        for (std::size_t i = 1; i < w.size(); ++i) {
+            text += (i > 1 ? " " : "") + std::string(w[i]);
+        }
+        return text.empty() ? "usage: remember <text>\n" : remember_text(text);
+    }
+    if (cmd == "usage") {
+        return w.size() == 1 ? usage() : "usage: usage (no arguments)\n";
+    }
+    if (cmd == "records") {
+        return w.size() == 1 ? records() : "usage: records (no arguments)\n";
+    }
     if (cmd == "shares") {
-        return w.size() == 1 ? shares() : "usage: shares (no arguments)\n";
+        if (w.size() == 1) {
+            return shares();
+        }
+        const auto with = w.size() == 2 ? number(w[1]) : std::nullopt;
+        return with ? shares(core::PrincipalId{*with}) : "usage: shares [<principal>]\n";
     }
     if (cmd == "rename") {
         if (w.size() < 3) {
@@ -380,6 +438,13 @@ std::string Shell::handle(std::string_view line) {
     if (cmd == "why") {
         const auto claim = w.size() == 2 ? number(w[1]) : std::nullopt;
         return claim ? why(core::ClaimId{*claim}) : "usage: why <claim id>\n";
+    }
+    if (cmd == "retractions") {
+        if (w.size() != 2 && (w.size() != 3 || w[2] != "all")) {
+            return "usage: retractions <scope> [all]\n";
+        }
+        const auto scope = scope_ref(w[1]);
+        return scope ? retractions(*scope, w.size() == 3) : scope.error();
     }
     if (cmd == "ask") {
         if (w.size() != 2 && w.size() != 3) {
@@ -482,8 +547,10 @@ struct CommandHelp {
 };
 
 constexpr std::array<CommandHelp, 12> kCommandHelp{{
-    {"share", "share <claim> <principal>", "lets a principal recall one of your memory records", "memory.share"},
-    {"unshare", "unshare <claim> <principal>", "stops one principal recalling one record", "memory.unshare"},
+    {"share", "share <claim> <principal> [until <tick>]",
+     "lets a principal recall one of your memory records, until that tick if given", "memory.share"},
+    {"unshare", "unshare <claim> <principal> | unshare all <principal>",
+     "stops one principal recalling one record, or (after approve) every record", "memory.unshare"},
     {"scope", "scope <name> [under <scope>] [limit <n>]", "creates a knowledge scope and names it",
      "knowledge.create_scope, knowledge.assert"},
     {"note", "note <scope> <text>", "adds a claim of yours to a scope", "knowledge.assert"},
@@ -550,21 +617,27 @@ std::string Shell::help() {
            "  yes / no               accept or drop the reading I asked about\n"
            "  approve                approve the goal waiting for you\n"
            "  cancel                 drop the goal waiting for you\n"
-           "  history                list the intents you have stated\n"
+           "  history [<n>]          list your intents and typed commands (or the last n commands)\n"
            "  explain                show the last goal's decisions and context\n"
            "  audit [contract]       verify the audit chain, or list one contract's decisions\n"
            "  help [command]         this list, or one command's usage, changes and contracts\n"
            "  outbox                 show what left the machine\n"
-           "  share <claim> <principal>  share one of your memory records with a principal\n"
+           "  share <claim> <principal> [until <tick>]  share one of your memory records with a principal\n"
            "  unshare <claim> <principal>  stop sharing one record with a principal\n"
-           "  shares                 list what you share, with whom and since when\n"
+           "  unshare all <principal>  show, then on approve end every grant to that principal\n"
+           "  remember <text>        keep a note in your memory\n"
+           "  records                list your memory records: kind, when, expiry, shares\n"
+           "  usage                  what your memory and scopes hold against their limits\n"
+           "  recall <claim>         read one memory record; counts as using it\n"
+           "  shares [<principal>]   list what you share (or with one principal), and since when\n"
            "  scopes [<scope>]       list your knowledge scopes (or one subtree), their claims and last use\n"
            "  rename <scope> <name>  give one of your scopes a new name\n"
            "  scope <name> [under <scope>] [limit <n>]  create a knowledge scope with that name\n"
            "  note <scope> <text>    write a note into one of your scopes\n"
            "  ask <scope> [<predicate>]  list what a scope holds (or only that predicate)\n"
-           "  why <claim>            show a knowledge claim's evidence and whether it was retracted\n"
+           "  why <claim>            show a claim's evidence: a knowledge claim's, or a memory record's\n"
            "  retract <claim>        stop believing one of your knowledge claims\n"
+           "  retractions <scope> [all]  what was retracted in a scope, newest first, and why\n"
            "  restore <claim>        believe a claim you retracted again\n"
            "  promote <claim> <scope>  copy one of your memory records into a knowledge scope\n"
            "  forget <claim>         show what forgetting a memory record takes; approve runs it\n"
@@ -755,7 +828,7 @@ std::string Shell::run_recorded(core::ClaimId recorded) {
     const core::GoalId goal_id{next_goal_++};
     explain_from_ = log_.entries().size();
     explain_skip_.clear();
-    typed_.push_back(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
+    push_typed(Typed{now_, {}, explain_from_});  // a goal's decisions are not a typed command's
     explain_before_.clear();
     last_context_.clear();
     last_proposal_.clear();
@@ -818,6 +891,9 @@ std::string Shell::approve() {
     if (const auto* forget = std::get_if<PendingForget>(&waited)) {
         return approve_forget(*forget);
     }
+    if (const auto* unshare = std::get_if<PendingUnshareAll>(&waited)) {
+        return approve_unshare_all(*unshare);
+    }
     if (const auto* drop = std::get_if<PendingDrop>(&waited)) {
         return approve_drop(*drop);
     }
@@ -847,7 +923,7 @@ std::string Shell::approve() {
         return "the plan changed since you saw it; state the intent again\n";
     }
     // The approval is the user's own, typed at this console, for this goal only.
-    typed_.push_back(Typed{now_, {}, log_.entries().size()});  // the goal's, not a typed command's
+    push_typed(Typed{now_, {}, log_.entries().size()});  // the goal's, not a typed command's
     const auto result = sim::run_goal(p.goal, planner, asker, view, governor_, executor_, caps_, kBudget, kUser);
     if (result.outcome == sim::Outcome::Completed) {
         return "approved; completed (" + std::to_string(result.steps_committed) + " steps)\n";
@@ -1013,6 +1089,9 @@ std::string Shell::cancel() {
     if (std::holds_alternative<PendingClose>(waited)) {
         return "close cancelled; nothing ran\n";
     }
+    if (std::holds_alternative<PendingUnshareAll>(waited)) {
+        return "unshare cancelled; nothing ran\n";
+    }
     if (std::holds_alternative<PendingDrop>(waited)) {
         return "drop cancelled; nothing ran\n";
     }
@@ -1029,7 +1108,7 @@ std::optional<std::string> Shell::refuse_if_waiting() const {
     return "something is waiting for approval; type approve or cancel first\n";
 }
 
-std::string Shell::history() const {
+std::string Shell::history(std::optional<std::size_t> last) const {
     std::string out;
     if (intents_.size() == 0) {
         out = "no intents yet\n";
@@ -1048,7 +1127,7 @@ std::string Shell::history() const {
     // Typed commands, with the Governor's decisions on their Steps (M2.136): a command is listed
     // once it reached the Governor; one refused before that changed nothing and is left out.
     const auto& entries = log_.entries();
-    std::string typed;
+    std::vector<std::string> lines;
     for (std::size_t i = 0; i < typed_.size(); ++i) {
         const std::size_t to = i + 1 < typed_.size() ? typed_[i + 1].audit_from : entries.size();
         std::string decisions;
@@ -1057,8 +1136,22 @@ std::string Shell::history() const {
                 (decisions.empty() ? " " : ", ") + std::string(name(entries[k].verdict)) + " " + entries[k].contract;
         }
         if (!decisions.empty() && !typed_[i].what.empty()) {
-            typed += "  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n";
+            lines.push_back("  tick " + std::to_string(typed_[i].at) + " " + typed_[i].what + ":" + decisions + "\n");
         }
+    }
+    // `history <n>`: only the last n typed commands, saying how many earlier ones it skipped (M2.146).
+    const std::size_t skipped = last && *last < lines.size() ? lines.size() - *last : 0;
+    std::string typed;
+    if (typed_dropped_ > 0) {
+        typed = "  (" + std::to_string(typed_dropped_) + " earlier typed command" + (typed_dropped_ == 1 ? "" : "s") +
+                " not kept; audit has them)\n";
+    }
+    if (skipped > 0) {
+        typed += "  (" + std::to_string(skipped) + " earlier typed command" + (skipped == 1 ? "" : "s") +
+                 " not shown; history lists them)\n";
+    }
+    for (std::size_t i = skipped; i < lines.size(); ++i) {
+        typed += lines[i];
     }
     return typed.empty() ? out : out + "typed commands:\n" + typed;
 }
@@ -1298,7 +1391,7 @@ void Shell::name_range(std::string what) {
     if (!typed_.empty() && typed_.back().what.empty() && typed_.back().audit_from == log_.entries().size()) {
         typed_.back().what = std::move(what);
     } else {
-        typed_.push_back(Typed{now_, std::move(what), log_.entries().size()});
+        push_typed(Typed{now_, std::move(what), log_.entries().size()});
     }
 }
 
@@ -1391,7 +1484,7 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     // From here the last goal is this drop: explain shows its decisions only (review of #676).
     explain_from_ = log_.entries().size();
     explain_skip_.clear();
-    typed_.push_back(Typed{now_, "drop: a reviews item", explain_from_});
+    push_typed(Typed{now_, "drop: a reviews item", explain_from_});
     explain_before_.clear();
     last_context_.clear();
     const std::string target = "space#" + std::to_string(d.item.target.v) + " with principal#" +
@@ -1433,24 +1526,32 @@ std::string Shell::approve_drop(const PendingDrop& d) {
     return "nothing ran\n";
 }
 
-std::string Shell::share(core::ClaimId record, core::PrincipalId with) {
+std::string Shell::share(core::ClaimId record, core::PrincipalId with, std::optional<core::Instant> until) {
     if (with == kUser) {
         return "claim#" + std::to_string(record.v) + " is already yours; share it with someone other than yourself\n";
     }
-    explain_as("share: memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v));
-    const core::StepSpec spec{core::StepId{kShareSteps + ++next_share_},
-                              "share a memory record",
-                              {core::Effect{core::Operation::Write, kMemorySpace,
-                                            core::ContentRef::of(services::MemoryService::share_payload(record, with)),
-                                            core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
-                              core::Budget{1, 0, 0}};
+    // A grant with an end (M2.150) must end after now: one that has already ended grants nothing.
+    if (until && *until <= now_) {
+        return "tick " + std::to_string(*until) + " is not after now (tick " + std::to_string(now_) +
+               "); share until a later tick\n";
+    }
+    const std::string end = until ? " until tick " + std::to_string(*until) : std::string{};
+    explain_as("share: memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + end);
+    const core::StepSpec spec{
+        core::StepId{kShareSteps + ++next_share_},
+        "share a memory record",
+        {core::Effect{core::Operation::Write, kMemorySpace,
+                      core::ContentRef::of(services::MemoryService::share_payload(record, with, until)),
+                      core::Reversibility::Reversible, core::kTrusted, "memory.share"}},
+        core::Budget{1, 0, 0}};
     // Typed by the user at this console: their own approval, for this grant only.
     auto auth = governor_.authorize(core::Proposal<core::StepSpec>{spec, {}, {}, core::kTrusted, {}, core::JudgeId{}},
                                     caps_, kBudget, core::UserApproval{spec.id, kUser});
-    if (!auth || !memory_.share(*auth, record, with)) {
+    if (!auth || !memory_.share(*auth, record, with, until)) {
         return "sharing memory claim#" + std::to_string(record.v) + " was refused\n";
     }
-    return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + "\n";
+    grants_changed(with);
+    return "shared memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) + end + "\n";
 }
 
 std::string Shell::not_explained(const std::function<std::string()>& typed) {
@@ -1480,23 +1581,39 @@ std::string Shell::unshare(core::ClaimId record, core::PrincipalId with) {
     if (!auth || !memory_.unshare(*auth, record, with)) {
         return "unsharing memory claim#" + std::to_string(record.v) + " was refused\n";
     }
+    grants_changed(with);
     return "stopped sharing memory claim#" + std::to_string(record.v) + " with principal#" + std::to_string(with.v) +
            "\n";
 }
 
-std::string Shell::shares() const {
+bool Shell::live_grant(const std::optional<core::Instant>& until) const {
+    // As Memory's recall decides it: a grant with an end is visible while now < until.
+    return !until || now_ < *until;
+}
+
+std::string Shell::shares(std::optional<core::PrincipalId> only) const {
     const auto exposed = memory_.exposure(caps_, kMemorySpace, now_);
     std::string out;
     for (const services::Exposure& e : exposed.value_or(std::vector<services::Exposure>{})) {
+        if (only && e.with != *only) {
+            continue;  // one principal's grants only (M2.143)
+        }
         for (const services::GrantEntry& g :
              memory_.shared_with(caps_, kMemorySpace, e.with).value_or(std::vector<services::GrantEntry>{})) {
+            if (!live_grant(g.until)) {
+                continue;  // ended, though not yet swept: recall no longer sees it (review of #715)
+            }
             out += "  claim#" + std::to_string(g.record.v) + " with principal#" + std::to_string(e.with.v) +
                    ", granted at " + (g.granted_at ? "tick " + std::to_string(*g.granted_at) : "an unknown time") +
+                   (g.until ? ", until tick " + std::to_string(*g.until) : std::string{}) +
                    (g.last_recall ? ", last recalled at tick " + std::to_string(*g.last_recall) : ", never recalled") +
                    "\n";
         }
     }
-    return out.empty() ? "nothing shared\n" : out;
+    if (out.empty()) {
+        return only ? "nothing shared with principal#" + std::to_string(only->v) + "\n" : "nothing shared\n";
+    }
+    return out;
 }
 
 std::string Shell::make_scope(const std::string& name, core::ObjectId parent, std::optional<std::size_t> limit) {
@@ -1707,6 +1824,18 @@ std::string Shell::rename(core::ObjectId scope, const std::string& name) {
     return "renamed knowledge scope#" + std::to_string(scope.v) + " to \"" + name + "\"\n";
 }
 
+void Shell::push_typed(Typed entry) {
+    typed_.push_back(std::move(entry));
+    // Only the last kMaxTyped ranges are kept, so a long session's record stays bounded; history
+    // says how many typed commands were let go (M2.142). The audit log itself keeps everything.
+    if (typed_.size() > kMaxTyped) {
+        const auto cut = typed_.begin() + static_cast<std::ptrdiff_t>(typed_.size() - kMaxTyped);
+        typed_dropped_ += static_cast<std::size_t>(
+            std::count_if(typed_.begin(), cut, [](const Typed& t) { return !t.what.empty(); }));
+        typed_.erase(typed_.begin(), cut);
+    }
+}
+
 void Shell::explain_as(std::string what) {
     // From here `explain` shows this command's decisions only, as for a goal or a drop (M2.121).
     explain_from_ = log_.entries().size();
@@ -1714,7 +1843,7 @@ void Shell::explain_as(std::string what) {
     explain_before_.clear();
     explain_moved_ = true;
     last_context_.clear();
-    typed_.push_back(Typed{now_, what, explain_from_});
+    push_typed(Typed{now_, what, explain_from_});
     last_proposal_ = std::move(what);
 }
 
@@ -1763,11 +1892,101 @@ std::string Shell::note(core::ObjectId scope, const std::string& text) {
     return "noted in knowledge scope#" + std::to_string(scope.v) + " as claim#" + std::to_string(noted.id.v) + "\n";
 }
 
+std::string Shell::retractions(core::ObjectId scope, bool all) const {
+    // knowledge.retractions (M2.145), newest first: the latest kShownRetractions unless `all`.
+    const auto listed = knowledge_.retractions(caps_, scope, 0);
+    if (!listed) {
+        return "reading knowledge scope#" + std::to_string(scope.v) + " was refused\n";
+    }
+    if (listed->empty()) {
+        return "nothing was retracted in knowledge scope#" + std::to_string(scope.v) + "\n";
+    }
+    // Knowledge orders same-tick retractions by the retracted Claim's id, not by when they were
+    // made; the Governor's audit id is that order, so newest first is by (tick, audit id) (review
+    // of #710). A retraction without an audit id sorts by its own retraction id after those.
+    std::vector<const services::RetractedClaim*> order;
+    for (const services::RetractedClaim& r : *listed) {
+        order.push_back(&r);
+    }
+    const auto key = [](const services::RetractedClaim* r) {
+        return std::tuple{r->at, r->note.audit.has_value() ? 0 : 1,
+                          r->note.audit.has_value() ? r->note.audit->v : r->note.retraction.v};
+    };
+    std::ranges::stable_sort(order, [&key](const auto* a, const auto* b) { return key(a) > key(b); });
+    const std::size_t shown = all ? order.size() : std::min(order.size(), kShownRetractions);
+    std::string out;
+    for (std::size_t i = 0; i < shown; ++i) {
+        const services::RetractedClaim& r = *order[i];
+        out += "  tick " + std::to_string(r.at) + " claim#" + std::to_string(r.claim.id.v) + " " + r.claim.predicate +
+               ": " + r.claim.object + ", retracted" + reason_text(r.note.reason) + "\n";
+    }
+    if (const std::size_t earlier = listed->size() - shown; earlier > 0) {
+        out += "  (" + std::to_string(earlier) + " earlier; retractions " + std::to_string(scope.v) +
+               " all lists every one)\n";
+    }
+    return out;
+}
+
+std::optional<std::string> Shell::why_memory(core::ClaimId record) const {
+    // A Memory record (M2.144): read_own and list note no recall, so asking why is not use.
+    const auto own = memory_.read_own(caps_, kMemorySpace, record);
+    const auto listed = memory_.list(caps_, kMemorySpace);
+    if (!own || !listed) {
+        return std::nullopt;
+    }
+    const auto entry = std::ranges::find(*listed, record, &services::RecordEntry::id);
+    if (entry == listed->end()) {
+        return std::nullopt;
+    }
+    const auto ids = [](std::span<const core::ClaimId> claims) {
+        std::string out;
+        for (const core::ClaimId c : claims) {
+            out += " claim#" + std::to_string(c.v);
+        }
+        return out;
+    };
+    std::string out = "  memory claim#" + std::to_string(record.v) + " " + own->predicate + ": " + own->object + " (" +
+                      entry->kind + ", recorded at tick " + std::to_string(entry->recorded_at);
+    if (const std::optional<core::Instant>& expires = entry->expires_at; expires) {
+        out += ", expires at tick " + std::to_string(*expires);
+    }
+    out += ")\n";
+    const auto& cites = own->provenance.evidence_claims;
+    out += cites.empty() ? "  cites nothing\n" : "  cites" + ids(cites) + "\n";
+    // Who forgetting it takes along, as `forget` would show (cascade_of walks cited_by).
+    const auto along = cascade_of(record).value_or(std::vector<core::ClaimId>{});
+    out += along.empty() ? "  no record cites it\n" : "  cited by" + ids(along) + " (forgotten with it)\n";
+    for (std::size_t i = 0; i < entry->shared_with.size(); ++i) {
+        if (i < entry->shared_until.size() && !live_grant(entry->shared_until[i])) {
+            continue;  // ended (review of #715)
+        }
+        out += "  shared with principal#" + std::to_string(entry->shared_with[i].v);
+        if (i < entry->shared_until.size()) {
+            if (const std::optional<core::Instant>& until = entry->shared_until[i]; until) {
+                out += " until tick " + std::to_string(*until);
+            }
+        }
+        out += "\n";
+    }
+    std::vector<core::ClaimId> copies;
+    for (const auto& c : knowledge_.promoted_from(caps_, record)) {
+        copies.push_back(c.claim.id);
+    }
+    if (!copies.empty()) {
+        out += "  promoted into knowledge as" + ids(copies) + "\n";
+    }
+    return out;
+}
+
 std::string Shell::why(core::ClaimId claim) const {
     // knowledge.why (M2.129): read-only, each Claim of the chain once, breadth first.
     const auto chain = knowledge_.why(caps_, claim);
     if (!chain) {
-        return "no knowledge claim#" + std::to_string(claim.v) + " you can read\n";
+        if (auto remembered = why_memory(claim)) {
+            return *remembered;
+        }
+        return "no knowledge claim#" + std::to_string(claim.v) + " you can read, and no memory claim#" +
+               std::to_string(claim.v) + " in your space\n";
     }
     std::string out;
     for (const services::WhyStep& step : *chain) {
@@ -1780,18 +1999,8 @@ std::string Shell::why(core::ClaimId claim) const {
         out += " about object#" + std::to_string(c.subject.v) + ": " + c.predicate + " = " + c.object + ", step " +
                std::to_string(c.provenance.step.v) + ", recorded at tick " + std::to_string(c.recorded_at);
         if (step.retracted) {
-            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v);
-            using Kind = services::RetractionReason::Kind;
-            switch (step.retracted->reason.kind()) {
-                case Kind::User: out += " by you"; break;
-                case Kind::ScopeClosed: out += " when its scope was closed"; break;
-                case Kind::SourceForgotten: {
-                    const auto source = step.retracted->reason.source();
-                    out += " when its source" +
-                           (source ? " memory claim#" + std::to_string(source->v) : std::string{}) + " was forgotten";
-                    break;
-                }
-            }
+            out += ", retracted by claim#" + std::to_string(step.retracted->retraction.v) +
+                   reason_text(step.retracted->reason);
         } else if (c.valid_to && *c.valid_to == c.valid_from) {
             // A retraction is recorded as a copy with an empty valid interval: it was never believed.
             out += ", the retraction of claim#" + std::to_string(c.supersedes.value_or(core::ClaimId{}).v) +
@@ -2109,6 +2318,159 @@ std::string Shell::close(core::ObjectId scope) {
     waiting_ = PendingClose{scope, goal, first, core::plan_digest(plan->plan)};
     return out + ", retracting " + std::to_string(claims) +
            " claim(s)\nThis cannot be undone. Type approve to go ahead, or cancel.\n";
+}
+
+std::string Shell::recall(core::ClaimId record) const {
+    // memory.recall of one record (M2.149): unlike records and why, this is a use, so a record
+    // the user still wants leaves the Retention review at its next sweep.
+    const std::array<core::ClaimId, 1> only{record};
+    const auto recalled = memory_.recall(caps_, kMemorySpace, services::Pattern{}, now_, only);
+    if (!recalled || recalled->empty()) {
+        return "no memory claim#" + std::to_string(record.v) + " you can recall\n";
+    }
+    const core::Claim& c = recalled->front();
+    return "  claim#" + std::to_string(c.id.v) + " " + c.predicate + ": " + c.object + " (recalled at tick " +
+           std::to_string(now_) + ")\n";
+}
+
+std::string Shell::remember_text(const std::string& text) {
+    // memory.record of a user-asserted note (M2.152), so the user can keep something without
+    // stating an intent; the typed Step is their own approval for this record only.
+    explain_as("remember: a note in your memory");
+    const core::ClaimId id{kRemembers + ++next_remember_};
+    core::Claim kept{};
+    kept.id = id;
+    kept.subject = kMemorySpace;
+    kept.predicate = "note";
+    kept.object = text;
+    kept.valid_from = now_;
+    kept.recorded_at = now_;
+    kept.status = core::EpistemicStatus::UserAsserted;
+    kept.owner = kUser;
+    kept.label = core::kTrusted;
+    kept.provenance.step = core::StepId{id.v};
+    auto auth = typed_step(core::StepId{id.v}, "remember a note",
+                           core::Effect{core::Operation::Create, kMemorySpace,
+                                        core::ContentRef::of(services::MemoryService::payload_for(id)),
+                                        core::Reversibility::Reversible, core::kTrusted, "memory.record"});
+    if (!auth || !memory_.record(*auth, kept, "note")) {
+        return "remembering was refused\n";
+    }
+    return "remembered as memory claim#" + std::to_string(id.v) + "\n";
+}
+
+std::string Shell::usage() const {
+    // What the user holds against their limits (M2.151): the memory space's bytes against its
+    // quota, then each open scope's believed Claims against its limit. Reading counts is not use.
+    std::string out;
+    if (const auto space = memory_.usage(caps_, kMemorySpace)) {
+        out += "  memory: " + std::to_string(space->records) + " record" + (space->records == 1 ? "" : "s") + ", " +
+               std::to_string(space->bytes) + " bytes";
+        if (const std::optional<std::uint64_t>& quota = space->quota; quota) {
+            out += " of " + std::to_string(*quota) + " allowed";
+        } else {
+            out += ", no quota";
+        }
+        out += "\n";
+    } else {
+        out += "  memory: reading it was refused\n";
+    }
+    for (const services::ScopeEntry& e : knowledge_.list_scopes(caps_, kKnowledgeRoot)) {
+        const auto named = scope_names_.find(e.scope);
+        out += "  scope#" + std::to_string(e.scope.v) +
+               (named == scope_names_.end() ? std::string{} : " \"" + named->second.name + "\"") + ": " +
+               std::to_string(e.claims);
+        if (const std::optional<std::size_t>& limit = e.limit; limit) {
+            out += " of " + std::to_string(*limit) + " claims allowed\n";
+        } else {
+            out += std::string(e.claims == 1 ? " claim" : " claims") + ", no limit\n";
+        }
+    }
+    return out;
+}
+
+std::string Shell::records() const {
+    // memory.list (M2.148): the user's own records without content; listing is not recall, so it
+    // never keeps a record out of the Retention review.
+    const auto listed = memory_.list(caps_, kMemorySpace);
+    if (!listed) {
+        return "reading your memory was refused\n";
+    }
+    if (listed->empty()) {
+        return "no memory records\n";
+    }
+    std::string out;
+    for (const services::RecordEntry& r : *listed) {
+        out +=
+            "  claim#" + std::to_string(r.id.v) + " " + r.kind + ", recorded at tick " + std::to_string(r.recorded_at);
+        if (const std::optional<core::Instant>& expires = r.expires_at; expires) {
+            out += ", expires at tick " + std::to_string(*expires);
+        }
+        std::size_t shared = 0;
+        for (std::size_t i = 0; i < r.shared_with.size(); ++i) {
+            if (i >= r.shared_until.size() || live_grant(r.shared_until[i])) {
+                ++shared;
+            }
+        }
+        out += shared == 0 ? ", not shared"
+                           : ", shared with " + std::to_string(shared) + " principal" + (shared == 1 ? "" : "s");
+        out += "\n";
+    }
+    return out;
+}
+
+std::string Shell::unshare_all(core::PrincipalId with) {
+    if (auto busy = refuse_if_waiting()) {
+        return *busy;
+    }
+    // memory.unshare_all_plan (M2.147): every grant to `with`, a few records to a Step. Shown in
+    // full; approve runs it only if the plan is still the one shown.
+    const core::GoalId goal{next_goal_++};
+    const core::StepId first{kUnshareAllSteps + (++next_unshare_all_ << 8)};
+    const auto plan = memory_.unshare_all_plan(caps_, kMemorySpace, with, goal, first);
+    const std::string whom = "principal#" + std::to_string(with.v);
+    if (!plan) {
+        return "unsharing with " + whom + " was refused\n";
+    }
+    if (plan->plan.steps.empty()) {
+        return "nothing shared with " + whom + "\n";
+    }
+    std::string out = "plan for goal #" + std::to_string(goal.v) + ": stop sharing with " + whom;
+    for (const auto& records : plan->records) {
+        out += "\n  one Step:";
+        for (const core::ClaimId r : records) {
+            out += " memory claim#" + std::to_string(r.v);
+        }
+    }
+    waiting_ = PendingUnshareAll{with, goal, first, core::plan_digest(plan->plan)};
+    return out + "\nType approve to go ahead, or cancel. Sharing again undoes it.\n";
+}
+
+void Shell::grants_changed(core::PrincipalId with) {
+    if (auto* waiting = std::get_if<PendingUnshareAll>(&waiting_); waiting != nullptr && waiting->with == with) {
+        waiting->changed = true;
+    }
+}
+
+std::string Shell::approve_unshare_all(const PendingUnshareAll& u) {
+    const std::string whom = "principal#" + std::to_string(u.with.v);
+    const auto plan = memory_.unshare_all_plan(caps_, kMemorySpace, u.with, u.goal, u.first);
+    if (u.changed || !plan || core::plan_digest(plan->plan) != u.shown) {
+        return "what you share with " + whom + " changed since you saw it; nothing ran\n";
+    }
+    explain_as("unshare all: with " + whom);
+    sim::UnshareAllRunner runner{governor_, contracts_, memory_, caps_};
+    if (!runner.start(kMemorySpace, u.with, u.goal, u.first)) {
+        return "the governor refused to stop sharing with " + whom + "\n";
+    }
+    // One approved Step at a time; each is the user's own approval for that Step only.
+    while (const auto step = runner.next_step()) {
+        if (!runner.run_next(core::UserApproval{*step, kUser})) {
+            return "stopping sharing with " + whom + " was refused part way; see shares " + std::to_string(u.with.v) +
+                   "\n";
+        }
+    }
+    return "approved; stopped sharing with " + whom + "\n";
 }
 
 std::string Shell::outbox() const {

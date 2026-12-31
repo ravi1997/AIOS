@@ -105,20 +105,40 @@ struct IntentModel {
              {.w = kIntentW1, .b = kIntentB1, .in = kIntentHidden, .out = kIntentKinds}}};
 }
 
+/// The classifier's logits of text[0, n) into logits[0, kIntentKinds). The features are a sparse
+/// bag of hashed words and trigrams (about 23 of kIntentFeatures set), so the first layer sums only
+/// the set rows through matvec_rows (M5.123): bit-equal to mlp_forward's dense pass because the baked
+/// weights are finite (freestanding_intent_test). Then tanh(z + b) and the linear output layer.
+inline void intent_logits(const char* text, std::size_t n, float* logits) noexcept {
+    // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
+    float x[kIntentFeatures];
+    std::uint16_t rows[kIntentFeatures];
+    float hidden[kIntentHidden];
+    intent_features(text, n, x);
+    std::size_t set = 0;
+    for (std::size_t k = 0; k < kIntentFeatures; ++k) {
+        if (x[k] != 0.0F) {
+            rows[set++] = static_cast<std::uint16_t>(k);
+        }
+    }
+    const IntentModel m = intent_model();
+    const DenseRef& first = m.layers[0];
+    matvec_rows(x, rows, set, first.w, kIntentHidden, hidden);
+    for (std::size_t j = 0; j < kIntentHidden; ++j) {
+        hidden[j] = math::tanh(hidden[j] + first.b[j]);
+    }
+    (void)mlp_forward(&m.layers[1], 1, Act::Tanh, hidden, nullptr, 0, logits);  // the baked shapes always run
+    // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
+}
+
 /// The IntentKind index (Find=0 ... Cancel=4) of text[0, n): IntentClassifier::classify(text).kind.
 /// When confidence is not null it gets classify(text).confidence, bit for bit (M5.54). About 0.7 KiB
 /// of stack.
 [[nodiscard]] inline std::size_t classify_intent(const char* text, std::size_t n,
                                                  float* confidence = nullptr) noexcept {
     // NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,cppcoreguidelines-pro-bounds-constant-array-index)
-    float x[kIntentFeatures];
-    float scratch[2 * kIntentHidden];
     float logits[kIntentKinds];
-    intent_features(text, n, x);
-    const IntentModel m = intent_model();
-    if (!mlp_forward(m.layers, IntentModel::kLayers, Act::Tanh, x, scratch, 2 * kIntentHidden, logits)) {
-        return 0;  // unreachable: the baked shapes are consistent
-    }
+    intent_logits(text, n, logits);
     const std::size_t best = argmax(logits, kIntentKinds);
     if (confidence != nullptr) {
         // As the hosted classifier: 1 / sum_j exp(z_j - z_best), summed in index order.

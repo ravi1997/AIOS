@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cstdint>
 #include <span>
 #include <utility>
 
@@ -312,7 +313,7 @@ SlotTagger SlotTagger::train_default() {
 
     Mlp net(kSizes, Activation::Tanh, kSeed);
     for (int step = 0; step < kSteps; ++step) {
-        (void)net.train_step(x, labels, kLearningRate);
+        (void)net.train_step_sparse(x, labels, kLearningRate);
     }
     SlotTagger t(std::move(net));
     const Tensor logits = t.net_.forward(x);
@@ -334,7 +335,7 @@ std::vector<SlotTag> SlotTagger::tag(std::string_view text) const {
     if (tokens.empty()) {
         return {};
     }
-    return tags_of(net_.forward(features_of(tokens)), tokens.size());
+    return tags_of(run_net(features_of(tokens)), tokens.size());
 }
 
 std::vector<float> SlotTagger::confidences(std::string_view text) const {
@@ -342,7 +343,7 @@ std::vector<float> SlotTagger::confidences(std::string_view text) const {
     if (tokens.empty()) {
         return {};
     }
-    return confidences_of(net_.forward(features_of(tokens)), tokens.size());
+    return confidences_of(run_net(features_of(tokens)), tokens.size());
 }
 
 IntentSlots SlotTagger::extract(std::string_view text) const {
@@ -351,7 +352,7 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
     if (tokens.empty()) {
         return {};
     }
-    const Tensor logits = net_.forward(features_of(tokens));
+    const Tensor logits = run_net(features_of(tokens));
     const auto tags = tags_of(logits, tokens.size());
     const auto conf = confidences_of(logits, tokens.size());
     const auto least = [&conf](std::size_t from, std::size_t to) {
@@ -400,6 +401,16 @@ IntentSlots SlotTagger::extract(std::string_view text) const {
         i = j;
     }
     return out;
+}
+
+std::uint64_t SlotTagger::first_layer_macs(std::string_view text) const {
+    const auto tokens = slot_tokens(text);
+    if (tokens.empty()) {
+        return 0;
+    }
+    const Tensor x = features_of(tokens);
+    return static_cast<std::uint64_t>(std::ranges::count_if(x.data(), [](float v) { return v != 0.0F; })) *
+           net_.layers()[0].w.shape()[1];
 }
 
 }  // namespace aios::nn

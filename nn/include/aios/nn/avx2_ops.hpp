@@ -30,8 +30,9 @@ public:
 };
 
 /// How many successful avx2::matmul calls in this process ran the AVX2 row kernel at least once (M5.101),
-/// so a replay test can show the accelerated path actually executed. Calls that fall back to the
-/// reference, fail, have an empty product or fewer than 8 output columns do not count. Always 0
+/// or avx2::sparse_matmul calls that ran its row kernel (M5.126), so a replay test can show the
+/// accelerated path actually executed. Calls that fall back to the reference, fail, have an empty
+/// product (or no nonzero term) or fewer than 8 output columns do not count. Always 0
 /// without AVX2 kernels.
 [[nodiscard]] std::uint64_t matmul_kernel_calls() noexcept;
 
@@ -39,6 +40,10 @@ public:
 /// Throws std::invalid_argument when the lengths differ, like ref::dot.
 [[nodiscard]] float dot(std::span<const float> a, std::span<const float> b);
 [[nodiscard]] std::expected<Tensor, TensorError> matmul(const Tensor& a, const Tensor& b);
+/// ref::sparse_matmul with each kept row added into the 16 lanes of all output columns eight columns at a
+/// time (roadmap M5.126): every lane of every column sees the same additions in the same order, so the
+/// bits are ref::sparse_matmul's, and matmul's when b is finite. Same errors.
+[[nodiscard]] std::expected<Tensor, TensorError> sparse_matmul(const Tensor& a, const Tensor& b);
 
 /// ref::rms_norm_rows with the AVX2 dot and an 8-wide scale; same bits, same std::invalid_argument rules.
 [[nodiscard]] Tensor rms_norm_rows(const Tensor& x, const Tensor& gain, float eps);
