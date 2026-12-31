@@ -282,7 +282,8 @@ TEST_CASE("the intent bench names the backend each entry ran on (M5.105)") {
     REQUIRE(first != std::string::npos);
     // The classifier's first_layer_macs follows its backend (M5.129).
     CHECK(json.substr(0, first + 1)
-              .ends_with(std::format(R"(,"backend":"reference","first_layer_macs":{}}})", costs[0].first_layer_macs)));
+              .ends_with(std::format(R"(,"backend":"reference","first_layer_macs":{},"second_layer_macs":{}}})",
+                                     costs[0].first_layer_macs, costs[0].second_layer_macs)));
 }
 
 TEST_CASE("the intent bench scores the intent service's slot spans on the slot tagger's held-out set (M5.106)") {
@@ -358,9 +359,9 @@ TEST_CASE("the freestanding steps report their first-layer multiply-adds, the sa
     CHECK(a[5].first_layer_macs == b[5].first_layer_macs);  // counted, not timed: no runner noise
     CHECK(a[6].first_layer_macs == b[6].first_layer_macs);
     const std::string json = to_json(a);
-    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{}}})", a[5].first_layer_macs)) !=
+    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{},)", a[5].first_layer_macs)) !=
           std::string::npos);
-    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{}}})", a[6].first_layer_macs)) !=
+    CHECK(json.find(std::format(R"("backend":"scalar","first_layer_macs":{},)", a[6].first_layer_macs)) !=
           std::string::npos);
     CHECK(json.find(R"("first_layer_macs":0)") == std::string::npos);
 }
@@ -413,7 +414,7 @@ TEST_CASE("the hosted classifier and tagger do the freestanding steps' first-lay
     CHECK(a[1].first_layer_macs == a[6].first_layer_macs);
     const std::string json = to_json(a);
     CHECK(json.find(R"({"model":"intent_classifier",)") != std::string::npos);
-    CHECK(json.find(std::format(R"(,"first_layer_macs":{}}})", a[0].first_layer_macs)) != std::string::npos);
+    CHECK(json.find(std::format(R"(,"first_layer_macs":{},)", a[0].first_layer_macs)) != std::string::npos);
     // Per sentence: the classifier's count is its nonzero features times its hidden width.
     const IntentClassifier classifier = IntentClassifier::train_default();
     CHECK(classifier.first_layer_macs("") == 0);
@@ -422,4 +423,24 @@ TEST_CASE("the hosted classifier and tagger do the freestanding steps' first-lay
     CHECK(SlotTagger::default_model().first_layer_macs("") == 0);
     CHECK(SlotTagger::default_model().first_layer_macs("move it to docs") % fs::kSlotHidden == 0);
     CHECK(SlotTagger::default_model().first_layer_macs("move it to docs") > 0);
+}
+
+TEST_CASE("the intent bench counts the second layer's multiply-adds too (M5.131)") {
+    const std::vector<IntentEvalCost> a = measure_intent_eval(1);
+    REQUIRE(a.size() == 7);
+    // A dense hidden-to-output layer: hidden width times outputs, once per sentence for intents and
+    // once per token for slots; hosted and freestanding do the same work.
+    CHECK(a[5].second_layer_macs == a[5].inputs * fs::kIntentHidden * fs::kIntentKinds);
+    CHECK(a[0].second_layer_macs == a[5].second_layer_macs);
+    CHECK(a[6].second_layer_macs > 0);
+    CHECK(a[6].second_layer_macs % (fs::kSlotHidden * fs::kSlotTags) == 0);
+    CHECK(a[1].second_layer_macs == a[6].second_layer_macs);
+    for (const std::size_t i : std::array<std::size_t, 3>{2, 3, 4}) {
+        CAPTURE(i);
+        CHECK(a[i].second_layer_macs == 0);
+    }
+    const std::string json = to_json(a);
+    CHECK(json.find(std::format(R"(,"first_layer_macs":{},"second_layer_macs":{}}})", a[5].first_layer_macs,
+                                a[5].second_layer_macs)) != std::string::npos);
+    CHECK(json.find(R"("second_layer_macs":0)") == std::string::npos);
 }
