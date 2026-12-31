@@ -56,6 +56,15 @@ public:
                                                              std::size_t n) const;
 
     [[nodiscard]] const TransformerConfig& config() const noexcept { return config_; }
+    /// The weights, read-only (M5.78: aios-nn-export-intent bakes them into a freestanding header).
+    [[nodiscard]] const Tensor& tok_emb() const noexcept { return tok_emb_; }
+    [[nodiscard]] const Tensor& pos_emb() const noexcept { return pos_emb_; }
+    [[nodiscard]] std::span<const QuantizedLayer<M>> layers() const noexcept { return layers_; }
+    [[nodiscard]] const Tensor& final_gain() const noexcept { return final_gain_; }
+    [[nodiscard]] const M& w_out() const noexcept { return w_out_; }
+    /// True when every F32 weight (embeddings, gains) is finite and every block scale is a finite F16
+    /// (M5.78 review): the loader accepts any bits, so a tool that bakes the weights checks first.
+    [[nodiscard]] bool weights_finite() const noexcept;
     /// Bytes of weight storage: F32 tensors at 4 per element; per 32 matrix weights, 34 bytes for Q8_0
     /// and 18 for Q4_0 (an F16 scale and the codes).
     [[nodiscard]] std::size_t weight_bytes() const noexcept;
