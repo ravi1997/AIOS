@@ -4440,6 +4440,16 @@ TEST_CASE("shares count by expiry by principal since <tick> counts only grants m
     CHECK(has(sh.handle("shares count by expiry by principal since x"), "usage: shares count"));
 }
 
+TEST_CASE("help headings <words> takes several words in any order (M2.542)") {
+    Shell sh;
+    // `history count by verdict` holds both words, but not side by side in this order.
+    const auto out = sh.handle("help headings verdict count");
+    CHECK(has(out, "  history: "));
+    CHECK(has(out, "  audit: "));
+    CHECK(sh.handle("help count headings verdict count") == sh.handle("help count headings count verdict"));
+    CHECK(sh.handle("help headings verdict zebra") == "no help form holds \"verdict zebra\"; type help headings\n");
+}
+
 TEST_CASE("history names by verdict refused lists only the names with refused kept entries (M2.541)") {
     Shell sh;
     REQUIRE(has(sh.handle("scope chores"), "created"));

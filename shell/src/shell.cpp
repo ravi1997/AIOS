@@ -1269,8 +1269,16 @@ std::string Shell::help_headings(bool count_forms, std::string_view command, std
                                   line.compare(space, 7, " count ") == 0 && !line.starts_with("  help ") &&
                                   !line.ends_with("  the same, in the other order") &&  // as help count
                                   (command.empty() || line.substr(2, space - 2) == command);
-            const bool holds =
-                holding.empty() || line.substr(2, line.find("  ", 2) - 2).find(holding) != std::string::npos;
+            // Each of the words must be in the form, in any order (M2.542).
+            const std::string form = line.substr(2, line.find("  ", 2) - 2);
+            bool holds = true;
+            for (std::size_t from = 0; from < holding.size();) {
+                const std::size_t gap = std::min(holding.find(' ', from), holding.size());
+                if (gap > from && form.find(holding.substr(from, gap - from)) == std::string::npos) {
+                    holds = false;
+                }
+                from = gap + 1;
+            }
             if ((!count_forms || is_count) && holds) {
                 if (lines++ == 0) {
                     first = line.substr(2, line.find("  ", 2) - 2);
