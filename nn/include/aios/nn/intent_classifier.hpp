@@ -45,6 +45,9 @@ public:
 
     /// Identifies the model (weights and architecture). Also used as the JudgeId.
     [[nodiscard]] std::uint64_t model_hash() const noexcept { return net_.param_hash(); }
+    /// The first-layer multiply-adds classify(text) does (M5.129): its nonzero features times the
+    /// first layer's width, as fs::matvec_rows counts them for the freestanding step.
+    [[nodiscard]] std::uint64_t first_layer_macs(std::string_view text) const;
     [[nodiscard]] float training_accuracy() const noexcept { return training_accuracy_; }
     /// The trained network, read-only (exported as a freestanding blob by aios-nn-export-intent).
     [[nodiscard]] const Mlp& net() const noexcept { return net_; }
