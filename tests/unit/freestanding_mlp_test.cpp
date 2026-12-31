@@ -140,3 +140,37 @@ TEST_CASE("fs::matvec_rows over the nonzero rows equals fs::matvec bit for bit (
         CHECK(std::bit_cast<std::uint32_t>(v) == 0U);
     }
 }
+
+TEST_CASE("fs::matvec_rows' one-pass widths 16, 24 and 32 equal fs::matvec bit for bit (M5.128)") {
+    // Those widths read each listed row once for every column group; the lanes, order and fold stay
+    // matvec's, across block boundaries too.
+    for (const std::size_t n : std::array<std::size_t, 3>{16, 24, 32}) {
+        for (const std::size_t k : std::array<std::size_t, 2>{40, 9000}) {
+            CAPTURE(n);
+            CAPTURE(k);
+            Tensor x = random_row(k, k + n);
+            const Tensor w = random_row(k * n, n + 5);
+            std::vector<std::uint16_t> rows;
+            for (std::size_t i = 0; i < k; ++i) {
+                if (i % 5 == 1 || i == 4095 || i == 4096) {
+                    rows.push_back(static_cast<std::uint16_t>(i));
+                } else {
+                    x.data()[i] = i % 2 == 0 ? 0.0F : -0.0F;
+                }
+            }
+            std::vector<float> want(n);
+            std::vector<float> got(n);
+            fs::matvec(x.data().data(), k, w.data().data(), n, want.data());
+            fs::matvec_rows(x.data().data(), rows.data(), rows.size(), w.data().data(), n, got.data());
+            for (std::size_t j = 0; j < n; ++j) {
+                CAPTURE(j);
+                CHECK(std::bit_cast<std::uint32_t>(got[j]) == std::bit_cast<std::uint32_t>(want[j]));
+            }
+            std::vector<float> none(n, 1.0F);
+            fs::matvec_rows(nullptr, nullptr, 0, w.data().data(), n, none.data());
+            for (const float v : none) {
+                CHECK(std::bit_cast<std::uint32_t>(v) == 0U);
+            }
+        }
+    }
+}
