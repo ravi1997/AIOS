@@ -301,7 +301,7 @@ TEST_CASE("share and scope drop a pending yes/no question (review of #680)") {
     CHECK(has(sh.handle("yes"), "nothing to confirm"));
     CHECK_FALSE(has(sh.handle("history"), "move"));
     // So do retract and restore (M2.130), and promote (M2.135).
-    for (const char* line : {"retract 1", "restore 1", "promote 1 2001"}) {
+    for (const char* line : {"retract 1", "restore 1", "promote 1 2001", "remember buy milk"}) {
         CAPTURE(line);
         REQUIRE(has(sh.handle("say move the budget into the holiday photo"), "yes/no"));
         sh.handle(line);
@@ -937,6 +937,24 @@ TEST_CASE("usage shows memory against its quota and each scope against its limit
     CHECK(has(used, "scope#2001 \"plans\": 2 of 3 claims allowed"));
     CHECK(has(used, "scope#2002 \"trips\": 1 claim, no limit"));
     CHECK(has(sh.handle("usage now"), "usage: usage (no arguments)"));
+}
+
+TEST_CASE("remember <text> keeps a note in the user's memory (M2.152)") {
+    Shell sh;
+    CHECK(has(sh.handle("help"), "remember <text>"));
+    CHECK(has(sh.handle("remember"), "usage: remember <text>"));
+    const auto kept = sh.handle("remember call the dentist");
+    REQUIRE(has(kept, "remembered as memory claim#"));
+    const auto from = kept.find("claim#") + 6;
+    const std::string id = kept.substr(from, kept.find('\n') - from);
+    CHECK(has(sh.handle("records"), "claim#" + id + " note, recorded at tick"));
+    CHECK(has(sh.handle("recall " + id), "note: call the dentist"));
+    CHECK(has(sh.handle("explain"), "memory.record"));
+    CHECK(has(sh.handle("history"), "remember: a note in your memory:"));
+    REQUIRE(has(sh.handle("forget " + id), "approve"));
+    CHECK(has(sh.handle("approve"), "forgot memory claim#" + id));
+    CHECK(has(sh.handle("records"), "no memory records"));
+    CHECK(has(sh.handle("audit"), "verified"));
 }
 
 TEST_CASE("retractions lists same-tick retractions in the order they were made, newest first (review of #710)") {
