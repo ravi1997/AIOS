@@ -193,6 +193,7 @@ add_test(NAME nn_export_q8_file_trailing_bytes
                  $<TARGET_FILE:nn_fnv1a64_file>)
 # M5.87: the kernel completer service and client take any window whose replies fit kTopText, so a passing
 # completer with a 25-position window bakes (and names its window), while a 26-position one is refused, exit 2.
+# The fixture must succeed first, so its own failure cannot pass as the refusal (review); the refusal names the window.
 add_executable(nn_window_completer_gguf fixtures/window_completer_gguf.cpp)
 target_link_libraries(nn_window_completer_gguf PRIVATE aios::nn_judges)
 aios_set_warnings(nn_window_completer_gguf)
@@ -200,7 +201,7 @@ add_test(NAME nn_export_q8_window_25
          COMMAND sh -c "d=\$(mktemp -d) && \"$0\" 25 > \"\$d/c.gguf\" && \"$1\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\" && grep -q 'Q8TransformerRef{42, 32, 4, 32, 1, 25,' \"\$d/c.hpp\"; rc=\$?; rm -rf \"\$d\"; exit \$rc"
                  $<TARGET_FILE:nn_window_completer_gguf> $<TARGET_FILE:aios-nn-export-intent>)
 add_test(NAME nn_export_q8_window_26_refused
-         COMMAND sh -c "d=\$(mktemp -d) && \"$0\" 26 > \"\$d/c.gguf\" && \"$1\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\"; rc=\$?; test -s \"\$d/c.hpp\" && rc=99; rm -rf \"\$d\"; test \$rc -eq 2"
+         COMMAND sh -c "d=\$(mktemp -d) && \"$0\" 26 > \"\$d/c.gguf\" && test -s \"\$d/c.gguf\" || exit 98; \"$1\" completer-q8 \"\$d/c.gguf\" > \"\$d/c.hpp\" 2> \"\$d/err\"; rc=\$?; test -s \"\$d/c.hpp\" && rc=99; grep -q 'window is 26 positions' \"\$d/err\" || rc=97; rm -rf \"\$d\"; test \$rc -eq 2"
                  $<TARGET_FILE:nn_window_completer_gguf> $<TARGET_FILE:aios-nn-export-intent>)
 add_test(NAME nn_export_write_error
          COMMAND sh -c "$<TARGET_FILE:aios-nn-export-intent> completer-q8 > /dev/full; test \$? -eq 1")
