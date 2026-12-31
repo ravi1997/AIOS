@@ -1625,7 +1625,8 @@ std::string Shell::help() {
            "  history names by verdict refused  only the names with refused kept entries\n"
            "  history names count    only how many command names history holds, kept and let go, in one line\n"
            "  history names count since <tick>  only how many names have kept entries typed at or after a tick\n"
-           "  history names refused <command>  one command's refused entries, kept and let go\n"
+           "  history names refused <command> [since <tick>]  one command's refused entries, kept and let go (kept "
+           "ones from a tick on)\n"
            "  history names <command> [since <tick>]  one command's kept and let-go entries (kept ones from a tick "
            "on)\n"
            "  history by command     count your typed commands per command name, and the refused ones\n"
@@ -2492,15 +2493,25 @@ std::string Shell::history_names_command(const std::vector<std::string_view>& wo
                              : "no " + std::string(w[2]) + " commands in history; it holds " +
                                    names.substr(1, names.size() - 2) + "\n";
     }
-    if (w.size() == 4 && w[2] == "refused" && w[3] != "since") {
-        // `history names refused <command>` (M2.528): one command's refused kept and let-go entries.
+    if ((w.size() == 4 || (w.size() == 6 && w[4] == "since")) && w[2] == "refused" && w[3] != "since") {
+        // `history names refused <command>` (M2.528): one command's refused kept and let-go entries;
+        // from a tick on, its refused kept entries only (M2.546).
+        std::optional<core::Instant> since;
+        if (w.size() == 6) {
+            const auto tick = w[5] == "0" ? std::optional<std::uint64_t>{0} : number(w[5]);
+            if (!tick) {
+                return "usage: history names refused <command> [since <tick>]\n";
+            }
+            since = core::Instant{*tick};
+        }
         const std::string line = "  " + std::string(w[3]) + ": ";
-        const std::string all = history_names(true);
+        const std::string all = history_names(true, since);
         if (const std::size_t at = all.starts_with(line) ? 0 : all.find("\n" + line); at != std::string::npos) {
             const std::size_t from = at == 0 ? 0 : at + 1;
             return all.substr(from, all.find('\n', from) + 1 - from);
         }
-        return "no refused " + std::string(w[3]) + " commands in history\n";
+        return "no refused " + std::string(w[3]) + " commands in history" +
+               (since ? " since tick " + std::to_string(*since) : std::string{}) + "\n";
     }
     if ((w.size() == 3 || (w.size() == 5 && w[3] == "since")) && w[2] == "count") {
         // `history names count` (M2.533): how many command names history holds, in one line. From
