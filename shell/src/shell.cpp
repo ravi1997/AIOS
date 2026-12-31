@@ -1153,6 +1153,19 @@ std::string Shell::help_count_headings_command(const std::vector<std::string_vie
     for (std::size_t k = 3; k < w.size(); ++k) {
         words.append(words.empty() ? "" : " ").append(w[k]);
     }
+    if (words == "count") {
+        // `help count headings count` (M2.545): how many count forms there are, under how many
+        // headings, in one line.
+        std::size_t headings = 0;
+        std::size_t forms = 0;
+        const std::string listed = help_headings(true);
+        for (std::size_t at = listed.find(": "); at != std::string::npos;
+             at = listed.find(": ", listed.find('\n', at))) {
+            ++headings;
+            forms += std::stoul(listed.substr(at + 2));
+        }
+        return std::format("{} count forms under {} headings\n", forms, headings);
+    }
     return help_headings(true, {}, words);
 }
 
@@ -1666,6 +1679,7 @@ std::string Shell::help() {
            "  help headings [<words>]  each heading of this list, how many forms it holds (that hold the words) and "
            "its first\n"
            "  help headings count    only how many headings and forms this list has, in one line\n"
+           "  help count headings count  only how many count forms this list has, and under how many headings\n"
            "  help [<command>] count headings  how many count forms (of one command) each heading of this list holds\n"
            "  help count headings <words>  the same, counting only the count forms that hold the words\n"
            "  help <heading>: count [<words>]  only the count forms under one heading of this list (that hold the "
