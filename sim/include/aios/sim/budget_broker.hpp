@@ -35,8 +35,11 @@ enum class BrokerError : std::uint8_t {
 
 /// Deterministic broker for a fixed resource pool (M8.2a). Requests wait until `allocate`,
 /// which serves them by priority, then submission order, granting every one that fits in
-/// what is left. A Goal holds at most one grant and returns budget with `release`.
-/// TODO(roadmap M8.2b): grants become scheduling-context capabilities; waiting Goals age.
+/// what is left. Each unsuccessful allocation pass raises a waiting Goal's effective priority
+/// by one (up to Interactive). After two missed passes it reserves the remaining pool if it
+/// cannot fit, so a stream of newcomers cannot starve it while holders return their grants.
+/// No grant is preempted. A Goal holds at most one grant and returns budget with `release`.
+/// TODO(roadmap M8.2b2): grants become scheduling-context capabilities.
 class BudgetBroker {
 public:
     explicit BudgetBroker(core::Budget pool) noexcept : pool_(pool), available_(pool) {}
@@ -55,9 +58,12 @@ public:
     [[nodiscard]] std::size_t pending() const noexcept { return waiting_.size(); }
 
 private:
+    static constexpr std::uint8_t kMaxWaitingAge = 2;
+
     struct Waiting {
         BudgetRequest request;
         std::uint64_t seq{0};
+        std::uint8_t age{0};
     };
 
     core::Budget pool_;

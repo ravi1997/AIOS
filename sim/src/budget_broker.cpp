@@ -33,16 +33,19 @@ std::expected<void, BrokerError> BudgetBroker::submit(const BudgetRequest& reque
     if (!pool_.covers(request.need)) {
         return std::unexpected(BrokerError::ExceedsPool);
     }
-    waiting_.push_back(Waiting{request, next_seq_++});
+    waiting_.push_back(Waiting{request, next_seq_++, 0});
     return {};
 }
 
 std::vector<BudgetGrant> BudgetBroker::allocate() {
-    std::ranges::sort(waiting_, [](const Waiting& a, const Waiting& b) {
-        if (a.request.priority != b.request.priority) {
-            return a.request.priority > b.request.priority;
-        }
-        return a.seq < b.seq;
+    const auto effective_priority = [](const Waiting& w) {
+        return std::min(static_cast<unsigned>(Priority::Interactive),
+                        static_cast<unsigned>(w.request.priority) + w.age);
+    };
+    std::ranges::sort(waiting_, [&](const Waiting& a, const Waiting& b) {
+        const auto ap = effective_priority(a);
+        const auto bp = effective_priority(b);
+        return ap != bp ? ap > bp : a.seq < b.seq;
     });
     // Stage everything, then commit with non-throwing swaps, so an allocation failure leaves the
     // broker exactly as it was (strong guarantee): no budget spent without a grant, no grant
@@ -51,12 +54,19 @@ std::vector<BudgetGrant> BudgetBroker::allocate() {
     std::vector<Waiting> still;
     std::map<core::GoalId, core::Budget> grants = grants_;
     core::Budget available = available_;
-    for (const Waiting& w : waiting_) {
-        if (available.covers(w.request.need)) {
+    bool reserved = false;
+    for (Waiting w : waiting_) {
+        if (!reserved && available.covers(w.request.need)) {
             grants.emplace(w.request.goal, w.request.need);
             out.push_back(BudgetGrant{w.request.goal, w.request.need});
             available = minus(available, w.request.need);
         } else {
+            // Once a request has aged fully, keep the remaining capacity for it. Otherwise
+            // smaller newcomers could continually spend partial releases before it can fit.
+            reserved = reserved || w.age == kMaxWaitingAge;
+            if (w.age < kMaxWaitingAge) {
+                ++w.age;
+            }
             still.push_back(w);
         }
     }
