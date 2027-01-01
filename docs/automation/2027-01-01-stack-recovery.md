@@ -1,0 +1,19 @@
+# 2027-01-01 AIOS development checkpoint (IST)
+
+Main at inspection was `0efb14679bf3eaebb0c63cb870af37d008ef7686`. [#416](https://github.com/ravi1997/AIOS/pull/416) and [#234](https://github.com/ravi1997/AIOS/pull/234) are merged. December 30 owner policy governs current review and merge eligibility. Development retains draft status and hands branch ownership back after publishing.
+
+| PR | Verified head | Live target at verification | Result |
+| --- | --- | --- | --- |
+| [#240](https://github.com/ravi1997/AIOS/pull/240) | `8602c8c7a338f16296112868c2a9c3a1f5b92bac` | `0efb14679bf3eaebb0c63cb870af37d008ef7686` (main) | STILL OPEN, draft, five threads resolved, [13/13 CI jobs](https://github.com/ravi1997/AIOS/actions/runs/52991199170), [roadmap validation passed](https://github.com/ravi1997/AIOS/actions/runs/52991199150). |
+| [#242](https://github.com/ravi1997/AIOS/pull/242) | [`3d6caf0a7c41fe75ab78cc3526b81f61d4c02e5c`](https://github.com/ravi1997/AIOS/commit/3d6caf0a7c41fe75ab78cc3526b81f61d4c02e5c) | `8602c8c7a338f16296112868c2a9c3a1f5b92bac` (#240) | FIXED published parent reconciliation. UNVERIFIED full [fresh CI](https://github.com/ravi1997/AIOS/actions/runs/53158753469), [roadmap validation passed](https://github.com/ravi1997/AIOS/actions/runs/53158753424), five review threads open. [Handoff](https://github.com/ravi1997/AIOS/pull/242#issuecomment-8284337977). |
+| [#238](https://github.com/ravi1997/AIOS/pull/238) | [`565a8cf0827620cc213b11b1263619709090f8c8`](https://github.com/ravi1997/AIOS/commit/565a8cf0827620cc213b11b1263619709090f8c8) | `0efb14679bf3eaebb0c63cb870af37d008ef7686` (main) | FIXED published main reconciliation. UNVERIFIED full [fresh CI](https://github.com/ravi1997/AIOS/actions/runs/53158855394) and [roadmap validation](https://github.com/ravi1997/AIOS/actions/runs/53158855374). [Handoff](https://github.com/ravi1997/AIOS/pull/238#issuecomment-8284355158). |
+
+The #240 hosted CI record includes clang-tidy, QEMU boot and six Docker shards plus the aggregate. Those Docker jobs spanned 762 seconds and summed to 2,056 runner-seconds (34.3 runner-minutes), excluding queue time before the first shard started. This single run does not establish a speedup.
+
+#242 fast-forwarded from `a94085575281ac0ace2a6dfa76bbde927b5c2209`. GitHub compare against the live parent shows 16 existing changed paths and zero commits behind. Source inspection confirms shared lifetime for content holds, defensive version-guard handling, explicit optional checks, and the versioned guard trailer with unchanged unguarded framing. The parent ordered set and 256-token test are present. #238 fast-forwarded from `4201b0c007604176b5796e61d9712ccc96590768`. The five-path diff against main retains the broker source and unit test blobs from the prior [13/13 CI head](https://github.com/ravi1997/AIOS/actions/runs/52779639929). No local PR tests were executed because the isolated runner could not initialize. Hosted results on older SHAs do not establish fresh runtime evidence.
+
+## Recovery order
+
+1. Fetch #240 and live main again. If the refs still match, use run 52991199170 and the resolved thread record in the substantive readiness decision. If either ref changed, invalidate the earlier eligibility evidence.
+2. Read runs 53158753469 and 53158855394 via the GitHub Actions jobs API. Check all required jobs, all six Docker shards and the aggregate, plus clang-tidy and QEMU steps. Read roadmap validation separately. Check the exact SHAs and review the current diffs before deciding readiness. Reassess the five #242 threads individually on the new head.
+3. Keep #242 draft until its parent is settled. When #240 is integrated, recheck target ancestry and source diff before retargeting #242. For [#237](https://github.com/ravi1997/AIOS/pull/237), verify the separate approval-encoding contract against the settled Plan encoding before updating that overlapping draft. Preserve both acceptance contracts and use fresh CI.
