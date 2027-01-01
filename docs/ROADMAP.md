@@ -297,6 +297,11 @@ The vision's 37-phase curriculum is the project plan (decided 2026-12-12). Each 
 - [ ] M3.2 Transactions over service contracts: reversible undo log, compensable inverses, outbound effects only after commit
   - [x] M3.2a Executor authorisations are single-use: validate and stage first, then consume at the commit boundary; replayed or foreign authorisations are refused without local or outbound publication and audited when audit storage is available
   - [ ] M3.2b Reversible undo log and compensable contract inverses
+    - [x] M3.2b1a Version-guarded, bounded local undo receipts record ordered before/after versions,
+      declared inverse contracts and the original audit decision; old content has an explicit owner
+    - [ ] M3.2b1b Build inverse Effects in reverse order and submit them as a new governed Step;
+      reject missing inverses, stale/replayed receipts, revoked authority and missing retained content
+    - [ ] M3.2b2 Compensable external inverses and durable receipt encoding (with M3.6)
 - [ ] M3.3 Event system: typed events from Steps become Observations, then Claims
 - [ ] M3.4 Run recorder and replayer (E3 at service level: seed, judge versions, model hashes, inputs)
 - [ ] M3.5 E4 at service level: reorganise 500 objects through the Governor, abort, identical store hash

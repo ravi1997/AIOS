@@ -52,7 +52,8 @@ public:
             AlreadyExists,
             NotLocal,
             Closed,
-            MissingContent,  ///< the effect references content the ContentStore does not hold
+            MissingContent,   ///< the effect references content the ContentStore does not hold
+            VersionConflict,  ///< the target does not match the effect's compare-and-swap guard
         };
 
         std::expected<void, Error> apply(const core::Effect& effect);

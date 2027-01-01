@@ -63,6 +63,17 @@ std::expected<void, ObjectStore::Txn::Error> ObjectStore::Txn::apply(const core:
         return std::unexpected(Error::Closed);
     }
     auto& objs = *staged_;
+    if (!effect.expected_version.required && effect.expected_version.version.has_value()) {
+        return std::unexpected(Error::VersionConflict);
+    }
+    if (effect.expected_version.required) {
+        const auto it = objs.find(effect.target);
+        const std::optional<core::Digest> current =
+            it == objs.end() ? std::nullopt : std::optional<core::Digest>{it->second};
+        if (current != effect.expected_version.version) {
+            return std::unexpected(Error::VersionConflict);
+        }
+    }
     switch (effect.op) {
         case core::Operation::Read: return {};
         case core::Operation::Create:
